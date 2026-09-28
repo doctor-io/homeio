@@ -295,6 +295,57 @@
   }
 }
 
+/* Connection lost screen: rings leave the logo like a signal looking for the
+   server, the screen fades in over the desktop, and the badge pops when
+   Homeio answers again. */
+@keyframes homeio-signal-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.35);
+    opacity: 0;
+  }
+}
+
+@keyframes homeio-connection-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes homeio-connection-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes homeio-badge-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 @layer utilities {
   /* Subtle noise/grain texture for icon surfaces — gives a tactile, physical feel */
   .grain-overlay {
@@ -400,6 +451,29 @@
     will-change: opacity, box-shadow;
   }
 
+  .animate-homeio-signal-ripple {
+    animation: homeio-signal-ripple 3.6s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+    will-change: transform, opacity;
+  }
+
+  .animate-homeio-connection-fade-in {
+    animation: homeio-connection-fade-in 420ms ease-out both;
+  }
+
+  .animate-homeio-connection-rise {
+    animation: homeio-connection-rise 520ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+
+  .animate-homeio-badge-pop {
+    animation: homeio-badge-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-homeio-signal-ripple {
+      animation: none;
+      opacity: 0;
+    }
+  }
   /* The wallpaper keeps its 1.1 base scale when animations are switched off, so
      the blurred edges never show through. */
   .animate-homeio-unblur {

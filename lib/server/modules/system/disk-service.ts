@@ -2,14 +2,17 @@ import "server-only";
 
 import { mkdir, readFile, writeFile, access } from "node:fs/promises";
 import path from "node:path";
+import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import * as storage from "@/lib/server/platform/storage";
 import type {
   DiskDevice,
   DiskFilesystem,
+  DiskListResponse,
   DiskMediaType,
   DiskPartition,
 } from "@/lib/shared/contracts/disks";
-import { ProcessError } from "@/lib/server/platform/process";
+import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
+import { isCommandMissing, ProcessError } from "@/lib/server/platform/process";
 
 /**
  * The request is the problem: a device path that is not one, a label with a
@@ -59,6 +62,9 @@ export function describeDiskFailure(
   return { status: 500, message: fallback };
 }
 
+// The Disks tab polls every few seconds per open window. Plugging a disk in
+// shows up within DISK_LIST_TTL_MS; Homeio's own disk commands drop the cache.
+const DISK_LIST_TTL_MS = 5_000;
 
 // ─── lsblk types ─────────────────────────────────────────────────────────────
 
@@ -111,29 +117,71 @@ function mediaTypeFromDevice(dev: LsblkDevice): DiskMediaType {
 
 // ─── list ─────────────────────────────────────────────────────────────────────
 
-export async function listDisks(): Promise<DiskDevice[]> {
-  let stdout: string;
-  try {
-    stdout = await storage.listBlockDevices([
-      "NAME", "MODEL", "VENDOR", "SERIAL", "SIZE", "TYPE", "FSTYPE",
-      "LABEL", "UUID", "MOUNTPOINT", "TRAN", "RM", "RO", "ROTA", "PARTTYPE",
-    ]);
-  } catch {
-    return [];
-  }
+async function readLsblk(): Promise<LsblkOutput> {
+  const stdout = await storage.listBlockDevices([
+    "NAME", "MODEL", "VENDOR", "SERIAL", "SIZE", "TYPE", "FSTYPE",
+    "LABEL", "UUID", "MOUNTPOINT", "TRAN", "RM", "RO", "ROTA", "PARTTYPE",
+  ]);
+  return JSON.parse(stdout) as LsblkOutput;
+}
 
-  let parsed: LsblkOutput;
+const cachedLsblk = memoizeAsync(readLsblk, DISK_LIST_TTL_MS);
+
+/** Drops the cached disk list, so the next read shows a disk that was just changed or plugged in. */
+export function invalidateDiskList() {
+  cachedLsblk.invalidate();
+}
+
+/** Runs a change to the disks, then drops the cached disk list. */
+async function changeDisks<T>(change: () => Promise<T>): Promise<T> {
   try {
-    parsed = JSON.parse(stdout) as LsblkOutput;
+    return await change();
+  } finally {
+    invalidateDiskList();
+  }
+}
+
+function describeDiskListFailure(error: unknown) {
+  if (process.platform !== "linux") {
+    return `Disk management needs Linux; this machine runs ${process.platform}.`;
+  }
+  if (isCommandMissing(error)) {
+    return isContainerRuntime()
+      ? "lsblk is missing from this container image, so disks cannot be listed."
+      : "lsblk is not installed. Install util-linux (for example: sudo apt install util-linux) to list disks.";
+  }
+  return `Could not read the disk list: ${error instanceof Error ? error.message : String(error)}`;
+}
+
+/** The disk list plus, when it could not be read, the reason, for the Disks tab. */
+export async function getDiskInventory(): Promise<DiskListResponse> {
+  const readOnly = isContainerRuntime();
+  try {
+    return { disks: parseDisks(await cachedLsblk()), unavailableReason: null, readOnly };
+  } catch (error) {
+    return { disks: [], unavailableReason: describeDiskListFailure(error), readOnly };
+  }
+}
+
+export async function listDisks(): Promise<DiskDevice[]> {
+  try {
+    // Always fresh: wipeDisk relies on it to refuse a disk that is mounted right now.
+    return parseDisks(await readLsblk());
   } catch {
     return [];
   }
+}
+
+function parseDisks(parsed: LsblkOutput): DiskDevice[] {
 
   const disks: DiskDevice[] = [];
 
   for (const dev of parsed.blockdevices ?? []) {
     if (dev.type !== "disk") continue;
-    if (dev.name.startsWith("loop") || dev.name.startsWith("ram")) continue;
+    // Not disks you can store on: loop images, RAM disks, zram swap, and empty
+    // network block devices (nbd*), which lsblk lists at size 0.
+    if (/^(loop|ram|zram|nbd)/.test(dev.name)) continue;
+    if (!dev.size) continue;
 
     const partitions: DiskPartition[] = (dev.children ?? [])
       .filter((c) => c.type === "part" || c.type === "lvm" || c.type === "crypt")
@@ -256,7 +304,7 @@ export async function formatPartition(
     args.push(flag, label);
   }
 
-  await storage.format(device, filesystem, args);
+  await changeDisks(() => storage.format(device, filesystem, args));
 }
 
 // ─── mount ────────────────────────────────────────────────────────────────────
@@ -281,7 +329,7 @@ export async function mountPartition(
 
   const target = resolveMountTarget(mountPoint);
   await mkdir(target, { recursive: true });
-  await storage.mount(device, target);
+  await changeDisks(() => storage.mount(device, target));
 
   if (addToFstab) {
     await appendFstabEntry(device, target);
@@ -328,7 +376,7 @@ export async function unmountPartition(device: string): Promise<void> {
   if (!VALID_PARTITION_RE.test(device) && !VALID_MOUNTPOINT_RE.test(device)) {
     throw new DiskRequestError("Invalid device or mount path");
   }
-  await storage.unmount(device);
+  await changeDisks(() => storage.unmount(device));
 }
 
 // ─── create partition ─────────────────────────────────────────────────────────
@@ -346,12 +394,12 @@ export async function createPartition(
 
   // Ensure GPT table exists (safe — no-op if already present)
   try {
-    await storage.createPartitionTable(disk);
+    await changeDisks(() => storage.createPartitionTable(disk));
   } catch {
     // Disk may already have a partition table
   }
 
-  await storage.createPartition(disk, start.trim(), end.trim());
+  await changeDisks(() => storage.createPartition(disk, start.trim(), end.trim()));
 }
 
 // ─── delete partition ─────────────────────────────────────────────────────────
@@ -366,7 +414,7 @@ export async function deletePartition(device: string): Promise<void> {
   if (!info) throw new DiskRequestError(`Cannot determine partition number from ${device}`);
 
   const disk = `/dev/${info.disk}`;
-  await storage.removePartition(disk, info.number);
+  await changeDisks(() => storage.removePartition(disk, info.number));
 }
 
 // ─── wipe disk ────────────────────────────────────────────────────────────────
@@ -400,5 +448,5 @@ export async function wipeDisk(disk: string): Promise<void> {
   }
 
   // wipefs removes all filesystem and partition table signatures
-  await storage.wipeSignatures(disk);
+  await changeDisks(() => storage.wipeSignatures(disk));
 }

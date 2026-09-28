@@ -43,13 +43,14 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 # docker-cli / docker-cli-compose: the app shells out to `docker compose` to
 # install and run every app. su-exec: the entrypoint starts as root to line the
-# app user up with the Docker socket group, then drops back down.
+# app user up with the Docker socket group, then drops back down. lsblk: the
+# Monitor's Disks tab lists the host's disks with it (read-only in Docker).
 #
 # `apk upgrade` comes first because the node:22-alpine tag is rebuilt less often
 # than Alpine ships security fixes: a freshly pulled base still carries the
 # openssl libraries at the version that was current when the tag was built.
 RUN apk upgrade --no-cache && \
-    apk add --no-cache git unzip docker-cli docker-cli-compose su-exec && \
+    apk add --no-cache git unzip docker-cli docker-cli-compose su-exec lsblk && \
     addgroup --system --gid 1001 homeio && \
     adduser --system --uid 1001 homeio && \
     mkdir -p /DATA && \

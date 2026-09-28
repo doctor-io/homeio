@@ -5,9 +5,8 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
-import { authenticateSession } from "@/lib/server/modules/auth/service";
 import { scheduleSystemBackupRestore } from "@/lib/server/modules/system/backup-service";
+import { emitPowerAction } from "@/lib/server/modules/system/power-action-events";
 import { isCommandMissing } from "@/lib/server/platform/process";
 import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 
@@ -18,7 +17,6 @@ export async function POST(request: NextRequest,
   const apiSession = await requireElevatedSession(request);
   if (apiSession.response) return apiSession.response;
   const requestId = createRequestId();
-  const sessionToken = request.cookies.get(getAuthCookieName())?.value;
 
   try {
     return await withServerTiming(
@@ -28,15 +26,13 @@ export async function POST(request: NextRequest,
         requestId,
       },
       async () => {
-        const session = await authenticateSession(sessionToken);
-        if (!session) {
-          return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-        }
+        const session = apiSession.session;
 
         const { backupId } = await context.params;
 
         try {
           const accepted = await scheduleSystemBackupRestore(backupId);
+          emitPowerAction("restore");
 
           logServerAction({
             layer: "api",

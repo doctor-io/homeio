@@ -118,12 +118,7 @@ export function AppGridContent({
         <div className="mt-24 grid grid-cols-[repeat(4,minmax(0,5.5rem))] justify-center gap-x-1 gap-y-6 sm:grid-cols-[repeat(5,minmax(0,5.5rem))] md:grid-cols-[repeat(6,minmax(0,5.5rem))] lg:grid-cols-[repeat(8,minmax(0,5.5rem))] xl:grid-cols-[repeat(10,minmax(0,5.5rem))]">
           {apps.map((app) => {
             const visualState = getAppVisualState(app);
-            const animatedContainerClass = animationsEnabled
-              ? visualState.containerClass
-              : "";
-            const animatedDotInnerClass = animationsEnabled
-              ? visualState.dotInnerClass
-              : "";
+            const BadgeIcon = visualState.badgeIcon;
 
             return (
               <button
@@ -145,7 +140,7 @@ export function AppGridContent({
                   <div
                     className={`${iconContainerClass} relative flex items-center justify-center overflow-hidden border grain-overlay ${visualState.ringClass} ${!app.logoUrl ? `${app.bgColor} ${app.color}` : "bg-white/90"} shadow-lg shadow-black/20 ${
                       animationsEnabled
-                        ? `transition-transform duration-200 group-hover:scale-110 ${animatedContainerClass}`
+                        ? `transition-transform duration-200 group-hover:scale-110`
                         : ""
                     }`}
                     style={{ transform: "translateZ(0)" }}
@@ -197,13 +192,14 @@ export function AppGridContent({
                       />
                     )}
                   </div>
-                  {/* The dot's colour is the status marker and the animation is
-                      decoration, so turning animations off must not take the
-                      marker with it. */}
-                  {visualState.dotClass ? (
-                    <span
-                      className={`pointer-events-none absolute -bottom-0.5 -right-0.5 size-3 rounded-[var(--radius)] ${visualState.dotClass} ${animatedDotInnerClass}`}
-                    />
+                  {BadgeIcon ? (
+                    <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                      <BadgeIcon
+                        className={`size-7 drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)] ${visualState.badgeClass} ${
+                          animationsEnabled ? visualState.badgeIconClass : ""
+                        }`}
+                      />
+                    </span>
                   ) : null}
                   {app.updateAvailable && app.status === "running" ? (
                     <span

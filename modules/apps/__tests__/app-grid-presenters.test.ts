@@ -4,7 +4,10 @@ import {
   type AppItem,
 } from "@/modules/apps/components/app-grid-presenters";
 
-function appWith(status: AppItem["status"]): AppItem {
+function appWith(
+  status: AppItem["status"],
+  condition?: AppItem["condition"],
+): AppItem {
   return {
     id: "demo",
     name: "Demo",
@@ -18,92 +21,69 @@ function appWith(status: AppItem["status"]): AppItem {
     webUiUrl: null,
     containerName: null,
     updateAvailable: false,
+    condition,
   };
 }
 
 describe("getAppVisualState", () => {
-  // Nothing here may stamp a glyph over the artwork: the icon set renders as
-  // coloured <img> SVGs, so a badge cannot take a state's colour, and at badge
-  // size the detail is unreadable. Status lives in dimming and a CSS dot.
-  it("never returns a badge for any state", () => {
-    for (const status of [
-      "running",
-      "updating",
-      "partial",
-      "paused",
-      "stopped",
-      "unknown",
-    ] as const) {
-      expect(getAppVisualState(appWith(status))).not.toHaveProperty("badgeIcon");
-    }
-  });
-
-  it("shows a stopped app as dimmed, with no alarm and no motion", () => {
+  it("shows a stopped app as dimmed, with no alarm, no glyph and no motion", () => {
     const state = getAppVisualState(appWith("stopped"));
 
-    const classes = [
-      state.containerClass,
-      state.ringClass,
-      state.dotClass,
-      state.dotInnerClass,
-      state.imageClass,
-    ].join(" ");
+    const classes = [state.ringClass, state.imageClass, state.badgeClass, state.badgeIconClass].join(" ");
 
     expect(classes).not.toMatch(/status-red/);
     expect(classes).not.toMatch(/animate-/);
+    expect(state.badgeIcon).toBeNull();
     expect(state.imageClass).toMatch(/grayscale/);
     expect(state.title).toBe("Stopped");
   });
 
-  it("marks an unknown status with a muted dot rather than an alarm", () => {
-    const state = getAppVisualState(appWith("unknown"));
-
-    expect(state.dotClass).toMatch(/muted-foreground/);
-    expect(
-      [state.containerClass, state.ringClass, state.dotInnerClass].join(" "),
-    ).not.toMatch(/status-red|status-amber|animate-/);
-  });
-
-  it("keeps paused calm — deliberate, so no alert colour and no motion", () => {
+  it("keeps paused calm — deliberate, so a pause glyph and no alert colour", () => {
     const state = getAppVisualState(appWith("paused"));
 
-    const classes = [
-      state.containerClass,
-      state.ringClass,
-      state.dotClass,
-      state.dotInnerClass,
-    ].join(" ");
-
-    expect(classes).not.toMatch(/status-red|status-amber/);
-    expect(classes).not.toMatch(/animate-/);
+    expect(state.badgeIcon).not.toBeNull();
+    expect([state.ringClass, state.badgeClass].join(" ")).not.toMatch(/status-red|status-amber/);
+    expect(state.badgeIconClass).not.toMatch(/animate-/);
     expect(state.title).toBe("Paused");
   });
 
-  it("keeps degraded amber but stops it pulsing", () => {
+  it("keeps degraded amber but does not animate it", () => {
     const state = getAppVisualState(appWith("partial"));
 
-    // Degraded is the one state that warrants attention, so the colour stays.
-    expect(state.dotClass).toMatch(/status-amber/);
-    expect([state.containerClass, state.dotInnerClass].join(" ")).not.toMatch(
-      /animate-/,
-    );
+    // Degraded warrants attention, so the colour stays.
+    expect(state.badgeClass).toMatch(/status-amber/);
+    expect(state.badgeIconClass).not.toMatch(/animate-/);
   });
 
-  it("carries the dot colour separately from its animation", () => {
-    // The colour is the status marker; the animation is decoration. Turning
-    // animations off must not remove the marker.
-    for (const status of ["updating", "partial", "paused", "unknown"] as const) {
+  it("carries the marker separately from its animation", () => {
+    // The glyph is the status marker; the spin is decoration, applied through
+    // badgeIconClass only. Turning animations off must not remove the marker.
+    for (const status of ["updating", "partial", "paused"] as const) {
       const state = getAppVisualState(appWith(status));
-      expect(state.dotClass).not.toBe("");
-      expect(state.dotClass).not.toMatch(/animate-/);
+      expect(state.badgeIcon).not.toBeNull();
+      expect(state.badgeClass).not.toMatch(/animate-/);
     }
+  });
+
+  it("reports a crash in red, with its exit code", () => {
+    const state = getAppVisualState(appWith("stopped", { condition: "crashed", exitCode: 1 }));
+
+    expect(state.badgeClass).toMatch(/status-red/);
+    expect(state.title).toBe("Crashed (exit 1)");
+  });
+
+  it("does not let a stale running condition override an optimistic stop", () => {
+    const state = getAppVisualState(appWith("stopped", { condition: "running", exitCode: null }));
+
+    expect(state.title).toBe("Stopped");
+    expect(state.imageClass).toMatch(/grayscale/);
   });
 
   it("leaves a running app unmarked", () => {
     const state = getAppVisualState(appWith("running"));
 
     expect(state.imageClass).toBe("");
-    expect(state.dotClass).toBe("");
+    expect(state.badgeIcon).toBeNull();
     expect(state.title).toBe("Running");
   });
 });

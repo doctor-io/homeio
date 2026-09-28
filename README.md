@@ -5,7 +5,7 @@ A self-hosted server manager with a desktop-style UI. Alternative to CasaOS, Umb
 <p align="center">
   <a href="https://github.com/doctor-io/homeio/stargazers"><img src="https://img.shields.io/github/stars/doctor-io/homeio?style=for-the-badge&logo=github&color=2563eb" alt="GitHub Stars" /></a>
   <a href="https://demo.homeio.app"><img src="https://img.shields.io/badge/Live%20Demo-demo.homeio.app-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Live Demo" /></a>
-  <a href="https://github.com/doctor-io/homeio/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License" /></a>
+  <a href="https://github.com/doctor-io/homeio/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-f59e0b?style=for-the-badge" alt="AGPL-3.0 License" /></a>
   <a href="https://github.com/sponsors/doctor-io"><img src="https://img.shields.io/github/sponsors/doctor-io?style=for-the-badge&color=ec4899" alt="GitHub Sponsors" /></a>
 </p>
 
@@ -67,7 +67,7 @@ with it — nothing else to install.
 | Docker apps | Compose app store — reads CasaOS store archives | Compose app store | Curated app store | Stacks and containers |
 | Files · disks · network · terminal | Built in | Partly | Mostly via apps | Containers only |
 | Remote access | Tailscale built in — no port forwarding | — | Tailscale / Tor | Bring your own |
-| Licence | **MIT** | Apache-2.0 | Source-available | zlib (CE) + paid Business |
+| Licence | **AGPL-3.0** | Apache-2.0 | Source-available | zlib (CE) + paid Business |
 
 Homeio is the youngest of the four and the smallest. What it trades in maturity
 it spends on the interface and on treating the host as a first-class citizen.
@@ -216,7 +216,7 @@ npm run db:reset    # Reset database (destructive)
 
 In production, Homeio sends a small anonymous ping to `https://homeio.app/api/stats` a minute after startup and then every 12 hours. It tells us how many servers are running and which versions they are on, and the totals are public at [homeio.app/stats](https://homeio.app/stats).
 
-What is sent: a random instance UUID (generated once, stored in your local database), the Homeio version, the CPU architecture and the OS platform. That is the whole payload; see `lib/server/modules/telemetry/service.ts`. Your IP address is used only to rate-limit the endpoint and is never stored. No usernames, file paths, app names or hardware details are sent.
+What is sent: a random instance UUID (generated once, stored in your local database), the Homeio version, the CPU architecture, the OS platform, whether it runs in Docker, and — outside Docker — the Linux distribution and its version from `/etc/os-release` (for example `debian` `12`). Inside a container that file describes the image, not your machine, so it is not sent. That is the whole payload; see `lib/server/modules/telemetry/service.ts`. Your IP address is used only to rate-limit the endpoint and is never stored. No usernames, file paths, app names or hardware details are sent.
 
 To opt out, turn off **Settings → Advanced → Usage Stats**, or set `HOMEIO_TELEMETRY=false` in your environment, which also locks the setting off. Demo mode and development builds never send anything.
 
@@ -240,10 +240,9 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Where Homeio is heading: [ROADMAP.md](
 
 ## License
 
-Homeio is source-available under the [Business Source License 1.1](./LICENSE).
+Homeio is free and open source software, licensed under the [GNU Affero General Public License v3.0](./LICENSE) (AGPL-3.0).
 
-- **Free to use in production** for yourself, your household or your organization: run it at home, at work, on as many servers as you like, and modify it.
-- **Not allowed without a commercial license:** offering Homeio to others as a hosted or managed service, or selling it, including preinstalled on hardware.
-- **Each version becomes open source** under the Apache License 2.0 four years after it is released.
+- **Use it anywhere**: at home, at work, on as many servers as you like, and change it however you want.
+- **Share what you change**: if you distribute a modified Homeio, or run a modified version as a service for other people, you must publish your changes under the AGPL-3.0 as well. Nobody can turn Homeio into a closed product.
 
-Versions up to and including 1.9.5 were released under the MIT License and stay under it. For a commercial license, email [tebib.ahmed0@gmail.com](mailto:tebib.ahmed0@gmail.com).
+License history: versions up to and including 1.9.5 are MIT, 1.9.6 and 1.9.7 are under the Business Source License 1.1, and 1.10.0 onward is AGPL-3.0. Each release stays under the license it shipped with.

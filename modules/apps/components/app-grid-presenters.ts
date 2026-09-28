@@ -7,7 +7,9 @@ import type {
   StoreOperationStatus,
 } from "@/lib/shared/contracts/apps";
 import type { UnmanagedContainer } from "@/lib/shared/contracts/docker";
+import type { AppCondition, AppConditionSummary } from "@/lib/shared/app-condition";
 import {
+  AlertTriangle,
   BarChart3,
   BookOpen,
   Camera,
@@ -25,6 +27,8 @@ import {
   Mail,
   MessageSquare,
   Music,
+  Pause,
+  RefreshCw,
   Rss,
   Server,
   Shield,
@@ -55,6 +59,8 @@ export type AppItem = {
   webUiUrl: string | null;
   containerName: string | null;
   updateAvailable: boolean;
+  /** Finer state from the server; the desktop falls back to status without it. */
+  condition?: AppConditionSummary | null;
 };
 
 export type AppActionTarget = {
@@ -223,105 +229,117 @@ export function requireAppActionTarget(
   return fallback;
 }
 
-/**
- * Status is carried by dimming and a small dot, never by a glyph stamped over
- * the artwork. The icon set renders as coloured <img> SVGs, so a badge could
- * not be recoloured to match a state, and at the 10px it was drawn at the
- * detail turned to mush. A dot is CSS: crisp at any size, and its colour is
- * ours to choose.
- */
-export function getAppVisualState(app: AppItem) {
+type AppVisualState = {
+  imageClass: string;
+  ringClass: string;
+  badgeIcon: ComponentType<{ className?: string }> | null;
+  badgeClass: string;
+  badgeIconClass: string;
+  title: string;
+};
+
+// Running apps keep their colours, anything down turns grey; a bare glyph over
+// the icon marks the states worth a look. No status dot.
+const COLOUR = "";
+const GREY = "opacity-60 grayscale";
+const PLAIN = { imageClass: COLOUR, ringClass: "border-transparent", badgeIcon: null, badgeClass: "", badgeIconClass: "" };
+
+function withCode(label: string, exitCode: number | null | undefined, skipZero = true) {
+  if (exitCode === null || exitCode === undefined || (skipZero && exitCode === 0)) return label;
+  return `${label} (exit ${exitCode})`;
+}
+
+function conditionVisual(condition: AppCondition, exitCode: number | null): AppVisualState {
+  switch (condition) {
+    case "running":
+      return { ...PLAIN, title: "Running" };
+    case "starting":
+      return { ...PLAIN, title: "Starting" };
+    case "unhealthy":
+      return { ...PLAIN, badgeIcon: AlertTriangle, badgeClass: "text-status-red", title: "Running but unhealthy" };
+    case "restarting":
+      return {
+        ...PLAIN,
+        imageClass: GREY,
+        badgeIcon: RefreshCw,
+        badgeClass: "text-white",
+        badgeIconClass: "animate-spin",
+        title: withCode("Restarting", exitCode),
+      };
+    case "partial":
+      return {
+        ...PLAIN,
+        badgeIcon: AlertTriangle,
+        badgeClass: "text-status-amber",
+        title: exitCode === null ? "Degraded: a service is not running" : `Degraded: a service exited (code ${exitCode})`,
+      };
+    case "paused":
+      return { ...PLAIN, imageClass: GREY, badgeIcon: Pause, badgeClass: "text-white", title: "Paused" };
+    case "crashed":
+      return {
+        ...PLAIN,
+        imageClass: GREY,
+        badgeIcon: AlertTriangle,
+        badgeClass: "text-status-red",
+        title: withCode("Crashed", exitCode, false),
+      };
+    case "stopped":
+      return { ...PLAIN, imageClass: GREY, title: withCode("Stopped", exitCode) };
+    case "created":
+      return { ...PLAIN, imageClass: GREY, ringClass: "border-dashed border-muted-foreground/30", title: "Never started" };
+    case "unknown":
+    default:
+      return { ...PLAIN, imageClass: GREY, title: "Status unknown" };
+  }
+}
+
+// The coarse status the grid already knows, from the server or from an
+// optimistic click (Stop shows as stopped before the server confirms).
+function coarseOf(condition: AppCondition): AppGridStatus {
+  if (condition === "running" || condition === "starting" || condition === "unhealthy") return "running";
+  if (condition === "partial") return "partial";
+  if (condition === "paused") return "paused";
+  if (condition === "unknown") return "unknown";
+  return "stopped";
+}
+
+function statusOnlyCondition(status: AppGridStatus): AppCondition {
+  if (status === "running" || status === "partial" || status === "paused" || status === "stopped") return status;
+  return "unknown";
+}
+
+export function getAppVisualState(app: AppItem): AppVisualState {
   if (app.status === "updating") {
     return {
-      containerClass: "animate-pulse shadow-amber-500/20",
-      imageClass: "",
-      dotClass: "bg-status-amber",
-      dotInnerClass: "animate-pulse",
-      ringClass: "border-status-amber/60",
+      ...PLAIN,
+      imageClass: GREY,
+      badgeIcon: RefreshCw,
+      badgeClass: "text-white",
+      badgeIconClass: "animate-spin",
       title: "Processing",
     };
   }
 
-  // Degraded is the one state here that genuinely wants attention, so it keeps
-  // amber. It does not need to pulse to say so.
-  if (app.status === "partial") {
-    return {
-      containerClass: "",
-      imageClass: "opacity-80 saturate-50",
-      dotClass: "bg-status-amber",
-      dotInnerClass: "",
-      ringClass: "border-status-amber/40",
-      title: "Degraded",
-    };
-  }
-
-  // Pausing is a deliberate act, like stopping, so it carries no alert colour.
-  // The pause glyph is what separates it from off — less dimming than stopped,
-  // because a paused app is still loaded.
-  if (app.status === "paused") {
-    return {
-      containerClass: "",
-      imageClass: "opacity-80 saturate-50",
-      dotClass: "bg-muted-foreground/50",
-      dotInnerClass: "",
-      ringClass: "border-transparent",
-      title: "Paused",
-    };
-  }
-
   if (app.status === "unmanaged") {
+    const condition = app.condition ?? { condition: "unknown" as const, exitCode: null };
+    const visual = conditionVisual(condition.condition, condition.exitCode);
+    // Same colours as Homeio's apps; the dashed outline says someone else runs it.
     return {
-      containerClass: "",
-      imageClass: "opacity-70 grayscale",
-      dotClass: "bg-muted-foreground/50",
-      dotInnerClass: "",
-      ringClass: "border-muted-foreground/25",
-      badgeIcon: null,
-      badgeClass: "",
-      badgeIconClass: "",
-      title: "Not managed by Homeio",
+      ...visual,
+      ringClass: visual.ringClass.includes("border-transparent")
+        ? "border-dashed border-muted-foreground/40"
+        : `${visual.ringClass} border-dashed`,
+      title: `${visual.title} · not managed by Homeio`,
     };
   }
 
-  // A stopped app is not a failure — usually someone stopped it on purpose —
-  // so it gets no alarm colour, no pulsing frame and no blinking dot. Dimming
-  // and desaturating says "off" the way every dock and launcher already does,
-  // and it stays legible next to a running app without shouting.
-  //
-  // Red is deliberately unused here: the status union has no error state, so
-  // nothing on this grid warrants an alarm. Keep it free for one.
-  if (app.status === "stopped") {
-    return {
-      containerClass: "",
-      imageClass: "opacity-50 grayscale",
-      dotClass: "",
-      dotInnerClass: "",
-      ringClass: "border-transparent",
-      title: "Stopped",
-    };
-  }
-
-  // Unknown is genuinely uncertain rather than off, so it keeps a mark — muted,
-  // not red, and not animated.
-  if (app.status === "unknown") {
-    return {
-      containerClass: "",
-      imageClass: "opacity-50 grayscale",
-      dotClass: "bg-muted-foreground/50",
-      dotInnerClass: "",
-      ringClass: "border-transparent",
-      title: "Status unknown",
-    };
-  }
-
-  return {
-    containerClass: "",
-    imageClass: "",
-    dotClass: "",
-    dotInnerClass: "",
-    ringClass: "border-transparent",
-    title: "Running",
-  };
+  // Trust the server's finer condition only while it agrees with the status
+  // shown, so an optimistic Stop is not overridden by a stale "running".
+  const condition =
+    app.condition && coarseOf(app.condition.condition) === app.status
+      ? app.condition
+      : { condition: statusOnlyCondition(app.status), exitCode: null };
+  return conditionVisual(condition.condition, condition.exitCode);
 }
 
 export function buildUnmanagedAppItems(
@@ -338,6 +356,7 @@ export function buildUnmanagedAppItems(
       color: visual.color,
       bgColor: visual.bgColor,
       status: "unmanaged" as const,
+      condition: container.condition,
       category: "Containers",
       webUiPort: null,
       webUiUrl: null,
@@ -406,6 +425,7 @@ export function buildAppItems(params: {
         color: visual.color,
         bgColor: visual.bgColor,
         status: derivedStatus,
+        condition: installed?.condition ?? null,
         category: catalog?.categories[0] ?? visual.category,
         webUiPort: installed?.webUiPort ?? null,
         webUiUrl: installed?.webUiUrl ?? null,

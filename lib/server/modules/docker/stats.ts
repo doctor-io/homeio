@@ -3,6 +3,7 @@ import "server-only";
 import { request } from "node:http";
 import { serverEnv } from "@/lib/server/env";
 import { LruCache } from "@/lib/server/cache/lru";
+import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import { logServerAction } from "@/lib/server/logging/logger";
 import type { DockerInfo } from "@/lib/shared/contracts/docker";
 import * as dockerPlatform from "@/lib/server/platform/docker";
@@ -334,20 +335,29 @@ type DockerDaemonInfo = {
   Images: number;
 };
 
+// `docker compose version` spawns the docker CLI and its compose plugin (three
+// processes) and only changes when Docker is upgraded: ask every 10 minutes.
+const COMPOSE_VERSION_TTL_MS = 10 * 60_000;
+
+const readComposeVersion = memoizeAsync(async () => {
+  try {
+    return (await dockerPlatform.composeVersion()) ?? "--";
+  } catch {
+    // compose plugin not installed or unavailable
+    return "--";
+  }
+}, COMPOSE_VERSION_TTL_MS);
+
 /**
  * Fetch Docker engine metadata from the /info endpoint.
  * Returns null when the daemon socket is unreachable.
  */
 export async function getDockerInfo(): Promise<DockerInfo | null> {
   try {
-    const info = await dockerRequest<DockerDaemonInfo>("/info");
-
-    let composeVersion = "--";
-    try {
-      composeVersion = (await dockerPlatform.composeVersion()) ?? "--";
-    } catch {
-      // compose plugin not installed or unavailable
-    }
+    const [info, composeVersion] = await Promise.all([
+      dockerRequest<DockerDaemonInfo>("/info"),
+      readComposeVersion(),
+    ]);
 
     return {
       engineVersion: info.ServerVersion,

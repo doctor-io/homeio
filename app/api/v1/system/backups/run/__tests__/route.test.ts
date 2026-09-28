@@ -1,16 +1,11 @@
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/server/modules/auth/service", () => ({
-  authenticateSession: vi.fn(),
-}));
-
 vi.mock("@/lib/server/modules/system/backup-service", () => ({
   runSystemBackupNow: vi.fn(),
 }));
 
 import { POST } from "@/app/api/v1/system/backups/run/route";
-import { authenticateSession } from "@/lib/server/modules/auth/service";
 import { runSystemBackupNow } from "@/lib/server/modules/system/backup-service";
 import { ProcessError } from "@/lib/server/platform/process";
 
@@ -25,13 +20,6 @@ function post() {
 
 describe("POST /api/v1/system/backups/run", () => {
   it("returns 202 and backup metadata for authenticated users", async () => {
-    vi.mocked(authenticateSession).mockResolvedValueOnce({
-      sessionId: "s1",
-      userId: "u1",
-      username: "ahmed",
-      passwordHash: "salt:hash",
-      expiresAt: new Date(Date.now() + 60_000),
-    });
     vi.mocked(runSystemBackupNow).mockResolvedValueOnce({
       id: "backup-1",
       createdAt: "2026-03-08T09:00:00.000Z",
@@ -62,13 +50,6 @@ describe("POST /api/v1/system/backups/run", () => {
   });
 
   it("says which tool is missing, as a 409, when this host cannot back up", async () => {
-    vi.mocked(authenticateSession).mockResolvedValue({
-      sessionId: "s1",
-      userId: "u1",
-      username: "ahmed",
-      passwordHash: "salt:hash",
-      expiresAt: new Date(Date.now() + 60_000),
-    });
     // What the platform throws when pg_dump is not installed, as in the Docker image.
     vi.mocked(runSystemBackupNow).mockRejectedValueOnce(
       new ProcessError("pg_dump", Object.assign(new Error("spawn pg_dump ENOENT"), { code: "ENOENT" })),
@@ -82,13 +63,6 @@ describe("POST /api/v1/system/backups/run", () => {
   });
 
   it("keeps a real failure a 500", async () => {
-    vi.mocked(authenticateSession).mockResolvedValue({
-      sessionId: "s1",
-      userId: "u1",
-      username: "ahmed",
-      passwordHash: "salt:hash",
-      expiresAt: new Date(Date.now() + 60_000),
-    });
     vi.mocked(runSystemBackupNow).mockRejectedValueOnce(new Error("disk full"));
 
     const response = await post();
