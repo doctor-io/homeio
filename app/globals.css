@@ -3,153 +3,189 @@
 
 @custom-variant dark (&:is(.dark *));
 
-:root {
-  --background: oklch(0.96 0.006 250);
-  --foreground: oklch(0.2 0.02 250);
-  --card: oklch(0.99 0.004 250 / 0.8);
-  --card-foreground: oklch(0.2 0.02 250);
-  --popover: oklch(0.99 0.004 250 / 0.96);
-  --popover-foreground: oklch(0.2 0.02 250);
-  --primary: #ff6000;
-  --primary-foreground: #22150F;
-  --secondary: oklch(0.9 0.01 250 / 0.7);
-  --secondary-foreground: oklch(0.28 0.02 250);
-  --muted: oklch(0.9 0.008 250 / 0.75);
-  --muted-foreground: oklch(0.45 0.02 250);
-  --accent: #ff6000;
-  --accent-foreground: oklch(0.14 0.015 250);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.98 0.01 27.325);
-  --border: oklch(0.76 0.01 250 / 0.55);
-  --input: oklch(0.9 0.01 250 / 0.75);
-  --ring: #ff6000;
-  --chart-1: #ff6000;
-  --chart-2: oklch(0.65 0.15 160);
-  --chart-3: oklch(0.55 0.12 230);
-  --chart-4: oklch(0.78 0.12 85);
-  --chart-5: oklch(0.6 0.2 340);
+/* Homeio design tokens, direction C. Every value comes from the validated
+   canvas ("10 · Building blocks" board): light first, dark below. Components
+   use these tokens, never raw white/black alphas, so both themes hold.
+   .light and .dark can also scope a subtree (the /dev/kit page shows both). */
+:root,
+.light {
+  /* Ground, surfaces and ink */
+  --bg: #f4f5f8;
+  --surface: #ffffff;
+  --surface-2: #eef0f4;
+  --surface-3: #e6e8ee;
+  --fg: #111318;
+  --fg-2: #4b515c;
+  --fg-3: #5b616e;
+  --line: #e6e8ee;
+  --line-strong: #d5d8df;
+  --hairline: rgba(17, 19, 24, 0.1);
+  --hover: rgba(17, 19, 24, 0.06);
+  --pressed: rgba(17, 19, 24, 0.08);
+
+  /* Accent. The fill stays #1A66E0 in both themes; text in the accent colour
+     uses --accent-ink, which is lighter on dark grounds. */
+  --accent-fill: #1a66e0;
+  --accent-hover: #1450b8;
+  --accent-ink: #1450b8;
+  --accent-soft: #eaf1fd;
+  --link: #1a66e0;
+  --link-hover: #1450b8;
+
+  /* Status: a dot colour, a soft fill and the ink that reads on that fill */
+  --ok: #22c55e;
+  --ok-soft: #e3f5ea;
+  --ok-ink: #1b7f4b;
+  --warn: #f59e0b;
+  --warn-soft: #fdf1dc;
+  --warn-ink: #8a5100;
+  --danger: #e5484d;
+  --danger-soft: #fdecec;
+  --danger-ink: #c62a2f;
+  --danger-fill: #c62a2f;
+  --info-soft: #e4edfd;
+  --info-ink: #1450b8;
+  --violet: #8b5cf6;
+
+  /* Glass: taskbar islands, widgets and panels over the wallpaper */
+  --glass-bar: rgba(255, 255, 255, 0.74);
+  --glass-card: rgba(255, 255, 255, 0.8);
+  --glass-panel: rgba(246, 247, 250, 0.9);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --glass-strong: rgba(255, 255, 255, 0.92);
+  --scrim: rgba(250, 244, 236, 0.52);
+
+  /* Shadows are tinted warm in light mode, like the canvas */
+  --shadow-hairline: 0 1px 3px rgba(17, 19, 24, 0.08);
+  --shadow-card: 0 8px 24px rgba(40, 24, 8, 0.14);
+  --shadow-float: 0 12px 32px rgba(40, 24, 8, 0.18);
+  --shadow-panel: 0 30px 80px rgba(40, 24, 8, 0.32);
+  --shadow-window: 0 24px 60px rgba(40, 24, 8, 0.24);
+
+  /* Radius scale: icon tiles, controls, cards, panels */
+  --r-tile: 11px;
+  --r-control: 15px;
+  --r-card: 22px;
+  --r-widget: 24px;
+  --r-panel: 30px;
+
+  /* Motion: open eases out, close eases in and is shorter */
+  --ease-open: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-close: cubic-bezier(0.4, 0, 1, 1);
+  --dur-open: 260ms;
+  --dur-close: 160ms;
+
+  /* shadcn names, mapped onto the tokens above */
+  --background: var(--bg);
+  --foreground: var(--fg);
+  --card: var(--surface);
+  --card-foreground: var(--fg);
+  --popover: var(--surface);
+  --popover-foreground: var(--fg);
+  --primary: var(--accent-fill);
+  --primary-foreground: #ffffff;
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--fg);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--fg-2);
+  --accent: var(--accent-fill);
+  --accent-foreground: #ffffff;
+  --destructive: var(--danger-fill);
+  --destructive-foreground: #ffffff;
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--accent-fill);
+  --chart-1: var(--accent-fill);
+  --chart-2: #22a05a;
+  --chart-3: #8b5cf6;
+  --chart-4: #f59e0b;
+  --chart-5: #e5484d;
   --radius: 0.875rem;
-  --sidebar: oklch(0.98 0.004 250 / 0.8);
-  --sidebar-foreground: oklch(0.2 0.02 250);
-  --sidebar-primary: #ff6000;
-  --sidebar-primary-foreground: oklch(0.14 0.015 250);
-  --sidebar-accent: oklch(0.9 0.01 250 / 0.7);
-  --sidebar-accent-foreground: oklch(0.28 0.02 250);
-  --sidebar-border: oklch(0.76 0.01 250 / 0.55);
-  --sidebar-ring: #ff6000;
-  --glass: oklch(0.98 0.004 250 / 0.9);
-  --glass-border: oklch(0.72 0.012 250 / 0.45);
-  --glass-highlight: oklch(0.2 0.01 250 / 0.05);
+  --sidebar: var(--surface);
+  --sidebar-foreground: var(--fg);
+  --sidebar-primary: var(--accent-fill);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--surface-2);
+  --sidebar-accent-foreground: var(--fg);
+  --sidebar-border: var(--line);
+  --sidebar-ring: var(--accent-fill);
+
+  /* Legacy names still used by screens not redrawn yet. They point at the new
+     tokens and go away once every module has moved over. */
+  --glass: var(--glass-strong);
+  --glass-border: var(--hairline);
+  --glass-highlight: var(--hover);
+  --status-green: var(--ok);
+  --status-amber: var(--warn);
+  --status-red: var(--danger);
+  --dock: var(--glass-bar);
   --system-tint-amount: 0%;
-  --dock: oklch(0.96 0.006 250 / 0.7);
-  --system-surface: color-mix(
-    in srgb,
-    var(--primary) var(--system-tint-amount),
-    var(--dock)
-  );
-  --system-surface-raised: color-mix(
-    in srgb,
-    var(--primary) calc(var(--system-tint-amount) * 0.5),
-    oklch(0.94 0.006 250 / 0.8)
-  );
-  /* A radius scale, not five offsets from a base. The previous values landed
-     at 28.4 / 25.2 / 25.6 / 16 / 12.4px, so "floating" and "hero" differed by
-     0.4px — two names nobody could tell apart. Steps are now far enough apart
-     to read as deliberate, and panel stays where it was so the surfaces built
-     on it do not move. */
-  --system-radius-icon: 0.75rem; /* 12px — small square things */
-  --system-radius-control: 1rem; /* 16px — buttons, inputs, rows */
-  --system-radius-floating: 1.375rem; /* 22px — cards and docks */
-  --system-radius-panel: 1.75rem; /* 28px — windows and full panels */
-  --system-radius-hero: var(--system-radius-floating);
-  --system-shadow-surface: 0 24px 48px rgba(0, 0, 0, 0.35);
-  --system-shadow-floating: 0 28px 56px rgba(0, 0, 0, 0.38);
-  --system-shadow-dock: 0 30px 64px rgba(0, 0, 0, 0.4);
-  --system-shadow-soft: 0 22px 44px rgba(0, 0, 0, 0.32);
-  --system-shadow-control: 0 12px 24px rgba(0, 0, 0, 0.26);
-  --system-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  /* Catches the light on the top-left arris the way real glass does. Without
-     it a translucent panel just reads as a flat grey rectangle. */
-  --system-shadow-edge: inset 1px 1px 1px rgba(255, 255, 255, 0.12);
+  --system-surface: var(--glass-panel);
+  --system-surface-raised: var(--surface-2);
+  --system-radius-icon: var(--r-tile);
+  --system-radius-control: var(--r-control);
+  --system-radius-floating: var(--r-card);
+  --system-radius-panel: var(--r-panel);
+  --system-radius-hero: var(--r-card);
+  --system-shadow-surface: var(--shadow-window);
+  --system-shadow-floating: var(--shadow-float);
+  --system-shadow-dock: var(--shadow-float);
+  --system-shadow-soft: var(--shadow-card);
+  --system-shadow-control: var(--shadow-hairline);
+  --system-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  --system-shadow-edge: inset 0 0 0 1px var(--glass-edge);
   --wallpaper-blur: 14px;
-  --status-green: oklch(0.72 0.18 155);
-  --status-amber: oklch(0.78 0.15 80);
-  --status-red: oklch(0.65 0.22 25);
 }
 
 .dark {
-  --background: oklch(0.13 0.015 250);
-  --foreground: oklch(0.97 0.005 250);
-  --card: oklch(0.18 0.012 250 / 0.8);
-  --card-foreground: oklch(0.97 0.005 250);
-  --popover: oklch(0.18 0.015 250 / 0.9);
-  --popover-foreground: oklch(0.97 0.005 250);
-  --primary: #ff6000;
-  --primary-foreground: #22150F;
-  --secondary: oklch(0.22 0.015 250 / 0.6);
-  --secondary-foreground: oklch(0.88 0.01 250);
-  --muted: oklch(0.22 0.012 250 / 0.5);
-  --muted-foreground: oklch(0.65 0.02 250);
-  --accent: #ff6000;
-  --accent-foreground: oklch(0.13 0.015 250);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.977 0.025 27.325);
-  --border: oklch(0.35 0.02 250 / 0.35);
-  --input: oklch(0.22 0.015 250 / 0.5);
-  --ring: #ff6000;
-  --chart-1: #ff6000;
-  --chart-2: oklch(0.65 0.15 160);
-  --chart-3: oklch(0.55 0.12 230);
-  --chart-4: oklch(0.78 0.12 85);
-  --chart-5: oklch(0.6 0.2 340);
-  --sidebar: oklch(0.16 0.015 250 / 0.8);
-  --sidebar-foreground: oklch(0.97 0.005 250);
-  --sidebar-primary: #ff6000;
-  --sidebar-primary-foreground: oklch(0.13 0.015 250);
-  --sidebar-accent: oklch(0.25 0.015 250 / 0.6);
-  --sidebar-accent-foreground: oklch(0.97 0.005 250);
-  --sidebar-border: oklch(0.35 0.02 250 / 0.3);
-  --sidebar-ring: #ff6000;
-  --glass: oklch(16.034% 0.01173 242.501 / 0.9);
-  --glass-border: oklch(0.4 0.02 250 / 0.2);
-  --glass-highlight: oklch(0.97 0.005 250 / 0.06);
-  --system-tint-amount: 0%;
-  --dock: oklch(0.14 0.015 250 / 0.18);
-  --system-surface: color-mix(
-    in srgb,
-    var(--primary) var(--system-tint-amount),
-    var(--dock)
-  );
-  --system-surface-raised: color-mix(
-    in srgb,
-    var(--primary) calc(var(--system-tint-amount) * 0.5),
-    oklch(0.16 0.015 250 / 0.25)
-  );
-  /* A radius scale, not five offsets from a base. The previous values landed
-     at 28.4 / 25.2 / 25.6 / 16 / 12.4px, so "floating" and "hero" differed by
-     0.4px — two names nobody could tell apart. Steps are now far enough apart
-     to read as deliberate, and panel stays where it was so the surfaces built
-     on it do not move. */
-  --system-radius-icon: 0.75rem; /* 12px — small square things */
-  --system-radius-control: 1rem; /* 16px — buttons, inputs, rows */
-  --system-radius-floating: 1.375rem; /* 22px — cards and docks */
-  --system-radius-panel: 1.75rem; /* 28px — windows and full panels */
-  --system-radius-hero: var(--system-radius-floating);
-  --system-shadow-surface: 0 24px 48px rgba(0, 0, 0, 0.64);
-  --system-shadow-floating: 0 28px 56px rgba(0, 0, 0, 0.66);
-  --system-shadow-dock: 0 30px 64px rgba(0, 0, 0, 0.68);
-  --system-shadow-soft: 0 22px 44px rgba(0, 0, 0, 0.58);
-  --system-shadow-control: 0 12px 24px rgba(0, 0, 0, 0.45);
-  --system-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  --system-shadow-edge: inset 1px 1px 1px rgba(255, 255, 255, 0.12);
-  --wallpaper-blur: 14px;
-  --status-green: oklch(0.72 0.18 155);
-  --status-amber: oklch(0.78 0.15 80);
-  --status-red: oklch(0.65 0.22 25);
+  --bg: #16171c;
+  --surface: #24262e;
+  --surface-2: #2c2e36;
+  --surface-3: #33363f;
+  --fg: #f2f3f5;
+  --fg-2: #b4b9c2;
+  --fg-3: #a9aeb8;
+  --line: #33363f;
+  --line-strong: #3a3d46;
+  --hairline: rgba(255, 255, 255, 0.12);
+  --hover: rgba(255, 255, 255, 0.08);
+  --pressed: rgba(255, 255, 255, 0.1);
+
+  --accent-hover: #2f76e8;
+  --accent-ink: #8db8ff;
+  --accent-soft: rgba(77, 141, 255, 0.16);
+  --link: #8db8ff;
+  --link-hover: #b7d2ff;
+
+  --ok-soft: rgba(34, 197, 94, 0.16);
+  --ok-ink: #5ed39a;
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --warn-ink: #f5b454;
+  --danger-soft: rgba(229, 72, 77, 0.16);
+  --danger-ink: #ff8a8a;
+  --danger-fill: #d93a3a;
+  --info-soft: rgba(77, 141, 255, 0.18);
+  --info-ink: #8db8ff;
+
+  --glass-bar: rgba(26, 27, 32, 0.72);
+  --glass-card: rgba(30, 31, 37, 0.74);
+  --glass-panel: rgba(22, 23, 28, 0.9);
+  --glass-edge: rgba(255, 255, 255, 0.08);
+  --glass-strong: rgba(36, 38, 46, 0.92);
+  --scrim: rgba(6, 7, 10, 0.55);
+
+  --shadow-hairline: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.3);
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.4);
+  --shadow-panel: 0 30px 80px rgba(0, 0, 0, 0.5);
+  --shadow-window: 0 24px 60px rgba(0, 0, 0, 0.5);
+
+  --system-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
+
 @theme inline {
-  --font-sans: "Inter", "Geist", "Geist Fallback";
-  --font-mono: "Geist Mono", "Geist Mono Fallback";
+  --font-sans: var(--font-figtree), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -178,6 +214,11 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-tile: var(--r-tile);
+  --radius-control: var(--r-control);
+  --radius-card: var(--r-card);
+  --radius-widget: var(--r-widget);
+  --radius-panel: var(--r-panel);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -186,16 +227,59 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-hairline: var(--hairline);
+  --color-hover: var(--hover);
+  --color-pressed: var(--pressed);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-link: var(--link);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-ink: var(--ok-ink);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-ink: var(--warn-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-fill: var(--danger-fill);
+  --color-info-soft: var(--info-soft);
+  --color-info-ink: var(--info-ink);
+  --color-glass-bar: var(--glass-bar);
+  --color-glass-card: var(--glass-card);
+  --color-glass-panel: var(--glass-panel);
+  --color-glass-edge: var(--glass-edge);
+  --color-glass-strong: var(--glass-strong);
+  --color-scrim: var(--scrim);
+
+  --shadow-hairline: var(--shadow-hairline);
+  --shadow-card: var(--shadow-card);
+  --shadow-float: var(--shadow-float);
+  --shadow-panel: var(--shadow-panel);
+  --shadow-window: var(--shadow-window);
+
+  --ease-open: var(--ease-open);
+  --ease-close: var(--ease-close);
+
+  /* Legacy colour names, see the note in :root */
   --color-glass: var(--glass);
   --color-glass-border: var(--glass-border);
   --color-glass-highlight: var(--glass-highlight);
   --color-status-green: var(--status-green);
   --color-status-amber: var(--status-amber);
   --color-status-red: var(--status-red);
-  /* Custom type scale — 11px utility for dense labels, badges, and log output */
-  /* One step below 2xs, for the uppercase eyebrow labels. It was written as
-     text-[10px] in seven places and text-[9px] in two more; naming it keeps
-     those on the scale instead of beside it. */
   --text-3xs: 0.625rem;
   --text-3xs--line-height: 1.4;
   --text-2xs: 0.6875rem;
@@ -208,6 +292,7 @@
   }
   body {
     @apply bg-background text-foreground;
+    -webkit-font-smoothing: antialiased;
   }
 }
 
@@ -225,6 +310,133 @@
 :root[data-desktop-animations="off"] * {
   transition: none !important;
   animation: none !important;
+}
+
+/* Open and close, every time: Radix overlays, dialogs and menus animate in on
+   --ease-open and out on the shorter --ease-close (the "13 · Motion" board). */
+@keyframes homeio-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes homeio-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes homeio-dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    transform: translateY(8px);
+  }
+}
+@keyframes homeio-dialog-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+    transform: translateY(4px);
+  }
+}
+@keyframes homeio-pop-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+@keyframes homeio-pop-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+.homeio-anim-overlay[data-state="open"] {
+  animation: homeio-fade-in var(--dur-open) var(--ease-open) both;
+}
+.homeio-anim-overlay[data-state="closed"] {
+  animation: homeio-fade-out var(--dur-close) var(--ease-close) both;
+}
+.homeio-anim-dialog[data-state="open"] {
+  animation: homeio-dialog-in var(--dur-open) var(--ease-open) both;
+}
+.homeio-anim-dialog[data-state="closed"] {
+  animation: homeio-dialog-out var(--dur-close) var(--ease-close) both;
+}
+.homeio-anim-pop {
+  transform-origin: var(
+    --radix-dropdown-menu-content-transform-origin,
+    var(
+      --radix-context-menu-content-transform-origin,
+      var(--radix-popover-content-transform-origin, var(--radix-tooltip-content-transform-origin, center))
+    )
+  );
+}
+.homeio-anim-pop[data-state="open"],
+.homeio-anim-pop[data-state="delayed-open"],
+.homeio-anim-pop[data-state="instant-open"] {
+  animation: homeio-pop-in 180ms var(--ease-open) both;
+}
+.homeio-anim-pop[data-state="closed"] {
+  animation: homeio-pop-out 120ms var(--ease-close) both;
+}
+
+/* Motion from the "13 · Motion" board. All of it stops under
+   prefers-reduced-motion and when the user turns animations off. */
+@keyframes homeio-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes homeio-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(34, 197, 94, 0);
+  }
+}
+
+@keyframes homeio-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes homeio-sheen {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes homeio-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @keyframes homeio-breathe {
@@ -364,80 +576,121 @@
     z-index: 1;
   }
 
+  /* Legacy surfaces, restyled on the new tokens so screens not redrawn yet
+     still read in both themes. New code uses the token utilities directly. */
   .system-surface {
-    @apply relative overflow-hidden border border-white/[0.09] bg-[var(--system-surface)];
-    backdrop-filter: blur(40px) saturate(160%);
-    border-radius: var(--system-radius-panel);
-    box-shadow:
-      var(--system-shadow-surface),
-      var(--system-shadow-edge),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.06);
+    @apply relative overflow-hidden border border-glass-edge bg-glass-panel text-fg;
+    backdrop-filter: blur(40px) saturate(180%);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shadow-window);
   }
 
   .system-floating-surface {
-    @apply relative overflow-hidden border border-white/[0.09] bg-[var(--system-surface)];
-    backdrop-filter: blur(40px) saturate(160%);
-    border-radius: var(--system-radius-floating);
-    box-shadow:
-      var(--system-shadow-floating),
-      var(--system-shadow-edge),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.06);
+    @apply relative overflow-hidden border border-glass-edge bg-glass-panel text-fg;
+    backdrop-filter: blur(40px) saturate(180%);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-float);
   }
 
   .system-dock-surface {
-    @apply relative overflow-hidden border border-white/[0.09] bg-[var(--system-surface)];
-    backdrop-filter: blur(40px) saturate(160%);
-    border-radius: var(--system-radius-panel);
-    box-shadow:
-      var(--system-shadow-dock),
-      var(--system-shadow-edge),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.07);
+    @apply relative overflow-hidden border border-glass-edge bg-glass-bar text-fg;
+    backdrop-filter: blur(28px) saturate(180%);
+    border-radius: 22px;
+    box-shadow: var(--shadow-float);
   }
 
   .system-raised-surface {
-    @apply border border-white/6 bg-[var(--system-surface-raised)];
-    backdrop-filter: blur(20px) saturate(140%);
-    border-radius: var(--system-radius-control);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    @apply border border-hairline bg-surface-2;
+    border-radius: var(--r-control);
   }
 
   .system-icon-surface {
-    @apply border border-white/8 bg-[var(--system-surface-raised)];
-    backdrop-filter: blur(20px) saturate(140%);
-    border-radius: var(--system-radius-icon);
-    box-shadow: var(--system-shadow-inset);
+    @apply border border-hairline bg-surface-2;
+    border-radius: var(--r-tile);
   }
 
   .system-soft-surface {
-    @apply relative overflow-hidden border border-white/8 bg-black/18 backdrop-blur-2xl;
-    border-radius: var(--system-radius-panel);
-    box-shadow: var(--system-shadow-soft);
+    @apply relative overflow-hidden border border-glass-edge bg-glass-card;
+    backdrop-filter: blur(30px) saturate(180%);
+    border-radius: var(--r-panel);
+    box-shadow: var(--shadow-card);
   }
 
   .system-hero-surface {
-    @apply relative border border-white/8 bg-black/18 backdrop-blur-2xl;
-    border-radius: var(--system-radius-hero);
-    box-shadow: var(--system-shadow-soft);
+    @apply relative border border-glass-edge bg-glass-card;
+    backdrop-filter: blur(30px) saturate(180%);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
   }
 
   .system-pill-surface {
-    @apply rounded-full border border-white/8 bg-black/18 backdrop-blur-2xl;
+    @apply rounded-full border border-glass-edge bg-glass-card;
+    backdrop-filter: blur(24px) saturate(180%);
   }
 
   .system-keycap-surface {
-    @apply border border-white/10 bg-black/18;
+    @apply border border-hairline bg-surface-2;
     border-radius: var(--radius-sm);
   }
 
   .system-error-capsule {
-    @apply inline-flex items-center gap-2 rounded-full border border-status-red/18 bg-black/26 px-3.5 py-2 text-left backdrop-blur-xl;
-    box-shadow: var(--system-shadow-surface);
+    @apply inline-flex items-center gap-2 rounded-full border border-danger/20 bg-danger-soft px-3.5 py-2 text-left text-danger-ink;
+    box-shadow: var(--shadow-card);
   }
 
   .system-primary-action {
     @apply bg-primary text-primary-foreground;
-    border-radius: var(--system-radius-control);
-    box-shadow: var(--system-shadow-control);
+    border-radius: var(--r-control);
+  }
+
+  /* Glass used by the taskbar islands, widgets and side panels */
+  .glass-bar {
+    @apply border border-glass-edge bg-glass-bar;
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: var(--shadow-float);
+  }
+
+  .glass-card {
+    @apply bg-glass-card;
+    backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: var(--shadow-card);
+  }
+
+  .glass-panel {
+    @apply border border-glass-edge bg-glass-panel;
+    backdrop-filter: blur(40px) saturate(180%);
+    box-shadow: var(--shadow-panel);
+  }
+
+  /* House-style icons lift a little when their button is hovered */
+  .homeio-lift {
+    transition: transform 180ms ease;
+  }
+  :where(button, a):hover .homeio-lift {
+    transform: translateY(-2px) scale(1.06);
+  }
+
+  .animate-homeio-float {
+    animation: homeio-float 4s ease-in-out infinite;
+  }
+  .animate-homeio-pulse {
+    animation: homeio-pulse 2.4s ease-in-out infinite;
+  }
+  .animate-homeio-spin {
+    animation: homeio-spin 900ms linear infinite;
+  }
+  .animate-homeio-in {
+    animation: homeio-in var(--dur-open) var(--ease-open) both;
+  }
+  .animate-homeio-sheen {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.35) 50%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    animation: homeio-sheen 1.6s linear infinite;
   }
 
   .animate-homeio-breathe {

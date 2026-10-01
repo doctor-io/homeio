@@ -8,7 +8,7 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
   type DesktopFontSize,
   type DesktopIconSize,
-  type DesktopTheme,
+  resolveTheme,
   sanitizeAppearanceSettings,
   WALLPAPER_OPTIONS,
 } from "@/lib/desktop/appearance"
@@ -28,16 +28,22 @@ const iconSizeMap: Record<DesktopIconSize, "small" | "medium" | "large"> = {
   large: "large",
 }
 
-function resolveTheme(theme: DesktopTheme) {
-  if (theme === "system") {
-    return "dark"
-  }
-  return theme
+export const THEME_STORAGE_KEY = "homeio.theme"
+
+function prefersDark() {
+  return window.matchMedia("(prefers-color-scheme: dark)").matches
 }
 
 function applyAppearanceToDom(settings: AppearanceSettings) {
   const root = document.documentElement
-  const resolvedTheme = resolveTheme(settings.theme)
+  const resolvedTheme = resolveTheme(settings.theme, prefersDark())
+
+  // Read back by the boot script in app/layout.tsx on the next load.
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme)
+  } catch {
+    // Private mode or blocked storage: the next load may flash, nothing worse.
+  }
 
   root.dataset.desktopTheme = resolvedTheme
   root.dataset.desktopAnimations = settings.animationsEnabled ? "on" : "off"
@@ -45,27 +51,7 @@ function applyAppearanceToDom(settings: AppearanceSettings) {
   root.style.colorScheme = resolvedTheme
   root.style.fontSize = `${fontSizeScaleMap[settings.fontSize]}px`
   root.style.setProperty("--radius", `${settings.radius}px`)
-  root.style.setProperty("--primary", settings.accentColor)
-  root.style.setProperty("--accent", settings.accentColor)
-  root.style.setProperty("--ring", settings.accentColor)
-  root.style.setProperty("--sidebar-primary", settings.accentColor)
-  root.style.setProperty("--chart-1", settings.accentColor)
-  root.style.setProperty("--system-tint-amount", "0%")
-  if (resolvedTheme === "dark") {
-    root.style.setProperty(
-      "--dock",
-      settings.glassStyle === "tinted"
-        ? "oklch(0.04 0.006 250 / 0.75)"
-        : "oklch(0.14 0.015 250 / 0.18)",
-    )
-  } else {
-    root.style.setProperty(
-      "--dock",
-      settings.glassStyle === "tinted"
-        ? "oklch(0.55 0.008 250 / 0.78)"
-        : "oklch(0.96 0.006 250 / 0.70)",
-    )
-  }
+  root.style.setProperty("--accent-fill", settings.accentColor)
 }
 
 async function saveAppearance(appearance: AppearanceSettings): Promise<void> {
@@ -99,11 +85,14 @@ export function useDesktopAppearance() {
     extractWallpaperColor(appearance.wallpaper).then(setWallpaperAccentColor)
   }, [appearance.wallpaper])
 
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light")
+
   useEffect(() => {
     const resolved = appearance.accentColor === AUTO_ACCENT_VALUE
       ? (wallpaperAccentColor ?? DEFAULT_APPEARANCE_SETTINGS.accentColor)
       : appearance.accentColor
     applyAppearanceToDom({ ...appearance, accentColor: resolved })
+    setResolvedTheme(resolveTheme(appearance.theme, prefersDark()))
   }, [appearance, wallpaperAccentColor])
 
   useEffect(() => {
@@ -120,11 +109,15 @@ export function useDesktopAppearance() {
     if (appearance.theme !== "system") return
     const media = window.matchMedia("(prefers-color-scheme: dark)")
     const handleThemeChange = () => {
-      applyAppearanceToDom(appearance)
+      const accentColor = appearance.accentColor === AUTO_ACCENT_VALUE
+        ? (wallpaperAccentColor ?? DEFAULT_APPEARANCE_SETTINGS.accentColor)
+        : appearance.accentColor
+      applyAppearanceToDom({ ...appearance, accentColor })
+      setResolvedTheme(resolveTheme(appearance.theme, prefersDark()))
     }
     media.addEventListener("change", handleThemeChange)
     return () => media.removeEventListener("change", handleThemeChange)
-  }, [appearance])
+  }, [appearance, wallpaperAccentColor])
 
   const updateAppearance = useCallback((patch: Partial<AppearanceSettings>) => {
     setAppearance((prev) => sanitizeAppearanceSettings({ ...prev, ...patch }))
@@ -141,5 +134,7 @@ export function useDesktopAppearance() {
     accentColors: ACCENT_COLORS,
     appIconSize,
     wallpaperAccentColor,
+    /** The theme actually on screen: "system" already resolved. */
+    resolvedTheme,
   }
 }

@@ -39,16 +39,25 @@ export const APPEARANCE_RADIUS_MAX = 24
 export const DEFAULT_APPEARANCE_RADIUS = 12
 
 export const ACCENT_COLORS: AccentColorOption[] = [
-  { name: "Orange", value: "#FF6000" },
+  { name: "Blue", value: "#1A66E0" },
   { name: "Teal", value: "oklch(0.72 0.14 190)" },
-  { name: "Blue", value: "oklch(0.65 0.2 250)" },
   { name: "Green", value: "oklch(0.72 0.18 155)" },
   { name: "Amber", value: "oklch(0.78 0.15 80)" },
   { name: "Rose", value: "oklch(0.65 0.2 10)" },
   { name: "Violet", value: "oklch(0.6 0.2 300)" },
 ]
 
+/** The accent every install had before the v2 redesign. A saved value equal to
+ *  it was never a choice the user made, so it moves to the new default. */
+const PREVIOUS_DEFAULT_ACCENT = "#FF6000"
+
+/** Homeio's own wallpaper has a light and a dark version and follows the theme.
+ *  It is stored as the light path; resolveWallpaperSrc swaps in the dark one. */
+export const HOMEIO_WALLPAPER = "/images/wallpaper-light.jpg"
+const HOMEIO_WALLPAPER_DARK = "/images/wallpaper-dark.jpg"
+
 export const WALLPAPER_OPTIONS: WallpaperOption[] = [
+  { id: "wallpaper-homeio", name: "Homeio", src: HOMEIO_WALLPAPER },
   ...Array.from({ length: 21 }).map((_, index) => {
     const imageNumber = index + 1
     return {
@@ -67,7 +76,7 @@ export const RADIUS_PRESETS: RadiusPreset[] = [
 ]
 
 export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
-  theme: "dark",
+  theme: "system",
   accentColor: ACCENT_COLORS[0].value,
   wallpaper: WALLPAPER_OPTIONS[0].src,
   radius: DEFAULT_APPEARANCE_RADIUS,
@@ -115,16 +124,15 @@ function sanitizeRadius(value: unknown) {
 }
 
 export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
-  const value = (input ?? {}) as Partial<AppearanceSettings>
-  const sanitizedTheme =
-    value.theme === "system"
-      ? DEFAULT_APPEARANCE_SETTINGS.theme
-      : isDesktopTheme(value.theme)
-        ? value.theme
-        : DEFAULT_APPEARANCE_SETTINGS.theme
+  const raw = (input ?? {}) as Partial<AppearanceSettings>
+  const value =
+    typeof raw.accentColor === "string" &&
+    raw.accentColor.toUpperCase() === PREVIOUS_DEFAULT_ACCENT
+      ? { ...raw, accentColor: DEFAULT_APPEARANCE_SETTINGS.accentColor }
+      : raw
 
   return {
-    theme: sanitizedTheme,
+    theme: isDesktopTheme(value.theme) ? value.theme : DEFAULT_APPEARANCE_SETTINGS.theme,
     accentColor:
       value.accentColor === AUTO_ACCENT_VALUE ||
       (typeof value.accentColor === "string" && accentValues.has(value.accentColor))
@@ -149,6 +157,20 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
       ? value.dockPosition
       : DEFAULT_APPEARANCE_SETTINGS.dockPosition,
   }
+}
+
+/** "system" follows the browser; pass the media query result in so this stays
+ *  usable on the server, where there is no browser to ask. */
+export function resolveTheme(theme: DesktopTheme, prefersDark: boolean): "light" | "dark" {
+  if (theme === "system") return prefersDark ? "dark" : "light"
+  return theme
+}
+
+export function resolveWallpaperSrc(wallpaper: string, resolvedTheme: "light" | "dark") {
+  if (wallpaper === HOMEIO_WALLPAPER && resolvedTheme === "dark") {
+    return HOMEIO_WALLPAPER_DARK
+  }
+  return wallpaper
 }
 
 export function dispatchAppearanceChangedEvent() {

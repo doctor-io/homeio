@@ -1,13 +1,24 @@
 import type { Metadata, Viewport } from "next";
-import { Geist_Mono, Inter } from "next/font/google";
+import { Figtree, JetBrains_Mono } from "next/font/google";
 import { AppProviders } from "@/components/providers/app-providers";
 import "./globals.css";
 
-const _inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const _geistMono = Geist_Mono({
+const figtree = Figtree({
   subsets: ["latin"],
-  variable: "--font-geist-mono",
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-figtree",
 });
+// Only for the terminal, code and backup codes.
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-jetbrains-mono",
+});
+
+// The saved appearance arrives with the first API call, after paint. This sets
+// the theme the last visit resolved to before anything renders, so a light
+// desktop does not flash dark (or the reverse) on load.
+const themeBootScript = `try{var t=localStorage.getItem("homeio.theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"}var r=document.documentElement;r.classList.toggle("dark",t==="dark");r.dataset.desktopTheme=t;r.style.colorScheme=t}catch(e){}`;
 
 export const metadata: Metadata = {
   title: "Homeio",
@@ -26,7 +37,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#1a2332",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f5f8" },
+    { media: "(prefers-color-scheme: dark)", color: "#16171c" },
+  ],
   userScalable: false,
   // Draw into the notch and gesture areas rather than letterboxing the page,
   // then keep the shell's own chrome clear of them with env(safe-area-inset-*).
@@ -41,9 +55,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning={true}>
+    <html lang="en" suppressHydrationWarning={true}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body
-        className={`${_inter.variable} ${_geistMono.variable} font-sans antialiased`}
+        className={`${figtree.variable} ${jetbrainsMono.variable} font-sans antialiased`}
       >
         <AppProviders>{children}</AppProviders>
       </body>

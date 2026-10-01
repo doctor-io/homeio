@@ -3,16 +3,34 @@ import {
   APPEARANCE_RADIUS_MAX,
   APPEARANCE_RADIUS_MIN,
   DEFAULT_APPEARANCE_SETTINGS,
+  HOMEIO_WALLPAPER,
+  resolveTheme,
+  resolveWallpaperSrc,
   sanitizeAppearanceSettings,
 } from "@/lib/desktop/appearance";
 
 describe("sanitizeAppearanceSettings", () => {
-  it("forces legacy system theme values to dark", () => {
-    expect(
-      sanitizeAppearanceSettings({
-        theme: "system",
-      }).theme,
-    ).toBe("dark");
+  it("keeps the system theme so it can follow the browser", () => {
+    expect(sanitizeAppearanceSettings({ theme: "system" }).theme).toBe("system");
+  });
+
+  it("defaults new installs to the system theme and the blue accent", () => {
+    expect(sanitizeAppearanceSettings({})).toMatchObject({
+      theme: "system",
+      accentColor: "#1A66E0",
+      wallpaper: HOMEIO_WALLPAPER,
+    });
+  });
+
+  it("moves the old default orange accent to the new default", () => {
+    expect(sanitizeAppearanceSettings({ accentColor: "#FF6000" }).accentColor).toBe("#1A66E0");
+    expect(sanitizeAppearanceSettings({ accentColor: "#ff6000" }).accentColor).toBe("#1A66E0");
+  });
+
+  it("keeps an accent the user picked", () => {
+    expect(sanitizeAppearanceSettings({ accentColor: "oklch(0.6 0.2 300)" }).accentColor).toBe(
+      "oklch(0.6 0.2 300)",
+    );
   });
 
   it("clamps radius values into the supported range", () => {
@@ -33,5 +51,28 @@ describe("sanitizeAppearanceSettings", () => {
         radius: "12",
       }).radius,
     ).toBe(DEFAULT_APPEARANCE_SETTINGS.radius);
+  });
+});
+
+describe("resolveTheme", () => {
+  it("follows the browser for the system theme", () => {
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme("system", false)).toBe("light");
+  });
+
+  it("ignores the browser for an explicit theme", () => {
+    expect(resolveTheme("light", true)).toBe("light");
+    expect(resolveTheme("dark", false)).toBe("dark");
+  });
+});
+
+describe("resolveWallpaperSrc", () => {
+  it("swaps the Homeio wallpaper to its dark version in dark mode", () => {
+    expect(resolveWallpaperSrc(HOMEIO_WALLPAPER, "dark")).toBe("/images/wallpaper-dark.jpg");
+    expect(resolveWallpaperSrc(HOMEIO_WALLPAPER, "light")).toBe(HOMEIO_WALLPAPER);
+  });
+
+  it("leaves other wallpapers alone", () => {
+    expect(resolveWallpaperSrc("/images/3.jpg", "dark")).toBe("/images/3.jpg");
   });
 });
