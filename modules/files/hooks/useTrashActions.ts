@@ -147,6 +147,7 @@ export function useMoveToTrash() {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.trashEntries("Trash"),
       });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trashSummary });
       void queryClient.invalidateQueries({
         queryKey: filesListKeyPrefix(getParentPath(data.trashPath)),
       });
@@ -166,6 +167,7 @@ export function useRestoreFromTrash() {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.trashEntries("Trash"),
       });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trashSummary });
       void queryClient.invalidateQueries({
         queryKey: filesListKeyPrefix(getParentPath(data.restoredPath)),
       });
@@ -188,6 +190,7 @@ export function useDeleteFromTrash() {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.trashEntries("Trash"),
       });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trashSummary });
       void queryClient.invalidateQueries({
         queryKey: queryKeys.fileContent(variables.path),
       });
@@ -207,6 +210,7 @@ export function useEmptyTrash() {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.trashEntries("Trash"),
       });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.trashSummary });
     },
   });
 }

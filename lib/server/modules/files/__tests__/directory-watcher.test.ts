@@ -1,0 +1,58 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  WATCH_DEBOUNCE_MS,
+  watchDirectory,
+  watchedDirectoryCount,
+} from "@/lib/server/modules/files/directory-watcher";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, WATCH_DEBOUNCE_MS + 250));
+
+describe("directory watcher", () => {
+  let folder = "";
+
+  beforeEach(async () => {
+    folder = await mkdtemp(path.join(os.tmpdir(), "homeio-watch-"));
+  });
+
+  afterEach(async () => {
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  it("collapses a burst of changes into one call", async () => {
+    const onChange = vi.fn();
+    const stop = watchDirectory(folder, onChange);
+    expect(stop).not.toBeNull();
+
+    await Promise.all(["a", "b", "c", "d"].map((name) => writeFile(path.join(folder, name), name)));
+    await settle();
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop?.();
+  });
+
+  it("shares one watch between viewers and drops it after the last one", async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const before = watchedDirectoryCount();
+    const stopFirst = watchDirectory(folder, first);
+    const stopSecond = watchDirectory(folder, second);
+    expect(watchedDirectoryCount()).toBe(before + 1);
+
+    await writeFile(path.join(folder, "x"), "x");
+    await settle();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+
+    stopFirst?.();
+    expect(watchedDirectoryCount()).toBe(before + 1);
+    stopSecond?.();
+    expect(watchedDirectoryCount()).toBe(before);
+  });
+
+  it("returns null for a folder that does not exist", () => {
+    expect(watchDirectory(path.join(folder, "missing"), vi.fn())).toBeNull();
+  });
+});

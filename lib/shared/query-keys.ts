@@ -26,6 +26,7 @@ export const queryKeys = {
   fileContent: (filePath: string) => ["files", "content", filePath] as const,
   networkShares: ["files", "network", "shares"] as const,
   localFolderShares: ["files", "shared", "folders"] as const,
+  trashSummary: ["files", "trash", "summary"] as const,
   trashEntries: (filePath: string) => ["files", "trash", "entries", filePath] as const,
   filesSearch: (query: string, basePath: string, includeHidden: boolean) =>
     ["files", "search", query, basePath, includeHidden] as const,

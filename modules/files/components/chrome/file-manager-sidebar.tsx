@@ -41,6 +41,8 @@ type SidebarProps = {
   sidebarSections: FileManagerSidebarSection[];
   storageUsagePercent: number;
   storageUsageText: string;
+  /** Items in the Trash, live; hidden while unknown or zero. */
+  trashItemCount?: number;
   onNavigateToPath: (path: string[]) => void;
   onOpenNetworkDialog: () => void;
   onOpenGoogleDriveDialog: () => void;
@@ -64,6 +66,7 @@ export function FileManagerSidebar({
   sidebarSections,
   storageUsagePercent,
   storageUsageText,
+  trashItemCount,
   onNavigateToPath,
   onOpenNetworkDialog,
   onOpenGoogleDriveDialog,
@@ -265,7 +268,12 @@ export function FileManagerSidebar({
               className="size-5 shrink-0 object-contain"
               fallback={<Trash2 className={cn("size-4 shrink-0", isTrashView ? "text-primary" : "text-status-red/60")} />}
             />
-            <span className="text-sm font-medium leading-5">Trash</span>
+            <span className="flex-1 text-left text-sm font-medium leading-5">Trash</span>
+            {trashItemCount ? (
+              <span className="text-xs font-bold text-fg-3 tabular-nums" aria-label={trashItemCount === 1 ? "1 item" : `${trashItemCount} items`}>
+                {trashItemCount}
+              </span>
+            ) : null}
           </button>
         </div>
 

@@ -64,6 +64,11 @@ vi.mock("@/modules/system/hooks/useSystemMetrics", () => ({
   useSystemMetrics: (...args: unknown[]) => mockUseSystemMetrics(...args),
 }));
 
+vi.mock("@/modules/files/hooks/useFilesLive", () => ({
+  useFolderWatch: () => undefined,
+  useTrashSummary: () => ({ data: { itemCount: 0, totalBytes: 0 } }),
+}));
+
 vi.mock("@/modules/files/hooks/useUsbDrives", () => ({
   useUsbDrives: (...args: unknown[]) => mockUseUsbDrives(...args),
 }));

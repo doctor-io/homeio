@@ -244,6 +244,7 @@ export function FileManagerView({
         sidebarSections={sidebarSections}
         storageUsagePercent={storageUsagePercent}
         storageUsageText={storageUsageText}
+        trashItemCount={trashItemCount}
         onNavigateToPath={(path) => {
           navigateToPath(path);
           setSidebarOpen(false);

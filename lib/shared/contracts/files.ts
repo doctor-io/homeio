@@ -231,6 +231,13 @@ export type TrashDeleteRequest = {
   path: string;
 };
 
+export type TrashSummaryResponse = {
+  /** Items at the top of the Trash, as listed. */
+  itemCount: number;
+  /** Total size, or null when the Trash is too large to add up quickly. */
+  totalBytes: number | null;
+};
+
 export type TrashEmptyResponse = {
   deletedCount: number;
 };

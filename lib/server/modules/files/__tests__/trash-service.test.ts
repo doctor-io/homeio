@@ -117,6 +117,7 @@ vi.mock("@/lib/server/modules/files/trash-repository", () => ({
 
 import {
   deleteFromTrash,
+  getTrashSummary,
   moveToTrash,
   restoreFromTrash,
   type TrashServiceError,
@@ -261,5 +262,15 @@ describe("trash service", () => {
       code: "trash_meta_missing",
       statusCode: 404,
     });
+  });
+
+  it("sums the Trash for the sidebar, folders included", async () => {
+    expect(await getTrashSummary()).toEqual({ itemCount: 0, totalBytes: 0 });
+
+    await writeFile(path.join(mockDataRoot, "Trash", "a.txt"), "12345", "utf8");
+    await mkdir(path.join(mockDataRoot, "Trash", "photos", "2026"), { recursive: true });
+    await writeFile(path.join(mockDataRoot, "Trash", "photos", "2026", "b.jpg"), "1234567", "utf8");
+
+    expect(await getTrashSummary()).toEqual({ itemCount: 2, totalBytes: 12 });
   });
 });

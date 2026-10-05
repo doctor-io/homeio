@@ -1,9 +1,8 @@
 "use client";
 
-import type { UsbDrive, UsbSseEvent } from "@/lib/shared/contracts/usb";
+import type { UsbDrive } from "@/lib/shared/contracts/usb";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
 
 async function fetchUsbDrives(): Promise<UsbDrive[]> {
   const res = await fetch("/api/v1/files/usb");
@@ -22,30 +21,7 @@ export function useUsbDrives() {
     refetchInterval: 15_000,
   });
 
-  useEffect(() => {
-    const source = new EventSource("/api/v1/files/usb/stream");
-
-    const handleEvent = () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.usbDrives });
-    };
-
-    const eventTypes: UsbSseEvent["type"][] = [
-      "usb.connected",
-      "usb.disconnected",
-      "usb.mounted",
-      "usb.unmounted",
-    ];
-    for (const type of eventTypes) {
-      source.addEventListener(type, handleEvent);
-    }
-
-    return () => {
-      for (const type of eventTypes) {
-        source.removeEventListener(type, handleEvent);
-      }
-      source.close();
-    };
-  }, [queryClient]);
+  // Live updates come through the Files window's stream (useFolderWatch).
 
   const mountMutation = useMutation({
     mutationFn: async (driveId: string) => {

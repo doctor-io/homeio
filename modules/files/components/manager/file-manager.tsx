@@ -31,6 +31,7 @@ import {
 } from "@/modules/files/hooks/useLocalFolderShares";
 import { useNetworkShares } from "@/modules/files/hooks/useNetworkShares";
 import { useUsbDrives } from "@/modules/files/hooks/useUsbDrives";
+import { useFolderWatch, useTrashSummary } from "@/modules/files/hooks/useFilesLive";
 import { useGoogleDriveConnections } from "@/modules/files/hooks/useGoogleDrive";
 import { Cloud } from "@/components/icons/platform-icons";
 import { OsIcon } from "@/components/icons/OsIcon";
@@ -87,6 +88,9 @@ export function FileManager() {
   const directoryQuery = useFilesDirectory(viewFlags.isStarredView ? [] : state.currentPath, state.includeHidden, {
     enabled: !viewFlags.isStarredView,
   });
+  // The open folder and the Trash stay live while this window is open.
+  useFolderWatch(viewFlags.isStarredView ? ["Trash"] : [toFilePath(state.currentPath), "Trash"]);
+  const trashSummaryQuery = useTrashSummary();
   const starredFilesQuery = useStarredFiles();
   const systemMetricsQuery = useSystemMetrics();
   const networkSharesQuery = useNetworkShares();
@@ -221,7 +225,7 @@ export function FileManager() {
       : undefined;
   const trashItemCount = viewFlags.isTrashView
     ? (directoryQuery.data?.entries.length ?? currentEntries.length)
-    : 0;
+    : (trashSummaryQuery.data?.itemCount ?? 0);
 
   function setStatusNotice(message: string | null) {
     if (statusNoticeTimerRef.current) clearTimeout(statusNoticeTimerRef.current);

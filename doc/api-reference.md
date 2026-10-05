@@ -90,6 +90,7 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `POST` | `/api/v1/files/trash/restore` | Y | Restore trash entry |
 | `POST` | `/api/v1/files/trash/delete` | Y | Delete trash entry |
 | `POST` | `/api/v1/files/trash/empty` | Y | Empty trash |
+| `GET` | `/api/v1/files/trash/summary` | Y | Trash item count and total size |
 | `GET` | `/api/v1/files/network/discover/servers` | Y | Discover SMB servers |
 | `POST` | `/api/v1/files/network/discover/shares` | Y | Discover SMB shares |
 | `GET` | `/api/v1/files/network/shares` | Y | List SMB shares |
@@ -102,6 +103,7 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `DELETE` | `/api/v1/files/shared/folders/[shareId]` | Y | Remove local folder share |
 | `GET` | `/api/v1/files/usb` | Y | List USB drives |
 | `GET` | `/api/v1/files/usb/stream` | Y | SSE USB events |
+| `GET` | `/api/v1/files/watch/stream` | Y | SSE for a Files window: `files.changed` for each `?path=` folder (up to 8), plus the USB events |
 | `POST` | `/api/v1/files/usb/[driveId]/mount` | Y | Mount USB drive |
 | `POST` | `/api/v1/files/usb/[driveId]/unmount` | Y | Unmount USB drive |
 | `POST` | `/api/v1/files/usb/[driveId]/eject` | Y | Eject USB drive |

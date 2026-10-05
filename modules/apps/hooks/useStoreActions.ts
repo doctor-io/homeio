@@ -391,6 +391,8 @@ export function useStoreActions(): StoreActionsHandle {
           queryClient.invalidateQueries({
             queryKey: queryKeys.storeOperation(terminalOperationId),
           }),
+          // Installing or removing an app adds or deletes its data folder.
+          queryClient.invalidateQueries({ queryKey: ["files", "list"] }),
         ]);
       };
 
