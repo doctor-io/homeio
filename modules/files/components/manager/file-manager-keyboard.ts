@@ -62,8 +62,8 @@ function scrollIntoView(root: HTMLElement | null, path: string | null) {
  * The file manager's keyboard, as on a desktop: arrows move (by a row in the
  * grid), Shift extends, Enter or Ctrl/Cmd+↓ opens, Backspace or Ctrl/Cmd+↑
  * goes up, Delete trashes (deletes for good in the Trash, after asking), F2
- * renames, Ctrl/Cmd+A/C/X/V, Esc closes the file, then clears the selection,
- * then the search.
+ * renames, Ctrl/Cmd+A/C/X/V, Esc clears the selection, then the search. An
+ * open file's viewer handles its own keys.
  */
 export function useFileManagerKeyboard(args: UseFileManagerKeyboardArgs) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -103,16 +103,16 @@ export function useFileManagerKeyboard(args: UseFileManagerKeyboardArgs) {
       .filter((entry): entry is FileEntry => Boolean(entry));
     const focused = selection.focus ? byPath.get(selection.focus) ?? null : null;
 
+    // An open file has its own keys (Escape asks before losing edits).
+    if (openFileOpen) return;
+
     if (event.key === "Escape") {
-      if (openFileOpen) dispatch({ type: "CLOSE_FILE" });
-      else if (selection.selected.size > 0) dispatch({ type: "CLEAR_SELECTION" });
+      if (selection.selected.size > 0) dispatch({ type: "CLEAR_SELECTION" });
       else if (searchQuery) dispatch({ type: "SET_SEARCH_QUERY", query: "" });
       else return;
       event.preventDefault();
       return;
     }
-
-    if (openFileOpen) return;
 
     const goUp = event.key === "Backspace" || (isMod && event.key === "ArrowUp");
     if (goUp) {

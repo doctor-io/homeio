@@ -13,35 +13,20 @@ import {
   FileList,
   LoadMoreBanner,
 } from "@/modules/files/components/content/file-manager-entry-views";
-import { OpenFileDialog } from "@/modules/files/components/content/file-manager-open-file-dialog";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
-import type { FileReadResponse } from "@/lib/shared/contracts/files";
-import type { DragEventHandler, MouseEvent, SetStateAction } from "react";
+import type { DragEventHandler, MouseEvent } from "react";
 import { useMarquee } from "@/modules/files/components/content/use-marquee";
 
 type FileManagerFileAreaProps = {
-  canSaveOpenFile: boolean;
   directoryErrorMessage: string;
   directoryIsError: boolean;
   directoryIsLoading: boolean;
-  editorNotice: string | null;
-  fileContentErrorMessage: string;
-  fileContentIsError: boolean;
-  fileContentIsLoading: boolean;
   globalSearchIsFetching: boolean;
   hasMoreSearchResults: boolean;
-  hasUnsavedChanges: boolean;
   isGlobalSearchActive: boolean;
   isStarredView: boolean;
   isTrashView: boolean;
   openFile: { entry: FileEntry } | null;
-  openFileAssetUrl: string;
-  openFileBadgeLabel: string;
-  openFileContent: string;
-  openFileKey: string | null;
-  openFileLanguage: string;
-  openFileViewer: FileReadResponse | null;
-  showSaveOpenFile: boolean;
   pendingEntryPath: string | null;
   searchQuery: string;
   /** Selected entry paths. */
@@ -59,8 +44,6 @@ type FileManagerFileAreaProps = {
   onMarqueeStart: (additive: boolean) => void;
   /** Paths under the rubber band, in display order. */
   onMarqueeChange: (paths: string[], additive: boolean) => void;
-  onChangeOpenFileDraft: (value: SetStateAction<string>) => void;
-  onCloseOpenFile: () => void;
   onDragLeave: DragEventHandler<HTMLDivElement>;
   onDragOver: DragEventHandler<HTMLDivElement>;
   onDrop: DragEventHandler<HTMLDivElement>;
@@ -68,21 +51,14 @@ type FileManagerFileAreaProps = {
   onEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
   onLoadMoreSearch: () => void;
   onOpenEntry: (entry: FileEntry) => void;
-  onSaveOpenFile: () => void;
 };
 
 export function FileManagerFileArea({
-  canSaveOpenFile,
   directoryErrorMessage,
   directoryIsError,
   directoryIsLoading,
-  editorNotice,
-  fileContentErrorMessage,
-  fileContentIsError,
-  fileContentIsLoading,
   globalSearchIsFetching,
   hasMoreSearchResults,
-  hasUnsavedChanges,
   isGlobalSearchActive,
   isStarredView,
   isTrashView,
@@ -90,8 +66,6 @@ export function FileManagerFileArea({
   onBackgroundContextMenu,
   onMarqueeChange,
   onMarqueeStart,
-  onChangeOpenFileDraft,
-  onCloseOpenFile,
   onDragLeave,
   onDragOver,
   onDrop,
@@ -99,15 +73,7 @@ export function FileManagerFileArea({
   onEntryContextMenu,
   onLoadMoreSearch,
   onOpenEntry,
-  onSaveOpenFile,
   openFile,
-  openFileAssetUrl,
-  openFileBadgeLabel,
-  openFileContent,
-  openFileKey,
-  openFileLanguage,
-  openFileViewer,
-  showSaveOpenFile,
   pendingEntryPath,
   searchQuery,
   selectedFiles,
@@ -181,27 +147,6 @@ export function FileManagerFileArea({
         viewMode: isTrashView ? "list" : viewMode,
       })}
 
-      {openFile ? (
-        <OpenFileDialog
-          canSaveOpenFile={canSaveOpenFile}
-          editorNotice={editorNotice}
-          fileContentErrorMessage={fileContentErrorMessage}
-          fileContentIsError={fileContentIsError}
-          fileContentIsLoading={fileContentIsLoading}
-          hasUnsavedChanges={hasUnsavedChanges}
-          onChangeOpenFileDraft={onChangeOpenFileDraft}
-          onClose={onCloseOpenFile}
-          onSave={onSaveOpenFile}
-          openFile={openFile}
-          openFileAssetUrl={openFileAssetUrl}
-          openFileBadgeLabel={openFileBadgeLabel}
-          openFileContent={openFileContent}
-          openFileKey={openFileKey}
-          openFileLanguage={openFileLanguage}
-          openFileViewer={openFileViewer}
-          showSaveOpenFile={showSaveOpenFile}
-        />
-      ) : null}
     </div>
   );
 }
@@ -227,31 +172,15 @@ function renderBrowserState({
   viewMode,
 }: Omit<
   FileManagerFileAreaProps,
-  | "canSaveOpenFile"
-  | "editorNotice"
-  | "fileContentErrorMessage"
-  | "fileContentIsError"
-  | "fileContentIsLoading"
-  | "hasUnsavedChanges"
   | "isStarredView"
   | "openFile"
-  | "openFileAssetUrl"
-  | "openFileBadgeLabel"
-  | "openFileContent"
-  | "openFileKey"
-  | "openFileLanguage"
-  | "openFileViewer"
-  | "showSaveOpenFile"
   | "onBackgroundContextMenu"
   | "onBackgroundClick"
   | "onMarqueeChange"
   | "onMarqueeStart"
-  | "onChangeOpenFileDraft"
-  | "onCloseOpenFile"
   | "onDragLeave"
   | "onDragOver"
   | "onDrop"
-  | "onSaveOpenFile"
   | "onEmptyTrash"
   | "emptyTrashDisabled"
 >) {

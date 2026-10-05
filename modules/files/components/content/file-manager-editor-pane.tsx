@@ -2,16 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
+/** Follows the desktop: the theme lives as the "dark" class on <html>. */
 function getMonacoTheme() {
-  if (typeof document === "undefined") return "vs-dark";
-
-  const theme = document.documentElement.dataset.desktopTheme;
-  if (theme === "light") return "vs";
-  if (theme === "dark") return "vs-dark";
-
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "vs-dark"
-    : "vs";
+  if (typeof document === "undefined") return "vs";
+  return document.documentElement.classList.contains("dark") ? "vs-dark" : "vs";
 }
 
 const MONACO_CDN_BASE =
@@ -129,6 +123,8 @@ export function MonacoEditorPane({
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const [fallbackMode, setFallbackMode] = useState(false);
+  // Monaco comes from a CDN on first use; it can take a few seconds.
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -153,8 +149,9 @@ export function MonacoEditorPane({
           theme: getMonacoTheme(),
           minimap: { enabled: false },
           automaticLayout: true,
-          fontSize: 13,
-          lineHeight: 20,
+          fontSize: 13.5,
+          lineHeight: 24,
+          fontFamily: "'JetBrains Mono', ui-monospace, monospace",
           scrollBeyondLastLine: false,
           roundedSelection: false,
           padding: { top: 12, bottom: 12 },
@@ -182,10 +179,11 @@ export function MonacoEditorPane({
         });
         themeObserver.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ["data-desktop-theme"],
+          attributeFilter: ["class"],
         });
 
         currentEditor.__changeSub = changeSub;
+        setReady(true);
       })
       .catch(() => {
         if (mounted) setFallbackMode(true);
@@ -207,18 +205,27 @@ export function MonacoEditorPane({
   if (fallbackMode) {
     return (
       <div className="flex h-full flex-col">
-        <div className="border-b border-glass-border bg-status-amber/10 px-3 py-2 text-xs text-status-amber">
-          Monaco failed to load. Showing fallback editor.
+        <div className="border-b border-line bg-warn-soft px-4 py-2 text-[13px] font-semibold text-warn-ink">
+          The full editor did not load, so this is a plain one.
         </div>
         <textarea
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="h-full w-full resize-none border-0 bg-card/90 p-4 font-mono text-sm leading-5 text-foreground outline-none"
+          className="h-full w-full resize-none border-0 bg-surface p-4 font-mono text-[13.5px] leading-6 text-fg outline-none"
           spellCheck={false}
         />
       </div>
     );
   }
 
-  return <div ref={containerRef} className="h-full w-full bg-card/90" />;
+  return (
+    <div className="relative h-full w-full bg-surface">
+      {ready ? null : (
+        <span className="absolute inset-0 flex items-center justify-center text-sm font-semibold text-fg-3">
+          Loading the editor…
+        </span>
+      )}
+      <div ref={containerRef} className="h-full w-full" />
+    </div>
+  );
 }

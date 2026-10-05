@@ -2,7 +2,7 @@
 
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
-import { EjectIcon, Star } from "@/components/icons/platform-icons";
+import { EjectIcon } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { normalizePathForBackend } from "@/modules/files/components/file-manager-presenters";
@@ -40,7 +40,6 @@ type SidebarProps = {
   /** Whether the user opened the places list while the panel is narrow. */
   sidebarOpen?: boolean;
   currentPath: string[];
-  isSharedView: boolean;
   isTrashView: boolean;
   locationItems: FileManagerSidebarItem[];
   cloudItems: CloudSidebarItem[];
@@ -52,7 +51,6 @@ type SidebarProps = {
   onNavigateToPath: (path: string[]) => void;
   onOpenNetworkDialog: () => void;
   onOpenGoogleDriveDialog: () => void;
-  onOpenUsbDialog: () => void;
   onMountDrive: (driveId: string) => void;
   onEjectDrive: (driveId: string) => void;
 };
@@ -64,14 +62,6 @@ function isPathActive(itemPath: string[], currentPath: string[]): boolean {
 /** A place icon by name, or a line glyph for places without one (Starred). */
 export function placeIcon(name: HomeioIconName) {
   return <HomeioIcon name={name} size={28} lift />;
-}
-
-export function starredIcon() {
-  return (
-    <span className="flex size-7 items-center justify-center rounded-[9px] bg-warn-soft text-warn-ink">
-      <Star className="size-4 fill-current" />
-    </span>
-  );
 }
 
 function GroupTitle({ children }: { children: ReactNode }) {
@@ -148,7 +138,6 @@ function DiskCard({ storage }: { storage: StorageGauge }) {
 export function FileManagerSidebar({
   sidebarOpen = false,
   currentPath,
-  isSharedView,
   isTrashView,
   locationItems,
   cloudItems,
@@ -159,7 +148,6 @@ export function FileManagerSidebar({
   onNavigateToPath,
   onOpenNetworkDialog,
   onOpenGoogleDriveDialog,
-  onOpenUsbDialog,
   onMountDrive,
   onEjectDrive,
 }: SidebarProps) {
@@ -189,12 +177,6 @@ export function FileManagerSidebar({
           onClick={() => onNavigateToPath(item.path)}
         />
       ))}
-      <PlaceRow
-        active={isSharedView}
-        icon={placeIcon("network")}
-        label="Shared"
-        onClick={() => onNavigateToPath(["Shared"])}
-      />
       <PlaceRow
         active={isTrashView}
         icon={placeIcon("trash")}
@@ -238,9 +220,6 @@ export function FileManagerSidebar({
               ) : null}
             </div>
           ))}
-          {!isDemoMode ? (
-            <PlaceRow dimmed icon={placeIcon("usb-drive")} label="USB drives" onClick={onOpenUsbDialog} />
-          ) : null}
         </>
       ) : null}
 
@@ -257,9 +236,6 @@ export function FileManagerSidebar({
             />
           ))}
           <PlaceRow dimmed icon={placeIcon("add-share")} label="Add a share" onClick={onOpenNetworkDialog} />
-          {removableItems.length === 0 ? (
-            <PlaceRow dimmed icon={placeIcon("usb-drive")} label="USB drives" onClick={onOpenUsbDialog} />
-          ) : null}
         </>
       ) : null}
 

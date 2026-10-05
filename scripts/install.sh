@@ -663,7 +663,7 @@ ensure_directories() {
 
 	# App data directories
 	print_status "Creating /DATA directories..."
-	mkdir -p /DATA/{AppData,Documents,Media,Download}
+	mkdir -p /DATA/{AppData,Documents,Media,Download,Pictures,Backups}
 	chmod 755 /DATA
 
 	# Stack storage (STORE_STACKS_ROOT) and logs

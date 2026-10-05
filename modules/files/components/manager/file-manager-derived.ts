@@ -5,7 +5,6 @@ import { DEVICE_ICONS } from "@/components/icons/icon-assets";
 import type { FileListEntry, FileReadResponse } from "@/lib/shared/contracts/files";
 import {
   placeIcon,
-  starredIcon,
   type FileManagerSidebarSection,
   type RemovableSidebarItem,
 } from "@/modules/files/components/chrome/file-manager-sidebar";
@@ -34,16 +33,17 @@ function createKoraIcon(src: string, fallback: ReactNode) {
   });
 }
 
+/** The places of the canvas ("This server"), in its order. */
 export const sidebarSections: FileManagerSidebarSection[] = [
   {
     title: "This server",
     items: [
       { name: "Data", icon: placeIcon("folder-data"), path: [] },
-      { name: "Starred", icon: starredIcon(), path: [...STARRED_VIRTUAL_PATH] },
+      { name: "Media", icon: placeIcon("folder-media"), path: ["Media"] },
+      { name: "Pictures", icon: placeIcon("folder-pictures"), path: ["Pictures"] },
       { name: "Documents", icon: placeIcon("folder-documents"), path: ["Documents"] },
       { name: "Downloads", icon: placeIcon("folder-downloads"), path: ["Downloads"] },
-      { name: "Media", icon: placeIcon("folder-media"), path: ["Media"] },
-      { name: "Apps", icon: placeIcon("apps"), path: ["AppData"] },
+      { name: "Backups", icon: placeIcon("folder-backups"), path: ["Backups"] },
     ],
   },
 ];

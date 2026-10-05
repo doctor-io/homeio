@@ -278,6 +278,10 @@ export async function getFilesRootInfo(): Promise<FilesRootInfo> {
   };
 }
 
+/** Folders every Homeio has, as the sidebar shows them ("Download" is Downloads). */
+export const DEFAULT_USER_FOLDERS = ["Documents", "Download", "Media", "Pictures", "Backups"] as const;
+let defaultFoldersEnsured = false;
+
 export async function ensureFilesRootDirectories() {
   const rootPath = toAbsoluteFilesRoot();
   await mkdir(rootPath, {
@@ -331,6 +335,15 @@ export async function ensureFilesRootDirectories() {
     await mkdir(hiddenPath, {
       recursive: true,
     });
+  }
+
+  if (!defaultFoldersEnsured) {
+    // The places the Files sidebar lists. Created once per run, never removed:
+    // a folder the user deleted comes back empty on the next start.
+    await Promise.all(
+      DEFAULT_USER_FOLDERS.map((name) => mkdir(path.join(rootPath, name), { recursive: true }).catch(() => undefined)),
+    );
+    defaultFoldersEnsured = true;
   }
   return rootPath;
 }

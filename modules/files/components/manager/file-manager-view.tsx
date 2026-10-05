@@ -4,6 +4,8 @@ import { FileManagerSidebar, FileManagerToolbar, type FileManagerSidebarItem, ty
 import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Upload } from "@/components/icons/platform-icons";
+import { FileViewer } from "@/modules/files/components/viewers/file-viewer";
+import { normalizePathForDisplay } from "@/modules/files/components/file-manager-presenters";
 import { SelectionBar } from "@/modules/files/components/content/selection-bar";
 import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
 import { FileManagerFileArea } from "@/modules/files/components/content/file-manager-content";
@@ -13,7 +15,7 @@ import { GoogleDrivePanel } from "@/modules/files/components/panels/google-drive
 import { buildAssetUrl, toFilePath } from "@/modules/files/hooks/useFiles";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import type { MouseEvent, RefObject, SetStateAction } from "react";
+import type { MouseEvent, RefObject } from "react";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
 import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, TransferDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
@@ -73,7 +75,6 @@ type FileManagerViewProps = {
   isDragOver: boolean;
   isEmptyingTrash: boolean;
   isGlobalSearchActive: boolean;
-  isSharedView: boolean;
   isStarredView: boolean;
   isTrashView: boolean;
   locationItems: FileManagerSidebarItem[];
@@ -95,8 +96,9 @@ type FileManagerViewProps = {
   onPositionBackgroundContextMenu: (event: MouseEvent) => void;
   onPositionEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
   hasUnsavedChanges: boolean;
+  /** The open text file is being saved. */
+  savePending: boolean;
   openFile: OpenFileState | null;
-  openFileBadgeLabel: string;
   openFileContent: string;
   openFileKey: string | null;
   openFileLanguage: string;
@@ -161,11 +163,11 @@ export function FileManagerView({
   globalSearchIsFetching,
   hasMoreSearchResults,
   hasUnsavedChanges,
+  savePending,
   includeHidden,
   isDragOver,
   isEmptyingTrash,
   isGlobalSearchActive,
-  isSharedView,
   isStarredView,
   isTrashView,
   locationItems,
@@ -187,7 +189,6 @@ export function FileManagerView({
   onPositionBackgroundContextMenu,
   onPositionEntryContextMenu,
   openFile,
-  openFileBadgeLabel,
   openFileContent,
   openFileKey,
   openFileLanguage,
@@ -260,7 +261,6 @@ export function FileManagerView({
       <FileManagerSidebar
         sidebarOpen={sidebarOpen}
         currentPath={currentPath}
-        isSharedView={isSharedView}
         isTrashView={isTrashView}
         locationItems={locationItems}
         cloudItems={cloudItems}
@@ -274,7 +274,6 @@ export function FileManagerView({
         }}
         onOpenNetworkDialog={() => dispatch({ type: "SHOW_NETWORK_DIALOG" })}
         onOpenGoogleDriveDialog={() => dispatch({ type: "SHOW_GOOGLE_DRIVE_DIALOG" })}
-        onOpenUsbDialog={() => dispatch({ type: "SHOW_USB_DIALOG" })}
         onMountDrive={onMountDrive}
         onEjectDrive={onEjectDrive}
       />
@@ -324,28 +323,15 @@ export function FileManagerView({
           />
         </div>
         <FileManagerFileArea
-          canSaveOpenFile={canSaveOpenFile}
           directoryErrorMessage={directoryErrorMessage}
           directoryIsError={directoryIsError}
           directoryIsLoading={directoryIsLoading}
-          editorNotice={editorNotice}
-          fileContentErrorMessage={fileContentErrorMessage}
-          fileContentIsError={fileContentIsError}
-          fileContentIsLoading={fileContentIsLoading}
           globalSearchIsFetching={globalSearchIsFetching}
           hasMoreSearchResults={hasMoreSearchResults}
-          hasUnsavedChanges={hasUnsavedChanges}
           isGlobalSearchActive={isGlobalSearchActive}
           isStarredView={isStarredView}
           isTrashView={isTrashView}
           openFile={openFile}
-          openFileAssetUrl={openFileKey ? buildAssetUrl(openFileKey) : ""}
-          openFileBadgeLabel={openFileBadgeLabel}
-          openFileContent={openFileContent}
-          openFileKey={openFileKey}
-          openFileLanguage={openFileLanguage}
-          openFileViewer={openFileViewer}
-          showSaveOpenFile={openFileViewer?.mode === "text"}
           pendingEntryPath={pendingEntryPath}
           searchQuery={searchQuery}
           selectedFiles={selection.selected}
@@ -356,15 +342,6 @@ export function FileManagerView({
           onBackgroundClick={onBackgroundClick}
           onMarqueeStart={onMarqueeStart}
           onMarqueeChange={onMarqueeChange}
-          onChangeOpenFileDraft={(value: SetStateAction<string>) => {
-            if (!openFileKey) return;
-            dispatch({
-              type: "SET_FILE_DRAFT",
-              key: openFileKey,
-              value: typeof value === "function" ? value(openFileContent) : value,
-            });
-          }}
-          onCloseOpenFile={() => dispatch({ type: "CLOSE_FILE" })}
           onDragLeave={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node)) {
               dispatch({ type: "SET_DRAG_OVER", value: false });
@@ -386,9 +363,6 @@ export function FileManagerView({
           onEntryContextMenu={onPositionEntryContextMenu}
           onLoadMoreSearch={() => dispatch({ type: "LOAD_MORE_SEARCH" })}
           onOpenEntry={navigateTo}
-          onSaveOpenFile={() => {
-            void actions.handleSaveOpenFile();
-          }}
           onEmptyTrash={actions.handleEmptyTrash}
           emptyTrashDisabled={isEmptyingTrash || emptyTrashPending || currentEntriesCount === 0}
           onRestoreEntry={(entry) => {
@@ -443,6 +417,47 @@ export function FileManagerView({
         ) : null}
       </div>
       )}
+      {openFile ? (
+        <FileViewer
+          entry={openFile.entry}
+          viewer={openFileViewer}
+          isLoading={fileContentIsLoading}
+          isError={fileContentIsError}
+          errorMessage={fileContentErrorMessage}
+          assetUrl={buildAssetUrl}
+          siblings={sortedEntries}
+          folderLabel={["Data", ...normalizePathForDisplay(openFile.path.slice(0, -1))].join(" › ")}
+          hasUnsavedChanges={hasUnsavedChanges}
+          editor={{
+            editorKey: openFileKey,
+            language: openFileLanguage,
+            content: openFileContent,
+            canSave: canSaveOpenFile,
+            saving: savePending,
+            notice: editorNotice,
+            onChange: (value) => {
+              if (!openFileKey) return;
+              dispatch({ type: "SET_FILE_DRAFT", key: openFileKey, value });
+            },
+            onSave: () => {
+              void actions.handleSaveOpenFile();
+            },
+          }}
+          onClose={() => {
+            dispatch({ type: "CLOSE_FILE" });
+            rootRef.current?.focus({ preventScroll: true });
+          }}
+          onOpen={navigateTo}
+          onDownload={(entry) => actions.handleDownloadEntries([entry])}
+          onTrash={(entry) => {
+            void actions.handleMoveToTrash([entry]);
+            dispatch({ type: "CLOSE_FILE" });
+          }}
+          onToggleStar={(entry) => {
+            void actions.handleToggleStar(entry);
+          }}
+        />
+      ) : null}
       <FileManagerDialogLayer
         clipboardState={clipboardState}
         contextShare={contextShare}

@@ -403,7 +403,6 @@ export function FileManager() {
       isDragOver={state.isDragOver}
       isEmptyingTrash={state.isEmptyingTrash}
       isGlobalSearchActive={isGlobalSearchActive}
-      isSharedView={viewFlags.isSharedView}
       isStarredView={viewFlags.isStarredView}
       isTrashView={viewFlags.isTrashView}
       locationItems={locationItems}
@@ -453,7 +452,6 @@ export function FileManager() {
       }}
       openFile={state.openFile}
       hasUnsavedChanges={openFileState.hasUnsavedChanges}
-      openFileBadgeLabel={openFileState.badgeLabel}
       openFileContent={openFileState.content}
       openFileKey={openFilePath}
       openFileLanguage={openFileLanguage}
@@ -481,6 +479,7 @@ export function FileManager() {
       statusNotice={state.statusNotice}
       totalEntriesCount={sortedEntries.length}
       trashItemCount={trashItemCount}
+      savePending={saveFileContentMutation.isPending}
       trashTotalBytes={trashSummaryQuery.data?.totalBytes ?? null}
       uploadInputRef={uploadInputRef}
       uploadPending={uploadFilesMutation.isPending}

@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   mockDirectory,
@@ -10,10 +10,10 @@ import {
   resetFileManagerMocks,
 } from "./file-manager-test-utils";
 
-describe("FileManager open-file dialog", () => {
+describe("FileManager viewers", () => {
   beforeEach(resetFileManagerMocks);
 
-  it("opens a file in a dialog overlay instead of replacing the file list", async () => {
+  it("opens a text file in the editor over the folder, and goes back with Files", async () => {
     mockUseFilesDirectory.mockReturnValue(mockDirectory([{ name: "notes.txt", path: "notes.txt", type: "file" }]));
     mockUseFileContent.mockImplementation((filePath: string | null) => {
       if (filePath === "notes.txt") {
@@ -41,10 +41,14 @@ describe("FileManager open-file dialog", () => {
     await renderFileManager();
     fireEvent.doubleClick(screen.getByRole("button", { name: /^notes\.txt/i }));
 
+    const viewer = await screen.findByRole("dialog", { name: "notes.txt" });
+    expect(within(viewer).getByRole("heading", { name: "notes.txt" })).toBeTruthy();
+    expect(within(viewer).getByRole("status").textContent).toContain("Saved");
+
+    fireEvent.click(within(viewer).getByRole("button", { name: "Files" }));
     await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: /^notes\.txt/i })).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "notes.txt" })).toBeNull();
     });
-    expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
   });
 
   it("ignores stale text preview data when opening an audio file", async () => {
@@ -76,7 +80,7 @@ describe("FileManager open-file dialog", () => {
     fireEvent.doubleClick(screen.getByRole("button", { name: /^song\.mp3/i }));
 
     await waitFor(() => {
-      expect(screen.getByText("Loading file...")).toBeTruthy();
+      expect(screen.getByText("Loading…")).toBeTruthy();
     });
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });

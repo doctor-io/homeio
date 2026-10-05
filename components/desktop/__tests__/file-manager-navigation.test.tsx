@@ -14,14 +14,15 @@ import {
 describe("FileManager navigation", () => {
   beforeEach(resetFileManagerMocks);
 
-  it("navigates to /Shared from sidebar Shared button", async () => {
+  it("lists the canvas's places, in its order", async () => {
     await renderFileManager();
-    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
-
-    await waitFor(() => {
-      const calls = mockUseFilesDirectory.mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toEqual(["Shared"]);
-    });
+    const places = within(screen.getByRole("navigation", { name: "Places" }));
+    const labels = places
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim())
+      .slice(0, 7);
+    expect(labels).toEqual(["Data", "Media", "Pictures", "Documents", "Downloads", "Backups", "Trash"]);
+    expect(places.queryByRole("button", { name: /starred/i })).toBeNull();
   });
 
   it("shows network hosts under Locations", () => {
@@ -79,13 +80,13 @@ describe("FileManager navigation", () => {
     });
   });
 
-  it("navigates Apps favorite to /AppData", async () => {
+  it("opens Downloads at the folder it lives in on disk", async () => {
     await renderFileManager();
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Downloads" }));
 
     await waitFor(() => {
       const calls = mockUseFilesDirectory.mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toEqual(["AppData"]);
+      expect(calls[calls.length - 1]?.[0]).toEqual(["Download"]);
     });
   });
 

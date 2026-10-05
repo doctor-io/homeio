@@ -61,7 +61,7 @@ describe("FileManager sharing and actions", () => {
       if (JSON.stringify(pathSegments) === JSON.stringify(["Shared"])) {
         return mockDirectory([{ name: "portainer", path: "Shared/portainer", type: "folder" }]);
       }
-      return mockDirectory([]);
+      return mockDirectory([{ name: "Shared", path: "Shared", type: "folder" }]);
     });
     mockUseSystemMetrics.mockReturnValue({
       data: {
@@ -75,8 +75,8 @@ describe("FileManager sharing and actions", () => {
     });
 
     await renderFileManager();
-    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
-    fireEvent.contextMenu(screen.getByRole("button", { name: /^portainer/i }), { clientX: 120, clientY: 120 });
+    fireEvent.doubleClick(screen.getByRole("button", { name: /^Shared/ }));
+    fireEvent.contextMenu(await screen.findByRole("button", { name: /^portainer/i }), { clientX: 120, clientY: 120 });
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
 
     await waitFor(() => {

@@ -131,6 +131,8 @@ const FOLDER_ICON_BY_PATH: Record<string, HomeioIconName> = {
   Download: "folder-downloads",
   Downloads: "folder-downloads",
   Media: "folder-media",
+  Pictures: "folder-pictures",
+  Backups: "folder-backups",
   AppData: "apps",
   Shared: "network",
 };
@@ -140,6 +142,11 @@ function folderIconName(entry: FileEntry): HomeioIconName {
 }
 
 /** Tiles have room for a day, not a time: "Today, 14:20" becomes "Today". */
+/** "Download" on disk is "Downloads" everywhere the user reads it. */
+function displayName(entry: FileEntry) {
+  return entry.path === "Download" ? "Downloads" : entry.name;
+}
+
 function entryMeta(entry: FileEntry) {
   const day = entry.modified.replace(/^Today, .*/, "Today");
   if (entry.type === "folder") return day || "Folder";
@@ -288,7 +295,7 @@ function CardTile({
           ) : null}
         </span>
         <span className="flex w-full min-w-0 flex-col gap-0.5 pr-6">
-          <span className="truncate text-[15px] font-bold text-fg">{entry.name}</span>
+          <span className="truncate text-[15px] font-bold text-fg">{displayName(entry)}</span>
           <span className="truncate text-[13px] font-medium text-fg-2">{entryMeta(entry)}</span>
         </span>
       </button>
@@ -442,7 +449,7 @@ export function FileList({
             ) : (
               getFileIcon(entry)
             )}
-            <span className="truncate font-extrabold text-fg">{entry.name}</span>
+            <span className="truncate font-extrabold text-fg">{displayName(entry)}</span>
             {entry.starred && pendingEntryPath !== entry.path && (
               <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />
             )}

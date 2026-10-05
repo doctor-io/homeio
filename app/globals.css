@@ -480,6 +480,17 @@
   }
 }
 
+/* The bars beside the song that is playing. */
+@keyframes homeio-eq {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
 @keyframes homeio-sheen {
   from {
     background-position: 200% 0;
@@ -759,6 +770,10 @@
   }
   .animate-homeio-in {
     animation: homeio-in var(--dur-open) var(--ease-open) both;
+  }
+  .animate-homeio-eq {
+    transform-origin: bottom;
+    animation: homeio-eq 0.9s ease-in-out infinite;
   }
   .animate-homeio-sheen {
     background-image: linear-gradient(
