@@ -7,7 +7,16 @@ export type RecentCommandAction =
       kind: "window";
       title: string;
       subtitle: string;
-      windowId: "files" | "settings" | "app-store" | "terminal" | "monitor" | "notifications" | "app-settings" | "disk-manager";
+      windowId:
+        | "files"
+        | "settings"
+        | "app-store"
+        | "terminal"
+        | "monitor"
+        | "notifications"
+        | "app-settings"
+        | "custom-install"
+        | "disk-manager";
     }
   | {
       key: string;
@@ -36,6 +45,7 @@ function isWindowId(value: unknown): value is WindowRecentAction["windowId"] {
     value === "monitor" ||
     value === "notifications" ||
     value === "app-settings" ||
+    value === "custom-install" ||
     value === "disk-manager"
   );
 }

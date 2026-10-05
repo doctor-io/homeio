@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { HOMEIO_ICONS } from "@/components/icons/icon-assets";
 import {
   DESKTOP_WINDOWS,
   DESKTOP_WINDOWS_BY_ID,
-  DOCK_APPS,
+  TASKBAR_PINNED,
 } from "@/modules/shell/app-catalog";
 
 describe("desktop app catalog", () => {
@@ -13,10 +14,9 @@ describe("desktop app catalog", () => {
     expect(ids).toEqual([...new Set(ids)]);
   });
 
-  it("declares every dock id exactly once", () => {
-    const ids = DOCK_APPS.map((app) => app.id);
-
-    expect(ids).toEqual([...new Set(ids)]);
+  it("pins each taskbar app once, and only apps that open a window", () => {
+    expect(TASKBAR_PINNED).toEqual([...new Set(TASKBAR_PINNED)]);
+    expect(TASKBAR_PINNED.filter((id) => !DESKTOP_WINDOWS_BY_ID.has(id))).toEqual([]);
   });
 
   it("indexes every window", () => {
@@ -25,13 +25,8 @@ describe("desktop app catalog", () => {
     );
   });
 
-  it("only docks apps that open a window, apart from the home grid", () => {
-    const windowIds = new Set(DESKTOP_WINDOWS.map((spec) => spec.id));
-    const orphans = DOCK_APPS.filter(
-      (app) => app.id !== "apps" && !windowIds.has(app.id),
-    ).map((app) => app.id);
-
-    expect(orphans).toEqual([]);
+  it("gives every window a house icon that exists", () => {
+    expect(DESKTOP_WINDOWS.filter((spec) => !(spec.icon in HOMEIO_ICONS)).map((s) => s.id)).toEqual([]);
   });
 
   it("gives every window a non-empty title and command subtitle", () => {

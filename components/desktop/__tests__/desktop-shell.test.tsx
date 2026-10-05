@@ -67,33 +67,50 @@ vi.mock("sonner", () => ({
   },
 }));
 
-vi.mock("@/modules/apps/components/app-grid", () => ({
-  AppGrid: () => <div>AppGrid</div>,
-}));
 vi.mock("@/modules/apps/components/app-store", () => ({
   AppStore: () => <div>AppStore</div>,
 }));
 vi.mock("@/modules/apps/components/configurator/app-configurator-panel", () => ({
   AppConfiguratorPanel: () => <div>AppConfiguratorPanel</div>,
 }));
-vi.mock("@/modules/shell/components/dock", () => ({
-  Dock: ({
-    activeWindows,
-    focusedWindow,
-    onItemClick,
+vi.mock("@/modules/shell/components/launcher", () => ({
+  Launcher: ({
+    recentActions,
+    onOpenWindow,
   }: {
-    activeWindows?: string[];
-    focusedWindow?: string | null;
-    onItemClick?: (id: string) => void;
+    recentActions: { key: string; title: string; subtitle: string }[];
+    onOpenWindow: (id: string) => void;
   }) => (
-    <div>
-      <div data-testid="dock-state">
-        {JSON.stringify({ activeWindows, focusedWindow })}
-      </div>
-      <button onClick={() => onItemClick?.("app-store")}>Dock App Store</button>
-      <button onClick={() => onItemClick?.("settings")}>Dock Settings</button>
+    <div data-testid="launcher">
+      <ul data-testid="launcher-recent">
+        {recentActions.map((action) => (
+          <li key={action.key}>{`${action.title} · ${action.subtitle}`}</li>
+        ))}
+      </ul>
+      <button onClick={() => onOpenWindow("monitor")}>Launch Monitor</button>
     </div>
   ),
+}));
+vi.mock("@/modules/system/components/desktop-widgets", () => ({
+  DesktopWidgets: () => <div>DesktopWidgets</div>,
+}));
+vi.mock("@/modules/system/components/notification-center", () => ({
+  NotificationCenter: () => <div>NotificationCenter</div>,
+}));
+vi.mock("@/modules/system/components/calendar-weather-panel", () => ({
+  CalendarWeatherPanel: () => <div>CalendarWeatherPanel</div>,
+}));
+vi.mock("@/modules/system/components/status-bar/use-status-bar-data", () => ({
+  useStatusBarData: () => ({
+    notifications: [],
+    unreadCount: 2,
+    markAllRead: vi.fn(),
+    clearNotifications: vi.fn(),
+    serverName: "homeio-test",
+  }),
+}));
+vi.mock("@/modules/system/hooks/useNetworkEventsSse", () => ({
+  useNetworkEventsSse: () => undefined,
 }));
 vi.mock("@/modules/files/components/file-manager", () => ({
   FileManager: () => <div>FileManager</div>,
@@ -107,12 +124,6 @@ vi.mock("@/modules/system/components/monitor", () => ({
 vi.mock("@/modules/settings/components/settings", () => ({
   SettingsPanel: () => <div>SettingsPanel</div>,
 }));
-vi.mock("@/modules/system/components/status-bar", () => ({
-  StatusBar: () => <div>StatusBar</div>,
-}));
-vi.mock("@/modules/system/components/system-widgets", () => ({
-  SystemWidgets: () => <div>SystemWidgets</div>,
-}));
 vi.mock("@/modules/shell/components/terminal", () => ({
   Terminal: () => <div>Terminal</div>,
 }));
@@ -120,20 +131,19 @@ vi.mock("@/modules/shell/components/window", () => ({
   Window: ({
     children,
     title,
+    state,
+    isFocused,
     onMinimize,
-    isMinimized,
   }: {
     children: ReactNode;
     title: string;
-    onMinimize?: () => void;
-    isMinimized?: boolean;
+    state: string;
+    isFocused: boolean;
+    onMinimize: () => void;
   }) => (
-    <div data-testid={`window-${title}`}>
+    <div data-testid={`window-${title}`} data-state={state} data-focused={String(isFocused)}>
       <button onClick={onMinimize}>Minimize {title}</button>
-      <div data-testid={`window-${title}-state`}>
-        {JSON.stringify({ isMinimized })}
-      </div>
-      {!isMinimized ? children : null}
+      {state !== "minimized" ? children : null}
     </div>
   ),
 }));
@@ -192,10 +202,11 @@ describe("DesktopShell reboot handling", () => {
         accentColor: "oklch(0.72 0.14 190)",
         radius: 14,
         iconSize: "medium",
-        dockPosition: "bottom",
         fontSize: "default",
         animationsEnabled: true,
       },
+      isAppearanceLoaded: true,
+      resolvedTheme: "dark",
       updateAppearance: vi.fn(),
       wallpapers: [],
       accentColors: [],
@@ -383,12 +394,9 @@ describe("DesktopShell reboot handling", () => {
     });
   });
 
-  it("focuses an open window from the dock instead of closing it", async () => {
+  function signedIn() {
     useCurrentUserMock.mockReturnValue({
-      data: {
-        id: "u1",
-        username: "ahmed",
-      },
+      data: { id: "u1", username: "ahmed" },
       error: null,
       isLoading: false,
       isError: false,
@@ -400,153 +408,99 @@ describe("DesktopShell reboot handling", () => {
       phase: "reconnecting",
       startedAt: null,
     });
+  }
 
+  const taskbarButton = (name: string) => screen.getByRole("button", { name });
+
+  it("raises an open window from the taskbar instead of closing it", () => {
+    signedIn();
     renderDesktopShell();
 
-    fireEvent.click(screen.getByRole("button", { name: "Dock App Store" }));
-    fireEvent.click(screen.getByRole("button", { name: "Dock Settings" }));
+    fireEvent.click(taskbarButton("App Store"));
+    fireEvent.click(taskbarButton("Settings"));
 
     expect(screen.getByText("AppStore")).toBeTruthy();
-    expect(screen.getByText("SettingsPanel")).toBeTruthy();
-    expect(screen.getByTestId("dock-state").textContent).toContain(
-      '"focusedWindow":"settings"',
-    );
+    expect(screen.getByTestId("window-Settings").dataset.focused).toBe("true");
+    expect(taskbarButton("Settings").getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Dock App Store" }));
+    fireEvent.click(taskbarButton("App Store"));
 
-    expect(screen.getByText("AppStore")).toBeTruthy();
     expect(screen.getByText("SettingsPanel")).toBeTruthy();
-    expect(screen.getByTestId("dock-state").textContent).toContain(
-      '"focusedWindow":"app-store"',
-    );
+    expect(screen.getByTestId("window-App Store").dataset.focused).toBe("true");
+    expect(taskbarButton("App Store").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("clears dock focus when the last visible window is minimized", async () => {
-    useCurrentUserMock.mockReturnValue({
-      data: {
-        id: "u1",
-        username: "ahmed",
-      },
-      error: null,
-      isLoading: false,
-      isError: false,
-    });
-    useRebootRecoveryMock.mockReturnValue({
-      isHydrated: true,
-      isActive: false,
-      action: null,
-      phase: "reconnecting",
-      startedAt: null,
-    });
-
+  it("clears the active window when the last visible one is minimized", () => {
+    signedIn();
     renderDesktopShell();
 
-    fireEvent.click(screen.getByRole("button", { name: "Dock App Store" }));
-
-    expect(screen.getByText("AppStore")).toBeTruthy();
-    expect(screen.getByTestId("dock-state").textContent).toContain(
-      '"focusedWindow":"app-store"',
-    );
-
+    fireEvent.click(taskbarButton("App Store"));
     fireEvent.click(screen.getByRole("button", { name: "Minimize App Store" }));
 
     expect(screen.queryByText("AppStore")).toBeNull();
-    expect(screen.getByTestId("dock-state").textContent).toContain(
-      '"activeWindows":["app-store"]',
-    );
-    expect(screen.getByTestId("dock-state").textContent).toContain(
-      '"focusedWindow":null',
-    );
+    expect(screen.getByTestId("window-App Store").dataset.state).toBe("minimized");
+    expect(taskbarButton("App Store").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("restores a minimized window from the dock", async () => {
-    useCurrentUserMock.mockReturnValue({
-      data: {
-        id: "u1",
-        username: "ahmed",
-      },
-      error: null,
-      isLoading: false,
-      isError: false,
-    });
-    useRebootRecoveryMock.mockReturnValue({
-      isHydrated: true,
-      isActive: false,
-      action: null,
-      phase: "reconnecting",
-      startedAt: null,
-    });
-
+  it("minimizes the top window from the taskbar, then restores it", () => {
+    signedIn();
     renderDesktopShell();
 
-    fireEvent.click(screen.getByRole("button", { name: "Dock App Store" }));
-    fireEvent.click(screen.getByRole("button", { name: "Minimize App Store" }));
-
+    fireEvent.click(taskbarButton("App Store"));
+    fireEvent.click(taskbarButton("App Store"));
     expect(screen.queryByText("AppStore")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Dock App Store" }));
-
+    fireEvent.click(taskbarButton("App Store"));
     expect(screen.getByText("AppStore")).toBeTruthy();
-    expect(screen.getByTestId("dock-state").textContent).toContain(
-      '"focusedWindow":"app-store"',
+    expect(taskbarButton("App Store").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens the launcher with Cmd+K and with the Super key alone", () => {
+    signedIn();
+    renderDesktopShell();
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByTestId("launcher")).toBeTruthy();
+    expect(taskbarButton("All apps").getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(taskbarButton("All apps").getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+    fireEvent.keyUp(window, { key: "Meta" });
+    expect(taskbarButton("All apps").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("does not open the launcher for a Super shortcut like ⌘C", () => {
+    signedIn();
+    renderDesktopShell();
+
+    fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+    fireEvent.keyDown(window, { key: "c", metaKey: true });
+    fireEvent.keyUp(window, { key: "Meta" });
+
+    expect(screen.queryByTestId("launcher")).toBeNull();
+  });
+
+  it("remembers windows opened from the taskbar for the launcher", () => {
+    signedIn();
+    renderDesktopShell();
+
+    fireEvent.click(taskbarButton("App Store"));
+    fireEvent.click(taskbarButton("All apps"));
+
+    expect(screen.getByTestId("launcher-recent").textContent).toContain(
+      "Open App Store · Browse and install apps",
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "Launch Monitor" }));
+    expect(screen.getByText("Monitor")).toBeTruthy();
   });
 
-  it("opens the command palette with Cmd+K and shows app store search results", async () => {
-    useCurrentUserMock.mockReturnValue({
-      data: {
-        id: "u1",
-        username: "ahmed",
-      },
-      error: null,
-      isLoading: false,
-      isError: false,
-    });
-    useRebootRecoveryMock.mockReturnValue({
-      isHydrated: true,
-      isActive: false,
-      action: null,
-      phase: "reconnecting",
-      startedAt: null,
-    });
-
+  it("shows the unread count on the notifications button", () => {
+    signedIn();
     renderDesktopShell();
 
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
-
-    expect(screen.getAllByText("Search Homeio").length).toBeGreaterThan(0);
-    expect(screen.getByText("Open App Store")).toBeTruthy();
-    expect(screen.getByText("Grafana")).toBeTruthy();
-  });
-
-  it("shows recent actions in the command palette after a dock action", async () => {
-    useCurrentUserMock.mockReturnValue({
-      data: {
-        id: "u1",
-        username: "ahmed",
-      },
-      error: null,
-      isLoading: false,
-      isError: false,
-    });
-    useRebootRecoveryMock.mockReturnValue({
-      isHydrated: true,
-      isActive: false,
-      action: null,
-      phase: "reconnecting",
-      startedAt: null,
-    });
-
-    renderDesktopShell();
-
-    fireEvent.click(screen.getByRole("button", { name: "Dock App Store" }));
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
-
-    // The palette is one ranked list now, so a recent entry is recognised by
-    // the context it carries rather than by a "Recent" heading above it — and
-    // being promoted there removes it from the static list, so the destination
-    // is offered exactly once.
-    expect(screen.getByText("Browse and install apps")).toBeTruthy();
-    expect(screen.getAllByText("Open App Store")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Notifications, 2 new" })).toBeTruthy();
   });
 });

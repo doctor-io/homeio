@@ -18,7 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { isStoreOperationActiveStatus } from "@/lib/shared/store-operations";
 import { toast } from "sonner";
 
-type AppGridMenuAction =
+export type AppGridMenuAction =
   | "open"
   | "start"
   | "stop"
@@ -124,6 +124,7 @@ export function useAppGridController({
   const menuApp = contextMenu
     ? (apps.find((app) => app.id === contextMenu.appId) ?? null)
     : null;
+  const menuAppFromState = menuApp;
   const uninstallTarget = uninstallAppId
     ? (apps.find((app) => app.id === uninstallAppId) ?? null)
     : null;
@@ -200,7 +201,9 @@ export function useAppGridController({
     } catch {}
   }
 
-  async function handleMenuAction(action: AppGridMenuAction) {
+  /** Runs a menu action on the app the menu was opened for, or on `target`. */
+  async function handleMenuAction(action: AppGridMenuAction, target?: AppItem) {
+    const menuApp = target ?? menuAppFromState;
     if (!menuApp) return;
 
     try {

@@ -1,6 +1,5 @@
 "use client";
 
-import { Search } from "@/components/icons/platform-icons";
 import { CurrentUserError, useCurrentUser } from "@/hooks/useCurrentUser";
 import { readLockState, writeLockState } from "@/lib/desktop/lock-state";
 import { dispatchDesktopNotificationEvent } from "@/lib/desktop/notification-events";
@@ -13,10 +12,7 @@ import {
   readRecentCommandActions,
   type RecentCommandAction,
 } from "@/lib/desktop/recent-actions";
-import {
-  AppGrid,
-  type AppActionTarget,
-} from "@/modules/apps/components/app-grid";
+import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import { AppLogsDialog } from "@/modules/apps/components/app-logs-dialog";
 import { AppStore } from "@/modules/apps/components/app-store";
 import { AppConfiguratorPanel } from "@/modules/apps/components/configurator/app-configurator-panel";
@@ -29,33 +25,46 @@ import { SETTINGS_SECTIONS } from "@/modules/settings/components/panel/catalog";
 import {
   DESKTOP_WINDOWS,
   DESKTOP_WINDOWS_BY_ID,
+  TASKBAR_PINNED,
   type DesktopWindowId,
 } from "@/modules/shell/app-catalog";
 import { SettingsPanel } from "@/modules/settings/components/settings";
-import { CommandPalette } from "@/modules/shell/components/command-palette";
 import { useDesktopAppearance } from "@/modules/shell/hooks/useDesktopAppearance";
 import { useRebootRecovery } from "@/modules/shell/hooks/useRebootRecovery";
 import { useServerConnection } from "@/modules/shell/hooks/useServerConnection";
 import { Monitor } from "@/modules/system/components/monitor";
 import { DiskManager } from "@/modules/system/components/disk-manager";
 import { NotificationsPanel } from "@/modules/system/components/notifications-panel";
-import { StatusBar } from "@/modules/system/components/status-bar";
+import { CalendarWeatherPanel } from "@/modules/system/components/calendar-weather-panel";
+import { DesktopWidgets } from "@/modules/system/components/desktop-widgets";
+import { NotificationCenter } from "@/modules/system/components/notification-center";
+import { useStatusBarData } from "@/modules/system/components/status-bar/use-status-bar-data";
+import { useNetworkEventsSse } from "@/modules/system/hooks/useNetworkEventsSse";
 import {
   DesktopTour,
   useDesktopTour,
 } from "@/modules/shell/components/desktop-tour";
-import { SystemWidgets } from "@/modules/system/components/system-widgets";
 import { UpdateReminder } from "@/modules/system/components/update-reminder";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { resolveWallpaperSrc } from "@/lib/desktop/appearance";
+import {
+  EMPTY_WINDOWS,
+  topWindow,
+  windowManagerReducer,
+  type WindowManagerState,
+} from "@/modules/shell/window-manager/window-manager";
+import { useExitTransition } from "@/modules/shell/hooks/useExitTransition";
 import { toast } from "sonner";
 import { ConnectionLostScreen } from "./connection-lost-screen";
-import { Dock } from "./dock";
+import { DesktopWallpaper } from "./desktop-wallpaper";
+import { Launcher } from "./launcher";
 import { LockScreen } from "./lock-screen";
 import { RebootOverlay } from "./reboot-overlay";
 import { SessionLoadingScreen } from "./session-loading-screen";
 import { Terminal } from "./terminal";
 import { UpdateRecoveryScreen } from "./update-recovery-screen";
+import { Taskbar, type TaskbarPanel } from "./taskbar";
 import { Window } from "./window";
 
 type DesktopWindowBody = {
@@ -68,23 +77,10 @@ type DesktopWindowBody = {
   render: () => React.ReactNode;
 };
 
-const WINDOW_CLOSE_ANIMATION_MS = 180;
-// Long enough to read as a change rather than a flicker; the image is already
-// cached and preloaded by the time this runs, so the wait is the animation.
-const WALLPAPER_FADE_MS = 900;
-const SETTINGS_SEARCH_SECTIONS = [
-  { id: "general", label: "General" },
-  { id: "network", label: "Network" },
-  { id: "storage", label: "Storage" },
-  { id: "docker", label: "Docker" },
-  { id: "users", label: "Users & Access" },
-  { id: "security", label: "Security" },
-  { id: "notifications", label: "Notifications" },
-  { id: "backup", label: "Backup & Restore" },
-  { id: "updates", label: "Updates" },
-  { id: "appearance", label: "Appearance" },
-  { id: "power", label: "Power" },
-] as const;
+/** Fallback for a close animation whose animationend never fires. */
+const WINDOW_CLOSE_FALLBACK_MS = 260;
+/** Window stacking starts above the desktop and widgets, below the taskbar. */
+const WINDOW_Z_BASE = 100;
 
 export function DesktopShell() {
   return (
@@ -108,15 +104,13 @@ function DesktopShellInner() {
     isReady: Boolean(currentUser),
   });
 
-  const [openWindows, setOpenWindows] = useState<string[]>([]);
-  const [closingWindows, setClosingWindows] = useState<string[]>([]);
-  const [minimizedWindows, setMinimizedWindows] = useState<string[]>([]);
-  const [focusedWindow, setFocusedWindow] = useState<string | null>(null);
+  const [windows, dispatchWindows] = useReducer(
+    windowManagerReducer<DesktopWindowId>,
+    EMPTY_WINDOWS as WindowManagerState<DesktopWindowId>,
+  );
+  const [panel, setPanel] = useState<TaskbarPanel | null>(null);
   const [isLocked, setIsLocked] = useState(false);
   const [isLockStateHydrated, setIsLockStateHydrated] = useState(false);
-  const [isLogoutPending, setIsLogoutPending] = useState(false);
-  const [isSettingsSearchOpen, setIsSettingsSearchOpen] = useState(false);
-  const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<
     string | null
   >(null);
@@ -138,13 +132,7 @@ function DesktopShellInner() {
   const [logsTarget, setLogsTarget] = useState<AppActionTarget | null>(null);
   const shellStoreActions = useSharedStoreActions();
   const terminalCommandIdRef = useRef(0);
-  const [displayWallpaper, setDisplayWallpaper] = useState<string | null>(null);
-  const [nextWallpaper, setNextWallpaper] = useState<string | null>(null);
-  const [isWallpaperFading, setIsWallpaperFading] = useState(false);
-  const closeTimersRef = useRef<Record<string, number>>({});
-  const wallpaperFinalizeTimerRef = useRef<number | null>(null);
-  const wallpaperFrameRef = useRef<number | null>(null);
-  const wallpaperTransitionIdRef = useRef(0);
+  const closeTimersRef = useRef<Partial<Record<DesktopWindowId, number>>>({});
   const appStoreLaunchNonceRef = useRef(0);
   const {
     appearance,
@@ -152,13 +140,21 @@ function DesktopShellInner() {
     updateAppearance,
     wallpapers,
     accentColors,
-    appIconSize,
     wallpaperAccentColor,
+    resolvedTheme,
   } = useDesktopAppearance();
   const rebootRecovery = useRebootRecovery();
   const serverConnection = useServerConnection(
     rebootRecovery.isHydrated && !rebootRecovery.isActive,
   );
+  // One notification feed for the taskbar badge and the panel, so marking the
+  // list read clears the badge too.
+  const statusBar = useStatusBarData();
+  useNetworkEventsSse(true);
+
+  const launcher = useExitTransition(panel === "launcher");
+  const calendar = useExitTransition(panel === "calendar");
+  const notificationCenter = useExitTransition(panel === "notifications");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -167,6 +163,7 @@ function DesktopShellInner() {
 
   const setLockState = useCallback((value: boolean) => {
     setIsLocked(value);
+    if (value) setPanel(null);
     if (typeof window !== "undefined") {
       writeLockState(window.localStorage, value);
     }
@@ -237,318 +234,104 @@ function DesktopShellInner() {
     router,
   ]);
 
-  const filteredSettingsSections = useMemo(() => {
-    const query = settingsSearchQuery.trim().toLowerCase();
-    if (!query) return SETTINGS_SECTIONS;
-    return SETTINGS_SECTIONS.filter((section) =>
-      section.label.toLowerCase().includes(query),
-    );
-  }, [settingsSearchQuery]);
+  const rememberAction = useCallback((action: RecentCommandAction) => {
+    if (typeof window === "undefined") return;
+    setRecentActions(pushRecentCommandAction(window.localStorage, action));
+  }, []);
 
-  const getNextFocusableWindow = useCallback(
-    (excludedId?: string) => {
-      const visibleWindows = openWindows.filter(
-        (windowId) =>
-          windowId !== excludedId &&
-          !closingWindows.includes(windowId) &&
-          !minimizedWindows.includes(windowId),
-      );
-
-      return visibleWindows.at(-1) ?? null;
-    },
-    [closingWindows, minimizedWindows, openWindows],
-  );
-
-  const finalizeCloseWindow = useCallback(
-    (id: string) => {
-      setOpenWindows((prev) => prev.filter((w) => w !== id));
-      setClosingWindows((prev) => prev.filter((w) => w !== id));
-      setMinimizedWindows((prev) => prev.filter((w) => w !== id));
-      setFocusedWindow((prev) =>
-        prev === id ? getNextFocusableWindow(id) : prev,
-      );
-    },
-    [getNextFocusableWindow],
-  );
-
-  const openWindow = useCallback((id: string) => {
-    if (closeTimersRef.current[id]) {
-      window.clearTimeout(closeTimersRef.current[id]);
+  const openWindow = useCallback((id: DesktopWindowId) => {
+    const timer = closeTimersRef.current[id];
+    if (timer) {
+      window.clearTimeout(timer);
       delete closeTimersRef.current[id];
     }
-    setClosingWindows((prev) => prev.filter((w) => w !== id));
-    setMinimizedWindows((prev) => prev.filter((w) => w !== id));
-    setOpenWindows((prev) => {
-      if (prev.includes(id)) {
-        // Already open, just focus it
-        setFocusedWindow(id);
-        return prev;
-      }
-      return [...prev, id];
-    });
-    setFocusedWindow(id);
+    setPanel(null);
+    dispatchWindows({ type: "open", id });
   }, []);
 
-  const minimizeWindow = useCallback(
-    (id: string) => {
-      setMinimizedWindows((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      setFocusedWindow((prev) =>
-        prev === id ? getNextFocusableWindow(id) : prev,
-      );
-    },
-    [getNextFocusableWindow],
-  );
+  const finishClose = useCallback((id: DesktopWindowId) => {
+    const timer = closeTimersRef.current[id];
+    if (timer) {
+      window.clearTimeout(timer);
+      delete closeTimersRef.current[id];
+    }
+    dispatchWindows({ type: "closed", id });
+  }, []);
 
   const closeWindow = useCallback(
-    (id: string) => {
-      if (closeTimersRef.current[id]) {
-        window.clearTimeout(closeTimersRef.current[id]);
-        delete closeTimersRef.current[id];
-      }
-
+    (id: DesktopWindowId) => {
       if (!appearance.animationsEnabled) {
-        finalizeCloseWindow(id);
+        finishClose(id);
         return;
       }
-
-      setClosingWindows((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      closeTimersRef.current[id] = window.setTimeout(() => {
-        delete closeTimersRef.current[id];
-        finalizeCloseWindow(id);
-      }, WINDOW_CLOSE_ANIMATION_MS);
+      dispatchWindows({ type: "close", id });
+      // animationend normally finishes the close; this covers reduced motion,
+      // where the animation is cut to nothing and may not fire.
+      closeTimersRef.current[id] = window.setTimeout(
+        () => finishClose(id),
+        WINDOW_CLOSE_FALLBACK_MS,
+      );
     },
-    [appearance.animationsEnabled, finalizeCloseWindow],
+    [appearance.animationsEnabled, finishClose],
   );
 
-  // The first real wallpaper is assigned outright. Cross-fading into it would
-  // animate a change the operator never made — and did, on every reload.
   useEffect(() => {
-    if (!isAppearanceLoaded || displayWallpaper !== null) return;
-    setDisplayWallpaper(appearance.wallpaper);
-  }, [appearance.wallpaper, displayWallpaper, isAppearanceLoaded]);
-
-  useEffect(() => {
-    if (displayWallpaper === null) return;
-    if (appearance.wallpaper === displayWallpaper) return;
-
-    wallpaperTransitionIdRef.current += 1;
-    const transitionId = wallpaperTransitionIdRef.current;
-
-    if (wallpaperFinalizeTimerRef.current) {
-      window.clearTimeout(wallpaperFinalizeTimerRef.current);
-      wallpaperFinalizeTimerRef.current = null;
-    }
-    if (wallpaperFrameRef.current) {
-      window.cancelAnimationFrame(wallpaperFrameRef.current);
-      wallpaperFrameRef.current = null;
-    }
-
-    if (!appearance.animationsEnabled) {
-      setDisplayWallpaper(appearance.wallpaper);
-      setNextWallpaper(null);
-      setIsWallpaperFading(false);
-      return;
-    }
-
-    const targetWallpaper = appearance.wallpaper;
-
-    const startFade = () => {
-      if (transitionId !== wallpaperTransitionIdRef.current) return;
-      setNextWallpaper(targetWallpaper);
-      setIsWallpaperFading(false);
-      wallpaperFrameRef.current = window.requestAnimationFrame(() => {
-        if (transitionId !== wallpaperTransitionIdRef.current) return;
-        setIsWallpaperFading(true);
-        wallpaperFrameRef.current = null;
-      });
-      // Fallback finalize in case transitionend does not fire.
-      wallpaperFinalizeTimerRef.current = window.setTimeout(() => {
-        if (transitionId !== wallpaperTransitionIdRef.current) return;
-        setDisplayWallpaper(targetWallpaper);
-        setNextWallpaper(null);
-        setIsWallpaperFading(false);
-        wallpaperFinalizeTimerRef.current = null;
-      }, WALLPAPER_FADE_MS + 80);
-    };
-
-    const preload = new Image();
-    preload.decoding = "async";
-    preload.src = targetWallpaper;
-    if (preload.complete) {
-      startFade();
-    } else {
-      preload.onload = startFade;
-      preload.onerror = startFade;
-    }
-  }, [appearance.wallpaper, appearance.animationsEnabled, displayWallpaper]);
-
-  useEffect(() => {
+    const timers = closeTimersRef.current;
     return () => {
-      Object.values(closeTimersRef.current).forEach((timer) => {
-        window.clearTimeout(timer);
-      });
-      closeTimersRef.current = {};
-      if (wallpaperFinalizeTimerRef.current) {
-        window.clearTimeout(wallpaperFinalizeTimerRef.current);
-      }
-      if (wallpaperFrameRef.current) {
-        window.cancelAnimationFrame(wallpaperFrameRef.current);
-      }
+      Object.values(timers).forEach((timer) => window.clearTimeout(timer));
     };
   }, []);
 
-  function finalizeWallpaperFade() {
-    if (!isWallpaperFading || !nextWallpaper) return;
-    if (wallpaperFinalizeTimerRef.current) {
-      window.clearTimeout(wallpaperFinalizeTimerRef.current);
-      wallpaperFinalizeTimerRef.current = null;
-    }
-    setDisplayWallpaper(nextWallpaper);
-    setNextWallpaper(null);
-    setIsWallpaperFading(false);
-  }
+  const openTool = useCallback(
+    (id: DesktopWindowId) => {
+      if (id === "terminal" && currentUser?.isDemoMode) {
+        toast.info("Terminal is disabled in demo mode.");
+        return;
+      }
+      const spec = DESKTOP_WINDOWS_BY_ID.get(id);
+      if (spec) {
+        rememberAction({
+          key: `window:${id}`,
+          kind: "window",
+          title: `Open ${spec.title}`,
+          subtitle: spec.commandSubtitle,
+          windowId: id,
+        });
+      }
+      openWindow(id);
+    },
+    [currentUser?.isDemoMode, openWindow, rememberAction],
+  );
 
   const openSettingsSection = useCallback(
     (sectionId: string) => {
       setSettingsSectionRequest(sectionId);
-      setIsSettingsSearchOpen(false);
-      setSettingsSearchQuery("");
       const section = SETTINGS_SECTIONS.find(
         (entry) => entry.id === sectionId,
       );
-      if (typeof window !== "undefined" && section) {
-        setRecentActions(
-          pushRecentCommandAction(window.localStorage, {
-            key: `settings:${section.id}`,
-            kind: "settings-section",
-            title: section.label,
-            subtitle: "Settings section",
-            sectionId: section.id,
-          }),
-        );
+      if (section) {
+        rememberAction({
+          key: `settings:${section.id}`,
+          kind: "settings-section",
+          title: section.label,
+          subtitle: "Settings section",
+          sectionId: section.id,
+        });
       }
       openWindow("settings");
     },
-    [openWindow],
+    [openWindow, rememberAction],
   );
-
-  function handleDockClick(id: string) {
-    if (id === "apps") {
-      // "Show Desktop" — minimize all visible windows.
-      // If every open window is already minimized, restore them all.
-      const visibleWindows = openWindows.filter(
-        (w) => !minimizedWindows.includes(w),
-      );
-      if (visibleWindows.length > 0) {
-        setMinimizedWindows((prev) => [
-          ...prev,
-          ...visibleWindows.filter((w) => !prev.includes(w)),
-        ]);
-        setFocusedWindow(null);
-      } else {
-        // All already minimized — restore all so the user can get back
-        setMinimizedWindows([]);
-      }
-      return;
-    }
-
-    if (
-      id !== "files" &&
-      id !== "settings" &&
-      id !== "app-store" &&
-      id !== "terminal" &&
-      id !== "monitor" &&
-      id !== "notifications" &&
-      id !== "app-settings" &&
-      id !== "disk-manager"
-    )
-      return;
-
-    if (id === "terminal" && currentUser?.isDemoMode) {
-      toast.info("Terminal is disabled in demo mode.");
-      return;
-    }
-
-    if (typeof window !== "undefined") {
-      const metadata = {
-        files: { title: "Open Files", subtitle: "Folder and file browser" },
-        settings: { title: "Open Settings", subtitle: "System preferences" },
-        "app-store": {
-          title: "Open App Store",
-          subtitle: "Browse and install apps",
-        },
-        terminal: { title: "Open Terminal", subtitle: "Shell and logs" },
-        monitor: { title: "Open Monitor", subtitle: "System performance" },
-        notifications: { title: "Open Notifications", subtitle: "Activity feed" },
-        "app-settings": { title: "Open App Settings", subtitle: "App configuration" },
-        "disk-manager": { title: "Open Disk Manager", subtitle: "Storage management" },
-      }[id];
-
-      if (metadata) {
-        setRecentActions(
-          pushRecentCommandAction(window.localStorage, {
-            key: `window:${id}`,
-            kind: "window",
-            title: metadata.title,
-            subtitle: metadata.subtitle,
-            windowId: id,
-          }),
-        );
-      }
-    }
-
-    openWindow(id);
-  }
-
-  function getWindowZ(id: string) {
-    return focusedWindow === id ? 110 : 100;
-  }
 
   const requestTerminalCommand = useCallback(
-    (command: string) => {
+    (command: string, mode: "interactive" | "logs") => {
       terminalCommandIdRef.current += 1;
-      setTerminalMode("interactive");
+      setTerminalMode(mode);
       setTerminalCommandRequest({
         id: terminalCommandIdRef.current,
         command,
       });
       openWindow("terminal");
-    },
-    [openWindow],
-  );
-
-  const requestLogsCommand = useCallback(
-    (command: string) => {
-      terminalCommandIdRef.current += 1;
-      setTerminalMode("logs");
-      setTerminalCommandRequest({
-        id: terminalCommandIdRef.current,
-        command,
-      });
-      openWindow("terminal");
-    },
-    [openWindow],
-  );
-
-  const openCommandPaletteWindow = useCallback(
-    (windowId: "files" | "settings" | "app-store" | "terminal" | "monitor" | "notifications" | "app-settings" | "disk-manager") => {
-      if (typeof window !== "undefined") {
-        const spec = DESKTOP_WINDOWS_BY_ID.get(windowId);
-        if (!spec) return;
-
-        setRecentActions(
-          pushRecentCommandAction(window.localStorage, {
-            key: `window:${windowId}`,
-            kind: "window",
-            title: `Open ${spec.title}`,
-            subtitle: spec.commandSubtitle,
-            windowId,
-          }),
-        );
-      }
-      setIsSettingsSearchOpen(false);
-      setSettingsSearchQuery("");
-      openWindow(windowId);
     },
     [openWindow],
   );
@@ -561,31 +344,25 @@ function DesktopShellInner() {
         search: input.search,
         appId: input.appId,
       });
-      if (typeof window !== "undefined") {
-        setRecentActions(
-          pushRecentCommandAction(window.localStorage, {
-            key: input.appId
-              ? `app-store:app:${input.appId}`
-              : `app-store:search:${input.search.trim().toLowerCase()}`,
-            kind: "app-store-search",
-            title: input.appId ? input.search : `Search "${input.search}"`,
-            subtitle: "App Store app result",
-            search: input.search,
-            appId: input.appId,
-          }),
-        );
-      }
-      setIsSettingsSearchOpen(false);
-      setSettingsSearchQuery("");
+      rememberAction({
+        key: input.appId
+          ? `app-store:app:${input.appId}`
+          : `app-store:search:${input.search.trim().toLowerCase()}`,
+        kind: "app-store-search",
+        title: input.appId ? input.search : `Search "${input.search}"`,
+        subtitle: "App Store app result",
+        search: input.search,
+        appId: input.appId,
+      });
       openWindow("app-store");
     },
-    [openWindow],
+    [openWindow, rememberAction],
   );
 
   const handleSelectRecentAction = useCallback(
     (action: RecentCommandAction) => {
       if (action.kind === "window") {
-        openCommandPaletteWindow(action.windowId);
+        openTool(action.windowId);
         return;
       }
 
@@ -599,44 +376,71 @@ function DesktopShellInner() {
         appId: action.appId,
       });
     },
-    [openAppStoreSearch, openCommandPaletteWindow, openSettingsSection],
+    [openAppStoreSearch, openTool, openSettingsSection],
   );
 
+  const togglePanel = useCallback((next: TaskbarPanel) => {
+    setPanel((current) => (current === next ? null : next));
+  }, []);
+
+  // Shortcuts. The Super key on its own (⊞ on Windows and Linux, ⌘ on a Mac)
+  // opens the launcher, as on every desktop: pressed and released with no
+  // other key in between, so ⌘C and friends never trigger it. Ctrl/⌘ K is
+  // kept as a second way in, Ctrl/⌘ L locks, Escape closes a panel.
   useEffect(() => {
-    function handleKeyboardShortcut(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
-        e.preventDefault();
+    let superAlone = false;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Meta" || event.key === "OS") {
+        superAlone = !event.repeat;
+        return;
+      }
+      superAlone = false;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "l") {
+        event.preventDefault();
         setLockState(true);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setIsSettingsSearchOpen(true);
-        setSettingsSearchQuery("");
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPanel((current) => (current === "launcher" ? null : "launcher"));
         return;
       }
-      if (e.key === "Escape" && isSettingsSearchOpen) {
-        e.preventDefault();
-        setIsSettingsSearchOpen(false);
+      if (event.key === "Escape") {
+        setPanel(null);
       }
     }
 
-    window.addEventListener("keydown", handleKeyboardShortcut, true);
+    function handleKeyUp(event: KeyboardEvent) {
+      if ((event.key === "Meta" || event.key === "OS") && superAlone) {
+        superAlone = false;
+        setPanel((current) => (current === "launcher" ? null : "launcher"));
+      }
+    }
+
+    function cancelSuper() {
+      superAlone = false;
+    }
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keyup", handleKeyUp, true);
+    window.addEventListener("pointerdown", cancelSuper, true);
+    window.addEventListener("blur", cancelSuper);
     return () => {
-      window.removeEventListener("keydown", handleKeyboardShortcut, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keyup", handleKeyUp, true);
+      window.removeEventListener("pointerdown", cancelSuper, true);
+      window.removeEventListener("blur", cancelSuper);
     };
-  }, [isSettingsSearchOpen, setLockState]);
+  }, [setLockState]);
 
   const handleLogout = useCallback(async () => {
-    setIsLogoutPending(true);
-
     try {
       await fetch("/api/auth/logout", {
         method: "POST",
       });
     } finally {
       setLockState(false);
-      setIsLogoutPending(false);
       router.replace("/login");
       router.refresh();
     }
@@ -662,6 +466,29 @@ function DesktopShellInner() {
       setLockState(false);
     },
     [setLockState],
+  );
+
+  const focusedWindow = topWindow(windows);
+  const taskbarEntry = useCallback(
+    (id: DesktopWindowId) => {
+      const spec = DESKTOP_WINDOWS_BY_ID.get(id)!;
+      return {
+        id,
+        title: spec.title,
+        icon: spec.icon,
+        running: windows.order.includes(id) && !windows.closing.includes(id),
+        active: focusedWindow === id,
+      };
+    },
+    [focusedWindow, windows.closing, windows.order],
+  );
+  const pinnedEntries = useMemo(() => TASKBAR_PINNED.map(taskbarEntry), [taskbarEntry]);
+  const otherEntries = useMemo(
+    () =>
+      windows.order
+        .filter((id) => !TASKBAR_PINNED.includes(id) && !windows.closing.includes(id))
+        .map(taskbarEntry),
+    [taskbarEntry, windows.closing, windows.order],
   );
 
   if (!isLockStateHydrated || !rebootRecovery.isHydrated) {
@@ -736,7 +563,7 @@ function DesktopShellInner() {
     "app-settings": {
       enabled: appSettingsTarget !== null,
       title: appSettingsTarget
-        ? `${appSettingsTarget.appName} Settings`
+        ? `${appSettingsTarget.appName} settings`
         : undefined,
       onClose: () => {
         closeWindow("app-settings");
@@ -756,7 +583,7 @@ function DesktopShellInner() {
         ) : null,
     },
     terminal: {
-      title: terminalMode === "logs" ? "Container Logs" : "Terminal",
+      title: terminalMode === "logs" ? "Container logs" : "Terminal",
       render: () => (
         <Terminal
           commandRequest={terminalCommandRequest}
@@ -771,182 +598,154 @@ function DesktopShellInner() {
 
   return (
     <div
-      className="relative h-screen w-screen overflow-hidden"
+      className="relative h-screen w-screen overflow-hidden font-sans text-fg"
       // 100dvh, not 100vh: when the on-screen keyboard opens, the dynamic
       // viewport shrinks and the shell shrinks with it, so the focused input
-      // stays visible. 100vh keeps the old height and the keyboard covers what
-      // you are typing into. The h-screen class remains as the fallback for
-      // engines that drop the dvh declaration.
+      // stays visible. The h-screen class remains as the fallback for engines
+      // that drop the dvh declaration.
       style={{ height: "100dvh" }}
     >
-      {/* Wallpaper Background */}
-      <div className="absolute inset-0">
-        <div
-          className={`absolute inset-0 bg-cover bg-center bg-no-repeat ${
-            appearance.animationsEnabled ? "transition-opacity ease-out" : ""
-          } ${
-            nextWallpaper && isWallpaperFading ? "opacity-0" : "opacity-100"
-          }`}
-          style={{
-            willChange: "opacity",
-            // Driven by the constant the finalize timer uses, so the two cannot
-            // drift apart the way 500ms of CSS and a 420ms timer had.
-            transitionDuration: `${WALLPAPER_FADE_MS}ms`,
-            backgroundImage: displayWallpaper ? `url('${displayWallpaper}')` : undefined,
+      <DesktopWallpaper
+        src={resolveWallpaperSrc(appearance.wallpaper, resolvedTheme)}
+        ready={isAppearanceLoaded}
+        animate={appearance.animationsEnabled}
+      />
+
+      {currentUser?.isDemoMode && (
+        <div className="absolute top-6 left-6 z-50 flex items-center gap-2 rounded-full bg-glass-strong px-3.5 py-2 text-sm font-bold shadow-[var(--shadow-card)] backdrop-blur-xl">
+          <span className="size-2 rounded-full bg-accent-fill" />
+          Demo <span className="font-semibold text-fg-2">· read-only</span>
+        </div>
+      )}
+
+      <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
+        <DesktopWidgets
+          onOpen={(target) => {
+            if (target === "launcher") setPanel("launcher");
+            else if (target === "backups") openSettingsSection("backup");
+            else openTool(target);
           }}
         />
-        {nextWallpaper && (
-          <div
-            className={`absolute inset-0 bg-cover bg-center bg-no-repeat ${
-              appearance.animationsEnabled ? "transition-opacity ease-out" : ""
-            } ${isWallpaperFading ? "opacity-100" : "opacity-0"}`}
-            style={{
-              willChange: "opacity",
-              transitionDuration: `${WALLPAPER_FADE_MS}ms`,
-              backgroundImage: `url('${nextWallpaper}')`,
-            }}
-            onTransitionEnd={finalizeWallpaperFade}
-          />
-        )}
-        {/* Depth vignette — transparent at center, darker at edges.
-            Three stops rather than two: a single linear ramp reads as a grey
-            wash laid over the wallpaper, and it pooled hardest at the lower
-            right, which is exactly where the widget column sits. Easing the
-            falloff and holding the clear centre wider keeps the depth without
-            the smear behind the cards.
-
-            The vertical radius exceeds the viewport on purpose: anchored at the
-            top, a 100% radius reaches full darkness exactly at the bottom edge,
-            so the taller the screen the deeper the widget column sank into it.
-            Overshooting means the gradient is still climbing when it runs out
-            of screen, which keeps tall displays as light as short ones. */}
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_140%_135%_at_50%_0%,transparent_50%,rgba(0,0,0,0.08)_76%,rgba(0,0,0,0.18)_100%)]" />
-        {/* Bottom ambient shadow (dock area) */}
-        <div className="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-black/30 to-transparent" />
       </div>
 
-      {/* Desktop Content */}
-      <div className="relative z-10 flex h-full flex-col">
-        {/* Demo mode floating badge — overlays the top of the widget column */}
-        {currentUser?.isDemoMode && (
-          <div className="fixed top-14 right-5 z-50 hidden xl:flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 backdrop-blur-md shadow-lg shadow-black/20">
-            <span className="size-1.5 rounded-full bg-primary animate-pulse" />
-            <span className="text-xs font-semibold text-primary tracking-tight">
-              Demo
-            </span>
-            <span className="text-xs text-foreground/50">· read-only</span>
-          </div>
-        )}
+      {DESKTOP_WINDOWS.map((spec) => {
+        const body = windowBodies[spec.id];
+        const index = windows.order.indexOf(spec.id);
+        if (index === -1) return null;
+        if (body.enabled === false) return null;
 
-        {isSettingsSearchOpen && (
-          <CommandPalette
-            open={isSettingsSearchOpen}
-            onOpenChange={setIsSettingsSearchOpen}
-            query={settingsSearchQuery}
-            onQueryChange={setSettingsSearchQuery}
-            settingsSections={filteredSettingsSections}
+        return (
+          <Window
+            key={spec.id}
+            title={body.title ?? spec.title}
+            icon={spec.icon}
+            state={
+              windows.closing.includes(spec.id)
+                ? "closing"
+                : windows.minimized.includes(spec.id)
+                  ? "minimized"
+                  : "open"
+            }
+            isFocused={focusedWindow === spec.id}
+            zIndex={WINDOW_Z_BASE + index}
+            onFocus={() => dispatchWindows({ type: "focus", id: spec.id })}
+            onClose={body.onClose ?? (() => closeWindow(spec.id))}
+            onMinimize={() => dispatchWindows({ type: "minimize", id: spec.id })}
+            onClosed={() => finishClose(spec.id)}
+            defaultWidth={spec.defaultWidth}
+            defaultHeight={spec.defaultHeight}
+          >
+            {body.render()}
+          </Window>
+        );
+      })}
+
+      {calendar.mounted || notificationCenter.mounted ? (
+        <div
+          aria-hidden
+          className="absolute inset-0 z-[240]"
+          onPointerDown={() => setPanel(null)}
+        />
+      ) : null}
+
+      {calendar.mounted ? (
+        <div className="absolute right-3 bottom-[92px] z-[250]">
+          <CalendarWeatherPanel state={calendar.state} className="origin-[85%_100%]" />
+        </div>
+      ) : null}
+
+      {notificationCenter.mounted ? (
+        <div className="absolute top-3 right-3 bottom-[92px] z-[250] flex">
+          <NotificationCenter
+            state={notificationCenter.state}
+            className="max-h-full origin-[90%_100%]"
+            feed={statusBar}
+            onOpenSettings={(section) => {
+              if (section) openSettingsSection(section);
+              else openTool("settings");
+            }}
+          />
+        </div>
+      ) : null}
+
+      {launcher.mounted ? (
+        <div className="absolute inset-0 z-[300]">
+          <Launcher
+            state={launcher.state}
+            settingsSections={SETTINGS_SECTIONS}
             recentActions={recentActions}
+            onClose={() => setPanel(null)}
+            onOpenWindow={openTool}
             onOpenSettingsSection={openSettingsSection}
             onOpenAppStoreSearch={openAppStoreSearch}
-            onOpenWindow={openCommandPaletteWindow}
             onSelectRecentAction={handleSelectRecentAction}
-          />
-        )}
-
-        {/* Status Bar */}
-        <StatusBar
-          onLock={() => setLockState(true)}
-          onLogout={handleLogout}
-          isLogoutPending={isLogoutPending}
-          onOpenNotifications={() => openWindow("notifications")}
-        />
-
-        {/* Main Desktop Area */}
-        <div className="m-12 flex min-h-0 flex-1 overflow-hidden" data-tour="apps">
-          {/* App Grid (scrollable center) */}
-          <AppGrid
-            iconSize={appIconSize}
-            animationsEnabled={appearance.animationsEnabled}
             onViewLogs={(target) => setLogsTarget(target)}
             onOpenTerminal={({ containerName }) =>
               requestTerminalCommand(
                 `docker exec ${containerName} /bin/sh -c "pwd && ls"`,
+                "interactive",
               )
             }
-            onOpenSettings={(target) => {
+            onOpenAppSettings={(target) => {
               setAppSettingsTarget(target);
               openWindow("app-settings");
             }}
           />
-
-          {/* System Widgets (right sidebar) */}
-          <SystemWidgets />
         </div>
+      ) : null}
 
-        {/* Windows — one element per catalog entry, contents from windowBodies */}
-        {DESKTOP_WINDOWS.map((spec) => {
-          const body = windowBodies[spec.id];
-          if (!openWindows.includes(spec.id)) return null;
-          if (body.enabled === false) return null;
-          const SpecIcon = spec.icon;
+      <Taskbar
+        pinned={pinnedEntries}
+        others={otherEntries}
+        panel={panel}
+        unreadCount={statusBar.unreadCount}
+        serverName={currentUser?.isDemoMode ? "homeio" : statusBar.serverName}
+        onTogglePanel={togglePanel}
+        onWindowClick={(id) => {
+          setPanel(null);
+          const windowId = id as DesktopWindowId;
+          if (!windows.order.includes(windowId)) {
+            openTool(windowId);
+            return;
+          }
+          dispatchWindows({ type: "taskbar", id: windowId });
+        }}
+        onServerClick={() => openTool("monitor")}
+      />
 
-          return (
-            <Window
-              key={spec.id}
-              title={body.title ?? spec.title}
-              icon={<SpecIcon className={spec.iconClassName} />}
-              onClose={body.onClose ?? (() => closeWindow(spec.id))}
-              onMinimize={() => minimizeWindow(spec.id)}
-              defaultWidth={spec.defaultWidth}
-              defaultHeight={spec.defaultHeight}
-              zIndex={getWindowZ(spec.id)}
-              dockPosition={appearance.dockPosition}
-              onFocus={() => setFocusedWindow(spec.id)}
-              isClosing={closingWindows.includes(spec.id)}
-              isMinimized={minimizedWindows.includes(spec.id)}
-              animationsEnabled={appearance.animationsEnabled}
-            >
-              {body.render()}
-            </Window>
-          );
-        })}
+      <UpdateReminder
+        enabled={!isLocked && !currentUser?.isDemoMode}
+        onOpenDetails={() => openSettingsSection("updates")}
+      />
 
-        {/* Command Palette Badge — floats above the dock */}
-        <div className="fixed bottom-[5.75rem] left-1/2 z-40 -translate-x-1/2">
-          <button
-            onClick={() => { setIsSettingsSearchOpen(true); setSettingsSearchQuery(""); }}
-            className="system-pill-surface flex cursor-pointer items-center gap-1.5 px-2.5 py-1 text-foreground/30 transition-colors hover:text-foreground/55"
-            aria-label="Open command palette"
-          >
-            <Search className="size-2.5 shrink-0" />
-            <span className="font-mono text-3xs tracking-widest">⌘K</span>
-          </button>
-        </div>
-
-        {/* Dock */}
-        <Dock
-          activeWindows={openWindows}
-          focusedWindow={focusedWindow}
-          onItemClick={handleDockClick}
-          position={appearance.dockPosition}
-          animationsEnabled={appearance.animationsEnabled}
-          iconSize={appIconSize}
+      {isLocked && (
+        <LockScreen
+          wallpaper={resolveWallpaperSrc(appearance.wallpaper, resolvedTheme)}
+          username={currentUser?.username ?? "user"}
+          onUnlock={handleUnlock}
+          onLogout={handleLogout}
         />
-
-        <UpdateReminder
-          enabled={!isLocked && !currentUser?.isDemoMode}
-          onOpenDetails={() => openSettingsSection("updates")}
-        />
-
-        {isLocked && (
-          <LockScreen
-            wallpaper={appearance.wallpaper}
-            username={currentUser?.username ?? "user"}
-            onUnlock={handleUnlock}
-            onLogout={handleLogout}
-          />
-        )}
-      </div>
+      )}
 
       <AppLogsDialog target={logsTarget} onClose={() => setLogsTarget(null)} />
 

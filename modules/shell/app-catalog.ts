@@ -1,21 +1,9 @@
-import {
-  Activity,
-  Bell,
-  Cpu,
-  FolderOpen,
-  HardDrive,
-  LayoutGrid,
-  Package,
-  Settings,
-  ShoppingBag,
-  TerminalSquare,
-} from "@/components/icons/platform-icons";
-import type { ComponentType } from "react";
+import type { HomeioIconName } from "@/components/icons/icon-assets";
 
 /**
  * The single source of truth for what the desktop can open.
  *
- * The window host, the dock and the command palette all read this list, so a
+ * The window host, the taskbar and the launcher all read this list, so a
  * desktop app is declared once. Window contents are not here — they close over
  * shell state and live in the shell's window registry, keyed by the same id.
  */
@@ -31,101 +19,100 @@ export type DesktopWindowId =
   | "terminal"
   | "disk-manager";
 
-type IconComponent = ComponentType<{ className?: string }>;
-
 export type DesktopWindowSpec = {
   id: DesktopWindowId;
   /** Title bar text. A window whose title is dynamic overrides it at render. */
   title: string;
-  icon: IconComponent;
-  iconClassName: string;
+  icon: HomeioIconName;
   defaultWidth: number;
   defaultHeight: number;
-  /** Second line of this window's entry in the command palette. */
+  /** Second line of this window's entry in the launcher search. */
   commandSubtitle: string;
+  /** Shown in the launcher's "Homeio" grid. */
+  inLauncher: boolean;
 };
 
 export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
   {
     id: "files",
     title: "Files",
-    icon: FolderOpen,
-    iconClassName: "size-4 text-sky-400",
+    icon: "files",
     defaultWidth: 1100,
-    defaultHeight: 679,
+    defaultHeight: 700,
     commandSubtitle: "Folder and file browser",
-  },
-  {
-    id: "settings",
-    title: "Settings",
-    icon: Settings,
-    iconClassName: "size-4 text-muted-foreground",
-    defaultWidth: 860,
-    defaultHeight: 620,
-    commandSubtitle: "System preferences",
-  },
-  {
-    id: "monitor",
-    title: "Monitor",
-    icon: Activity,
-    iconClassName: "size-4 text-primary",
-    defaultWidth: 1120,
-    defaultHeight: 700,
-    commandSubtitle: "System performance",
-  },
-  {
-    id: "notifications",
-    title: "Notifications",
-    icon: Bell,
-    iconClassName: "size-4 text-primary",
-    defaultWidth: 640,
-    defaultHeight: 520,
-    commandSubtitle: "Activity feed",
-  },
-  {
-    id: "app-store",
-    title: "App Store",
-    icon: ShoppingBag,
-    iconClassName: "size-4 text-sky-400",
-    defaultWidth: 1080,
-    defaultHeight: 680,
-    commandSubtitle: "Browse and install apps",
-  },
-  {
-    id: "custom-install",
-    title: "Install Custom App",
-    icon: Package,
-    iconClassName: "size-4 text-primary",
-    defaultWidth: 720,
-    defaultHeight: 600,
-    commandSubtitle: "Install from a compose file",
-  },
-  {
-    id: "app-settings",
-    title: "App Settings",
-    icon: Settings,
-    iconClassName: "size-4 text-primary",
-    defaultWidth: 920,
-    defaultHeight: 700,
-    commandSubtitle: "App configuration",
+    inLauncher: true,
   },
   {
     id: "terminal",
     title: "Terminal",
-    icon: TerminalSquare,
-    iconClassName: "size-4 text-emerald-400",
+    icon: "terminal",
     defaultWidth: 980,
     defaultHeight: 620,
     commandSubtitle: "Shell and logs",
+    inLauncher: true,
+  },
+  {
+    id: "monitor",
+    title: "Monitor",
+    icon: "monitor",
+    defaultWidth: 1120,
+    defaultHeight: 720,
+    commandSubtitle: "System performance",
+    inLauncher: true,
+  },
+  {
+    id: "app-store",
+    title: "App Store",
+    icon: "app-store",
+    defaultWidth: 1080,
+    defaultHeight: 700,
+    commandSubtitle: "Browse and install apps",
+    inLauncher: true,
   },
   {
     id: "disk-manager",
-    title: "Disk Manager",
-    icon: HardDrive,
-    iconClassName: "size-4 text-amber-400",
+    title: "Disks",
+    icon: "storage",
     defaultWidth: 980,
     defaultHeight: 640,
-    commandSubtitle: "Storage management",
+    commandSubtitle: "Disks and partitions",
+    inLauncher: true,
+  },
+  {
+    id: "settings",
+    title: "Settings",
+    icon: "settings",
+    defaultWidth: 980,
+    defaultHeight: 680,
+    commandSubtitle: "System preferences",
+    inLauncher: true,
+  },
+  {
+    id: "notifications",
+    title: "Notifications",
+    icon: "system",
+    defaultWidth: 640,
+    defaultHeight: 520,
+    commandSubtitle: "Activity feed",
+    inLauncher: false,
+  },
+  {
+    id: "custom-install",
+    title: "Install a custom app",
+    icon: "containers",
+    defaultWidth: 760,
+    defaultHeight: 640,
+    commandSubtitle: "Install from a compose file",
+    inLauncher: false,
+  },
+  {
+    id: "app-settings",
+    title: "App settings",
+    icon: "apps",
+    defaultWidth: 920,
+    defaultHeight: 700,
+    commandSubtitle: "App configuration",
+    inLauncher: false,
   },
 ];
 
@@ -133,24 +120,11 @@ export const DESKTOP_WINDOWS_BY_ID = new Map(
   DESKTOP_WINDOWS.map((spec) => [spec.id, spec] as const),
 );
 
-/**
- * Dock entries, in dock order. `apps` is the home grid rather than a window,
- * which is why the dock is its own list instead of a flag on the windows above.
- */
-export type DockAppId = "apps" | DesktopWindowId;
-
-export type DockAppSpec = {
-  id: DockAppId;
-  name: string;
-  icon: IconComponent;
-  iconBg: string;
-};
-
-export const DOCK_APPS: DockAppSpec[] = [
-  { id: "apps",      name: "Home",      icon: LayoutGrid,     iconBg: "bg-blue-500/80"    },
-  { id: "terminal",  name: "Terminal",  icon: TerminalSquare, iconBg: "bg-slate-700/90"   },
-  { id: "files",     name: "Files",     icon: FolderOpen,     iconBg: "bg-amber-500/80"   },
-  { id: "monitor",   name: "Monitor",   icon: Cpu,            iconBg: "bg-emerald-600/80" },
-  { id: "app-store", name: "App Store", icon: ShoppingBag,    iconBg: "bg-purple-600/80"  },
-  { id: "settings",  name: "Settings",  icon: Settings,       iconBg: "bg-zinc-600/80"    },
+/** Always in the taskbar, in this order; other open windows follow a separator. */
+export const TASKBAR_PINNED: DesktopWindowId[] = [
+  "files",
+  "terminal",
+  "monitor",
+  "app-store",
+  "settings",
 ];

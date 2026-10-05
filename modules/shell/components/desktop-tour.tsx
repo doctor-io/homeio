@@ -18,9 +18,9 @@ type Stop = {
 const STOPS: Stop[] = [
   {
     id: "apps",
-    selector: "[data-tour='apps']",
+    selector: "[data-tour='launcher']",
     title: "Everything running, in one place",
-    body: "Your apps live here, and so do containers Homeio did not install — it reads them straight from Docker.",
+    body: "All your apps open from here, or press the Super key anywhere. Containers Homeio did not install show up too.",
   },
   {
     id: "app-store",
@@ -175,26 +175,26 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
   const isLast = index === visibleStops.length - 1;
 
   return (
-    <div className="fixed inset-0 z-[80]" data-testid="desktop-tour">
+    <div className="fixed inset-0 z-[400]" data-testid="desktop-tour">
       {/* Dim everything but the anchor. Clicking away leaves, like any overlay. */}
       <button
         type="button"
         aria-label="Close tour"
         onClick={finish}
-        className="absolute inset-0 cursor-default bg-black/45 backdrop-blur-[1px]"
+        className="absolute inset-0 cursor-default"
       />
 
       {rect && (
         <div
           aria-hidden="true"
           data-testid="tour-spotlight"
-          className="pointer-events-none absolute rounded-2xl ring-2 ring-white/70 transition-all duration-300 ease-out"
+          className="pointer-events-none absolute rounded-[18px] ring-2 ring-white/80 transition-all duration-300 ease-[var(--ease-open)]"
           style={{
             top: rect.top - 6,
             left: rect.left - 6,
             width: rect.width + 12,
             height: rect.height + 12,
-            boxShadow: "0 0 0 9999px rgba(0,0,0,0.45)",
+            boxShadow: "0 0 0 9999px rgba(17,19,24,0.45)",
           }}
         />
       )}
@@ -202,23 +202,23 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
       <div
         ref={bubbleRef}
         data-testid="tour-bubble"
-        className="desktop-tour-bubble absolute w-[320px] -translate-x-1/2 rounded-2xl border border-glass-border bg-background/95 p-4 text-left shadow-2xl backdrop-blur"
+        className="desktop-tour-bubble absolute w-[320px] -translate-x-1/2 rounded-[22px] bg-surface p-[18px] text-left font-sans text-fg shadow-[var(--shadow-panel)]"
         style={
           placement
             ? { top: placement.top, left: placement.left, transform: "translateX(-50%)" }
             : { top: "50%", left: "50%", transform: "translate(-50%, -50%)" }
         }
       >
-        <p className="text-sm font-medium text-foreground">{stop.title}</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground/75">{stop.body}</p>
+        <p className="text-base font-extrabold">{stop.title}</p>
+        <p className="mt-1 text-sm leading-relaxed font-medium text-fg-2">{stop.body}</p>
 
-        <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="mt-4 flex items-center justify-between gap-3">
           <div className="flex gap-1.5" aria-hidden="true">
             {visibleStops.map((entry, position) => (
               <span
                 key={entry.id}
                 className={`h-[3px] rounded-full transition-all duration-300 ${
-                  position === index ? "w-4 bg-white" : "w-2.5 bg-white/25"
+                  position === index ? "w-4 bg-accent-fill" : "w-2.5 bg-surface-3"
                 }`}
               />
             ))}
@@ -230,14 +230,14 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
             <button
               type="button"
               onClick={finish}
-              className="cursor-pointer text-[11px] text-muted-foreground/70 hover:text-foreground"
+              className="cursor-pointer text-sm font-bold text-fg-2 hover:text-fg"
             >
               Skip
             </button>
             <button
               type="button"
               onClick={() => (isLast ? finish() : setIndex(index + 1))}
-              className="system-primary-action cursor-pointer rounded-full px-4 py-1.5 text-xs font-medium"
+              className="h-[34px] cursor-pointer rounded-full bg-accent-fill px-4 text-[13px] font-extrabold text-white hover:bg-accent-hover"
             >
               {isLast ? "Done" : "Next"}
             </button>

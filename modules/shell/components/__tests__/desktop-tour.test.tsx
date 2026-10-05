@@ -9,7 +9,7 @@ function anchors(labels: string[]) {
   document.body.innerHTML = labels
     .map((label) =>
       label === "apps"
-        ? `<div data-tour="apps">grid</div>`
+        ? `<div data-tour="launcher">grid</div>`
         : `<button aria-label="${label}">${label}</button>`,
     )
     .join("");

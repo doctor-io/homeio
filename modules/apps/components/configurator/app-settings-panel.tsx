@@ -1,6 +1,6 @@
 "use client";
 
-import type { AppActionTarget } from "@/modules/apps/components/app-grid";
+import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import {
   AppConfiguratorPanel,
   type AppConfiguratorContext,

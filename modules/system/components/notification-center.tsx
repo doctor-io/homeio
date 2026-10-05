@@ -1,0 +1,216 @@
+"use client";
+
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { Bell, Power } from "@/components/icons/platform-icons";
+import { cn } from "@/lib/utils";
+import type { useStatusBarData } from "@/modules/system/components/status-bar/use-status-bar-data";
+import {
+  nextBackupAt,
+  useBackupsState,
+  useSecurityState,
+  useTailscaleStatus,
+  useTunnelState,
+} from "@/modules/system/hooks/useQuickStatus";
+import { useSystemUpdateStatus } from "@/modules/system/hooks/useSystemUpdateStatus";
+import { useEffect, useState } from "react";
+
+// "Notifications and quick settings" from the canvas: the clock, a grid of
+// status tiles, then the notification list. A tile shows a state and opens the
+// settings section that changes it.
+
+type NotificationCenterProps = {
+  className?: string;
+  /** Owned by the shell, so the taskbar badge and this list share one state. */
+  feed: Pick<
+    ReturnType<typeof useStatusBarData>,
+    "notifications" | "unreadCount" | "markAllRead" | "clearNotifications"
+  >;
+  onOpenSettings: (sectionId?: string) => void;
+  /** Open/close animation; see CalendarWeatherPanel for why it lives here. */
+  state?: "open" | "closed";
+};
+
+type Tile = {
+  label: string;
+  detail: string;
+  icon: HomeioIconName;
+  on: boolean;
+  section?: string;
+  disabled?: boolean;
+};
+
+function useTiles(): Tile[] {
+  const { data: tailscale } = useTailscaleStatus();
+  const tunnel = useTunnelState();
+  const { data: security } = useSecurityState();
+  const { data: backups } = useBackupsState();
+  const { data: updates } = useSystemUpdateStatus();
+  const next = nextBackupAt(backups?.settings);
+
+  return [
+    {
+      label: "Tailscale",
+      detail: tailscale?.connected ? "Connected" : tailscale?.installed ? "Not connected" : "Off",
+      icon: "tailscale",
+      on: Boolean(tailscale?.connected),
+      section: "integrations",
+    },
+    {
+      label: "Public access",
+      detail: tunnel.enabled ? (tunnel.running ? "Tunnel online" : "Tunnel down") : "Off",
+      icon: "public-access",
+      on: tunnel.enabled && tunnel.running,
+      section: "integrations",
+    },
+    {
+      label: "Firewall",
+      detail: security?.firewallEnabled ? "Active" : "Off",
+      icon: "firewall",
+      on: Boolean(security?.firewallEnabled),
+      section: "security",
+    },
+    {
+      label: "Backups",
+      detail: next
+        ? `${next.toDateString() === new Date().toDateString() ? "Tonight" : next.toLocaleDateString(undefined, { weekday: "short" })} ${next.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`
+        : "Off",
+      icon: "backup",
+      on: Boolean(next),
+      section: "backup",
+    },
+    {
+      label: "Updates",
+      detail: updates?.updateAvailable
+        ? `${updates.latestVersion ?? "New version"} ready`
+        : "Up to date",
+      icon: "system",
+      on: Boolean(updates?.updateAvailable),
+      section: "updates",
+    },
+    {
+      label: "Do not disturb",
+      detail: "Coming soon",
+      icon: "do-not-disturb",
+      on: false,
+      disabled: true,
+    },
+  ];
+}
+
+export function NotificationCenter({ className, feed, onOpenSettings, state = "open" }: NotificationCenterProps) {
+  const { notifications, unreadCount, markAllRead, clearNotifications } = feed;
+  const tiles = useTiles();
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Opening the panel is reading it.
+  useEffect(() => {
+    if (unreadCount > 0) markAllRead();
+    // Only on open: marking read changes unreadCount and would loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <section
+      role="dialog"
+      aria-label="Notifications and quick settings"
+      data-state={state}
+      className={cn(
+        "homeio-anim-pop glass-panel flex w-[420px] flex-col gap-[18px] overflow-hidden rounded-[30px] p-[22px] text-fg",
+        className,
+      )}
+    >
+      <header className="flex items-end gap-3">
+        <span className="flex flex-1 flex-col">
+          <span className="text-[46px] leading-none font-extrabold tracking-[-0.03em] tabular-nums">
+            {now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+          </span>
+          <span className="mt-1.5 text-[15px] font-semibold text-fg-2">
+            {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+          </span>
+        </span>
+        <button
+          type="button"
+          aria-label="Settings"
+          className="flex size-11 items-center justify-center rounded-full bg-surface shadow-[var(--shadow-hairline)] hover:bg-surface-2"
+          onClick={() => onOpenSettings()}
+        >
+          <HomeioIcon name="settings" size={24} lift />
+        </button>
+        <button
+          type="button"
+          aria-label="Power options"
+          className="flex size-11 items-center justify-center rounded-full bg-surface text-fg shadow-[var(--shadow-hairline)] hover:bg-surface-2"
+          onClick={() => onOpenSettings("power")}
+        >
+          <Power className="size-[18px]" strokeWidth={2.4} />
+        </button>
+      </header>
+
+      <div className="grid grid-cols-2 gap-2">
+        {tiles.map((tile) => (
+          <button
+            key={tile.label}
+            type="button"
+            aria-pressed={tile.on}
+            disabled={tile.disabled}
+            onClick={() => tile.section && onOpenSettings(tile.section)}
+            className={cn(
+              "flex h-[66px] items-center gap-3 rounded-[22px] px-3.5 text-left shadow-[var(--shadow-hairline)] transition-[background-color,transform] duration-150 active:scale-[0.98]",
+              tile.on ? "bg-accent-fill text-white" : "bg-surface text-fg hover:bg-surface-2",
+              tile.disabled && "cursor-not-allowed opacity-60",
+            )}
+          >
+            <HomeioIcon name={tile.icon} size={38} lift={!tile.disabled} />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm font-extrabold">{tile.label}</span>
+              <span className="truncate text-xs font-semibold opacity-85">{tile.detail}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-0.5 flex items-baseline justify-between">
+        <h2 className="text-[17px] font-extrabold">Notifications</h2>
+        {notifications.length > 0 ? (
+          <button type="button" className="text-sm font-bold text-link hover:text-[var(--link-hover)]" onClick={clearNotifications}>
+            Clear all
+          </button>
+        ) : null}
+      </div>
+
+      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1 pb-1">
+        {notifications.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-10 text-center">
+            <span className="animate-homeio-float flex size-14 items-center justify-center rounded-[18px] bg-surface text-fg-2 shadow-[var(--shadow-hairline)]">
+              <Bell className="size-6" />
+            </span>
+            <span className="text-[15px] font-extrabold">You are all caught up</span>
+            <span className="text-sm font-medium text-fg-2">New alerts from your apps and server land here.</span>
+          </div>
+        ) : (
+          notifications.map((item) => (
+            <article
+              key={item.id}
+              className="flex gap-3 rounded-[22px] bg-surface p-3.5 shadow-[var(--shadow-hairline)]"
+            >
+              <HomeioIcon name="system" size={42} />
+              <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
+                <div className="flex justify-between gap-2">
+                  <span className="truncate text-[15px] font-extrabold">{item.title}</span>
+                  <span className="shrink-0 text-xs font-semibold text-fg-3">{item.time}</span>
+                </div>
+                <span className="text-sm font-medium text-fg-2">{item.message}</span>
+              </div>
+            </article>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}

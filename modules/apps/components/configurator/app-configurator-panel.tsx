@@ -1,7 +1,7 @@
 "use client";
 
 import type { StoreAppDetail } from "@/lib/shared/contracts/apps";
-import type { AppActionTarget } from "@/modules/apps/components/app-grid";
+import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import { ClassicFormView } from "@/modules/apps/components/configurator/classic-form-view";
 import { ComposeEditorView } from "@/modules/apps/components/configurator/compose-editor-view";
 import { ComposeRiskNotice } from "@/modules/apps/components/configurator/compose-risk-notice";

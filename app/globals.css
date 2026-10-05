@@ -54,13 +54,17 @@
   --glass-edge: rgba(255, 255, 255, 0.9);
   --glass-strong: rgba(255, 255, 255, 0.92);
   --scrim: rgba(250, 244, 236, 0.52);
+  /* Windows: a glass frame around an opaque inner card */
+  --window-glass: rgba(255, 255, 255, 0.9);
+  --window-edge: rgba(255, 255, 255, 0.95);
+  --window-control: rgba(17, 19, 24, 0.06);
 
   /* Shadows are tinted warm in light mode, like the canvas */
   --shadow-hairline: 0 1px 3px rgba(17, 19, 24, 0.08);
   --shadow-card: 0 8px 24px rgba(40, 24, 8, 0.14);
   --shadow-float: 0 12px 32px rgba(40, 24, 8, 0.18);
   --shadow-panel: 0 30px 80px rgba(40, 24, 8, 0.32);
-  --shadow-window: 0 24px 60px rgba(40, 24, 8, 0.24);
+  --shadow-window: 0 30px 80px rgba(40, 24, 8, 0.3);
 
   /* Radius scale: icon tiles, controls, cards, panels */
   --r-tile: 11px;
@@ -173,12 +177,15 @@
   --glass-edge: rgba(255, 255, 255, 0.08);
   --glass-strong: rgba(36, 38, 46, 0.92);
   --scrim: rgba(6, 7, 10, 0.55);
+  --window-glass: rgba(24, 25, 30, 0.9);
+  --window-edge: rgba(255, 255, 255, 0.08);
+  --window-control: rgba(255, 255, 255, 0.08);
 
   --shadow-hairline: 0 1px 3px rgba(0, 0, 0, 0.3);
   --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.3);
   --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.4);
   --shadow-panel: 0 30px 80px rgba(0, 0, 0, 0.5);
-  --shadow-window: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --shadow-window: 0 30px 80px rgba(0, 0, 0, 0.5);
 
   --system-shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
@@ -263,6 +270,9 @@
   --color-glass-edge: var(--glass-edge);
   --color-glass-strong: var(--glass-strong);
   --color-scrim: var(--scrim);
+  --color-window-glass: var(--window-glass);
+  --color-window-edge: var(--window-edge);
+  --color-window-control: var(--window-control);
 
   --shadow-hairline: var(--shadow-hairline);
   --shadow-card: var(--shadow-card);
@@ -363,6 +373,49 @@
 .homeio-anim-dialog[data-state="closed"] {
   animation: homeio-dialog-out var(--dur-close) var(--ease-close) both;
 }
+/* Windows: open and close from the "13 · Motion" board; minimize drops toward
+   the taskbar and stays mounted, so a window keeps its state while hidden. */
+@keyframes homeio-window-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    transform: translateY(8px);
+  }
+}
+@keyframes homeio-window-out {
+  to {
+    opacity: 0;
+    scale: 0.96;
+    transform: translateY(6px);
+  }
+}
+.homeio-window[data-state="open"] {
+  animation: homeio-window-in var(--dur-open) var(--ease-open) both;
+}
+.homeio-window[data-state="closing"] {
+  animation: homeio-window-out var(--dur-close) var(--ease-close) both;
+  pointer-events: none;
+}
+.homeio-window[data-state="minimized"] {
+  opacity: 0;
+  scale: 0.6;
+  transform: translateY(40vh);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease-close),
+    scale 220ms var(--ease-close),
+    transform 220ms var(--ease-close),
+    visibility 0s linear 220ms;
+}
+.homeio-window[data-state="open"][data-restored="true"] {
+  animation: none;
+  transition:
+    opacity var(--dur-open) var(--ease-open),
+    scale var(--dur-open) var(--ease-open),
+    transform var(--dur-open) var(--ease-open);
+}
+
 .homeio-anim-pop {
   transform-origin: var(
     --radix-dropdown-menu-content-transform-origin,
