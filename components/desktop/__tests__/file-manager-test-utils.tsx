@@ -56,9 +56,18 @@ vi.mock("@/modules/files/hooks/useTrashActions", () => ({
   useEmptyTrash: (...args: unknown[]) => mockUseEmptyTrash(...args),
 }));
 
-vi.mock("@/modules/files/hooks/useNetworkShares", () => ({
-  useNetworkShares: (...args: unknown[]) => mockUseNetworkShares(...args),
-}));
+vi.mock("@/modules/files/hooks/useNetworkShares", () => {
+  const idle = { isPending: false, isError: false, error: null, mutate: () => undefined, mutateAsync: async () => ({ servers: [], shares: [] }) };
+  return {
+    useNetworkShares: (...args: unknown[]) => mockUseNetworkShares(...args),
+    useDiscoverNetworkServers: () => idle,
+    useDiscoverNetworkShares: () => idle,
+    useCreateNetworkShare: () => idle,
+    useMountNetworkShare: () => idle,
+    useUnmountNetworkShare: () => idle,
+    useRemoveNetworkShare: () => idle,
+  };
+});
 
 vi.mock("@/modules/system/hooks/useSystemMetrics", () => ({
   useSystemMetrics: (...args: unknown[]) => mockUseSystemMetrics(...args),
@@ -87,16 +96,8 @@ vi.mock("@/modules/files/hooks/useLocalFolderShares", () => ({
   useDeleteLocalFolderShare: (...args: unknown[]) => mockUseDeleteLocalFolderShare(...args),
 }));
 
-vi.mock("@/modules/files/components/dialogs/network-storage-dialog", () => ({
-  NetworkStorageDialog: () => null,
-}));
-
 vi.mock("@/modules/files/components/dialogs/google-drive-dialog", () => ({
   GoogleDriveDialog: () => null,
-}));
-
-vi.mock("@/modules/files/components/dialogs/usb-storage-dialog", () => ({
-  UsbStorageDialog: () => null,
 }));
 
 export function renderFileManager() {

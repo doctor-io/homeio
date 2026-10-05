@@ -193,6 +193,13 @@ export function FileManager() {
     () => (isDemoMode ? [] : getRemovableItems(usbDrivesQuery.drives)),
     [isDemoMode, usbDrivesQuery.drives],
   );
+  // At a USB drive's root, the drive itself (for its card and its name).
+  const currentUsbDrive = useMemo(() => {
+    const item = removableItems.find(
+      (candidate) => candidate.path.join("/") === state.currentPath.join("/"),
+    );
+    return item ? usbDrivesQuery.drives.find((drive) => drive.id === item.driveId) ?? null : null;
+  }, [removableItems, state.currentPath, usbDrivesQuery.drives]);
   const driveItems = useMemo(
     () =>
       isDemoMode
@@ -409,6 +416,8 @@ export function FileManager() {
       cloudItems={driveItems}
       activeDriveConnection={activeDriveConnection}
       removableItems={removableItems}
+      currentUsbDrive={currentUsbDrive}
+      usbEjecting={usbDrivesQuery.isEjecting}
       onMountDrive={usbDrivesQuery.mount}
       onEjectDrive={usbDrivesQuery.eject}
       onCancelUpload={() => uploadAbortControllerRef.current?.abort()}
@@ -467,9 +476,7 @@ export function FileManager() {
       showBackgroundContextMenu={state.showBackgroundContextMenu}
       showContextMenu={state.showContextMenu}
       showEmptyTrashConfirm={state.showEmptyTrashConfirm}
-      showNetworkDialog={state.showNetworkDialog && !isDemoMode}
       showGoogleDriveDialog={state.showGoogleDriveDialog && !isDemoMode}
-      showUsbDialog={state.showUsbDialog && !isDemoMode}
       sidebarSections={sidebarSections}
       sortedEntries={visibleEntries}
       storage={storageSummary}

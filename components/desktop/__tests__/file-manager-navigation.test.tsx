@@ -117,4 +117,11 @@ describe("FileManager navigation", () => {
       expect(screen.getByText(/trash emptied/i)).toBeTruthy();
     });
   });
+
+  it("opens Network storage with the form from the sidebar's Add a share", async () => {
+    await renderFileManager();
+    fireEvent.click(screen.getByRole("button", { name: "Add a share" }));
+    expect(await screen.findByRole("heading", { name: "Network storage" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Add a network share" })).toBeTruthy();
+  });
 });

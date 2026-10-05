@@ -8,9 +8,7 @@ import {
   RenameEntryDialog,
   UploadProgressDialog,
 } from "@/modules/files/components/dialogs/file-manager-dialogs";
-import { NetworkStorageDialog } from "@/modules/files/components/dialogs/network-storage-dialog";
 import { GoogleDriveDialog } from "@/modules/files/components/dialogs/google-drive-dialog";
-import { UsbStorageDialog } from "@/modules/files/components/dialogs/usb-storage-dialog";
 import { ConflictDialog } from "@/modules/files/components/dialogs/conflict-dialog";
 import { TransferDialog } from "@/modules/files/components/dialogs/transfer-dialog";
 import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
@@ -46,9 +44,7 @@ type FileManagerDialogLayerProps = {
   showEmptyTrashConfirm: boolean;
   confirmDeleteForever: FileEntry[] | null;
   canSelectAll: boolean;
-  showNetworkDialog: boolean;
   showGoogleDriveDialog: boolean;
-  showUsbDialog: boolean;
   trashItemCount: number;
   uploadPending: boolean;
   uploadProgress: { loaded: number; total: number } | null;
@@ -75,11 +71,7 @@ type FileManagerDialogLayerProps = {
   onConflictResolution: (choice: ConflictChoice | "stop", forRest: boolean) => void;
   onCloseTransferDialog: () => void;
   onConfirmTransfer: (entries: FileEntry[], operation: "copy" | "move", destinationPath: string) => void;
-  onCloseNetworkDialog: () => void;
   onCloseGoogleDriveDialog: () => void;
-  onCloseUsbDialog: () => void;
-  onNavigateToNetwork: () => void;
-  onNavigateToUsb: (path: string[]) => void;
   onCopyContextEntry: () => void;
   onCopyContextPath: () => void;
   onCutContextEntry: () => void;
@@ -118,9 +110,7 @@ export function FileManagerDialogLayer({
   onCloseContextMenu,
   onCloseCreateEntryDialog,
   onCloseFileInfoDialog,
-  onCloseNetworkDialog,
   onCloseGoogleDriveDialog,
-  onCloseUsbDialog,
   onCloseRenameDialog,
   onConfirmEmptyTrash,
   onConflictResolution,
@@ -136,8 +126,6 @@ export function FileManagerDialogLayer({
   onUnzipContextEntry,
   onGetInfoContextEntry,
   onMoveContextEntryToTrash,
-  onNavigateToNetwork,
-  onNavigateToUsb,
   onOpenContextEntry,
   onOpenCreateEntryDialog,
   onPasteIntoBackground,
@@ -155,9 +143,7 @@ export function FileManagerDialogLayer({
   showBackgroundContextMenu,
   showContextMenu,
   showEmptyTrashConfirm,
-  showNetworkDialog,
   showGoogleDriveDialog,
-  showUsbDialog,
   trashItemCount,
   uploadPending,
   uploadProgress,
@@ -287,21 +273,9 @@ export function FileManagerDialogLayer({
         />
       ) : null}
 
-      <NetworkStorageDialog
-        isOpen={showNetworkDialog}
-        onClose={onCloseNetworkDialog}
-        onNavigateToNetwork={onNavigateToNetwork}
-      />
-
       <GoogleDriveDialog
         isOpen={showGoogleDriveDialog}
         onClose={onCloseGoogleDriveDialog}
-      />
-
-      <UsbStorageDialog
-        isOpen={showUsbDialog}
-        onClose={onCloseUsbDialog}
-        onNavigateToUsb={(path) => { onNavigateToUsb(path); onCloseUsbDialog(); }}
       />
     </>
   );

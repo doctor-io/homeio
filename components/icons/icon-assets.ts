@@ -46,6 +46,8 @@ export const HOMEIO_ICONS = {
   nas: `${HOMEIO}/nas.svg`,
   "usb-drive": `${HOMEIO}/usb-drive.svg`,
   "add-share": `${HOMEIO}/add-share.svg`,
+  "cloud-on-demand": `${HOMEIO}/cloud-on-demand.svg`,
+  "secret-key": `${HOMEIO}/secret-key.svg`,
 } as const;
 
 export type HomeioIconName = keyof typeof HOMEIO_ICONS;

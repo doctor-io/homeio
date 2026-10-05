@@ -1,8 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { cn } from "@/lib/utils";
-import { FILES_PANEL_INSET } from "@/modules/files/components/file-manager-surface";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
 import {
   useGoogleDriveFiles,
   useGoogleDriveDeleteFile,
@@ -11,16 +10,18 @@ import {
   buildDriveDownloadUrl,
 } from "@/modules/files/hooks/useGoogleDriveFiles";
 import type { DriveFileEntry } from "@/lib/shared/contracts/google-drive";
+import { formatFileSize, formatShortDate } from "@/modules/files/components/file-manager-presenters";
+
+// "Google Drive in Files" from the canvas: the Drive as a place, folders as
+// cards and files in a list. Files are fetched when opened, never synced.
 import {
-  Cloud,
+  Download,
+  ExternalLink,
+  File,
+  FolderPlus,
   Loader2,
   Trash2,
-  FolderOpen,
-  Download,
   Upload,
-  Plus,
-  ChevronRight,
-  File,
 } from "@/components/icons/platform-icons";
 
 type NavEntry = { id: string; name: string };
@@ -28,26 +29,23 @@ type NavEntry = { id: string; name: string };
 type Props = {
   connectionId: string;
   accountEmail: string;
+  /** Opens the Google Drive dialog: add or disconnect accounts. */
+  onManageAccounts: () => void;
 };
 
 function formatSize(bytes: number | null): string {
-  if (bytes == null) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return bytes == null ? "" : formatFileSize(bytes);
 }
 
 function formatDate(iso: string | null): string {
-  if (!iso) return "";
-  return new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return iso ? formatShortDate(new Date(iso)) : "";
 }
 
 function isGoogleNative(mimeType: string): boolean {
   return mimeType.startsWith("application/vnd.google-apps.");
 }
 
-export function GoogleDrivePanel({ connectionId, accountEmail }: Props) {
+export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts }: Props) {
   const [navStack, setNavStack] = useState<NavEntry[]>([{ id: "root", name: "My Drive" }]);
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
@@ -94,223 +92,219 @@ export function GoogleDrivePanel({ connectionId, accountEmail }: Props) {
   }
 
   const entries = browseQuery.data?.entries ?? [];
+  const folders = entries.filter((entry) => entry.isFolder);
+  const files = entries.filter((entry) => !entry.isFolder);
+  const round =
+    "flex size-11 shrink-0 items-center justify-center rounded-full bg-surface text-fg shadow-[var(--shadow-hairline)] transition-colors hover:bg-surface-2";
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Header */}
-      <div className={cn("flex shrink-0 items-center justify-between border-b border-glass-border/50 px-4 py-2.5", FILES_PANEL_INSET)}>
-        {/* Breadcrumb */}
-        <nav className="flex min-w-0 items-center gap-1 text-xs">
-          <Cloud className="size-3.5 shrink-0 text-sky-400" />
-          {navStack.map((seg, i) => (
-            <span key={seg.id} className="flex items-center gap-1">
-              {i > 0 && <ChevronRight className="size-3 shrink-0 text-muted-foreground/40" />}
-              <button
-                onClick={() => navigateTo(i)}
-                className={cn(
-                  "max-w-[120px] truncate transition-colors",
-                  i === navStack.length - 1
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {seg.name}
-              </button>
-            </span>
-          ))}
-        </nav>
-
-        {/* Toolbar actions */}
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            onClick={() => setShowNewFolder((v) => !v)}
-            title="New folder"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-background/50 hover:text-foreground"
-          >
-            <Plus className="size-4" />
-          </button>
-          <button
-            onClick={() => uploadRef.current?.click()}
-            title="Upload files"
-            disabled={uploadFiles.isPending}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-background/50 hover:text-foreground disabled:opacity-40"
-          >
-            {uploadFiles.isPending ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Upload className="size-4" />
-            )}
-          </button>
-          <input
-            ref={uploadRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => handleUpload(e.target.files)}
-          />
+    <div className="relative flex h-full flex-col overflow-hidden font-sans text-fg">
+      <div className="flex shrink-0 items-end gap-2.5 px-[22px] pt-[22px] pb-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          {navStack.length > 1 ? (
+            <nav aria-label="Drive path" className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-fg-2">
+              {navStack.slice(0, -1).map((segment, index) => (
+                <span key={segment.id} className="flex min-w-0 items-center gap-1.5">
+                  {index > 0 ? <span aria-hidden="true">›</span> : null}
+                  <button type="button" onClick={() => navigateTo(index)} className="max-w-40 truncate hover:text-fg hover:underline">
+                    {index === 0 ? "Google Drive" : segment.name}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          ) : null}
+          <h1 className="truncate text-[32px] leading-tight font-extrabold tracking-[-0.02em]">
+            {navStack.length > 1 ? current.name : "Google Drive"}
+          </h1>
+          <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg-2">
+            <span className="truncate">{accountEmail}</span>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={onManageAccounts} className="shrink-0 text-link hover:underline">
+              Manage accounts
+            </button>
+          </span>
         </div>
+        <span className="hidden h-9 shrink-0 items-center gap-2 self-center rounded-full bg-surface px-3 text-[13px] font-bold text-fg-2 shadow-[var(--shadow-hairline)] @3xl/files:flex">
+          <HomeioIcon name="cloud-on-demand" size={18} />
+          Opened on demand, not synced
+        </span>
+        <button type="button" onClick={() => setShowNewFolder((value) => !value)} aria-label="New folder" title="New folder" className={round}>
+          <FolderPlus className="size-[18px]" />
+        </button>
+        <button
+          type="button"
+          onClick={() => uploadRef.current?.click()}
+          disabled={uploadFiles.isPending}
+          className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent-fill px-5 text-[15px] font-bold text-white transition-[filter] hover:brightness-110 disabled:opacity-60"
+        >
+          {uploadFiles.isPending ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+          <span className="hidden @3xl/files:inline">Upload</span>
+        </button>
+        <input ref={uploadRef} type="file" multiple className="hidden" onChange={(event) => handleUpload(event.target.files)} />
       </div>
 
-      {/* New folder input */}
-      {showNewFolder && (
-        <div className={cn("flex shrink-0 items-center gap-2 border-b border-glass-border/40 px-4 py-2", FILES_PANEL_INSET)}>
-          <input
-            autoFocus
-            type="text"
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleCreateFolder();
-              if (e.key === "Escape") { setShowNewFolder(false); setNewFolderName(""); }
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[22px] pt-4 pb-6">
+        {showNewFolder ? (
+          <form
+            className="flex shrink-0 items-center gap-3 rounded-[18px] bg-surface py-2 pr-2 pl-3 shadow-[var(--shadow-hairline)]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleCreateFolder();
             }}
-            placeholder="Folder name"
-            className="h-7 flex-1 rounded-md border border-glass-border/60 bg-background/40 px-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/40"
-          />
-          <button
-            onClick={handleCreateFolder}
-            disabled={!newFolderName.trim() || createFolder.isPending}
-            className="rounded-md bg-primary/15 px-2.5 py-1 text-2xs font-medium text-primary transition-colors hover:bg-primary/25 disabled:opacity-40"
           >
-            {createFolder.isPending ? <Loader2 className="size-3 animate-spin" /> : "Create"}
-          </button>
-        </div>
-      )}
+            <HomeioIcon name="folder-data" size={30} />
+            <input
+              autoFocus
+              aria-label="New folder name"
+              value={newFolderName}
+              onChange={(event) => setNewFolderName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setShowNewFolder(false);
+                  setNewFolderName("");
+                }
+              }}
+              placeholder="Folder name"
+              className="h-9 min-w-0 flex-1 bg-transparent text-[15px] font-semibold outline-none placeholder:text-fg-3"
+            />
+            <button
+              type="submit"
+              disabled={!newFolderName.trim() || createFolder.isPending}
+              className="h-9 rounded-full bg-accent-fill px-4 text-sm font-extrabold text-white disabled:opacity-50"
+            >
+              {createFolder.isPending ? <Loader2 className="size-4 animate-spin" /> : "Create"}
+            </button>
+          </form>
+        ) : null}
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto px-2 py-2">
         {browseQuery.isLoading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="size-6 animate-spin text-muted-foreground/50" />
-          </div>
+          <Loader2 className="mt-16 size-6 animate-spin self-center text-fg-3" />
         ) : browseQuery.isError ? (
-          <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-            <Cloud className="size-10 text-muted-foreground/20" />
-            <p className="text-sm text-status-red">
-              {browseQuery.error instanceof Error ? browseQuery.error.message : "Failed to load"}
+          <div className="mt-12 flex flex-col items-center gap-3 text-center">
+            <p className="text-[15px] font-bold text-danger-ink">
+              {browseQuery.error instanceof Error ? browseQuery.error.message : "Drive didn’t answer"}
             </p>
             <button
+              type="button"
               onClick={() => void browseQuery.refetch()}
-              className="rounded-md bg-background/50 px-3 py-1 text-2xs text-muted-foreground hover:text-foreground"
+              className="h-10 rounded-full bg-surface-2 px-4 text-sm font-bold hover:bg-surface-3"
             >
-              Retry
+              Try again
             </button>
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-            <FolderOpen className="size-10 text-muted-foreground/20" />
-            <p className="text-sm text-muted-foreground">This folder is empty</p>
-          </div>
+          <p className="mt-16 self-center text-sm font-semibold text-fg-2">This folder is empty</p>
         ) : (
-          <div className="flex flex-col gap-0.5">
-            {entries.map((entry) => (
-              <div
-                key={entry.id}
-                className="group flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-background/50"
-              >
-                {/* Icon */}
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-glass-border/40 bg-background/40">
-                  {entry.isFolder ? (
-                    <FolderOpen className="size-4 text-amber-400/80" />
-                  ) : (
-                    <File className="size-4 text-muted-foreground/60" />
-                  )}
-                </span>
-
-                {/* Name + meta */}
-                <button
-                  onClick={() => entry.isFolder && navigateInto(entry)}
-                  className={cn(
-                    "flex min-w-0 flex-1 flex-col text-left",
-                    entry.isFolder ? "cursor-pointer" : "cursor-default",
-                  )}
-                >
-                  <span className="truncate text-sm font-medium text-foreground">
-                    {entry.name}
-                  </span>
-                  <span className="text-3xs text-muted-foreground/50">
-                    {[formatSize(entry.size), formatDate(entry.modifiedAt)].filter(Boolean).join(" · ")}
-                    {isGoogleNative(entry.mimeType) && (
-                      <span className="ml-1 rounded-sm bg-sky-500/10 px-1 py-0.5 text-3xs text-sky-400">
-                        Google
+          <>
+            {folders.length > 0 ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3">
+                {folders.map((folder) => (
+                  <div key={folder.id} className="group relative">
+                    <button
+                      type="button"
+                      onClick={() => navigateInto(folder)}
+                      className="flex w-full flex-col items-start gap-3 rounded-[20px] bg-surface p-4 text-left shadow-[var(--shadow-hairline)] transition-colors hover:bg-surface-2"
+                    >
+                      <HomeioIcon name="folder-data" size={56} lift />
+                      <span className="flex w-full min-w-0 flex-col gap-0.5 pr-6">
+                        <span className="truncate text-[15px] font-bold">{folder.name}</span>
+                        <span className="truncate text-[13px] font-medium text-fg-2">{formatDate(folder.modifiedAt) || "Folder"}</span>
                       </span>
-                    )}
-                  </span>
-                </button>
-
-                {/* Actions */}
-                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                  {!entry.isFolder && !isGoogleNative(entry.mimeType) && (
-                    <a
-                      href={buildDriveDownloadUrl(connectionId, entry.id, entry.name, entry.mimeType)}
-                      download={entry.name}
-                      title="Download"
-                      className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-background/50 hover:text-foreground"
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirm(folder)}
+                      aria-label={`Delete ${folder.name}`}
+                      className="absolute right-2 bottom-3 flex size-8 items-center justify-center rounded-full text-fg-2 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-danger-soft hover:text-danger-ink focus-visible:opacity-100"
                     >
-                      <Download className="size-3.5" />
-                    </a>
-                  )}
-                  {!entry.isFolder && isGoogleNative(entry.mimeType) && entry.webViewLink && (
-                    <a
-                      href={entry.webViewLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Open in Google Drive"
-                      className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-background/50 hover:text-sky-400"
-                    >
-                      <Cloud className="size-3.5" />
-                    </a>
-                  )}
-                  <button
-                    onClick={() => setDeleteConfirm(entry)}
-                    title="Delete"
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-background/50 hover:text-status-red"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
+                      <Trash2 className="size-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            ) : null}
+            {files.length > 0 ? (
+              <div className="flex flex-col overflow-hidden rounded-[20px] bg-surface shadow-[var(--shadow-hairline)]">
+                {files.map((file) => {
+                  const native = isGoogleNative(file.mimeType);
+                  return (
+                    <div key={file.id} className="group flex h-[54px] items-center gap-3 border-b border-line px-4 text-sm font-semibold last:border-b-0">
+                      <File className="size-5 shrink-0 text-fg-2" />
+                      <span className="min-w-0 flex-1 truncate font-extrabold">{file.name}</span>
+                      <span className="hidden w-28 shrink-0 text-fg-2 @xl/files:block">
+                        {native ? "Google document" : formatSize(file.size)}
+                      </span>
+                      <span className="hidden w-24 shrink-0 text-fg-2 @2xl/files:block">{formatDate(file.modifiedAt)}</span>
+                      {native && file.webViewLink ? (
+                        <a
+                          href={file.webViewLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-3.5 text-[13px] font-bold hover:bg-surface-3"
+                        >
+                          <ExternalLink className="size-3.5" />
+                          Open in Drive
+                        </a>
+                      ) : (
+                        <a
+                          href={buildDriveDownloadUrl(connectionId, file.id, file.name, file.mimeType)}
+                          download={file.name}
+                          className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-3.5 text-[13px] font-bold hover:bg-surface-3"
+                        >
+                          <Download className="size-3.5" />
+                          Download
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirm(file)}
+                        aria-label={`Delete ${file.name}`}
+                        className="flex size-8 shrink-0 items-center justify-center rounded-full text-fg-2 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-danger-soft hover:text-danger-ink focus-visible:opacity-100"
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </>
         )}
       </div>
 
-      {/* Footer */}
-      <div className={cn("shrink-0 border-t border-glass-border/50 px-4 py-2", FILES_PANEL_INSET)}>
-        <p className="text-2xs text-muted-foreground/50 truncate">
-          <Cloud className="mr-1 inline-block size-3 text-sky-400/70" />
-          {accountEmail}
-        </p>
-      </div>
-
-      {/* Delete confirm overlay */}
-      {deleteConfirm && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 backdrop-blur-sm">
-          <div className="w-72 rounded-xl border border-glass-border bg-popover/96 p-5 shadow-xl shadow-black/30">
-            <p className="text-sm font-medium text-foreground">
-              Delete &ldquo;{deleteConfirm.name}&rdquo;?
-            </p>
-            <p className="mt-1 text-2xs text-muted-foreground">
-              This will move the file to Google Drive Trash.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
+      {deleteConfirm ? (
+        <div className="homeio-anim-overlay absolute inset-0 z-20 flex items-center justify-center bg-scrim px-4 backdrop-blur-[4px]" data-state="open">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={`Delete ${deleteConfirm.name}?`}
+            data-state="open"
+            className="homeio-anim-dialog flex w-full max-w-[420px] flex-col gap-3 rounded-[28px] bg-surface p-6 shadow-[var(--shadow-panel)]"
+          >
+            <h3 className="text-[22px] leading-tight font-extrabold">Delete “{deleteConfirm.name}”?</h3>
+            <p className="text-[15px] font-medium text-fg-2">It goes to the Trash of your Google Drive.</p>
+            <div className="mt-1 flex justify-end gap-2.5">
               <button
+                type="button"
+                autoFocus
                 onClick={() => setDeleteConfirm(null)}
-                className="rounded-md px-3 py-1.5 text-2xs text-muted-foreground hover:text-foreground"
+                className="h-11 rounded-full bg-surface-2 px-5 text-[15px] font-bold hover:bg-surface-3"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => handleDelete(deleteConfirm)}
                 disabled={deleteFile.isPending}
-                className="flex items-center gap-1.5 rounded-md bg-status-red/15 px-3 py-1.5 text-2xs font-medium text-status-red transition-colors hover:bg-status-red/25 disabled:opacity-40"
+                className="flex h-11 items-center gap-2 rounded-full bg-danger-fill px-5 text-[15px] font-extrabold text-white hover:brightness-110 disabled:opacity-60"
               >
-                {deleteFile.isPending && <Loader2 className="size-3 animate-spin" />}
+                {deleteFile.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
                 Delete
               </button>
             </div>
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

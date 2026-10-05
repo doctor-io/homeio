@@ -247,11 +247,13 @@ export function FileManagerSidebar({
               key={item.path.join("/")}
               active={isPathActive(item.path, currentPath)}
               icon={placeIcon("google-drive")}
-              label={item.name}
+              label={cloudItems.length === 1 ? "Google Drive" : item.name}
               onClick={() => onNavigateToPath(item.path)}
             />
           ))}
-          <PlaceRow dimmed icon={placeIcon("google-drive")} label="Add Google Drive" onClick={onOpenGoogleDriveDialog} />
+          {cloudItems.length === 0 ? (
+            <PlaceRow dimmed icon={placeIcon("google-drive")} label="Add Google Drive" onClick={onOpenGoogleDriveDialog} />
+          ) : null}
         </>
       ) : null}
 

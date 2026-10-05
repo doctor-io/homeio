@@ -4,6 +4,9 @@ import { FileManagerSidebar, FileManagerToolbar, type FileManagerSidebarItem, ty
 import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Upload } from "@/components/icons/platform-icons";
+import { NetworkStoragePage } from "@/modules/files/components/places/network-storage-page";
+import { UsbDriveCard } from "@/modules/files/components/places/usb-drive-card";
+import type { UsbDrive } from "@/lib/shared/contracts/usb";
 import { FileViewer } from "@/modules/files/components/viewers/file-viewer";
 import { normalizePathForDisplay } from "@/modules/files/components/file-manager-presenters";
 import { SelectionBar } from "@/modules/files/components/content/selection-bar";
@@ -81,6 +84,9 @@ type FileManagerViewProps = {
   cloudItems: CloudSidebarItem[];
   activeDriveConnection: { id: string; email: string } | null;
   removableItems: RemovableSidebarItem[];
+  /** The USB drive whose root is open, if any. */
+  currentUsbDrive: UsbDrive | null;
+  usbEjecting: boolean;
   onMountDrive: (driveId: string) => void;
   onEjectDrive: (driveId: string) => void;
   onCancelUpload: () => void;
@@ -114,9 +120,7 @@ type FileManagerViewProps = {
   showBackgroundContextMenu: { x: number; y: number } | null;
   showContextMenu: ContextMenuState | null;
   showEmptyTrashConfirm: boolean;
-  showNetworkDialog: boolean;
   showGoogleDriveDialog: boolean;
-  showUsbDialog: boolean;
   sidebarSections: FileManagerSidebarSection[];
   sortedEntries: FileEntry[];
   storage: StorageGauge;
@@ -174,6 +178,8 @@ export function FileManagerView({
   cloudItems,
   activeDriveConnection,
   removableItems,
+  currentUsbDrive,
+  usbEjecting,
   onMountDrive,
   onEjectDrive,
   onCancelUpload,
@@ -203,9 +209,7 @@ export function FileManagerView({
   showBackgroundContextMenu,
   showContextMenu,
   showEmptyTrashConfirm,
-  showNetworkDialog,
   showGoogleDriveDialog,
-  showUsbDialog,
   sidebarSections,
   sortedEntries,
   storage,
@@ -227,12 +231,17 @@ export function FileManagerView({
   // measure and no observer to mis-time. This state only remembers whether the
   // user opened the list while it was hidden.
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Bumped by the sidebar's "Add a share": the Network page opens with the form.
+  const [addShareRequest, setAddShareRequest] = useState(0);
+  const isNetworkPage = currentPath.length === 1 && currentPath[0] === "Network";
 
   const title = isTrashView
     ? "Trash"
     : isStarredView
       ? "Starred"
-      : currentPathForDisplay.length > 0
+      : currentUsbDrive
+        ? currentUsbDrive.label
+        : currentPathForDisplay.length > 0
         ? currentPathForDisplay[currentPathForDisplay.length - 1]!
         : "Data";
   const subtitle = describeFolder({
@@ -272,7 +281,11 @@ export function FileManagerView({
           navigateToPath(path);
           setSidebarOpen(false);
         }}
-        onOpenNetworkDialog={() => dispatch({ type: "SHOW_NETWORK_DIALOG" })}
+        onOpenNetworkDialog={() => {
+          navigateToPath(["Network"]);
+          setAddShareRequest((count) => count + 1);
+          setSidebarOpen(false);
+        }}
         onOpenGoogleDriveDialog={() => dispatch({ type: "SHOW_GOOGLE_DRIVE_DIALOG" })}
         onMountDrive={onMountDrive}
         onEjectDrive={onEjectDrive}
@@ -282,6 +295,21 @@ export function FileManagerView({
           <GoogleDrivePanel
             connectionId={activeDriveConnection.id}
             accountEmail={activeDriveConnection.email}
+            onManageAccounts={() => dispatch({ type: "SHOW_GOOGLE_DRIVE_DIALOG" })}
+          />
+        </div>
+      ) : isNetworkPage ? (
+        <div
+          className={cn(
+            "relative min-w-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-bg @2xl/files:flex",
+            sidebarOpen ? "hidden" : "flex",
+          )}
+        >
+          <NetworkStoragePage
+            key={addShareRequest}
+            openAddForm={addShareRequest > 0}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenShare={(share) => navigateToPath(share.mountPath.split("/").filter(Boolean))}
           />
         </div>
       ) : (
@@ -297,7 +325,7 @@ export function FileManagerView({
             currentPath={currentPath}
             currentPathForDisplay={currentPathForDisplay}
             rootLabel="Data"
-            showPath={!isTrashView && !isStarredView}
+            showPath={!isTrashView && !isStarredView && !currentUsbDrive}
             title={title}
             subtitle={subtitle}
             canUpload={canUpload}
@@ -322,6 +350,16 @@ export function FileManagerView({
             }}
           />
         </div>
+        {currentUsbDrive ? (
+          <UsbDriveCard
+            drive={currentUsbDrive}
+            ejecting={usbEjecting}
+            onEject={() => {
+              onEjectDrive(currentUsbDrive.id);
+              navigateToPath([]);
+            }}
+          />
+        ) : null}
         <FileManagerFileArea
           directoryErrorMessage={directoryErrorMessage}
           directoryIsError={directoryIsError}
@@ -480,9 +518,7 @@ export function FileManagerView({
         }}
         onEmptyTrash={actions.handleEmptyTrash}
         onSelectAll={onSelectAll}
-        showNetworkDialog={showNetworkDialog}
         showGoogleDriveDialog={showGoogleDriveDialog}
-        showUsbDialog={showUsbDialog}
         trashItemCount={trashItemCount}
         uploadPending={uploadPending}
         uploadProgress={uploadProgress}
@@ -495,9 +531,7 @@ export function FileManagerView({
         onCloseContextMenu={() => dispatch({ type: "HIDE_CONTEXT_MENU" })}
         onCloseCreateEntryDialog={() => dispatch({ type: "CLOSE_CREATE_ENTRY_DIALOG" })}
         onCloseFileInfoDialog={() => dispatch({ type: "CLOSE_FILE_INFO_DIALOG" })}
-        onCloseNetworkDialog={() => dispatch({ type: "HIDE_NETWORK_DIALOG" })}
         onCloseGoogleDriveDialog={() => dispatch({ type: "HIDE_GOOGLE_DRIVE_DIALOG" })}
-        onCloseUsbDialog={() => dispatch({ type: "HIDE_USB_DIALOG" })}
         onCloseRenameDialog={() => dispatch({ type: "CLOSE_RENAME_DIALOG" })}
         onConfirmEmptyTrash={() => {
           void actions.confirmEmptyTrash();
@@ -519,13 +553,6 @@ export function FileManagerView({
         onUnzipContextEntry={() => showContextMenu && void actions.handleUnzipEntry(showContextMenu.entry)}
         onGetInfoContextEntry={() => showContextMenu && void actions.handleGetInfo(showContextMenu.entry)}
         onMoveContextEntryToTrash={() => showContextMenu && void actions.handleMoveToTrash(showContextMenu.targets)}
-        onNavigateToNetwork={() => {
-          dispatch({ type: "NAVIGATE_TO_PATH", path: ["Network"] });
-          dispatch({ type: "HIDE_NETWORK_DIALOG" });
-        }}
-        onNavigateToUsb={(path) => {
-          dispatch({ type: "NAVIGATE_TO_PATH", path });
-        }}
         onOpenContextEntry={() => showContextMenu && navigateTo(showContextMenu.entry)}
         onOpenCreateEntryDialog={(kind) => dispatch({ type: "OPEN_CREATE_ENTRY_DIALOG", kind })}
         onPasteIntoBackground={() => {
