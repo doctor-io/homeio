@@ -59,7 +59,7 @@ import { toast } from "sonner";
 import { ConnectionLostScreen } from "./connection-lost-screen";
 import { DesktopWallpaper } from "./desktop-wallpaper";
 import { Launcher } from "./launcher";
-import { LockScreen } from "./lock-screen";
+import { SignInScreen } from "./sign-in-screen";
 import { RebootOverlay } from "./reboot-overlay";
 import { SessionLoadingScreen } from "./session-loading-screen";
 import { Terminal } from "./terminal";
@@ -460,12 +460,11 @@ function DesktopShellInner() {
         const json = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        throw new Error(json.error ?? "Invalid password");
+        throw new Error(json.error ?? "That password didn't work.");
       }
-
-      setLockState(false);
+      // The lock screen plays its hand-off animation, then calls onUnlocked.
     },
-    [setLockState],
+    [],
   );
 
   const focusedWindow = topWindow(windows);
@@ -739,11 +738,13 @@ function DesktopShellInner() {
       />
 
       {isLocked && (
-        <LockScreen
-          wallpaper={resolveWallpaperSrc(appearance.wallpaper, resolvedTheme)}
-          username={currentUser?.username ?? "user"}
+        <SignInScreen
+          mode="unlock"
+          wallpaper={appearance.wallpaper}
+          username={currentUser?.username ?? null}
           onUnlock={handleUnlock}
-          onLogout={handleLogout}
+          onUnlocked={() => setLockState(false)}
+          onSignOut={handleLogout}
         />
       )}
 

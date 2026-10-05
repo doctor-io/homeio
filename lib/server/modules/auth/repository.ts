@@ -92,6 +92,16 @@ export async function hasAnyUsers() {
   return (result[0]?.total ?? 0) > 0;
 }
 
+/**
+ * The username when the server has exactly one account, else null. The sign-in
+ * screen then asks only for the password, like a lock screen; with two or
+ * more accounts it has to ask who is signing in.
+ */
+export async function findSoleUsername(): Promise<string | null> {
+  const rows = await db.select({ username: users.username }).from(users).limit(2);
+  return rows.length === 1 ? rows[0].username : null;
+}
+
 export async function createUser(params: {
   id: string;
   username: string;

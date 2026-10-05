@@ -1,58 +1,51 @@
 /* @vitest-environment jsdom */
 
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-const { mockReadAppearanceSettings } = vi.hoisted(() => ({
+const { mockReadAppearanceSettings, mockFindSoleUsername, signInProps } = vi.hoisted(() => ({
   mockReadAppearanceSettings: vi.fn(),
-}));
-
-vi.mock("@/components/auth/login-form", () => ({
-  LoginForm: () => <div>LoginFormStub</div>,
+  mockFindSoleUsername: vi.fn(),
+  signInProps: vi.fn(),
 }));
 
 vi.mock("@/lib/server/modules/settings/appearance-repository", () => ({
   readAppearanceSettings: mockReadAppearanceSettings,
 }));
 
-// Deliberately a different wallpaper from the stored one. The client hook is
-// what the page used to rely on, and on /login it always answers with the
-// default because its fetch has no session to authenticate with. If this value
-// ever reaches the shell again, the bug is back.
-vi.mock("@/modules/shell/hooks/useResolvedWallpaper", () => ({
-  useResolvedWallpaper: () => ({
-    wallpaper: "/images/1.jpg",
-    isHydrated: true,
-  }),
+vi.mock("@/lib/server/modules/auth/repository", () => ({
+  findSoleUsername: mockFindSoleUsername,
+}));
+
+vi.mock("@/modules/shell/components/sign-in-screen", () => ({
+  SignInScreen: (props: unknown) => {
+    signInProps(props);
+    return <div>SignInScreenStub</div>;
+  },
 }));
 
 import LoginPage from "@/app/login/page";
 
-function wallpaperOf() {
-  return (screen.getByTestId("full-screen-wallpaper") as HTMLDivElement).style
-    .backgroundImage;
-}
-
 describe("LoginPage", () => {
-  it("renders inside the shared full-screen shell", async () => {
-    mockReadAppearanceSettings.mockResolvedValueOnce({
-      wallpaper: "/images/12.jpg",
-    });
+  it("passes the stored wallpaper, not the one the signed-out client would read", async () => {
+    // The client hook answers with the default on /login: its fetch has no
+    // session. The page reads the setting on the server instead.
+    mockReadAppearanceSettings.mockResolvedValueOnce({ wallpaper: "/images/12.jpg" });
+    mockFindSoleUsername.mockResolvedValueOnce("ahmed");
 
     render(await LoginPage());
 
-    expect(screen.getByText("LoginFormStub")).toBeTruthy();
-    expect(screen.getByTestId("full-screen-clock")).toBeTruthy();
+    expect(signInProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: "login", wallpaper: "/images/12.jpg", username: "ahmed" }),
+    );
   });
 
-  it("draws the stored wallpaper, not the one the signed-out client would read", async () => {
-    mockReadAppearanceSettings.mockResolvedValueOnce({
-      wallpaper: "/images/12.jpg",
-    });
+  it("asks for a username when the server has several accounts", async () => {
+    mockReadAppearanceSettings.mockResolvedValueOnce({ wallpaper: "/images/12.jpg" });
+    mockFindSoleUsername.mockResolvedValueOnce(null);
 
     render(await LoginPage());
 
-    expect(wallpaperOf()).toContain("/images/12.jpg");
-    expect(wallpaperOf()).not.toContain("/images/1.jpg");
+    expect(signInProps).toHaveBeenLastCalledWith(expect.objectContaining({ username: null }));
   });
 });

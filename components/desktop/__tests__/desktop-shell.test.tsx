@@ -115,8 +115,8 @@ vi.mock("@/modules/system/hooks/useNetworkEventsSse", () => ({
 vi.mock("@/modules/files/components/file-manager", () => ({
   FileManager: () => <div>FileManager</div>,
 }));
-vi.mock("@/modules/shell/components/lock-screen", () => ({
-  LockScreen: () => <div>LockScreen</div>,
+vi.mock("@/modules/shell/components/sign-in-screen", () => ({
+  SignInScreen: () => <div>SignInScreen</div>,
 }));
 vi.mock("@/modules/system/components/monitor", () => ({
   Monitor: () => <div>Monitor</div>,
