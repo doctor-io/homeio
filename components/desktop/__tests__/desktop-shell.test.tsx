@@ -201,7 +201,6 @@ describe("DesktopShell reboot handling", () => {
         wallpaper: "/images/1.jpg",
         accentColor: "oklch(0.72 0.14 190)",
         radius: 14,
-        iconSize: "medium",
         fontSize: "default",
         animationsEnabled: true,
       },
@@ -210,7 +209,6 @@ describe("DesktopShell reboot handling", () => {
       updateAppearance: vi.fn(),
       wallpapers: [],
       accentColors: [],
-      appIconSize: "medium",
     });
   });
 

@@ -1,8 +1,5 @@
 export type DesktopTheme = "dark" | "light" | "system"
-export type DesktopIconSize = "small" | "medium" | "large"
 export type DesktopFontSize = "compact" | "default" | "large" | "extra-large"
-export type DockPosition = "bottom" | "left" | "right"
-export type DesktopGlassStyle = "clear" | "tinted"
 
 export type WallpaperOption = {
   id: string
@@ -26,11 +23,8 @@ export type AppearanceSettings = {
   accentColor: string
   wallpaper: string
   radius: number
-  glassStyle: DesktopGlassStyle
-  iconSize: DesktopIconSize
   fontSize: DesktopFontSize
   animationsEnabled: boolean
-  dockPosition: DockPosition
 }
 
 export const APPEARANCE_CHANGED_EVENT = "desktop.appearance.changed"
@@ -80,17 +74,12 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   accentColor: ACCENT_COLORS[0].value,
   wallpaper: WALLPAPER_OPTIONS[0].src,
   radius: DEFAULT_APPEARANCE_RADIUS,
-  glassStyle: "clear",
-  iconSize: "medium",
   fontSize: "default",
   animationsEnabled: true,
-  dockPosition: "bottom",
 }
 
 const desktopThemes: DesktopTheme[] = ["dark", "light", "system"]
-const iconSizes: DesktopIconSize[] = ["small", "medium", "large"]
 const fontSizes: DesktopFontSize[] = ["compact", "default", "large", "extra-large"]
-const dockPositions: DockPosition[] = ["bottom", "left", "right"]
 const accentValues = new Set(ACCENT_COLORS.map((c) => c.value))
 const wallpaperValues = new Set(WALLPAPER_OPTIONS.map((w) => w.src))
 
@@ -100,16 +89,8 @@ function isDesktopTheme(value: unknown): value is DesktopTheme {
   return typeof value === "string" && desktopThemes.includes(value as DesktopTheme)
 }
 
-function isIconSize(value: unknown): value is DesktopIconSize {
-  return typeof value === "string" && iconSizes.includes(value as DesktopIconSize)
-}
-
 function isFontSize(value: unknown): value is DesktopFontSize {
   return typeof value === "string" && fontSizes.includes(value as DesktopFontSize)
-}
-
-function isDockPosition(value: unknown): value is DockPosition {
-  return typeof value === "string" && dockPositions.includes(value as DockPosition)
 }
 
 function sanitizeRadius(value: unknown) {
@@ -143,19 +124,11 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
         ? value.wallpaper
         : DEFAULT_APPEARANCE_SETTINGS.wallpaper,
     radius: sanitizeRadius(value.radius),
-    glassStyle:
-      value.glassStyle === "clear" || value.glassStyle === "tinted"
-        ? value.glassStyle
-        : DEFAULT_APPEARANCE_SETTINGS.glassStyle,
-    iconSize: isIconSize(value.iconSize) ? value.iconSize : DEFAULT_APPEARANCE_SETTINGS.iconSize,
     fontSize: isFontSize(value.fontSize) ? value.fontSize : DEFAULT_APPEARANCE_SETTINGS.fontSize,
     animationsEnabled:
       typeof value.animationsEnabled === "boolean"
         ? value.animationsEnabled
         : DEFAULT_APPEARANCE_SETTINGS.animationsEnabled,
-    dockPosition: isDockPosition(value.dockPosition)
-      ? value.dockPosition
-      : DEFAULT_APPEARANCE_SETTINGS.dockPosition,
   }
 }
 

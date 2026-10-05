@@ -340,84 +340,9 @@ export function AppearanceSection({
         </div>
       </div>
 
-      {/* ── Liquid Glass ── */}
-      <SectionDivider title="Liquid Glass" />
-      <div className={cn(SETTINGS_PANEL_INSET, "p-4")}>
-        <p className="mb-3 text-xs text-muted-foreground">
-          Choose the look of glass surfaces across the interface.
-        </p>
-        <div className="grid grid-cols-2 gap-2.5">
-          {(["clear", "tinted"] as const).map((style) => {
-            const active = appearance.glassStyle === style;
-            return (
-              <button
-                key={style}
-                type="button"
-                onClick={() => onAppearanceChange({ glassStyle: style })}
-                className={cn(
-                  "flex flex-col gap-2 rounded-[calc(var(--radius)+0.375rem)] border p-2.5 text-left transition-all cursor-pointer",
-                  active
-                    ? "border-primary bg-primary/10 shadow-[0_0_0_1px_color-mix(in_oklab,var(--primary)_28%,transparent)]"
-                    : "border-glass-border bg-background/46 hover:border-foreground/20 hover:bg-background/68",
-                )}
-              >
-                <div
-                  className="h-14 w-full overflow-hidden rounded-[calc(var(--radius)+0.125rem)] border border-white/[0.09]"
-                  style={{
-                    background:
-                      style === "clear"
-                        ? "oklch(0.14 0.015 250 / 0.18)"
-                        : "oklch(0.04 0.006 250 / 0.75)",
-                    backdropFilter: "blur(12px) saturate(160%)",
-                  }}
-                >
-                  <div className="flex flex-col gap-1.5 p-2">
-                    <div className="flex gap-1">
-                      <div className="h-2 w-7 rounded-full bg-white/25" />
-                      <div className="h-2 w-4 rounded-full bg-white/15" />
-                    </div>
-                    <div className="flex gap-1">
-                      <div className="h-2 w-4 rounded-full bg-white/15" />
-                      <div className="h-2 w-6 rounded-full bg-white/10" />
-                    </div>
-                    <div className="mt-0.5 flex gap-1">
-                      {[...Array(4)].map((_, i) => (
-                        <div key={i} className="size-3 rounded-md bg-white/12" />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className={cn("text-xs font-medium", active ? "text-primary" : "text-muted-foreground")}>
-                    {style === "clear" ? "Clear" : "Tinted"}
-                  </span>
-                  {active && (
-                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                      <Check className="size-2.5" />
-                    </span>
-                  )}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* ── Display ── */}
       <SectionDivider title="Display" />
       <div className="flex flex-col gap-1.5">
-        <ControlRow label="Icon size">
-          <SegmentedControl
-            value={appearance.iconSize}
-            options={[
-              { label: "Small", value: "small" as const },
-              { label: "Medium", value: "medium" as const },
-              { label: "Large", value: "large" as const },
-            ]}
-            onChange={(v) => onAppearanceChange({ iconSize: v })}
-          />
-        </ControlRow>
-
         <ControlRow label="Font size">
           <SegmentedControl
             value={appearance.fontSize}
@@ -428,18 +353,6 @@ export function AppearanceSection({
               { label: "XL", value: "extra-large" as const },
             ]}
             onChange={(v) => onAppearanceChange({ fontSize: v })}
-          />
-        </ControlRow>
-
-        <ControlRow label="Dock position">
-          <SegmentedControl
-            value={appearance.dockPosition}
-            options={[
-              { label: "Bottom", value: "bottom" as const },
-              { label: "Left", value: "left" as const },
-              { label: "Right", value: "right" as const },
-            ]}
-            onChange={(v) => onAppearanceChange({ dockPosition: v })}
           />
         </ControlRow>
 

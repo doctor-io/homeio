@@ -1,13 +1,12 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   type AppearanceSettings,
   ACCENT_COLORS,
   AUTO_ACCENT_VALUE,
   DEFAULT_APPEARANCE_SETTINGS,
   type DesktopFontSize,
-  type DesktopIconSize,
   resolveTheme,
   sanitizeAppearanceSettings,
   WALLPAPER_OPTIONS,
@@ -20,12 +19,6 @@ const fontSizeScaleMap: Record<DesktopFontSize, number> = {
   default: 16,
   large: 18,
   "extra-large": 20,
-}
-
-const iconSizeMap: Record<DesktopIconSize, "small" | "medium" | "large"> = {
-  small: "small",
-  medium: "medium",
-  large: "large",
 }
 
 export const THEME_STORAGE_KEY = "homeio.theme"
@@ -123,7 +116,6 @@ export function useDesktopAppearance() {
     setAppearance((prev) => sanitizeAppearanceSettings({ ...prev, ...patch }))
   }, [])
 
-  const appIconSize = useMemo(() => iconSizeMap[appearance.iconSize], [appearance.iconSize])
 
   return {
     appearance,
@@ -132,7 +124,6 @@ export function useDesktopAppearance() {
     updateAppearance,
     wallpapers: WALLPAPER_OPTIONS,
     accentColors: ACCENT_COLORS,
-    appIconSize,
     wallpaperAccentColor,
     /** The theme actually on screen: "system" already resolved. */
     resolvedTheme,
