@@ -183,7 +183,6 @@ export function FileManager() {
   const storageSummary = getStorageSummary(systemMetricsQuery.data?.storage);
   const currentPathForDisplay = getCurrentPathForDisplay(state.currentPath);
   const filesRootPath = filesRootQuery.data?.rootPath ?? "";
-  const rootLabel = filesRootPath || "/DATA";
   const isDemoMode = currentUserQuery.data?.isDemoMode ?? false;
   const localSharesByPath = useMemo(() => getLocalSharesByPath(localSharesQuery.data), [localSharesQuery.data]);
   const locationItems = useMemo(
@@ -342,7 +341,8 @@ export function FileManager() {
         state.confirmDeleteForever ||
         state.showContextMenu ||
         state.showBackgroundContextMenu ||
-        state.pasteConflict,
+        state.pasteConflict ||
+        state.transferDialog,
     ),
     currentPath: state.currentPath,
     dispatch,
@@ -463,7 +463,6 @@ export function FileManager() {
       pendingEntryPath={state.pendingEntryPath}
       renameDialog={state.renameDialog}
       renamePending={renameFileEntryMutation.isPending}
-      rootLabel={rootLabel}
       searchQuery={state.searchQuery}
       selection={state.selection}
       confirmDeleteForever={state.confirmDeleteForever}
@@ -475,13 +474,14 @@ export function FileManager() {
       showUsbDialog={state.showUsbDialog && !isDemoMode}
       sidebarSections={sidebarSections}
       sortedEntries={visibleEntries}
-      storageUsagePercent={storageSummary.percent}
-      storageUsageText={storageSummary.text}
+      storage={storageSummary}
+      transferDialog={state.transferDialog}
       sortBy={state.sortBy}
       sortDir={state.sortDir}
       statusNotice={state.statusNotice}
       totalEntriesCount={sortedEntries.length}
       trashItemCount={trashItemCount}
+      trashTotalBytes={trashSummaryQuery.data?.totalBytes ?? null}
       uploadInputRef={uploadInputRef}
       uploadPending={uploadFilesMutation.isPending}
       uploadProgress={state.uploadProgress}

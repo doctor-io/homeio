@@ -39,7 +39,7 @@ describe("file-manager presenters", () => {
       path: "Documents/notes.txt",
       type: "file",
       ext: "txt",
-      size: "1.00 KB",
+      size: "1 KB",
       starred: true,
     });
   });

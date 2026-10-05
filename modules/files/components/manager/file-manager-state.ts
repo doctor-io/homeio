@@ -20,11 +20,26 @@ export type RenameDialogState = {
   name: string;
   error: string | null;
 };
-export type PasteConflictState = {
-  pendingSourcePaths: string[];
-  conflictName: string;
-  destinationPath: string;
+/** A copy or move of several items into one folder, from Paste or "Move to…". */
+export type TransferJob = {
+  sourcePaths: string[];
+  names: string[];
   operation: "copy" | "move";
+  destinationPath: string;
+  /** Started from the clipboard: a finished move empties it. */
+  fromClipboard: boolean;
+};
+/** A transfer stopped on an item whose name is already taken. */
+export type PasteConflictState = {
+  job: TransferJob;
+  /** Index in `job.sourcePaths` of the item in conflict. */
+  index: number;
+  conflictName: string;
+};
+/** The "Move to…" / "Copy to…" picker. */
+export type TransferDialogState = {
+  operation: "copy" | "move";
+  entries: FileEntry[];
 };
 
 export type ContextMenuState = {
@@ -68,6 +83,7 @@ export type FileManagerState = {
   globalSearch: boolean;
   uploadProgress: { loaded: number; total: number } | null;
   pasteConflict: PasteConflictState | null;
+  transferDialog: TransferDialogState | null;
   searchDisplayLimit: number;
 };
 
@@ -103,6 +119,7 @@ export const initialState: FileManagerState = {
   globalSearch: false,
   uploadProgress: null,
   pasteConflict: null,
+  transferDialog: null,
   searchDisplayLimit: SEARCH_DISPLAY_LIMIT,
 };
 
@@ -157,6 +174,8 @@ export type FileManagerAction =
   | { type: "CLEAR_UPLOAD_PROGRESS" }
   | { type: "SHOW_PASTE_CONFLICT"; conflict: PasteConflictState }
   | { type: "HIDE_PASTE_CONFLICT" }
+  | { type: "OPEN_TRANSFER_DIALOG"; dialog: TransferDialogState }
+  | { type: "CLOSE_TRANSFER_DIALOG" }
   | { type: "LOAD_MORE_SEARCH" };
 
 export function fileManagerReducer(
@@ -306,6 +325,10 @@ export function fileManagerReducer(
       return { ...state, pasteConflict: action.conflict };
     case "HIDE_PASTE_CONFLICT":
       return { ...state, pasteConflict: null };
+    case "OPEN_TRANSFER_DIALOG":
+      return { ...state, transferDialog: action.dialog, showContextMenu: null };
+    case "CLOSE_TRANSFER_DIALOG":
+      return { ...state, transferDialog: null };
     case "LOAD_MORE_SEARCH":
       return { ...state, searchDisplayLimit: state.searchDisplayLimit + SEARCH_DISPLAY_LIMIT };
     default:

@@ -5,13 +5,15 @@ import {
   CreateEntryDialog,
   DeleteForeverDialog,
   FileInfoDialogOverlay,
-  PasteConflictDialog,
   RenameEntryDialog,
   UploadProgressDialog,
 } from "@/modules/files/components/dialogs/file-manager-dialogs";
 import { NetworkStorageDialog } from "@/modules/files/components/dialogs/network-storage-dialog";
 import { GoogleDriveDialog } from "@/modules/files/components/dialogs/google-drive-dialog";
 import { UsbStorageDialog } from "@/modules/files/components/dialogs/usb-storage-dialog";
+import { ConflictDialog } from "@/modules/files/components/dialogs/conflict-dialog";
+import { TransferDialog } from "@/modules/files/components/dialogs/transfer-dialog";
+import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type {
@@ -20,6 +22,7 @@ import type {
   CreateEntryDialogState,
   PasteConflictState,
   RenameDialogState,
+  TransferDialogState,
 } from "@/modules/files/components/manager/file-manager-state";
 
 type FileManagerDialogLayerProps = {
@@ -34,6 +37,9 @@ type FileManagerDialogLayerProps = {
   isTrashView: boolean;
   pasteConflict: PasteConflictState | null;
   pastePending: boolean;
+  transferDialog: TransferDialogState | null;
+  /** Where the transfer picker starts browsing. */
+  currentPath: string[];
   renameDialog: RenameDialogState | null;
   showBackgroundContextMenu: { x: number; y: number } | null;
   showContextMenu: ContextMenuState | null;
@@ -66,7 +72,9 @@ type FileManagerDialogLayerProps = {
   onEmptyTrash: () => void;
   onSelectAll: () => void;
   onCloseFileInfoDialog: () => void;
-  onConflictResolution: (choice: "replace" | "keep-both" | "skip" | "skip-all") => void;
+  onConflictResolution: (choice: ConflictChoice | "stop", forRest: boolean) => void;
+  onCloseTransferDialog: () => void;
+  onConfirmTransfer: (entries: FileEntry[], operation: "copy" | "move", destinationPath: string) => void;
   onCloseNetworkDialog: () => void;
   onCloseGoogleDriveDialog: () => void;
   onCloseUsbDialog: () => void;
@@ -116,6 +124,10 @@ export function FileManagerDialogLayer({
   onCloseRenameDialog,
   onConfirmEmptyTrash,
   onConflictResolution,
+  onCloseTransferDialog,
+  onConfirmTransfer,
+  transferDialog,
+  currentPath,
   onCopyContextEntry,
   onCopyContextPath,
   onCutContextEntry,
@@ -254,13 +266,24 @@ export function FileManagerDialogLayer({
         <UploadProgressDialog operation="unzip" progress={null} />
       ) : null}
 
+      {transferDialog ? (
+        <TransferDialog
+          entries={transferDialog.entries}
+          initialOperation={transferDialog.operation}
+          startPath={currentPath}
+          onCancel={onCloseTransferDialog}
+          onConfirm={(operation, destinationPath) => {
+            onCloseTransferDialog();
+            onConfirmTransfer(transferDialog.entries, operation, destinationPath);
+          }}
+        />
+      ) : null}
+
       {pasteConflict ? (
-        <PasteConflictDialog
-          conflictName={pasteConflict.conflictName}
-          onReplace={() => onConflictResolution("replace")}
-          onKeepBoth={() => onConflictResolution("keep-both")}
-          onSkip={() => onConflictResolution("skip")}
-          onSkipAll={() => onConflictResolution("skip-all")}
+        <ConflictDialog
+          key={`${pasteConflict.job.destinationPath}:${pasteConflict.index}`}
+          conflict={pasteConflict}
+          onResolve={onConflictResolution}
         />
       ) : null}
 

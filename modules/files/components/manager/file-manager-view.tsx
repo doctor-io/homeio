@@ -1,8 +1,12 @@
 "use client";
 
-import { FileManagerSidebar, FileManagerStatusBar, FileManagerToolbar, type FileManagerSidebarItem, type FileManagerSidebarSection, type RemovableSidebarItem, type CloudSidebarItem } from "@/modules/files/components/file-manager-chrome";
+import { FileManagerSidebar, FileManagerToolbar, type FileManagerSidebarItem, type FileManagerSidebarSection, type RemovableSidebarItem, type CloudSidebarItem, type StorageGauge } from "@/modules/files/components/file-manager-chrome";
+import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { Upload } from "@/components/icons/platform-icons";
+import { SelectionBar } from "@/modules/files/components/content/selection-bar";
+import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
 import { FileManagerFileArea } from "@/modules/files/components/content/file-manager-content";
-import { FILES_PANEL_SHELL } from "@/modules/files/components/file-manager-surface";
 import { FileManagerDialogLayer } from "@/modules/files/components/manager/file-manager-dialog-layer";
 import { validateEntryName } from "@/modules/files/components/manager/file-manager-derived";
 import { GoogleDrivePanel } from "@/modules/files/components/panels/google-drive-panel";
@@ -12,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { MouseEvent, RefObject, SetStateAction } from "react";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
-import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
+import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, TransferDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
 import type { Selection } from "@/modules/files/lib/selection";
 
 type FileManagerViewProps = {
@@ -20,7 +24,8 @@ type FileManagerViewProps = {
   actions: {
     confirmDeleteForever: (entries: FileEntry[]) => Promise<void>;
     confirmEmptyTrash: () => Promise<void>;
-    handleConflictResolution: (choice: "replace" | "keep-both" | "skip" | "skip-all") => Promise<void>;
+    handleConflictResolution: (choice: ConflictChoice | "stop", forRest?: boolean) => Promise<void>;
+    transferEntries: (entries: FileEntry[], operation: "copy" | "move", destinationPath: string) => Promise<void>;
     handleCopyEntryPath: (entry: FileEntry) => Promise<void>;
     handleDeleteFromTrash: (entries: FileEntry[]) => void;
     handleDownloadEntries: (entries: FileEntry[]) => void;
@@ -101,7 +106,6 @@ type FileManagerViewProps = {
   pendingEntryPath: string | null;
   renameDialog: RenameDialogState | null;
   renamePending: boolean;
-  rootLabel: string;
   searchQuery: string;
   selection: Selection;
   confirmDeleteForever: FileEntry[] | null;
@@ -113,13 +117,15 @@ type FileManagerViewProps = {
   showUsbDialog: boolean;
   sidebarSections: FileManagerSidebarSection[];
   sortedEntries: FileEntry[];
-  storageUsagePercent: number;
-  storageUsageText: string;
+  storage: StorageGauge;
+  transferDialog: TransferDialogState | null;
   sortBy: "name" | "modified" | "size";
   sortDir: "asc" | "desc";
   statusNotice: string | null;
   totalEntriesCount: number;
   trashItemCount: number;
+  /** Total size of the Trash, when known. */
+  trashTotalBytes: number | null;
   uploadInputRef: RefObject<HTMLInputElement | null>;
   uploadPending: boolean;
   uploadProgress: { loaded: number; total: number } | null;
@@ -191,7 +197,6 @@ export function FileManagerView({
   pendingEntryPath,
   renameDialog,
   renamePending,
-  rootLabel,
   searchQuery,
   selection,
   showBackgroundContextMenu,
@@ -202,13 +207,14 @@ export function FileManagerView({
   showUsbDialog,
   sidebarSections,
   sortedEntries,
-  storageUsagePercent,
-  storageUsageText,
+  storage,
+  transferDialog,
   sortBy,
   sortDir,
   statusNotice,
   totalEntriesCount,
   trashItemCount,
+  trashTotalBytes,
   uploadInputRef,
   uploadPending,
   uploadProgress,
@@ -221,13 +227,31 @@ export function FileManagerView({
   // user opened the list while it was hidden.
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const title = isTrashView
+    ? "Trash"
+    : isStarredView
+      ? "Starred"
+      : currentPathForDisplay.length > 0
+        ? currentPathForDisplay[currentPathForDisplay.length - 1]!
+        : "Data";
+  const subtitle = describeFolder({
+    clipboardDisplayName,
+    clipboardOperation: clipboardState?.operation ?? null,
+    counts,
+    isGlobalSearchActive,
+    selectedCount: selectedEntries.length,
+    totalEntriesCount,
+    trash: isTrashView ? { count: currentEntriesCount, bytes: trashTotalBytes } : null,
+  });
+  const canUpload = !isTrashView && !isStarredView;
+
   return (
     <div
       ref={rootRef}
       // Focusable so the keyboard belongs to this window only: keys are read
       // from here, not from the whole page.
       tabIndex={-1}
-      className="@container/files relative flex h-full outline-none"
+      className="@container/files relative flex h-full gap-3.5 px-3.5 pb-3.5 font-sans text-fg outline-none"
       onClick={() => {
         dispatch({ type: "HIDE_CONTEXT_MENU" });
         dispatch({ type: "HIDE_BACKGROUND_CONTEXT_MENU" });
@@ -242,8 +266,7 @@ export function FileManagerView({
         cloudItems={cloudItems}
         removableItems={removableItems}
         sidebarSections={sidebarSections}
-        storageUsagePercent={storageUsagePercent}
-        storageUsageText={storageUsageText}
+        storage={storage}
         trashItemCount={trashItemCount}
         onNavigateToPath={(path) => {
           navigateToPath(path);
@@ -256,7 +279,7 @@ export function FileManagerView({
         onEjectDrive={onEjectDrive}
       />
       {activeDriveConnection ? (
-        <div className={`m-2 min-w-0 flex-1 overflow-hidden ${FILES_PANEL_SHELL}`}>
+        <div className="min-w-0 flex-1 overflow-hidden rounded-[24px] bg-bg">
           <GoogleDrivePanel
             connectionId={activeDriveConnection.id}
             accountEmail={activeDriveConnection.email}
@@ -265,44 +288,41 @@ export function FileManagerView({
       ) : (
       <div
         className={cn(
-          "m-2 min-w-0 flex-1 flex-col @2xl/files:flex",
+          "relative min-w-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-bg @2xl/files:flex",
           sidebarOpen ? "hidden" : "flex",
-          FILES_PANEL_SHELL,
         )}
       >
-        <FileManagerToolbar
-          onOpenSidebar={() => setSidebarOpen(true)}
-          canNavigateUp={currentPath.length > 0}
-          currentEntriesCount={currentEntriesCount}
-          currentPath={currentPath}
-          currentPathForDisplay={currentPathForDisplay}
-          emptyTrashPending={emptyTrashPending}
-          globalSearch={globalSearch}
-          globalSearchIsFetching={globalSearchIsFetching}
-          includeHidden={includeHidden}
-          isEmptyingTrash={isEmptyingTrash}
-          isStarredView={isStarredView}
-          isTrashView={isTrashView}
-          rootLabel={rootLabel}
-          searchQuery={searchQuery}
-          sortBy={sortBy}
-          sortDir={sortDir}
-          uploadFilesPending={uploadPending}
-          uploadInputRef={uploadInputRef}
-          viewMode={viewMode}
-          onSetSortBy={(by) => dispatch({ type: "SET_SORT_BY", by })}
-          onEmptyTrash={actions.handleEmptyTrash}
-          onNavigateToPath={navigateToPath}
-          onNavigateUp={() => dispatch({ type: "NAVIGATE_UP" })}
-          onSearchQueryChange={(query) => dispatch({ type: "SET_SEARCH_QUERY", query })}
-          onSetViewMode={(mode) => dispatch({ type: "SET_VIEW_MODE", mode })}
-          onToggleGlobalSearch={() => dispatch({ type: "TOGGLE_GLOBAL_SEARCH" })}
-          onToggleIncludeHidden={() => dispatch({ type: "TOGGLE_INCLUDE_HIDDEN" })}
-          onToggleSortDir={() => dispatch({ type: "TOGGLE_SORT_DIR" })}
-          onUploadInputChange={(files) => {
-            void actions.handleUploadFiles(files);
-          }}
-        />
+        <div className="shrink-0 px-[22px] pt-[22px] pb-1">
+          <FileManagerToolbar
+            onOpenSidebar={() => setSidebarOpen(true)}
+            currentPath={currentPath}
+            currentPathForDisplay={currentPathForDisplay}
+            rootLabel="Data"
+            showPath={!isTrashView && !isStarredView}
+            title={title}
+            subtitle={subtitle}
+            canUpload={canUpload}
+            globalSearch={globalSearch}
+            globalSearchIsFetching={globalSearchIsFetching}
+            includeHidden={includeHidden}
+            searchQuery={searchQuery}
+            sortBy={sortBy}
+            sortDir={sortDir}
+            uploadFilesPending={uploadPending}
+            uploadInputRef={uploadInputRef}
+            viewMode={viewMode}
+            onSetSortBy={(by) => dispatch({ type: "SET_SORT_BY", by })}
+            onNavigateToPath={navigateToPath}
+            onSearchQueryChange={(query) => dispatch({ type: "SET_SEARCH_QUERY", query })}
+            onSetViewMode={(mode) => dispatch({ type: "SET_VIEW_MODE", mode })}
+            onToggleGlobalSearch={() => dispatch({ type: "TOGGLE_GLOBAL_SEARCH" })}
+            onToggleIncludeHidden={() => dispatch({ type: "TOGGLE_INCLUDE_HIDDEN" })}
+            onToggleSortDir={() => dispatch({ type: "TOGGLE_SORT_DIR" })}
+            onUploadInputChange={(files) => {
+              void actions.handleUploadFiles(files);
+            }}
+          />
+        </div>
         <FileManagerFileArea
           canSaveOpenFile={canSaveOpenFile}
           directoryErrorMessage={directoryErrorMessage}
@@ -315,7 +335,6 @@ export function FileManagerView({
           globalSearchIsFetching={globalSearchIsFetching}
           hasMoreSearchResults={hasMoreSearchResults}
           hasUnsavedChanges={hasUnsavedChanges}
-          isDragOver={isDragOver}
           isGlobalSearchActive={isGlobalSearchActive}
           isStarredView={isStarredView}
           isTrashView={isTrashView}
@@ -370,22 +389,58 @@ export function FileManagerView({
           onSaveOpenFile={() => {
             void actions.handleSaveOpenFile();
           }}
-        />
-        <FileManagerStatusBar
-          clipboardName={clipboardDisplayName}
-          clipboardOperation={clipboardState?.operation ?? null}
-          currentPathForDisplay={currentPathForDisplay}
-          fileCount={counts.fileCount}
-          folderCount={counts.folderCount}
-          isStarredView={isStarredView}
-          isTrashView={isTrashView}
-          rootLabel={rootLabel}
-          selectedFilesCount={selectedEntries.length}
-          statusNotice={statusNotice}
-          onTrashSelected={() => {
-            void actions.handleMoveToTrash(selectedEntries);
+          onEmptyTrash={actions.handleEmptyTrash}
+          emptyTrashDisabled={isEmptyingTrash || emptyTrashPending || currentEntriesCount === 0}
+          onRestoreEntry={(entry) => {
+            void actions.handleRestoreFromTrash([entry]);
           }}
         />
+        {isDragOver && canUpload ? (
+          <div
+            aria-label="Drop to upload"
+            className="animate-homeio-in pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center gap-3 rounded-[24px] border-[3px] border-dashed border-accent-fill bg-[rgba(228,237,253,0.82)] px-6 text-center backdrop-blur-[6px] dark:bg-[rgba(26,102,224,0.14)]"
+          >
+            <span className="relative">
+              <HomeioIcon name="folder-data" size={96} className="animate-homeio-float" />
+              <span className="absolute -right-2.5 -bottom-2.5 flex size-10 items-center justify-center rounded-full border-[3px] border-surface bg-accent-fill text-white">
+                <Upload className="size-[18px]" />
+              </span>
+            </span>
+            <span className="text-[26px] font-extrabold tracking-[-0.01em]">Drop to upload to {title}</span>
+            {storage.text ? (
+              <span className="text-[15px] font-semibold text-fg-2">{storage.text} on the data disk</span>
+            ) : null}
+          </div>
+        ) : null}
+        {selectedEntries.length > 0 && !openFile ? (
+          <SelectionBar
+            entries={selectedEntries}
+            isTrashView={isTrashView}
+            onClear={() => dispatch({ type: "CLEAR_SELECTION" })}
+            onDownload={() => actions.handleDownloadEntries(selectedEntries)}
+            onMoveTo={() => dispatch({ type: "OPEN_TRANSFER_DIALOG", dialog: { operation: "move", entries: selectedEntries } })}
+            onCopyTo={() => dispatch({ type: "OPEN_TRANSFER_DIALOG", dialog: { operation: "copy", entries: selectedEntries } })}
+            onRename={() => selectedEntries[0] && actions.handleRenameEntry(selectedEntries[0])}
+            onDelete={() => {
+              void actions.handleMoveToTrash(selectedEntries);
+            }}
+            onRestore={() => {
+              void actions.handleRestoreFromTrash(selectedEntries);
+            }}
+            onDeleteForever={() => actions.handleDeleteFromTrash(selectedEntries)}
+          />
+        ) : null}
+        {statusNotice ? (
+          <div
+            role="status"
+            className={cn(
+              "animate-homeio-in pointer-events-none absolute inset-x-0 z-20 mx-auto w-max max-w-[calc(100%-2rem)] truncate rounded-full bg-inverse px-[18px] py-2.5 text-sm font-bold text-inverse-ink shadow-[0_18px_44px_rgba(0,0,0,0.3)]",
+              selectedEntries.length > 0 && !openFile ? "bottom-[92px]" : "bottom-5",
+            )}
+          >
+            {statusNotice}
+          </div>
+        ) : null}
       </div>
       )}
       <FileManagerDialogLayer
@@ -432,8 +487,14 @@ export function FileManagerView({
         onConfirmEmptyTrash={() => {
           void actions.confirmEmptyTrash();
         }}
-        onConflictResolution={(choice) => {
-          void actions.handleConflictResolution(choice);
+        onConflictResolution={(choice, forRest) => {
+          void actions.handleConflictResolution(choice, forRest);
+        }}
+        transferDialog={transferDialog}
+        currentPath={currentPath}
+        onCloseTransferDialog={() => dispatch({ type: "CLOSE_TRANSFER_DIALOG" })}
+        onConfirmTransfer={(entries, operation, destinationPath) => {
+          void actions.transferEntries(entries, operation, destinationPath);
         }}
         onCopyContextEntry={() => showContextMenu && actions.setClipboardFromEntries(showContextMenu.targets, "copy")}
         onCopyContextPath={() => showContextMenu && void actions.handleCopyEntryPath(showContextMenu.entry)}
@@ -491,4 +552,41 @@ export function FileManagerView({
       />
     </div>
   );
+}
+
+/** "12 folders · 40 files · 3 selected": what the folder holds, under its name. */
+function describeFolder({
+  clipboardDisplayName,
+  clipboardOperation,
+  counts,
+  isGlobalSearchActive,
+  selectedCount,
+  totalEntriesCount,
+  trash,
+}: {
+  clipboardDisplayName: string | null;
+  clipboardOperation: "copy" | "move" | null;
+  counts: { fileCount: number; folderCount: number };
+  isGlobalSearchActive: boolean;
+  selectedCount: number;
+  totalEntriesCount: number;
+  trash: { count: number; bytes: number | null } | null;
+}) {
+  const parts: string[] = [];
+  if (trash) {
+    parts.push(trash.count === 0 ? "Empty" : trash.count === 1 ? "1 item" : `${trash.count} items`);
+    if (trash.count > 0 && trash.bytes) parts.push(formatFileSize(trash.bytes));
+  } else if (isGlobalSearchActive) {
+    parts.push(totalEntriesCount === 1 ? "1 result" : `${totalEntriesCount} results`);
+  } else {
+    const { folderCount, fileCount } = counts;
+    if (folderCount > 0) parts.push(folderCount === 1 ? "1 folder" : `${folderCount} folders`);
+    if (fileCount > 0) parts.push(fileCount === 1 ? "1 file" : `${fileCount} files`);
+    if (parts.length === 0) parts.push("Empty");
+  }
+  if (selectedCount > 0) parts.push(`${selectedCount} selected`);
+  if (clipboardDisplayName && clipboardOperation) {
+    parts.push(`${clipboardDisplayName} ${clipboardOperation === "copy" ? "copied" : "cut"}, ready to paste`);
+  }
+  return parts.join(" · ");
 }

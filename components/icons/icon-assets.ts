@@ -33,6 +33,19 @@ export const HOMEIO_ICONS = {
   "homeio-box": `${HOMEIO}/homeio-box.svg`,
   "power-off": `${HOMEIO}/power-off.svg`,
   update: `${HOMEIO}/update.svg`,
+  // Files places and devices.
+  "folder-data": `${HOMEIO}/folder-data.svg`,
+  "folder-media": `${HOMEIO}/folder-media.svg`,
+  "folder-pictures": `${HOMEIO}/folder-pictures.svg`,
+  "folder-documents": `${HOMEIO}/folder-documents.svg`,
+  "folder-downloads": `${HOMEIO}/folder-downloads.svg`,
+  "folder-backups": `${HOMEIO}/folder-backups.svg`,
+  trash: `${HOMEIO}/trash.svg`,
+  "google-drive": `${HOMEIO}/google-drive.svg`,
+  "data-disk": `${HOMEIO}/data-disk.svg`,
+  nas: `${HOMEIO}/nas.svg`,
+  "usb-drive": `${HOMEIO}/usb-drive.svg`,
+  "add-share": `${HOMEIO}/add-share.svg`,
 } as const;
 
 export type HomeioIconName = keyof typeof HOMEIO_ICONS;

@@ -29,6 +29,9 @@
   --accent-hover: #1450b8;
   --accent-ink: #1450b8;
   --accent-soft: #eaf1fd;
+  /* A layer drawn against the theme: the selection bar, status pills. */
+  --inverse: #1b1c22;
+  --inverse-ink: #f2f3f5;
   --link: #1a66e0;
   --link-hover: #1450b8;
 
@@ -158,6 +161,8 @@
   --accent-hover: #2f76e8;
   --accent-ink: #8db8ff;
   --accent-soft: rgba(77, 141, 255, 0.16);
+  --inverse: #f2f3f5;
+  --inverse-ink: #111318;
   --link: #8db8ff;
   --link-hover: #b7d2ff;
 
@@ -251,6 +256,8 @@
   --color-accent-hover: var(--accent-hover);
   --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
+  --color-inverse: var(--inverse);
+  --color-inverse-ink: var(--inverse-ink);
   --color-link: var(--link);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);

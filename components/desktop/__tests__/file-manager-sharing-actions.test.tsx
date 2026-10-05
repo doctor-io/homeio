@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   mockDirectory,
@@ -118,6 +118,30 @@ describe("FileManager sharing and actions", () => {
         destinationPath: "FolderToShare",
         operation: "copy",
       });
+    });
+  });
+
+  it("moves the selection with the Move to… picker", async () => {
+    mockUseFilesDirectory.mockReturnValue(
+      mockDirectory([
+        { name: "Target", path: "Target", type: "folder" },
+        { name: "a.txt", path: "a.txt", type: "file" },
+      ]),
+    );
+    await renderFileManager();
+
+    fireEvent.click(screen.getByRole("button", { name: /^a\.txt/i }));
+    const bar = screen.getByRole("toolbar", { name: "1 item selected" });
+    fireEvent.click(within(bar).getByRole("button", { name: /move to/i }));
+
+    const picker = await screen.findByRole("dialog", { name: /move “a\.txt”/i });
+    fireEvent.click(within(picker).getByRole("button", { name: "Target", pressed: false }));
+    fireEvent.click(within(picker).getByRole("button", { name: "Move here" }));
+
+    await waitFor(() => {
+      expect(mockUsePasteFileEntry.mock.results[0]?.value?.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ sourcePath: "a.txt", destinationPath: "Target", operation: "move" }),
+      );
     });
   });
 });

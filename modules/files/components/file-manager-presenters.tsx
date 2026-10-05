@@ -1,4 +1,3 @@
-import { formatBytesCompact } from "@/lib/client/format";
 import type { FileListEntry } from "@/lib/shared/contracts/files";
 import {
   ArchiveFileIcon,
@@ -68,6 +67,35 @@ const EXTENSION_ICON_MAP: Record<string, string> = {
   zsh: "shell",
 };
 
+/** "6 bytes", "2 KB", "3.1 MB", "14.2 GB": one decimal at most, none when it is zero. */
+export function formatFileSize(bytes: number) {
+  if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
+  const units = ["KB", "MB", "GB", "TB", "PB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const rounded = value >= 100 ? Math.round(value).toString() : value.toFixed(1).replace(/\.0$/, "");
+  return `${rounded} ${units[unit]}`;
+}
+
+/** "Today, 14:20", "Yesterday", "28 Sep", "28 Sep 2025". */
+export function formatShortDate(date: Date, now = new Date()) {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const time = date.getTime();
+  if (time >= startOfToday) {
+    return `Today, ${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  }
+  if (time >= startOfToday - 86_400_000) return "Yesterday";
+  return date.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
 export function normalizePathForBackend(pathSegments: string[]) {
   return pathSegments.map((segment) => PATH_ALIAS_MAP[segment] ?? segment);
 }
@@ -86,18 +114,9 @@ export function toUiFileEntry(entry: FileListEntry): FileEntry {
     path: entry.path,
     type: entry.type,
     ext: entry.ext ?? undefined,
-    size:
-      entry.sizeBytes === null
-        ? undefined
-        : formatBytesCompact(entry.sizeBytes),
+    size: entry.sizeBytes === null ? undefined : formatFileSize(entry.sizeBytes),
     sizeBytes: entry.sizeBytes,
-    modified: Number.isNaN(modifiedDate.getTime())
-      ? "--"
-      : modifiedDate.toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-          year: "numeric",
-        }),
+    modified: Number.isNaN(modifiedDate.getTime()) ? "--" : formatShortDate(modifiedDate),
     modifiedAt: entry.modifiedAt,
     mtimeMs: entry.mtimeMs,
     starred: entry.starred ?? false,

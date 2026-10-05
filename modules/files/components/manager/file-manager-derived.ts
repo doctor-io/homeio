@@ -1,9 +1,14 @@
 import { createElement, type ReactNode } from "react";
-import { Folder, HardDrive, Home, StarFilled, Usb } from "@/components/icons/platform-icons";
+import { HardDrive, Usb } from "@/components/icons/platform-icons";
 import { OsIcon } from "@/components/icons/OsIcon";
-import { DEVICE_ICONS, FILE_SIDEBAR_ICONS, FOLDER_ICONS } from "@/components/icons/icon-assets";
+import { DEVICE_ICONS } from "@/components/icons/icon-assets";
 import type { FileListEntry, FileReadResponse } from "@/lib/shared/contracts/files";
-import type { FileManagerSidebarSection, RemovableSidebarItem } from "@/modules/files/components/chrome/file-manager-sidebar";
+import {
+  placeIcon,
+  starredIcon,
+  type FileManagerSidebarSection,
+  type RemovableSidebarItem,
+} from "@/modules/files/components/chrome/file-manager-sidebar";
 import type { UsbDrive } from "@/lib/shared/contracts/usb";
 import type { GoogleDriveConnection } from "@/modules/files/hooks/useGoogleDrive";
 import {
@@ -31,65 +36,15 @@ function createKoraIcon(src: string, fallback: ReactNode) {
 
 export const sidebarSections: FileManagerSidebarSection[] = [
   {
-    title: "Favorites",
+    title: "This server",
     items: [
-      {
-        name: "Home",
-        icon: createKoraIcon(
-          FILE_SIDEBAR_ICONS.home,
-          createElement(Home, { className: "size-4 text-muted-foreground" }),
-        ),
-        path: [],
-      },
-      {
-        name: "Starred",
-        icon: createKoraIcon(
-          FILE_SIDEBAR_ICONS.starred,
-          createElement(StarFilled, { className: "size-4 text-amber-400" }),
-        ),
-        path: [...STARRED_VIRTUAL_PATH],
-      },
-      {
-        name: "Documents",
-        icon: createKoraIcon(
-          FOLDER_ICONS.document,
-          createElement(Folder, { className: "size-4 text-sky-400" }),
-        ),
-        path: ["Documents"],
-      },
-      {
-        name: "Downloads",
-        icon: createKoraIcon(
-          FOLDER_ICONS.download,
-          createElement(Folder, { className: "size-4 text-emerald-400" }),
-        ),
-        path: ["Downloads"],
-      },
-      {
-        name: "Media",
-        icon: createKoraIcon(
-          FOLDER_ICONS.video,
-          createElement(Folder, { className: "size-4 text-amber-400" }),
-        ),
-        path: ["Media"],
-      },
-      {
-        name: "Apps",
-        icon: createKoraIcon(
-          FOLDER_ICONS.app,
-          createElement(Folder, { className: "size-4 text-violet-400" }),
-        ),
-        path: ["AppData"],
-      },
+      { name: "Data", icon: placeIcon("folder-data"), path: [] },
+      { name: "Starred", icon: starredIcon(), path: [...STARRED_VIRTUAL_PATH] },
+      { name: "Documents", icon: placeIcon("folder-documents"), path: ["Documents"] },
+      { name: "Downloads", icon: placeIcon("folder-downloads"), path: ["Downloads"] },
+      { name: "Media", icon: placeIcon("folder-media"), path: ["Media"] },
+      { name: "Apps", icon: placeIcon("apps"), path: ["AppData"] },
     ],
-  },
-  {
-    title: "Locations",
-    items: [],
-  },
-  {
-    title: "Cloud",
-    items: [],
   },
 ];
 
@@ -191,14 +146,17 @@ export function getOpenFileDetails({
 }
 
 export function getStorageSummary(
-  storage: { totalBytes: number; usedBytes: number; usedPercent: number } | undefined,
+  storage:
+    | { totalBytes: number; usedBytes: number; usedPercent: number; availableBytes?: number }
+    | undefined,
 ) {
   if (!storage || storage.totalBytes <= 0) {
-    return { percent: 0, text: "-- / --" };
+    return { percent: 0, text: null };
   }
+  const free = storage.availableBytes ?? Math.max(storage.totalBytes - storage.usedBytes, 0);
   return {
     percent: clampPercent(storage.usedPercent),
-    text: `${formatStorageValue(storage.usedBytes)} / ${formatStorageValue(storage.totalBytes)}`,
+    text: `${formatStorageValue(free)} free of ${formatStorageValue(storage.totalBytes)}`,
   };
 }
 

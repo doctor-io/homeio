@@ -1,6 +1,7 @@
 "use client";
 
-import { FolderOpen, Loader2, Upload } from "@/components/icons/platform-icons";
+import { FolderOpen, Loader2 } from "@/components/icons/platform-icons";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
 import {
   Empty,
   EmptyHeader,
@@ -30,7 +31,6 @@ type FileManagerFileAreaProps = {
   globalSearchIsFetching: boolean;
   hasMoreSearchResults: boolean;
   hasUnsavedChanges: boolean;
-  isDragOver: boolean;
   isGlobalSearchActive: boolean;
   isStarredView: boolean;
   isTrashView: boolean;
@@ -49,6 +49,10 @@ type FileManagerFileAreaProps = {
   sortedEntries: FileEntry[];
   totalEntriesCount: number;
   viewMode: "grid" | "list";
+  /** Trash only: the banner's button, and Restore on each row. */
+  onEmptyTrash?: () => void;
+  onRestoreEntry?: (entry: FileEntry) => void;
+  emptyTrashDisabled?: boolean;
   onBackgroundContextMenu: (event: MouseEvent) => void;
   /** A press on empty space: clears the selection unless a modifier is held. */
   onBackgroundClick: (additive: boolean) => void;
@@ -79,7 +83,6 @@ export function FileManagerFileArea({
   globalSearchIsFetching,
   hasMoreSearchResults,
   hasUnsavedChanges,
-  isDragOver,
   isGlobalSearchActive,
   isStarredView,
   isTrashView,
@@ -111,6 +114,9 @@ export function FileManagerFileArea({
   sortedEntries,
   totalEntriesCount,
   viewMode,
+  onEmptyTrash,
+  onRestoreEntry,
+  emptyTrashDisabled,
 }: FileManagerFileAreaProps) {
   const { containerRef, onPointerDown, band } = useMarquee<HTMLDivElement>({
     enabled: !openFile,
@@ -122,26 +128,36 @@ export function FileManagerFileArea({
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 overflow-y-auto p-3 select-none"
+      className="relative flex flex-1 flex-col overflow-y-auto px-[22px] pt-4 pb-24 select-none"
       onPointerDown={onPointerDown}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       onContextMenu={!openFile && !isStarredView ? onBackgroundContextMenu : undefined}
     >
-      {isDragOver && !isTrashView && !isStarredView ? (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/5 pointer-events-none">
-          <Upload className="mb-2 size-8 text-primary/70" />
-          <span className="text-sm font-medium text-primary/80">Drop files to upload</span>
-        </div>
-      ) : null}
-
       {band ? (
         <div
           aria-hidden
           className="pointer-events-none absolute z-20 rounded-md border border-accent-fill/70 bg-accent-fill/12"
           style={band}
         />
+      ) : null}
+
+      {isTrashView && onEmptyTrash ? (
+        <div className="mb-4 flex shrink-0 items-center gap-3 rounded-[18px] bg-surface px-3.5 py-3 shadow-[var(--shadow-hairline)]">
+          <HomeioIcon name="trash" size={30} />
+          <span className="min-w-0 flex-1 text-sm font-semibold text-fg-2">
+            Items stay here until you empty the Trash. Restoring puts them back where they were.
+          </span>
+          <button
+            type="button"
+            onClick={onEmptyTrash}
+            disabled={emptyTrashDisabled}
+            className="h-9 shrink-0 rounded-full bg-danger-fill px-3.5 text-[13px] font-extrabold whitespace-nowrap text-white transition-[filter] hover:brightness-110 disabled:opacity-50"
+          >
+            Empty Trash
+          </button>
+        </div>
       ) : null}
 
       {renderBrowserState({
@@ -156,12 +172,13 @@ export function FileManagerFileArea({
         onEntryContextMenu,
         onLoadMoreSearch,
         onOpenEntry,
+        onRestoreEntry,
         pendingEntryPath,
         searchQuery,
         selectedFiles,
         sortedEntries,
         totalEntriesCount,
-        viewMode,
+        viewMode: isTrashView ? "list" : viewMode,
       })}
 
       {openFile ? (
@@ -201,6 +218,7 @@ function renderBrowserState({
   onEntryContextMenu,
   onLoadMoreSearch,
   onOpenEntry,
+  onRestoreEntry,
   pendingEntryPath,
   searchQuery,
   selectedFiles,
@@ -215,7 +233,6 @@ function renderBrowserState({
   | "fileContentIsError"
   | "fileContentIsLoading"
   | "hasUnsavedChanges"
-  | "isDragOver"
   | "isStarredView"
   | "openFile"
   | "openFileAssetUrl"
@@ -235,6 +252,8 @@ function renderBrowserState({
   | "onDragOver"
   | "onDrop"
   | "onSaveOpenFile"
+  | "onEmptyTrash"
+  | "emptyTrashDisabled"
 >) {
   if (directoryIsLoading) {
     return (
@@ -312,6 +331,7 @@ function renderBrowserState({
         onEntryClick={onEntryClick}
         onEntryContextMenu={onEntryContextMenu}
         onOpenEntry={onOpenEntry}
+        onRestoreEntry={onRestoreEntry}
       />
     );
 

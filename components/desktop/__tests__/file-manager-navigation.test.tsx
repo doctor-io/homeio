@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   mockDirectory,
@@ -89,13 +89,13 @@ describe("FileManager navigation", () => {
     });
   });
 
-  it("renders real storage usage text in sidebar", () => {
+  it("shows the data disk's free space in the sidebar", () => {
     return renderFileManager().then(() => {
-      expect(screen.getByText("1.8 TB / 4 TB")).toBeTruthy();
+      expect(screen.getByText("2.2 TB free of 4 TB")).toBeTruthy();
     });
   });
 
-  it("shows Empty Trash in header and deletes all trash entries", async () => {
+  it("empties the Trash from its banner, after asking", async () => {
     mockUseFilesDirectory.mockImplementation((pathSegments: string[]) => {
       if (pathSegments[0] === "Trash") {
         return mockDirectory([
@@ -108,15 +108,9 @@ describe("FileManager navigation", () => {
 
     await renderFileManager();
     fireEvent.click(screen.getByRole("button", { name: "Trash" }));
-    // Radix opens its menu on pointerdown, not click.
-    fireEvent.pointerDown(
-      await screen.findByRole("button", { name: /view options/i }),
-      { button: 0, ctrlKey: false, pointerType: "mouse" },
-    );
-    fireEvent.click(await screen.findByRole("menuitem", { name: /empty trash/i }));
-    fireEvent.click(
-      await screen.findAllByRole("button", { name: /empty trash/i }).then((buttons) => buttons.at(-1)!),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Empty Trash" }));
+    const dialog = await screen.findByRole("alertdialog", { name: /empty the trash/i });
+    fireEvent.click(within(dialog).getByRole("button", { name: /empty trash/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/trash emptied/i)).toBeTruthy();
