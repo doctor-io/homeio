@@ -476,6 +476,15 @@
   }
 }
 
+@keyframes homeio-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
 @keyframes homeio-spin {
   to {
     transform: rotate(360deg);
@@ -728,6 +737,9 @@
   }
   .animate-homeio-pulse {
     animation: homeio-pulse 2.4s ease-in-out infinite;
+  }
+  .animate-homeio-slide {
+    animation: homeio-slide 1.4s ease-in-out infinite;
   }
   .animate-homeio-spin {
     animation: homeio-spin 900ms linear infinite;

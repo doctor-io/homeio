@@ -31,18 +31,17 @@ export function UpdateLogPane({ enabled }: UpdateLogPaneProps) {
 
   if (!available) {
     return (
-      <p className="mx-auto mt-6 max-w-md text-xs leading-5 text-muted-foreground/70">
+      <p className="mx-auto max-w-md text-[13px] font-semibold text-fg-2">
         {unavailableReason}
       </p>
     );
   }
 
   return (
-    <div className="mx-auto mt-6 w-full max-w-xl text-left">
-      <div className="mb-1.5 flex items-center gap-2 px-1">
-        <span className="text-3xs tracking-[0.22em] text-foreground/45 uppercase">
-          Updater output
-        </span>
+    // A dark terminal card in both themes, as on the "Update failed" board.
+    <div className="w-full overflow-hidden rounded-[18px] border border-white/8 bg-[#1b1c22] text-left dark:bg-[#0e0f12]">
+      <div className="flex h-[42px] items-center px-4 text-sm font-bold text-[#d8dbe0]">
+        Updater output
       </div>
       <div
         ref={scrollerRef}
@@ -51,14 +50,14 @@ export function UpdateLogPane({ enabled }: UpdateLogPaneProps) {
           pinnedToBottomRef.current =
             el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
-        className="system-floating-surface h-52 overflow-y-auto bg-black/24 px-3 py-2.5 font-mono text-2xs leading-5 text-foreground/72"
+        className="h-52 overflow-y-auto px-4 pb-4 font-mono text-xs leading-5 text-[#c9cdd4]"
         data-testid="update-log-pane"
         role="log"
         aria-live="polite"
         aria-label="Updater output"
       >
         {lines.length === 0 ? (
-          <p className="text-foreground/45">
+          <p className="text-[#a9aeb8]">
             {isLoading ? "Attaching to the updater…" : "Waiting for the updater to start…"}
           </p>
         ) : (

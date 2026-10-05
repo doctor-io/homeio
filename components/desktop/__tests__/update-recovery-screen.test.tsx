@@ -50,7 +50,7 @@ describe("UpdateRecoveryScreen", () => {
     render(<UpdateRecoveryScreen />, { wrapper: createWrapper(createTestQueryClient()) });
 
     await waitFor(() => {
-      expect(screen.getByTestId("full-screen-shell")).toBeTruthy();
+      expect(screen.getByTestId("status-screen")).toBeTruthy();
       expect(fetchMock).toHaveBeenCalledWith("/api/health", {
         cache: "no-store",
       });

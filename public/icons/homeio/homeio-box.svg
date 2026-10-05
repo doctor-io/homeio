@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F8FA"></stop><stop offset="1" stop-color="#D9DDE4"></stop></linearGradient>
+<linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FCFCFD"></stop><stop offset="1" stop-color="#E1E5EB"></stop></linearGradient>
+<linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B2F38"></stop><stop offset="1" stop-color="#16181D"></stop></linearGradient>
+<linearGradient id="bay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A3F4A"></stop><stop offset="1" stop-color="#262A32"></stop></linearGradient>
+<radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#5B9BFF" stop-opacity="0.85"></stop><stop offset="1" stop-color="#1A66E0" stop-opacity="0"></stop></radialGradient>
+</defs>
+<ellipse cx="120" cy="214" rx="86" ry="10" fill="#000000" fill-opacity="0.16"></ellipse>
+<path d="M52 52 L188 52 L204 70 L36 70 Z" fill="url(#top)" stroke="#000000" stroke-opacity="0.07"></path>
+<rect x="36" y="68" width="168" height="140" rx="16" fill="url(#body)"></rect>
+<rect x="36.5" y="68.5" width="167" height="139" rx="15.5" fill="none" stroke="#000000" stroke-opacity="0.08"></rect>
+<rect x="50" y="82" width="140" height="112" rx="10" fill="url(#face)"></rect>
+<rect x="60" y="94" width="58" height="40" rx="6" fill="url(#bay)"></rect>
+<rect x="60" y="142" width="58" height="40" rx="6" fill="url(#bay)"></rect>
+<rect x="68" y="104" width="34" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.18"></rect>
+<rect x="68" y="152" width="34" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.18"></rect>
+<circle cx="108" cy="124" r="3" fill="#22C55E"></circle>
+<circle cx="108" cy="172" r="3" fill="#22C55E"></circle>
+<circle cx="155" cy="124" r="30" fill="url(#glow)"></circle>
+<rect x="137" y="106" width="36" height="36" rx="11" fill="#1A66E0"></rect>
+<path d="M146 125 L155 117 L164 125 L164 133 L159 133 L159 128 L151 128 L151 133 L146 133 Z" fill="#FFFFFF"></path>
+<rect x="134" y="160" width="42" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.12"></rect>
+<rect x="134" y="168" width="42" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.12"></rect>
+<rect x="134" y="176" width="28" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.12"></rect>
+<circle cx="182" cy="182" r="4" fill="#3A3F4A"></circle>
+<circle cx="182" cy="182" r="1.6" fill="#5B9BFF"></circle>
+</svg>

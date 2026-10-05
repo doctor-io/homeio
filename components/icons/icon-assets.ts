@@ -29,6 +29,10 @@ export const HOMEIO_ICONS = {
   "auto-heal": `${HOMEIO}/auto-heal.svg`,
   firewall: `${HOMEIO}/firewall.svg`,
   "do-not-disturb": `${HOMEIO}/do-not-disturb.svg`,
+  /** The server itself: a 2-bay box with the house logo. */
+  "homeio-box": `${HOMEIO}/homeio-box.svg`,
+  "power-off": `${HOMEIO}/power-off.svg`,
+  update: `${HOMEIO}/update.svg`,
 } as const;
 
 export type HomeioIconName = keyof typeof HOMEIO_ICONS;

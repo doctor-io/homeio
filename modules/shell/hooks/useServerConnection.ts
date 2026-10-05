@@ -74,16 +74,16 @@ async function fetchMetricsSnapshot(): Promise<SystemMetricsSnapshot | undefined
   }
 }
 
-// Fetch the logo while the server still answers: once it is gone, /icon.png
+// Fetch the server illustration while the server still answers: once it is gone, the file
 // is gone with it.
 function usePreloadedLogo() {
-  const [logoSrc, setLogoSrc] = useState("/icon.png");
+  const [logoSrc, setLogoSrc] = useState("/icons/homeio/homeio-box.svg");
 
   useEffect(() => {
     let objectUrl: string | null = null;
     let cancelled = false;
 
-    fetch("/icon.png")
+    fetch("/icons/homeio/homeio-box.svg")
       .then((response) => (response.ok ? response.blob() : null))
       .then((blob) => {
         if (!blob || cancelled) return;

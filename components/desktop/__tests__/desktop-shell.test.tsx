@@ -232,9 +232,9 @@ describe("DesktopShell reboot handling", () => {
     renderDesktopShell();
 
     expect(
-      screen.getByText("Waiting for server to restart..."),
+      screen.getByText("Waiting for server to restart…"),
     ).toBeTruthy();
-    expect(screen.queryByText("Loading session...")).toBeNull();
+    expect(screen.queryByText("Opening your desktop")).toBeNull();
   });
 
   it("suppresses login redirect while reboot recovery is active", async () => {
@@ -296,10 +296,10 @@ describe("DesktopShell reboot handling", () => {
 
     renderDesktopShell();
 
-    expect(screen.getByText("Loading session...")).toBeTruthy();
+    expect(screen.getByText("Opening your desktop")).toBeTruthy();
     expect(
       screen.getByText(
-        "Preparing your desktop, restoring preferences, and reconnecting Homeio services now.",
+        "Restoring your windows and preferences, and reconnecting to Homeio.",
       ),
     ).toBeTruthy();
   });

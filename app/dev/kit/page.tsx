@@ -30,14 +30,60 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { ConnectionLostScreen } from "@/modules/shell/components/connection-lost-screen";
+import { RebootOverlay } from "@/modules/shell/components/reboot-overlay";
+import { SessionLoadingScreen } from "@/modules/shell/components/session-loading-screen";
+
+type SystemPreview =
+  | null
+  | "loading"
+  | "reboot"
+  | "off"
+  | "update"
+  | "offline"
+  | "reconnecting";
 
 // The "10 · Building blocks" board rebuilt from the real components, light and
 // dark side by side, to compare against the canvas while the redesign lands.
 export default function KitDevPage() {
+  const [preview, setPreview] = useState<SystemPreview>(null);
   return (
     <main className="grid min-h-screen grid-cols-1 xl:grid-cols-2">
       <KitColumn theme="light" />
       <KitColumn theme="dark" />
+      <section className="col-span-full flex flex-wrap items-center gap-2.5 bg-bg p-10 font-sans text-fg">
+        <h2 className="mr-2 text-lg font-extrabold">System screens</h2>
+        {(["loading", "reboot", "off", "update", "reconnecting", "offline"] as const).map((id) => (
+          <Button key={id} variant="secondary" size="sm" onClick={() => setPreview(id)}>
+            {id}
+          </Button>
+        ))}
+        <span className="text-sm font-semibold text-fg-2">Esc closes the preview.</span>
+      </section>
+      {preview ? (
+        <div
+          className="fixed inset-0 z-[100001]"
+          onKeyDown={(event) => event.key === "Escape" && setPreview(null)}
+          tabIndex={-1}
+          ref={(node) => node?.focus()}
+        >
+          {preview === "loading" ? <SessionLoadingScreen /> : null}
+          {preview === "reboot" ? <RebootOverlay action="reboot" phase="waiting" /> : null}
+          {preview === "off" ? <RebootOverlay action="shutdown" phase="waiting" /> : null}
+          {preview === "update" ? <RebootOverlay action="update" phase="starting" /> : null}
+          {preview === "reconnecting" || preview === "offline" ? (
+            <ConnectionLostScreen
+              phase="lost"
+              isBrowserOffline={preview === "offline"}
+              lostSince={Date.now() - 12_000}
+              serverRestarted={false}
+              runtime="host"
+              logoSrc="/icons/homeio/homeio-box.svg"
+              onCheckNow={() => setPreview(null)}
+            />
+          ) : null}
+        </div>
+      ) : null}
     </main>
   );
 }
