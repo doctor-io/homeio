@@ -3,7 +3,7 @@
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // The split floating taskbar from the canvas: apps in a centre island, clock,
 // notifications and server status in an island on the right.
@@ -36,7 +36,8 @@ type TaskbarProps = {
 const MAX_VISIBLE = 9;
 
 const ISLAND =
-  "glass-bar absolute bottom-3 flex h-[60px] items-center rounded-[22px] font-sans text-fg";
+  "glass-bar pointer-events-auto flex h-[60px] shrink-0 items-center rounded-[22px] font-sans text-fg";
+
 
 function useClock() {
   const [now, setNow] = useState<Date | null>(null);
@@ -88,6 +89,18 @@ export function Taskbar({
   onServerClick,
 }: TaskbarProps) {
   const now = useClock();
+  const rightIsland = useRef<HTMLDivElement>(null);
+  const [rightWidth, setRightWidth] = useState(0);
+
+  // The spacer on the left matches the right island, which is what centres
+  // the apps island on the screen rather than in the space beside the clock.
+  useEffect(() => {
+    const node = rightIsland.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setRightWidth(node.offsetWidth));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const overflow = Math.max(0, pinned.length + others.length - MAX_VISIBLE);
   const visibleOthers = overflow > 0 ? others.slice(0, Math.max(0, others.length - overflow)) : others;
   const hidden = overflow > 0 ? others.slice(visibleOthers.length) : [];
@@ -99,16 +112,17 @@ export function Taskbar({
     );
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[350] h-[84px]">
+    // Three flex items: a spacer as wide as the right island, the apps island
+    // centred in what is left, then the right island. On a wide screen that
+    // centres the apps on the screen; when space runs out the spacer shrinks
+    // first, so the two islands never overlap.
+    <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[350] flex h-[60px] items-end gap-3">
+      <span aria-hidden className="min-w-0 shrink" style={{ flexBasis: rightWidth }} />
+      <div className="flex flex-1 justify-center">
       <nav
         aria-label="Apps"
         data-tour="taskbar"
-        className={cn(
-          ISLAND,
-          // Centred on a wide screen; on a narrow one it starts at the left so
-          // it never runs under the clock island.
-          "pointer-events-auto left-3 max-w-[calc(100vw-260px)] gap-1 overflow-hidden px-2 lg:left-1/2 lg:max-w-[calc(100vw-640px)] lg:-translate-x-1/2",
-        )}
+        className={cn(ISLAND, "max-w-full gap-1 overflow-x-auto px-2")}
       >
         <button
           type="button"
@@ -145,11 +159,13 @@ export function Taskbar({
           </button>
         ) : null}
       </nav>
+      </div>
 
       <div
+        ref={rightIsland}
         role="group"
         aria-label="Clock, notifications and server"
-        className={cn(ISLAND, "pointer-events-auto right-3 gap-1.5 pr-2 pl-2 tabular-nums")}
+        className={cn(ISLAND, "gap-1.5 px-2 tabular-nums")}
       >
         <button
           type="button"
