@@ -39,17 +39,6 @@ describe("elevation", () => {
     expect(source).not.toMatch(/\brequireApiSession\b/);
   });
 
-  it("closes these routes to API tokens as a consequence, not by accident", async () => {
-    for (const route of IRREVERSIBLE_ROUTES) {
-      const source = await readRoute(route);
-
-      // A token is a stored credential; it cannot be asked for a password. So
-      // naming a scope here would be a contradiction — the route would claim
-      // to accept a caller that can never satisfy it.
-      expect(source, `${route} should not name a token scope`).not.toMatch(/scope:\s*"/);
-    }
-  });
-
   it("asks for it again after the window closes", async () => {
     const { clearAllElevations, grantElevation, isElevated, ELEVATION_TTL_MS } = await import(
       "@/lib/server/modules/auth/elevation"

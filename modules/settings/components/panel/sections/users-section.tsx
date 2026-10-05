@@ -2,7 +2,6 @@
 
 import { InfoBanner, SectionDivider } from "@/modules/settings/components/panel/controls";
 import { SETTINGS_PANEL_INSET } from "@/modules/settings/components/panel/surface";
-import { ApiTokensCard } from "@/modules/settings/components/panel/sections/api-tokens-card";
 import { PairPhoneCard } from "@/modules/settings/components/panel/sections/pair-phone-card";
 import { TwoFactorCard } from "@/modules/settings/components/panel/sections/two-factor-card";
 import type { TwoFactorStatus } from "@/lib/shared/contracts/auth";
@@ -50,8 +49,6 @@ export function UsersSection({
       </div>
 
       <TwoFactorCard status={twoFactor} isDemoMode={isDemoMode} />
-
-      <ApiTokensCard isDemoMode={isDemoMode} />
 
       <PairPhoneCard isDemoMode={isDemoMode} />
 

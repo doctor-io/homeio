@@ -87,22 +87,18 @@ describe("/api/v1/ext/**", () => {
     expect(response.status).toBe(401);
   });
 
-  it("asks for the route's token scope", async () => {
+  it("authenticates extension routes with the session alone", async () => {
     registerExtensionRoutes([
       {
         method: "GET",
         path: "metrics",
-        scope: "read:metrics",
         handler: () => NextResponse.json({ ok: true }),
       },
     ]);
 
     await GET(requestFor("metrics"), contextFor("metrics"));
 
-    expect(vi.mocked(requireApiSession)).toHaveBeenCalledWith(
-      expect.anything(),
-      { scope: "read:metrics" },
-    );
+    expect(vi.mocked(requireApiSession)).toHaveBeenCalledWith(expect.anything());
   });
 
   it("turns a throwing handler into a 500 without leaking its message", async () => {

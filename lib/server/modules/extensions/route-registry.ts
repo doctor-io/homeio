@@ -1,7 +1,6 @@
 import "server-only";
 
 import type { ApiSession } from "@/lib/server/modules/auth/api";
-import type { ApiTokenScope } from "@/lib/shared/contracts/api-tokens";
 import type { Entitlement } from "@/lib/shared/contracts/licensing";
 
 /**
@@ -42,11 +41,6 @@ export type ExtensionRoute = {
   method: ExtensionRouteMethod;
   /** Path under /api/v1/ext/, e.g. "backup/schedules". No leading slash. */
   path: string;
-  /**
-   * Token scope this route accepts. Omitted means session cookies only —
-   * requireApiSession refuses bearer tokens for a route that names no scope.
-   */
-  scope?: ApiTokenScope;
   /**
    * Entitlement this route needs. Enforced by the core dispatcher, not by the
    * module: a paid endpoint must not be the one deciding whether it was paid

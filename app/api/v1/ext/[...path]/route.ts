@@ -38,10 +38,7 @@ async function handleExtensionRequest(
 
   // Authenticated before answering, including when no route matched: replying
   // 404 to an anonymous caller would let them map which extension routes exist.
-  const apiSession = await requireApiSession(
-    request,
-    route?.scope ? { scope: route.scope } : undefined,
-  );
+  const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
 
   const normalizedPath = normalizeExtensionPath(segments);

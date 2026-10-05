@@ -12,7 +12,7 @@ import { requireApiSession } from "@/lib/server/modules/auth/api";
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const apiSession = await requireApiSession(request, { scope: "system:power" });
+  const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
   const requestId = createRequestId();
 

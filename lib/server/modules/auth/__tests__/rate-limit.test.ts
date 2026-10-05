@@ -11,7 +11,6 @@ import {
   markTotpCodeUsed,
   recordPartialAuthFailure,
   clearLoginFailures,
-  getApiTokenRateLimitKey,
   getLoginRateLimitKey,
   isLoginRateLimited,
   recordLoginFailure,
@@ -144,65 +143,37 @@ describe("per-identity lockout (D-6)", () => {
     });
   }
 
-  it("does not lock a token because other tokens were guessed at", () => {
-    // The measurement that found this: a token never attacked answered 429
-    // after ten wrong guesses aimed at two other tokens. Every token shared one
-    // bucket, because the key "token:<prefix>:<ip>" was split on ":" to recover
-    // the identity and gave the literal "token".
-    const attacked = ["homeio_AAAAAAAA", "homeio_BBBBBBBB"];
-    for (const prefix of attacked) {
+  it("does not lock an account because other accounts were guessed at", () => {
+    // Each identity has its own bucket; guesses at two accounts from one
+    // address must not lock a third one.
+    for (const username of ["alice", "bob"]) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        recordLoginFailure(getApiTokenRateLimitKey(requestFrom("10.0.0.9"), prefix));
+        recordLoginFailure(getLoginRateLimitKey(requestFrom("10.0.0.9"), username));
       }
     }
 
-    const untouched = getApiTokenRateLimitKey(requestFrom("10.0.0.9"), "homeio_CCCCCCCC");
-    expect(isLoginRateLimited(untouched)).toBe(false);
+    expect(isLoginRateLimited(getLoginRateLimitKey(requestFrom("10.0.0.9"), "carol"))).toBe(false);
   });
 
-  it("still locks the token that was actually guessed at", () => {
-    const key = getApiTokenRateLimitKey(requestFrom("10.0.0.9"), "homeio_DDDDDDDD");
+  it("still locks the account that was actually guessed at", () => {
+    const key = getLoginRateLimitKey(requestFrom("10.0.0.9"), "dave");
     for (let attempt = 0; attempt < 5; attempt += 1) recordLoginFailure(key);
 
     expect(isLoginRateLimited(key)).toBe(true);
   });
 
-  it("does not let one token's success clear another token's failures", () => {
-    // The second consequence: any success emptied the shared bucket, so the
-    // distributed-attack protection was decorative for tokens.
-    //
-    // Spread over addresses so no single source bucket trips on its own. What
-    // holds the lockout here is the identity-level counter — the one another
-    // token used to be able to empty.
+  it("does not let one account's success clear another account's failures", () => {
+    // Spread over addresses so no single source bucket trips on its own; what
+    // holds the lockout is the identity-level counter.
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      recordLoginFailure(
-        getApiTokenRateLimitKey(requestFrom(`10.0.2.${attempt}`), "homeio_EEEEEEEE"),
-      );
+      recordLoginFailure(getLoginRateLimitKey(requestFrom(`10.0.2.${attempt}`), "erin"));
     }
-    const victim = getApiTokenRateLimitKey(requestFrom("10.0.3.1"), "homeio_EEEEEEEE");
+    const victim = getLoginRateLimitKey(requestFrom("10.0.3.1"), "erin");
     expect(isLoginRateLimited(victim)).toBe(true);
 
-    clearLoginFailures(getApiTokenRateLimitKey(requestFrom("10.0.3.1"), "homeio_FFFFFFFF"));
+    clearLoginFailures(getLoginRateLimitKey(requestFrom("10.0.3.1"), "frank"));
 
     expect(isLoginRateLimited(victim)).toBe(true);
-  });
-
-  it("keeps two prefixes that differ only in case apart", () => {
-    // Tokens are base64url, so case identifies. A username is lowercased; a
-    // prefix must not be, or two tokens become one bucket. Spread over
-    // addresses again, so it is the identity that is being measured.
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      recordLoginFailure(
-        getApiTokenRateLimitKey(requestFrom(`10.0.4.${attempt}`), "homeio_ABCDEFGH"),
-      );
-    }
-
-    expect(
-      isLoginRateLimited(getApiTokenRateLimitKey(requestFrom("10.0.5.1"), "homeio_ABCDEFGH")),
-    ).toBe(true);
-    expect(
-      isLoginRateLimited(getApiTokenRateLimitKey(requestFrom("10.0.5.1"), "homeio_abcdefgh")),
-    ).toBe(false);
   });
 
   it("locks a user across source addresses once the identity-level count trips", () => {

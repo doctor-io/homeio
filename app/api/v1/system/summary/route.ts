@@ -11,7 +11,7 @@ export const runtime = "nodejs";
  * per entity.
  */
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request, { scope: "read:metrics" });
+  const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
 
   const requestId = createRequestId();

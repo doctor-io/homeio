@@ -17,7 +17,3 @@ END $$;
 CREATE INDEX IF NOT EXISTS "scheduled_task_executions_task_id_idx" ON "scheduled_task_executions" USING btree ("task_id");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "scheduled_task_executions_started_at_idx" ON "scheduled_task_executions" USING btree ("started_at" DESC NULLS LAST);
---> statement-breakpoint
-DROP INDEX IF EXISTS "api_tokens_created_at_idx";
---> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "api_tokens_created_at_idx" ON "api_tokens" USING btree ("created_at" DESC NULLS LAST);

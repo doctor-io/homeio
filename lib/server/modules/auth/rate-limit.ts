@@ -76,20 +76,6 @@ export function getLoginRateLimitKey(
   return { identity: normalizeUsername(username), ip: getClientIp(request) };
 }
 
-/**
- * The same, for an API token.
- *
- * The prefix is not lowercased the way a username is: tokens are base64url, so
- * case distinguishes them, and folding it would put two different tokens in one
- * bucket — the bug this whole shape exists to prevent, one level down.
- */
-export function getApiTokenRateLimitKey(
-  request: Request,
-  prefix: string,
-): LoginRateLimitKey {
-  return { identity: `token:${prefix}`, ip: getClientIp(request) };
-}
-
 export function isLoginRateLimited(key: LoginRateLimitKey, now = Date.now()) {
   const bucket = sourceBucketOf(key);
   const record = loginAttempts.get(bucket);

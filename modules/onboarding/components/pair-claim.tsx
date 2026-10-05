@@ -45,7 +45,7 @@ export function PairClaim() {
 
         // replace, not assign: the code is spent, so this page must not be
         // somewhere the back button can return to.
-        window.location.replace("/m");
+        window.location.replace("/");
       } catch {
         setState("failed");
         setMessage("Could not reach the server to finish pairing.");

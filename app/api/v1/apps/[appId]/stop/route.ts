@@ -17,7 +17,7 @@ type Context = {
 };
 
 export async function POST(request: Request, context: Context) {
-  const apiSession = await requireApiSession(request, { scope: "write:apps" });
+  const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
   const requestId = createRequestId();
   const { appId } = await context.params;

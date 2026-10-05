@@ -127,10 +127,10 @@ A second factor matters as soon as Homeio is reachable beyond the LAN — over T
 
 > *Make Homeio easy to start, easy to fill with apps, hard to knock over, and reachable from anywhere.*
 
-**Status: active development.** Tracks 1, 2 and 3 are complete on the `v2.0` branch, as is
-the API-token half of Track 4. Track 5 (expose over Tailscale) was dropped from this release,
-and the Home Assistant component is paused pending a packaging decision. Active work is
-Track 6 (mobile v2) and Track 7 (the phone UI). Status is marked per track below.
+**Status: active development.** Tracks 1, 2 and 3 are complete on the `v2.0` branch.
+Track 4 (Home Assistant) is paused and its API tokens were removed before release. Track 5
+(expose over Tailscale) and Track 7 (the phone web UI) were dropped from this release. Active
+work is Track 6 (mobile v2) and the desktop redesign. Status is marked per track below.
 
 **There is no v1.8 or v1.9.** The six tracks below land together as one release, so the version jumps from v1.7.24 straight to v2.0. Everything previously scoped for v1.8 — reverse proxy, SSL, DDNS, SMART, sensors, metrics history — moves to [v2.1](#v21--exposure-observability--docker-power-tools). Multi-user and RBAC move to [v2.2](#v22--multi-user--access-control).
 
@@ -140,7 +140,7 @@ Homeio is already running on other people's servers. Every track in this release
 
 - **Additive migrations only.** New tables, and new columns that are nullable or carry a default. No dropped columns, no type changes, no backfill that rewrites existing rows. Every migration must be safe to apply to a live v1.7.24 database.
 - **No breaking API changes.** Every existing `/api/v1` route keeps its request and response shape. New behaviour goes on new routes, or behind new optional fields that older clients ignore.
-- **Off by default.** Every new subsystem — auto-heal, API tokens, Tailscale exposure — ships disabled until the operator turns it on. Someone who updates and changes nothing must get exactly the Homeio they had yesterday.
+- **Off by default.** Every new subsystem — auto-heal, Tailscale exposure — ships disabled until the operator turns it on. Someone who updates and changes nothing must get exactly the Homeio they had yesterday.
 - **Feature-flagged where it is risky.** Anything touching the container lifecycle or the auth path is gated by an environment variable, so it can be switched off without downgrading the image.
 - **Regression pass before the tag.** Each track lands as its own PR with unit and route tests. The full suite plus a manual pass on the demo instance runs before release. The `/api/v1` auth allowlist snapshot introduced in v1.7 may only shrink — never grow.
 
@@ -270,9 +270,9 @@ Homeio can already tell you a container crashed. It cannot do anything about it.
 
 ---
 
-### Track 4 — Home Assistant Integration ⏸ Tokens shipped, component paused
+### Track 4 — Home Assistant Integration ⏸ Paused, API tokens removed
 
-*The Homeio side is complete and on `v2.0`: scoped API tokens, and a `/api/v1/system/summary` aggregate cached for five seconds. The Home Assistant component itself is paused as of 2026-08-30, pending a decision on whether it lives in its own HACS-installable repository (recommended, since HACS installs from a repository root) or under `apps/` here.*
+*The Home Assistant component has been paused since 2026-08-30, pending a decision on whether it lives in its own HACS-installable repository (recommended, since HACS installs from a repository root) or under `apps/` here. The scoped API tokens built for it were removed on 2026-10-05, before v2.0 shipped: with no client using them they were only attack surface, and they come back with the component. The `/api/v1/system/summary` aggregate stays, since the phone app can use it too. The design below is kept for that return.*
 
 Home Assistant is where the homelab audience already lives. This track ships the API-token layer first (previously scoped for v2.0's multi-user work, pulled forward because it stands alone) and then a custom component that consumes it — so the tokens land with a real client instead of shipping into a vacuum.
 
@@ -351,26 +351,9 @@ The full nginx-plus-ACME reverse proxy is a large project with a lot of 3 a.m. f
 
 ---
 
-### Track 7 — Phone UI (`/m`) 🚧 In progress
+### Track 7 — Phone UI (`/m`) ❌ Removed from v2.0
 
-> *A phone screen, not a shrunken desktop.*
-
-The desktop shell is a desktop metaphor — windows, a dock, drag-to-move, a command palette —
-and it does not shrink into a phone. Rather than thread breakpoints through the window
-manager and every panel, which is the riskiest possible change for existing desktop users,
-the phone gets its own route in the same app.
-
-`/m` shares the session cookie, the API and the hooks, and leaves the desktop shell
-untouched. The mobile launcher navigates there and falls back to `/` when a server does not
-serve it, so an older server keeps working.
-
-**What belongs on a phone:** system status at a glance, the monitor (CPU and memory history,
-disk, load, containers), the app list with start/stop/restart and a tap to open an app, file
-browsing with download and upload, and the terminal.
-
-**What does not:** the app store, disk manager, compose editor, scheduled tasks, and settings
-beyond the essentials. A "Desktop view" link covers the rare case where someone needs one of
-them from a phone.
+*Removed on 2026-10-05. Phones get their screens from the Homeio phone app (Track 6) instead of a second web UI to keep in step with the desktop, and the desktop web UI has no phone layout. A pairing scan now lands on `/`, and the app's launcher falls back from `/m` to `/` until it draws its own home screen.*
 
 ---
 
@@ -511,7 +494,7 @@ Smaller quality-of-life additions deferred from earlier releases:
 
 > *Homeio for shared servers — families, flatmates, teams.*
 
-This is the largest architectural change on the roadmap: every file-manager root, app, and session in Homeio assumes a single user today. It ships after v2.0 and v2.1, on top of the API-token auth layer delivered in v2.0 Track 4.
+This is the largest architectural change on the roadmap: every file-manager root, app, and session in Homeio assumes a single user today. It ships after v2.0 and v2.1, on top of a token auth layer that will have to be rebuilt first (the v2.0 API tokens were removed before release).
 
 ### Multi-User with Role-Based Access
 

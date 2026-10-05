@@ -23,43 +23,36 @@ server code.
 |---|---|---|
 | Launcher | `homeio-mobile` → `src/` | Server list, reachability probes, app settings storage |
 | Native shell | `homeio-mobile` → `native/android/` | Back button, downloads, app lock, the settings bridge, the phone-UI fallback, the push connection |
-| Phone UI | this repo → `app/m/`, `modules/phone/` | Everything after connecting — served by the server |
 
-The third row is the important one: **`/m` is served by the server, not by the
-app.** The two are separate origins (`http://localhost` for the launcher,
-`https://your-server` for Homeio), which is why nothing on `/m` can read the
-app's storage directly, and why the couplings below exist at all.
+**The phone web UI (`/m`, `modules/phone/`) was removed from v2.0 on
+2026-10-05.** Phones get their screens from the app itself (the "Homeio phone
+app" pages of the redesign canvas). Until the app draws them, its launcher still
+opens `<origin>/m`, gets a 404 and falls back to `<origin>/` (point 4 below),
+which shows the desktop. The app should open its own home screen instead; that
+change lives in `homeio-mobile`.
 
 ---
 
 ## Contract between the app and the server
 
-Eight points where one side depends on the other, and they now live in **separate
+Points where one side depends on the other (1–3, 5 and 6 went away with `/m`), and they now live in **separate
 repositories**. Neither compiler can see them, and no test fails when one moves —
 a break shows up as a dead button on someone's phone. Change either side and
 change both, in both repos, in the same sitting.
 
 | # | App side | Server side | If it breaks |
 |---|---|---|---|
-| 1 | `capacitor.config.ts` sets `appendUserAgent: "HomeioApp"` | `phone-settings.tsx` checks `navigator.userAgent` for that marker | Disconnect and the app switches vanish from `/m/settings` |
-| 2 | `MainActivity` injects `addJavascriptInterface(…, "HomeioApp")` | `phone-settings.tsx` calls `window.HomeioApp.{read,setLock,setAutoReconnect}` | The app settings silently stop rendering |
-| 3 | `main.ts` reads `?disconnect=1` on the launcher | `phone-settings.tsx` navigates to `http://localhost/?disconnect=1` | Disconnect returns to the list but auto-reconnect drags the user back in |
-| 4 | `MainActivity` catches a main-frame **404 on `/m`** and loads `<origin>/` | The `/m` route existing at all | A server older than the phone UI shows a raw 404 instead of the desktop shell |
-| 5 | Launcher navigates to `<origin>/m` after a successful probe | `/m` being the phone UI's entry point | The app lands somewhere that is not the phone UI |
-| 6 | `MainActivity` exposes `HomeioApp.{setPush,clearPush}` and reports `pushTopic` from `read()` | `phone-settings.tsx` calls them from the "Notifications on this phone" row | The row disappears, or the switch moves and nothing subscribes |
+| 4 | `MainActivity` catches a main-frame **404 on `/m`** and loads `<origin>/` | `/m` no longer exists on v2.0 servers | Without the fallback, every v2.0 server shows a raw 404 in the app |
 | 7 | `PushService` subscribes to `<url>/<topic>/json` | `GET /api/v1/settings/push` returning the same `ntfyUrl` and `ntfyTopic` the dispatcher publishes to | The phone listens to an address nothing publishes to, silently |
 | 8 | `PushService` treats the tag `homeio-ping` as "go and read `GET /api/v1/notifications`" | `push-service.ts` tagging a content-free push with `PING_TAG` | Every alert reads "New notification" and never says what happened |
 
-Points 6 and 7 fail the same quiet way point 4 does: nothing errors, the alert
-simply never arrives. The row is built to expose which half is missing — it
-reads as off whenever this phone is not subscribed to *the topic the server
-currently uses*, so a rotated topic shows as off and the switch moves the phone
-onto the new one.
+Point 7 fails the same quiet way point 4 does: nothing errors, the alert
+simply never arrives. The "Notifications on this phone" switch that subscribed
+the phone lived on `/m/settings`; it has to move into the app's own settings.
 
-Point 2 is the one to be careful with: that interface is exposed to **every page
-the WebView loads**, including a server that has been compromised. It is
-deliberately two booleans, and weakening the app lock asks for the device
-fingerprint or PIN before it applies.
+The `HomeioApp` JavaScript bridge is still exposed to **every page the WebView
+loads**, including a server that has been compromised, and no server page calls
+it any more. When the app draws its own settings, the bridge can go.
 
 ---
 
@@ -91,7 +84,8 @@ launcher's listeners die the moment the WebView navigates onto a server.
   scan: the code is single use, so leaving for Chrome spent it there and put the
   session in the wrong browser. Anything that is not a saved server still opens
   externally.
-- **Settings bridge** — see contract point 2.
+- **Settings bridge** — no longer called by the server since `/m` went; see
+  the note under the contract.
 - **Push, ping mode** — by default the push carries no alert text at all: the
   relay is told that something happened, at what severity, and nothing else.
   `PushService` then fetches the real notification from the user's own Homeio,
