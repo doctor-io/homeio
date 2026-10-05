@@ -17,12 +17,12 @@ import {
 describe("FileManager sharing and actions", () => {
   beforeEach(resetFileManagerMocks);
 
-  it("shows Share Folder action when folder is not shared", async () => {
+  it("offers sharing on the network when folder is not shared", async () => {
     mockUseFilesDirectory.mockReturnValue(mockDirectory([{ name: "FolderToShare", path: "FolderToShare", type: "folder" }]));
     await renderFileManager();
 
     fireEvent.contextMenu(screen.getByRole("button", { name: /^FolderToShare/i }), { clientX: 120, clientY: 120 });
-    expect(screen.getByRole("button", { name: "Share Folder" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Share on the network" })).toBeTruthy();
   });
 
   it("opens the same entry menu from the visible actions handle", async () => {
@@ -36,10 +36,10 @@ describe("FileManager sharing and actions", () => {
       clientY: 120,
     });
 
-    expect(screen.getByRole("button", { name: "Share Folder" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Share on the network" })).toBeTruthy();
   });
 
-  it("shows Unshare Folder action when folder is already shared", async () => {
+  it("offers to stop sharing when folder is already shared", async () => {
     mockUseFilesDirectory.mockReturnValue(mockDirectory([{ name: "FolderToShare", path: "FolderToShare", type: "folder" }]));
     mockUseLocalFolderShares.mockReturnValue({
       data: [{ id: "local-1", shareName: "FolderToShare", sourcePath: "FolderToShare", sharedPath: "Shared/FolderToShare", isMounted: true, isExported: true }],
@@ -50,7 +50,7 @@ describe("FileManager sharing and actions", () => {
 
     await renderFileManager();
     fireEvent.contextMenu(screen.getByRole("button", { name: /^FolderToShare/i }), { clientX: 120, clientY: 120 });
-    expect(screen.getByRole("button", { name: "Unshare Folder" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Stop sharing on the network" })).toBeTruthy();
   });
 
   it("copies shared folder path as smb url when network address is available", async () => {
@@ -77,7 +77,7 @@ describe("FileManager sharing and actions", () => {
     await renderFileManager();
     fireEvent.click(screen.getByRole("button", { name: "Shared" }));
     fireEvent.contextMenu(screen.getByRole("button", { name: /^portainer/i }), { clientX: 120, clientY: 120 });
-    fireEvent.click(screen.getByRole("button", { name: "Copy Path" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith("smb://192.168.1.12/DATA/Shared/portainer");
@@ -88,12 +88,12 @@ describe("FileManager sharing and actions", () => {
     await renderFileManager();
 
     fireEvent.contextMenu(screen.getByText("This folder is empty"), { clientX: 100, clientY: 100 });
-    fireEvent.click(screen.getByRole("button", { name: /new folder/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /new folder/i }));
     fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "New Folder" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     fireEvent.contextMenu(screen.getByText("This folder is empty"), { clientX: 110, clientY: 110 });
-    fireEvent.click(screen.getByRole("button", { name: /new file/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /new file/i }));
     fireEvent.change(screen.getByLabelText("File name"), { target: { value: "New File.txt" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
@@ -108,9 +108,9 @@ describe("FileManager sharing and actions", () => {
     await renderFileManager();
 
     fireEvent.contextMenu(screen.getByRole("button", { name: /^FolderToShare/i }), { clientX: 100, clientY: 100 });
-    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy(?! path)/ }));
     fireEvent.contextMenu(screen.getByRole("button", { name: /^FolderToShare/i }), { clientX: 110, clientY: 110 });
-    fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste into folder" }));
 
     await waitFor(() => {
       expect(mockUsePasteFileEntry.mock.results[0]?.value?.mutateAsync).toHaveBeenCalledWith({

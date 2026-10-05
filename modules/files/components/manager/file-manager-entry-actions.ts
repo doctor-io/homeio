@@ -45,7 +45,6 @@ export type UseFileManagerEntryActionsArgs = {
   renameFileEntryMutation: AsyncMutation<{ path: string; newName: string }, { path: string }>;
   restoreFromTrashMutation: AsyncMutation<{ path: string; collision: "keep-both" }, { restoredPath: string }>;
   saveFileContentMutation: AsyncMutation<{ path: string; content: string; expectedMtimeMs: number }>;
-  selectedFiles: Set<string>;
   setStatusNotice: (message: string | null) => void;
   sortedEntries: FileEntry[];
   systemHostname: string;
@@ -87,7 +86,6 @@ export function useFileManagerEntryActions({
   renameFileEntryMutation,
   restoreFromTrashMutation,
   saveFileContentMutation,
-  selectedFiles,
   setStatusNotice,
   sortedEntries,
   systemHostname,
@@ -98,62 +96,104 @@ export function useFileManagerEntryActions({
   unzipFileMutation,
 }: UseFileManagerEntryActionsArgs) {
   return useMemo(() => {
-    async function handleTrashSelected() {
-      const names = [...selectedFiles];
-      if (names.length === 0) return;
-      dispatch({ type: "CLEAR_SELECTION" });
-      for (const name of names) {
-        const entry = sortedEntries.find((candidate) => candidate.name === name);
-        if (!entry) continue;
+    /** "IMG_4821.jpg" for one item, "4 items" for several. */
+    function describe(entries: FileEntry[]) {
+      return entries.length === 1 ? `“${entries[0].name}”` : `${entries.length} items`;
+    }
+
+    function isOpenFileAmong(entries: FileEntry[]) {
+      return Boolean(openFile && entries.some((entry) => entry.path === toFilePath(openFile.path)));
+    }
+
+    /**
+     * Runs one request per item, in order, and reports once at the end. One
+     * failure does not stop the rest: the summary says how many went through.
+     */
+    async function runForEach<T>(
+      entries: FileEntry[],
+      run: (entry: FileEntry) => Promise<T>,
+    ): Promise<{ done: { entry: FileEntry; result: T }[]; failed: { entry: FileEntry; error: string }[] }> {
+      const done: { entry: FileEntry; result: T }[] = [];
+      const failed: { entry: FileEntry; error: string }[] = [];
+      for (const entry of entries) {
+        dispatch({ type: "SET_PENDING_ENTRY_PATH", path: entry.path });
         try {
-          await moveToTrashMutation.mutateAsync({ path: entry.path });
-        } catch {
-          // Errors surface through mutation state.
+          done.push({ entry, result: await run(entry) });
+        } catch (error) {
+          failed.push({ entry, error: error instanceof Error ? error.message : "Failed" });
         }
       }
+      dispatch({ type: "SET_PENDING_ENTRY_PATH", path: null });
+      return { done, failed };
     }
 
-    async function handleMoveSelectedToTrash(entry: FileEntry) {
-      dispatch({ type: "SET_PENDING_ENTRY_PATH", path: entry.path });
-      try {
-        const result = await moveToTrashMutation.mutateAsync({ path: entry.path });
-        if (openFile && toFilePath(openFile.path) === entry.path) dispatch({ type: "CLOSE_FILE" });
-        dispatch({ type: "SELECT_FILE", name: null });
-        setStatusNotice(`Moved to Trash: ${result.trashPath}`);
-      } catch (error) {
-        setStatusNotice(error instanceof Error ? error.message : "Failed to move item to Trash");
-      } finally {
-        dispatch({ type: "SET_PENDING_ENTRY_PATH", path: null });
-      }
+    function reportFailures(failed: { entry: FileEntry; error: string }[], verb: string) {
+      if (failed.length === 0) return;
+      toast.error(`Could not ${verb} ${describe(failed.map((item) => item.entry))}`, {
+        description: failed[0].error,
+      });
     }
 
-    async function handleRestoreFromTrash(entry: FileEntry) {
-      dispatch({ type: "SET_PENDING_ENTRY_PATH", path: entry.path });
-      try {
-        const result = await restoreFromTrashMutation.mutateAsync({
-          path: entry.path,
-          collision: "keep-both",
+    async function handleMoveToTrash(entries: FileEntry[]) {
+      if (entries.length === 0) return;
+      const closeOpen = isOpenFileAmong(entries);
+      const { done, failed } = await runForEach(entries, (entry) =>
+        moveToTrashMutation.mutateAsync({ path: entry.path }),
+      );
+      if (closeOpen && done.length > 0) dispatch({ type: "CLOSE_FILE" });
+      dispatch({ type: "CLEAR_SELECTION" });
+      if (done.length > 0) {
+        const trashed = done.map((item) => item.result.trashPath);
+        toast.success(`${describe(done.map((item) => item.entry))} moved to Trash`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void (async () => {
+                for (const path of trashed) {
+                  try {
+                    await restoreFromTrashMutation.mutateAsync({ path, collision: "keep-both" });
+                  } catch {
+                    // The item may have been deleted from Trash meanwhile.
+                  }
+                }
+              })();
+            },
+          },
         });
-        dispatch({ type: "SELECT_FILE", name: null });
-        setStatusNotice(`Restored: ${result.restoredPath}`);
-      } catch (error) {
-        setStatusNotice(error instanceof Error ? error.message : "Failed to restore item from Trash");
-      } finally {
-        dispatch({ type: "SET_PENDING_ENTRY_PATH", path: null });
       }
+      reportFailures(failed, "move to Trash");
     }
 
-    async function handleDeleteFromTrash(entry: FileEntry) {
-      dispatch({ type: "SET_PENDING_ENTRY_PATH", path: entry.path });
-      try {
-        await deleteFromTrashMutation.mutateAsync({ path: entry.path });
-        dispatch({ type: "SELECT_FILE", name: null });
-        setStatusNotice(`Deleted permanently: ${entry.name}`);
-      } catch (error) {
-        setStatusNotice(error instanceof Error ? error.message : "Failed to permanently delete item");
-      } finally {
-        dispatch({ type: "SET_PENDING_ENTRY_PATH", path: null });
+    async function handleRestoreFromTrash(entries: FileEntry[]) {
+      if (entries.length === 0) return;
+      const { done, failed } = await runForEach(entries, (entry) =>
+        restoreFromTrashMutation.mutateAsync({ path: entry.path, collision: "keep-both" }),
+      );
+      dispatch({ type: "CLEAR_SELECTION" });
+      if (done.length > 0) {
+        toast.success(
+          done.length === 1
+            ? `Restored to ${done[0].result.restoredPath}`
+            : `${done.length} items restored where they were`,
+        );
       }
+      reportFailures(failed, "restore");
+    }
+
+    /** Asks first: nothing comes back from "Delete for good". */
+    function handleDeleteFromTrash(entries: FileEntry[]) {
+      if (entries.length === 0) return;
+      dispatch({ type: "ASK_DELETE_FOREVER", entries });
+    }
+
+    async function confirmDeleteForever(entries: FileEntry[]) {
+      dispatch({ type: "CANCEL_DELETE_FOREVER" });
+      const { done, failed } = await runForEach(entries, (entry) =>
+        deleteFromTrashMutation.mutateAsync({ path: entry.path }),
+      );
+      dispatch({ type: "CLEAR_SELECTION" });
+      if (done.length > 0) toast.success(`${describe(done.map((item) => item.entry))} deleted for good`);
+      reportFailures(failed, "delete");
     }
 
     function handleEmptyTrash() {
@@ -218,7 +258,7 @@ export function useFileManagerEntryActions({
           newName,
         });
         dispatch({ type: "CLOSE_RENAME_DIALOG" });
-        dispatch({ type: "SELECT_FILE", name: null });
+        dispatch({ type: "CLEAR_SELECTION" });
         setStatusNotice(`Renamed to ${result.path.split("/").pop() ?? newName}`);
       } catch (error) {
         dispatch({
@@ -286,8 +326,28 @@ export function useFileManagerEntryActions({
       }
     }
 
-    function handleDownloadEntry(entry: FileEntry) {
-      window.open(entry.type === "folder" ? buildZipUrl(entry.path) : buildDownloadUrl(entry.path), "_blank", "noopener,noreferrer");
+    /**
+     * One item opens its download (a folder as a zip). Several start one
+     * download each through a link, a little apart, which browsers allow where
+     * a burst of window.open calls would be blocked as pop-ups.
+     */
+    function handleDownloadEntries(entries: FileEntry[]) {
+      if (entries.length === 1) {
+        const [entry] = entries;
+        window.open(entry.type === "folder" ? buildZipUrl(entry.path) : buildDownloadUrl(entry.path), "_blank", "noopener,noreferrer");
+        return;
+      }
+      entries.forEach((entry, index) => {
+        window.setTimeout(() => {
+          const link = document.createElement("a");
+          link.href = entry.type === "folder" ? buildZipUrl(entry.path) : buildDownloadUrl(entry.path);
+          link.download = entry.type === "folder" ? `${entry.name}.zip` : entry.name;
+          link.rel = "noopener";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }, index * 400);
+      });
     }
 
     async function handleUnzipEntry(entry: FileEntry) {
@@ -375,19 +435,19 @@ export function useFileManagerEntryActions({
     }
 
     return {
+      confirmDeleteForever,
       confirmEmptyTrash,
       handleCopyEntryPath,
       handleDeleteFromTrash,
-      handleDownloadEntry,
+      handleDownloadEntries,
       handleEmptyTrash,
       handleGetInfo,
-      handleMoveSelectedToTrash,
+      handleMoveToTrash,
       handleRenameEntry,
       handleRestoreFromTrash,
       handleSaveOpenFile,
       handleShareFolder,
       handleToggleStar,
-      handleTrashSelected,
       handleUnshareFolder,
       handleUnzipEntry,
       handleUploadFiles,
@@ -419,7 +479,6 @@ export function useFileManagerEntryActions({
     renameFileEntryMutation,
     restoreFromTrashMutation,
     saveFileContentMutation,
-    selectedFiles,
     setStatusNotice,
     sortedEntries,
     systemHostname,

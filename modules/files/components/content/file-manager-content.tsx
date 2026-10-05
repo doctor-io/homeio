@@ -16,6 +16,7 @@ import { OpenFileDialog } from "@/modules/files/components/content/file-manager-
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type { FileReadResponse } from "@/lib/shared/contracts/files";
 import type { DragEventHandler, MouseEvent, SetStateAction } from "react";
+import { useMarquee } from "@/modules/files/components/content/use-marquee";
 
 type FileManagerFileAreaProps = {
   canSaveOpenFile: boolean;
@@ -43,11 +44,17 @@ type FileManagerFileAreaProps = {
   showSaveOpenFile: boolean;
   pendingEntryPath: string | null;
   searchQuery: string;
-  selectedFiles: Set<string>;
+  /** Selected entry paths. */
+  selectedFiles: ReadonlySet<string>;
   sortedEntries: FileEntry[];
   totalEntriesCount: number;
   viewMode: "grid" | "list";
   onBackgroundContextMenu: (event: MouseEvent) => void;
+  /** A press on empty space: clears the selection unless a modifier is held. */
+  onBackgroundClick: (additive: boolean) => void;
+  onMarqueeStart: (additive: boolean) => void;
+  /** Paths under the rubber band, in display order. */
+  onMarqueeChange: (paths: string[], additive: boolean) => void;
   onChangeOpenFileDraft: (value: SetStateAction<string>) => void;
   onCloseOpenFile: () => void;
   onDragLeave: DragEventHandler<HTMLDivElement>;
@@ -76,7 +83,10 @@ export function FileManagerFileArea({
   isGlobalSearchActive,
   isStarredView,
   isTrashView,
+  onBackgroundClick,
   onBackgroundContextMenu,
+  onMarqueeChange,
+  onMarqueeStart,
   onChangeOpenFileDraft,
   onCloseOpenFile,
   onDragLeave,
@@ -102,19 +112,36 @@ export function FileManagerFileArea({
   totalEntriesCount,
   viewMode,
 }: FileManagerFileAreaProps) {
+  const { containerRef, onPointerDown, band } = useMarquee<HTMLDivElement>({
+    enabled: !openFile,
+    onStart: onMarqueeStart,
+    onChange: onMarqueeChange,
+    onBackgroundClick,
+  });
+
   return (
     <div
-      className="relative flex-1 overflow-y-auto p-3"
+      ref={containerRef}
+      className="relative flex-1 overflow-y-auto p-3 select-none"
+      onPointerDown={onPointerDown}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      onContextMenu={!openFile && !isTrashView && !isStarredView ? onBackgroundContextMenu : undefined}
+      onContextMenu={!openFile && !isStarredView ? onBackgroundContextMenu : undefined}
     >
       {isDragOver && !isTrashView && !isStarredView ? (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/5 pointer-events-none">
           <Upload className="mb-2 size-8 text-primary/70" />
           <span className="text-sm font-medium text-primary/80">Drop files to upload</span>
         </div>
+      ) : null}
+
+      {band ? (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute z-20 rounded-md border border-accent-fill/70 bg-accent-fill/12"
+          style={band}
+        />
       ) : null}
 
       {renderBrowserState({
@@ -199,6 +226,9 @@ function renderBrowserState({
   | "openFileViewer"
   | "showSaveOpenFile"
   | "onBackgroundContextMenu"
+  | "onBackgroundClick"
+  | "onMarqueeChange"
+  | "onMarqueeStart"
   | "onChangeOpenFileDraft"
   | "onCloseOpenFile"
   | "onDragLeave"

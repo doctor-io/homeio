@@ -38,7 +38,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        'homeio-anim-overlay fixed inset-0 z-50 bg-[rgba(17,19,24,0.32)] backdrop-blur-[2px]',
+        'homeio-anim-overlay fixed inset-0 z-[700] bg-[rgba(17,19,24,0.32)] backdrop-blur-[2px]',
         className,
       )}
       {...props}
@@ -60,7 +60,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          'homeio-anim-dialog fixed top-[50%] left-[50%] z-50 flex w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col gap-3.5 rounded-[28px] bg-surface p-[26px] text-fg shadow-[var(--shadow-panel)] sm:max-w-[460px]',
+          'homeio-anim-dialog fixed top-[50%] left-[50%] z-[700] flex w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col gap-3.5 rounded-[28px] bg-surface p-[26px] text-fg shadow-[var(--shadow-panel)] sm:max-w-[460px]',
           className,
         )}
         {...props}

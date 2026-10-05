@@ -163,7 +163,8 @@ export function FileGrid({
 }: {
   entries: FileEntry[];
   pendingEntryPath: string | null;
-  selectedFiles: Set<string>;
+  /** Selected entry paths. */
+  selectedFiles: ReadonlySet<string>;
   titleFromPath: boolean;
   onEntryClick: (event: MouseEvent, entry: FileEntry) => void;
   onEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
@@ -177,14 +178,16 @@ export function FileGrid({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
         {visible.map((entry) => {
           const isImage = entry.type === "file" && IMAGE_EXTS.has((entry.ext ?? "").toLowerCase());
-          const isSelected = selectedFiles.has(entry.name);
+          const isSelected = selectedFiles.has(entry.path);
           return (
             <div
-              key={entry.name}
+              key={entry.path}
+              data-entry-path={entry.path}
+              aria-selected={isSelected}
               className={cn(
                 "group relative rounded-xl border transition-all",
                 isSelected
-                  ? "border-primary/30 bg-primary/15"
+                  ? "border-accent-fill/45 bg-accent-soft"
                   : "border-transparent hover:bg-background/50",
               )}
             >
@@ -251,7 +254,8 @@ export function FileList({
   isGlobalSearchActive: boolean;
   isTrashView: boolean;
   pendingEntryPath: string | null;
-  selectedFiles: Set<string>;
+  /** Selected entry paths. */
+  selectedFiles: ReadonlySet<string>;
   onEntryClick: (event: MouseEvent, entry: FileEntry) => void;
   onEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
   onOpenEntry: (entry: FileEntry) => void;
@@ -274,10 +278,12 @@ export function FileList({
 
       {visible.map((entry) => (
         <div
-          key={entry.name}
+          key={entry.path}
+          data-entry-path={entry.path}
+          aria-selected={selectedFiles.has(entry.path)}
           className={cn(
             "group flex items-center pr-2 transition-colors",
-            selectedFiles.has(entry.name) ? "bg-primary/15" : "hover:bg-background/50",
+            selectedFiles.has(entry.path) ? "bg-accent-soft shadow-[inset_3px_0_0_var(--accent-fill)]" : "hover:bg-background/50",
           )}
         >
         <button
@@ -335,7 +341,7 @@ export function FileList({
         </button>
           <EntryActionsButton
             entry={entry}
-            isSelected={selectedFiles.has(entry.name)}
+            isSelected={selectedFiles.has(entry.path)}
             onEntryContextMenu={onEntryContextMenu}
             className="ml-1 shrink-0"
           />

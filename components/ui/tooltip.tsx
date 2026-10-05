@@ -46,7 +46,7 @@ function TooltipContent({
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         className={cn(
-          'homeio-anim-pop z-50 w-fit rounded-[10px] bg-fg px-2.5 py-1.5 text-xs font-bold text-bg text-balance',
+          'homeio-anim-pop z-[720] w-fit rounded-[10px] bg-fg px-2.5 py-1.5 text-xs font-bold text-bg text-balance',
           className,
         )}
         {...props}

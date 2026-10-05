@@ -1,5 +1,6 @@
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
+import { EMPTY_SELECTION, type Selection } from "@/modules/files/lib/selection";
 
 export type ViewMode = "grid" | "list";
 export type SortBy = "name" | "modified" | "size";
@@ -26,17 +27,28 @@ export type PasteConflictState = {
   operation: "copy" | "move";
 };
 
+export type ContextMenuState = {
+  x: number;
+  y: number;
+  /** The item that was right-clicked. */
+  entry: FileEntry;
+  /** What the menu acts on: the whole selection when the item was part of it. */
+  targets: FileEntry[];
+};
+
 export type FileManagerState = {
   currentPath: string[];
   viewMode: ViewMode;
-  selectedFile: string | null;
-  selectedFiles: Set<string>;
+  /** Keyed by entry path. */
+  selection: Selection;
   searchQuery: string;
   debouncedSearchQuery: string;
   sortBy: SortBy;
   sortDir: "asc" | "desc";
-  showContextMenu: { x: number; y: number; entry: FileEntry } | null;
+  showContextMenu: ContextMenuState | null;
   showBackgroundContextMenu: { x: number; y: number } | null;
+  /** Items waiting for "Delete for good" to be confirmed. */
+  confirmDeleteForever: FileEntry[] | null;
   openFile: OpenFileState | null;
   fileDrafts: Record<string, string>;
   editorNotice: string | null;
@@ -64,14 +76,14 @@ export const SEARCH_DISPLAY_LIMIT = 100;
 export const initialState: FileManagerState = {
   currentPath: [],
   viewMode: "grid",
-  selectedFile: null,
-  selectedFiles: new Set(),
+  selection: EMPTY_SELECTION,
   searchQuery: "",
   debouncedSearchQuery: "",
   sortBy: "name",
   sortDir: "asc",
   showContextMenu: null,
   showBackgroundContextMenu: null,
+  confirmDeleteForever: null,
   openFile: null,
   fileDrafts: {},
   editorNotice: null,
@@ -98,14 +110,15 @@ export type FileManagerAction =
   | { type: "NAVIGATE_TO_PATH"; path: string[] }
   | { type: "NAVIGATE_UP" }
   | { type: "SET_VIEW_MODE"; mode: ViewMode }
-  | { type: "SELECT_FILE"; name: string | null }
-  | { type: "SET_SELECTED_FILES"; files: Set<string> }
+  | { type: "SET_SELECTION"; selection: Selection }
   | { type: "CLEAR_SELECTION" }
   | { type: "SET_SEARCH_QUERY"; query: string }
   | { type: "SET_DEBOUNCED_SEARCH_QUERY"; query: string }
   | { type: "SET_SORT_BY"; by: SortBy }
   | { type: "TOGGLE_SORT_DIR" }
-  | { type: "SHOW_CONTEXT_MENU"; x: number; y: number; entry: FileEntry }
+  | { type: "SHOW_CONTEXT_MENU"; menu: ContextMenuState }
+  | { type: "ASK_DELETE_FOREVER"; entries: FileEntry[] }
+  | { type: "CANCEL_DELETE_FOREVER" }
   | { type: "HIDE_CONTEXT_MENU" }
   | { type: "SHOW_BACKGROUND_CONTEXT_MENU"; x: number; y: number }
   | { type: "HIDE_BACKGROUND_CONTEXT_MENU" }
@@ -155,8 +168,7 @@ export function fileManagerReducer(
       return {
         ...state,
         currentPath: action.path,
-        selectedFile: null,
-        selectedFiles: new Set(),
+        selection: EMPTY_SELECTION,
         searchQuery: "",
         openFile: null,
         statusNotice: null,
@@ -168,20 +180,17 @@ export function fileManagerReducer(
       return {
         ...state,
         currentPath: state.currentPath.slice(0, -1),
-        selectedFile: null,
-        selectedFiles: new Set(),
+        selection: EMPTY_SELECTION,
         openFile: null,
         showContextMenu: null,
         showBackgroundContextMenu: null,
       };
     case "SET_VIEW_MODE":
       return { ...state, viewMode: action.mode };
-    case "SELECT_FILE":
-      return { ...state, selectedFile: action.name };
-    case "SET_SELECTED_FILES":
-      return { ...state, selectedFiles: action.files };
+    case "SET_SELECTION":
+      return { ...state, selection: action.selection };
     case "CLEAR_SELECTION":
-      return { ...state, selectedFile: null, selectedFiles: new Set() };
+      return { ...state, selection: EMPTY_SELECTION };
     case "SET_SEARCH_QUERY":
       return { ...state, searchQuery: action.query, searchDisplayLimit: SEARCH_DISPLAY_LIMIT };
     case "SET_DEBOUNCED_SEARCH_QUERY":
@@ -193,9 +202,13 @@ export function fileManagerReducer(
     case "SHOW_CONTEXT_MENU":
       return {
         ...state,
-        showContextMenu: { x: action.x, y: action.y, entry: action.entry },
+        showContextMenu: action.menu,
         showBackgroundContextMenu: null,
       };
+    case "ASK_DELETE_FOREVER":
+      return { ...state, confirmDeleteForever: action.entries, showContextMenu: null };
+    case "CANCEL_DELETE_FOREVER":
+      return { ...state, confirmDeleteForever: null };
     case "HIDE_CONTEXT_MENU":
       return { ...state, showContextMenu: null };
     case "SHOW_BACKGROUND_CONTEXT_MENU":
@@ -210,8 +223,7 @@ export function fileManagerReducer(
       return {
         ...state,
         openFile: { path: action.path, entry: action.entry },
-        selectedFile: action.entry.name,
-        selectedFiles: new Set([action.entry.name]),
+        selection: { selected: new Set([action.entry.path]), anchor: action.entry.path, focus: action.entry.path },
         editorNotice: null,
       };
     case "CLOSE_FILE":

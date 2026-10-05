@@ -151,44 +151,60 @@ export function RenameEntryDialog({
   );
 }
 
-export function EmptyTrashConfirmDialog({
-  itemCount,
+/**
+ * "Delete for good" and "Empty Trash" (the destructive confirmation of the
+ * Kit): nothing comes back from either, so both ask first and say what goes.
+ */
+export function DeleteForeverDialog({
+  title,
+  message,
+  confirmLabel,
   onCancel,
   onConfirm,
 }: {
-  itemCount: number;
+  title: string;
+  message: string;
+  confirmLabel: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   return (
-    <div className={overlay} onClick={onCancel}>
+    <div
+      className="homeio-anim-overlay absolute inset-0 z-[205] flex items-center justify-center bg-[rgba(17,19,24,0.32)] px-4 backdrop-blur-[2px]"
+      data-state="open"
+      onClick={onCancel}
+    >
       <div
-        className={cn("w-full max-w-xs p-4", FILES_MENU_SHELL)}
-        role="dialog"
+        role="alertdialog"
         aria-modal="true"
-        aria-label="Empty Trash"
+        aria-label={title}
+        data-state="open"
+        className="homeio-anim-dialog flex w-full max-w-[440px] flex-col gap-3.5 rounded-[28px] bg-surface p-[26px] font-sans text-fg shadow-[var(--shadow-panel)]"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onCancel();
+        }}
       >
-        <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
-          <Trash2 className="size-4 shrink-0 text-status-red" />
-          <span>Empty Trash</span>
-        </div>
-        <p className="mb-4 text-xs leading-relaxed text-muted-foreground">
-          Permanently delete{" "}
-          <span className="font-semibold text-foreground">
-            {itemCount} item{itemCount !== 1 ? "s" : ""}
-          </span>{" "}
-          from Trash? This cannot be undone.
-        </p>
-        <div className="flex justify-end gap-2">
-          <button onClick={onCancel} className={cancelBtn}>
+        <span className="flex size-[52px] items-center justify-center rounded-full bg-danger-soft text-danger-ink">
+          <Trash2 className="size-6" />
+        </span>
+        <h3 className="text-[22px] leading-tight font-extrabold tracking-[-0.01em]">{title}</h3>
+        <p className="text-[15px] font-medium text-fg-2">{message}</p>
+        <div className="mt-1 flex justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="h-11 rounded-full bg-surface-2 px-5 text-[15px] font-bold transition-colors hover:bg-surface-3"
+          >
             Cancel
           </button>
           <button
+            type="button"
+            autoFocus
             onClick={onConfirm}
-            className="rounded-lg bg-status-red/15 px-2.5 py-1 text-xs font-medium text-status-red transition-colors hover:bg-status-red/20"
+            className="h-11 rounded-full bg-danger-fill px-[22px] text-[15px] font-extrabold text-white transition hover:brightness-95"
           >
-            Empty Trash
+            {confirmLabel}
           </button>
         </div>
       </div>

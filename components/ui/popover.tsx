@@ -30,7 +30,7 @@ function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'homeio-anim-pop z-50 w-72 rounded-[22px] border border-glass-edge bg-glass-strong p-4 text-fg shadow-[var(--shadow-float)] outline-hidden backdrop-blur-[30px]',
+          'homeio-anim-pop z-[720] w-72 rounded-[22px] border border-glass-edge bg-glass-strong p-4 text-fg shadow-[var(--shadow-float)] outline-hidden backdrop-blur-[30px]',
           className,
         )}
         {...props}

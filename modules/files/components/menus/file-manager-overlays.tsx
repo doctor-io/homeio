@@ -1,10 +1,10 @@
 "use client";
 
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
-import { FILES_MENU_SHELL } from "@/modules/files/components/file-manager-surface";
 import { cn } from "@/lib/utils";
 import {
   ArrowUp,
+  CheckCircle2,
   ClipboardPaste,
   Copy,
   Download,
@@ -20,15 +20,33 @@ import {
 } from "@/components/icons/platform-icons";
 import type { ReactNode } from "react";
 
+// Context menus from the Kit ("Context menu" on the "10 · Building blocks"
+// board). The item menu is built from what it acts on: one item, several, or
+// items in the Trash.
+
+const MENU =
+  "homeio-anim-pop absolute z-[200] min-w-56 rounded-[22px] border border-glass-edge bg-glass-strong p-2 font-sans text-fg shadow-[0_20px_50px_rgba(40,24,8,0.2)] backdrop-blur-[30px] dark:shadow-[0_20px_50px_rgba(0,0,0,0.45)]";
+
+/** "⌘C" on a Mac, "Ctrl C" elsewhere. Menus only render after a click, so
+ *  navigator is always there. */
+function mod(key: string) {
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  return isMac ? `⌘${key}` : `Ctrl ${key}`;
+}
+
+function plural(count: number, word: string) {
+  return count === 1 ? word : `${count} items`;
+}
+
 export function FileManagerContextMenu({
   contextShareActive,
-  entry,
+  targets,
   isTrashView,
   onClose,
   onCopy,
   onCopyPath,
   onCut,
-  onDeletePermanently,
+  onDeleteForever,
   onDownload,
   onGetInfo,
   onMoveToTrash,
@@ -44,7 +62,8 @@ export function FileManagerContextMenu({
   y,
 }: {
   contextShareActive: boolean;
-  entry: FileEntry;
+  /** What the menu acts on, in display order. */
+  targets: FileEntry[];
   isTrashView: boolean;
   pasteDisabled: boolean;
   x: number;
@@ -53,7 +72,7 @@ export function FileManagerContextMenu({
   onCopy: () => void;
   onCopyPath: () => void;
   onCut: () => void;
-  onDeletePermanently: () => void;
+  onDeleteForever: () => void;
   onDownload: () => void;
   onGetInfo: () => void;
   onMoveToTrash: () => void;
@@ -65,97 +84,129 @@ export function FileManagerContextMenu({
   onToggleStar: () => void;
   onUnzip: () => void;
 }) {
+  const count = targets.length;
+  const single = count === 1 ? targets[0] : null;
+  const run = (action: () => void) => () => {
+    action();
+    onClose();
+  };
+
+  if (isTrashView) {
+    return (
+      <div role="menu" aria-label="Trash item actions" data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+        <MenuLabel>{single ? single.name : `${count} items in Trash`}</MenuLabel>
+        <MenuItem icon={<ArrowUp />} label={count === 1 ? "Restore" : `Restore ${count} items`} onClick={run(onRestore)} />
+        {single ? <MenuItem icon={<Info />} label="Get info" onClick={run(onGetInfo)} /> : null}
+        <Divider />
+        <MenuItem icon={<Trash2 />} label={count === 1 ? "Delete for good" : `Delete ${count} items for good`} danger onClick={run(onDeleteForever)} />
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={cn("absolute z-[200] min-w-44 py-1.5", FILES_MENU_SHELL)}
-      style={{ left: x, top: y }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <MenuItem icon={<FolderOpen className="size-3.5" />} label="Open" onClick={() => { onOpen(); onClose(); }} />
-      <MenuItem icon={<Info className="size-3.5" />} label="Get Info" onClick={() => { onGetInfo(); onClose(); }} />
-      <MenuItem icon={<Link2 className="size-3.5" />} label="Copy Path" onClick={() => { onCopyPath(); onClose(); }} />
-      {!isTrashView && (
-        <MenuItem icon={<FileText className="size-3.5" />} label="Rename" onClick={() => { onRename(); onClose(); }} />
-      )}
-
-      <Divider />
-
-      <MenuItem icon={<Copy className="size-3.5" />} label="Copy" onClick={() => { onCopy(); onClose(); }} />
-      <MenuItem icon={<Scissors className="size-3.5" />} label="Cut" onClick={() => { onCut(); onClose(); }} />
-      <MenuItem icon={<ClipboardPaste className="size-3.5" />} label="Paste" disabled={pasteDisabled} onClick={() => { onPaste(); onClose(); }} />
-
-      <Divider />
-
-      <MenuItem icon={<Star className="size-3.5 text-amber-400" />} label="Toggle Star" onClick={() => { onToggleStar(); onClose(); }} />
-      <MenuItem
-        icon={<Download className="size-3.5" />}
-        label={entry.type === "folder" ? "Download as Zip" : "Download"}
-        onClick={() => { onDownload(); onClose(); }}
-      />
-      {entry.type === "file" && entry.ext === "zip" && !isTrashView && (
-        <MenuItem
-          icon={<FileArchive className="size-3.5" />}
-          label="Unzip Here"
-          onClick={() => { onUnzip(); onClose(); }}
-        />
-      )}
-
-      {entry.type === "folder" && !isTrashView && (
+    <div role="menu" aria-label={single ? `Actions for ${single.name}` : `Actions for ${count} items`} data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+      {single ? (
         <>
-          <MenuItem
-            icon={<Users className="size-3.5 text-sky-400" />}
-            label={contextShareActive ? "Unshare Folder" : "Share Folder"}
-            onClick={() => { onToggleShare(); onClose(); }}
-          />
-          <Divider />
-        </>
-      )}
-
-      {isTrashView ? (
-        <>
-          <MenuItem icon={<ArrowUp className="size-3.5" />} label="Restore" onClick={() => { onRestore(); onClose(); }} />
-          <MenuItem icon={<Trash2 className="size-3.5 text-status-red" />} label="Delete Permanently" danger onClick={() => { onDeletePermanently(); onClose(); }} />
+          <MenuItem icon={<FolderOpen />} label="Open" shortcut="Enter" onClick={run(onOpen)} />
+          <MenuItem icon={<Info />} label="Get info" onClick={run(onGetInfo)} />
+          <MenuItem icon={<Link2 />} label="Copy path" onClick={run(onCopyPath)} />
+          <MenuItem icon={<FileText />} label="Rename" shortcut="F2" onClick={run(onRename)} />
         </>
       ) : (
-        <MenuItem icon={<Trash2 className="size-3.5 text-status-red" />} label="Move to Trash" danger onClick={() => { onMoveToTrash(); onClose(); }} />
+        <MenuLabel>{count} items selected</MenuLabel>
       )}
+
+      <Divider />
+
+      <MenuItem icon={<Copy />} label="Copy" shortcut={mod("C")} onClick={run(onCopy)} />
+      <MenuItem icon={<Scissors />} label="Cut" shortcut={mod("X")} onClick={run(onCut)} />
+      <MenuItem icon={<ClipboardPaste />} label={single?.type === "folder" ? "Paste into folder" : "Paste"} disabled={pasteDisabled} onClick={run(onPaste)} />
+
+      <Divider />
+
+      {single ? <MenuItem icon={<Star />} label={single.starred ? "Remove star" : "Add star"} onClick={run(onToggleStar)} /> : null}
+      <MenuItem
+        icon={<Download />}
+        label={single ? (single.type === "folder" ? "Download as zip" : "Download") : `Download ${plural(count, "item")}`}
+        onClick={run(onDownload)}
+      />
+      {single?.type === "file" && single.ext === "zip" ? <MenuItem icon={<FileArchive />} label="Unzip here" onClick={run(onUnzip)} /> : null}
+      {single?.type === "folder" ? (
+        <MenuItem icon={<Users />} label={contextShareActive ? "Stop sharing on the network" : "Share on the network"} onClick={run(onToggleShare)} />
+      ) : null}
+
+      <Divider />
+
+      <MenuItem
+        icon={<Trash2 />}
+        label={count === 1 ? "Move to Trash" : `Move ${count} items to Trash`}
+        shortcut="Del"
+        danger
+        onClick={run(onMoveToTrash)}
+      />
     </div>
   );
 }
 
 export function FileManagerBackgroundContextMenu({
+  isTrashView,
   pasteDisabled,
+  canSelectAll,
+  trashIsEmpty,
   x,
   y,
   onClose,
+  onEmptyTrash,
   onNewFolder,
   onNewFile,
   onPaste,
+  onSelectAll,
 }: {
+  isTrashView: boolean;
   pasteDisabled: boolean;
+  canSelectAll: boolean;
+  trashIsEmpty: boolean;
   x: number;
   y: number;
   onClose: () => void;
+  onEmptyTrash: () => void;
   onNewFolder: () => void;
   onNewFile: () => void;
   onPaste: () => void;
+  onSelectAll: () => void;
 }) {
+  const run = (action: () => void) => () => {
+    action();
+    onClose();
+  };
+
+  if (isTrashView) {
+    return (
+      <div role="menu" aria-label="Trash" data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+        <MenuItem icon={<CheckCircle2 />} label="Select all" shortcut={mod("A")} disabled={!canSelectAll} onClick={run(onSelectAll)} />
+        <Divider />
+        <MenuItem icon={<Trash2 />} label="Empty Trash" danger disabled={trashIsEmpty} onClick={run(onEmptyTrash)} />
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={cn("absolute z-[200] min-w-44 py-1.5", FILES_MENU_SHELL)}
-      style={{ left: x, top: y }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <MenuItem icon={<ClipboardPaste className="size-3.5" />} label="Paste" disabled={pasteDisabled} onClick={() => { onPaste(); onClose(); }} />
+    <div role="menu" aria-label="Folder actions" data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+      <MenuItem icon={<FolderOpen />} label="New folder" onClick={run(onNewFolder)} />
+      <MenuItem icon={<FileText />} label="New file" onClick={run(onNewFile)} />
       <Divider />
-      <MenuItem icon={<FolderOpen className="size-3.5" />} label="New Folder" onClick={() => { onNewFolder(); onClose(); }} />
-      <MenuItem icon={<FileText className="size-3.5" />} label="New File" onClick={() => { onNewFile(); onClose(); }} />
+      <MenuItem icon={<ClipboardPaste />} label="Paste" shortcut={mod("V")} disabled={pasteDisabled} onClick={run(onPaste)} />
+      <MenuItem icon={<CheckCircle2 />} label="Select all" shortcut={mod("A")} disabled={!canSelectAll} onClick={run(onSelectAll)} />
     </div>
   );
 }
 
 function Divider() {
-  return <div className="mx-2 my-1 h-px bg-glass-border/60" />;
+  return <div role="separator" className="mx-2 my-1.5 h-px bg-hairline" />;
+}
+
+function MenuLabel({ children }: { children: ReactNode }) {
+  return <div className="truncate px-3.5 pt-1.5 pb-1 text-xs font-extrabold text-fg-3">{children}</div>;
 }
 
 function MenuItem({
@@ -163,29 +214,34 @@ function MenuItem({
   disabled,
   icon,
   label,
+  shortcut,
   onClick,
 }: {
   danger?: boolean;
   disabled?: boolean;
   icon: ReactNode;
   label: string;
+  shortcut?: string;
   onClick: () => void;
 }) {
   return (
     <button
+      type="button"
+      role="menuitem"
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "flex w-full items-center gap-2.5 px-3 py-1.5 text-xs transition-colors",
+        "flex h-10 w-full items-center gap-3 rounded-[14px] px-3.5 text-left text-sm font-bold transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
         disabled
-          ? "cursor-not-allowed text-muted-foreground/40"
+          ? "cursor-not-allowed text-fg-3 opacity-60"
           : danger
-            ? "cursor-pointer text-status-red hover:bg-status-red/10"
-            : "cursor-pointer text-foreground hover:bg-background/50",
+            ? "text-danger-ink hover:bg-danger-soft"
+            : "text-fg hover:bg-hover [&_svg]:text-fg-2",
       )}
     >
       {icon}
-      {label}
+      <span className="flex-1 truncate">{label}</span>
+      {shortcut ? <span className="text-xs font-bold text-fg-3">{shortcut}</span> : null}
     </button>
   );
 }

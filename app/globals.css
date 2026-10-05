@@ -322,6 +322,12 @@
   animation: none !important;
 }
 
+/* Layers, bottom to top: desktop and widgets (10), windows (100 + stack),
+   panels (240–250), the launcher (300), the taskbar (350), the tour (400),
+   lock and system screens (500–600), Kit dialogs (700) and Kit menus,
+   popovers and tooltips (720), so a dialog opened from a window or the
+   launcher is never drawn under it. */
+
 /* Open and close, every time: Radix overlays, dialogs and menus animate in on
    --ease-open and out on the shorter --ease-close (the "13 · Motion" board). */
 @keyframes homeio-fade-in {

@@ -3,7 +3,7 @@
 import { FileManagerBackgroundContextMenu, FileManagerContextMenu } from "@/modules/files/components/menus/file-manager-overlays";
 import {
   CreateEntryDialog,
-  EmptyTrashConfirmDialog,
+  DeleteForeverDialog,
   FileInfoDialogOverlay,
   PasteConflictDialog,
   RenameEntryDialog,
@@ -16,6 +16,7 @@ import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type {
   ClipboardState,
+  ContextMenuState,
   CreateEntryDialogState,
   PasteConflictState,
   RenameDialogState,
@@ -35,8 +36,10 @@ type FileManagerDialogLayerProps = {
   pastePending: boolean;
   renameDialog: RenameDialogState | null;
   showBackgroundContextMenu: { x: number; y: number } | null;
-  showContextMenu: { x: number; y: number; entry: FileEntry } | null;
+  showContextMenu: ContextMenuState | null;
   showEmptyTrashConfirm: boolean;
+  confirmDeleteForever: FileEntry[] | null;
+  canSelectAll: boolean;
   showNetworkDialog: boolean;
   showGoogleDriveDialog: boolean;
   showUsbDialog: boolean;
@@ -58,6 +61,10 @@ type FileManagerDialogLayerProps = {
   onCancelEmptyTrash: () => void;
   onCancelUpload: () => void;
   onConfirmEmptyTrash: () => void;
+  onCancelDeleteForever: () => void;
+  onConfirmDeleteForever: (entries: FileEntry[]) => void;
+  onEmptyTrash: () => void;
+  onSelectAll: () => void;
   onCloseFileInfoDialog: () => void;
   onConflictResolution: (choice: "replace" | "keep-both" | "skip" | "skip-all") => void;
   onCloseNetworkDialog: () => void;
@@ -68,7 +75,7 @@ type FileManagerDialogLayerProps = {
   onCopyContextEntry: () => void;
   onCopyContextPath: () => void;
   onCutContextEntry: () => void;
-  onDeleteContextEntry: () => void;
+  onDeleteForeverContextEntry: () => void;
   onDownloadContextEntry: () => void;
   onUnzipContextEntry: () => void;
   onGetInfoContextEntry: () => void;
@@ -83,7 +90,13 @@ type FileManagerDialogLayerProps = {
 };
 
 export function FileManagerDialogLayer({
+  canSelectAll,
   clipboardState,
+  confirmDeleteForever,
+  onCancelDeleteForever,
+  onConfirmDeleteForever,
+  onEmptyTrash,
+  onSelectAll,
   contextShare,
   createEntryDialog,
   createPending,
@@ -106,7 +119,7 @@ export function FileManagerDialogLayer({
   onCopyContextEntry,
   onCopyContextPath,
   onCutContextEntry,
-  onDeleteContextEntry,
+  onDeleteForeverContextEntry,
   onDownloadContextEntry,
   onUnzipContextEntry,
   onGetInfoContextEntry,
@@ -143,7 +156,7 @@ export function FileManagerDialogLayer({
       {showContextMenu ? (
         <FileManagerContextMenu
           contextShareActive={Boolean(contextShare)}
-          entry={showContextMenu.entry}
+          targets={showContextMenu.targets}
           isTrashView={isTrashView}
           pasteDisabled={!clipboardState || isTrashView || pastePending}
           x={showContextMenu.x}
@@ -152,7 +165,7 @@ export function FileManagerDialogLayer({
           onCopy={onCopyContextEntry}
           onCopyPath={onCopyContextPath}
           onCut={onCutContextEntry}
-          onDeletePermanently={onDeleteContextEntry}
+          onDeleteForever={onDeleteForeverContextEntry}
           onDownload={onDownloadContextEntry}
           onUnzip={onUnzipContextEntry}
           onGetInfo={onGetInfoContextEntry}
@@ -168,10 +181,15 @@ export function FileManagerDialogLayer({
 
       {showBackgroundContextMenu ? (
         <FileManagerBackgroundContextMenu
+          isTrashView={isTrashView}
+          canSelectAll={canSelectAll}
+          trashIsEmpty={trashItemCount === 0}
           pasteDisabled={!clipboardState || pastePending}
           x={showBackgroundContextMenu.x}
           y={showBackgroundContextMenu.y}
           onClose={onCloseBackgroundContextMenu}
+          onEmptyTrash={onEmptyTrash}
+          onSelectAll={onSelectAll}
           onNewFolder={() => onOpenCreateEntryDialog("folder")}
           onNewFile={() => onOpenCreateEntryDialog("file")}
           onPaste={onPasteIntoBackground}
@@ -199,10 +217,30 @@ export function FileManagerDialogLayer({
       ) : null}
 
       {showEmptyTrashConfirm ? (
-        <EmptyTrashConfirmDialog
-          itemCount={trashItemCount}
+        <DeleteForeverDialog
+          title="Empty the Trash?"
+          message={`${trashItemCount} item${trashItemCount === 1 ? " is" : "s are"} deleted for good. This cannot be undone.`}
+          confirmLabel="Empty Trash"
           onCancel={onCancelEmptyTrash}
           onConfirm={onConfirmEmptyTrash}
+        />
+      ) : null}
+
+      {confirmDeleteForever ? (
+        <DeleteForeverDialog
+          title={
+            confirmDeleteForever.length === 1
+              ? `Delete “${confirmDeleteForever[0].name}” for good?`
+              : `Delete ${confirmDeleteForever.length} items for good?`
+          }
+          message={
+            confirmDeleteForever.length === 1
+              ? "It leaves the Trash and cannot be restored."
+              : "They leave the Trash and cannot be restored."
+          }
+          confirmLabel="Delete for good"
+          onCancel={onCancelDeleteForever}
+          onConfirm={() => onConfirmDeleteForever(confirmDeleteForever)}
         />
       ) : null}
 

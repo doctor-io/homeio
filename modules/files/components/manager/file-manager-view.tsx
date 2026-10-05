@@ -12,27 +12,28 @@ import { cn } from "@/lib/utils";
 import type { MouseEvent, RefObject, SetStateAction } from "react";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
-import type { ClipboardState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
+import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
+import type { Selection } from "@/modules/files/lib/selection";
 
 type FileManagerViewProps = {
   rootRef: RefObject<HTMLDivElement | null>;
   actions: {
+    confirmDeleteForever: (entries: FileEntry[]) => Promise<void>;
     confirmEmptyTrash: () => Promise<void>;
     handleConflictResolution: (choice: "replace" | "keep-both" | "skip" | "skip-all") => Promise<void>;
     handleCopyEntryPath: (entry: FileEntry) => Promise<void>;
-    handleDeleteFromTrash: (entry: FileEntry) => Promise<void>;
-    handleDownloadEntry: (entry: FileEntry) => void;
+    handleDeleteFromTrash: (entries: FileEntry[]) => void;
+    handleDownloadEntries: (entries: FileEntry[]) => void;
     handleUnzipEntry: (entry: FileEntry) => Promise<void>;
     handleEmptyTrash: () => void;
     handleGetInfo: (entry: FileEntry) => Promise<void>;
-    handleMoveSelectedToTrash: (entry: FileEntry) => Promise<void>;
+    handleMoveToTrash: (entries: FileEntry[]) => Promise<void>;
     handlePasteToDestination: (destinationPath: string) => Promise<void>;
     handleRenameEntry: (entry: FileEntry) => void;
-    handleRestoreFromTrash: (entry: FileEntry) => Promise<void>;
+    handleRestoreFromTrash: (entries: FileEntry[]) => Promise<void>;
     handleSaveOpenFile: () => Promise<void>;
     handleShareFolder: (entry: FileEntry) => Promise<void>;
     handleToggleStar: (entry: FileEntry) => Promise<void>;
-    handleTrashSelected: () => Promise<void>;
     handleUnshareFolder: (shareId: string) => Promise<void>;
     handleUploadFiles: (files: File[]) => Promise<void>;
     setClipboardFromEntries: (entries: FileEntry[], operation: "copy" | "move") => void;
@@ -80,6 +81,12 @@ type FileManagerViewProps = {
   navigateTo: (entry: FileEntry) => void;
   navigateToPath: (pathSegments: string[]) => void;
   onEntryClick: (event: MouseEvent, entry: FileEntry) => void;
+  onBackgroundClick: (additive: boolean) => void;
+  onMarqueeStart: (additive: boolean) => void;
+  onMarqueeChange: (paths: string[], additive: boolean) => void;
+  onSelectAll: () => void;
+  /** The selection as entries, in display order. */
+  selectedEntries: FileEntry[];
   onPositionBackgroundContextMenu: (event: MouseEvent) => void;
   onPositionEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
   hasUnsavedChanges: boolean;
@@ -96,9 +103,10 @@ type FileManagerViewProps = {
   renamePending: boolean;
   rootLabel: string;
   searchQuery: string;
-  selectedFiles: Set<string>;
+  selection: Selection;
+  confirmDeleteForever: FileEntry[] | null;
   showBackgroundContextMenu: { x: number; y: number } | null;
-  showContextMenu: { x: number; y: number; entry: FileEntry } | null;
+  showContextMenu: ContextMenuState | null;
   showEmptyTrashConfirm: boolean;
   showNetworkDialog: boolean;
   showGoogleDriveDialog: boolean;
@@ -164,6 +172,12 @@ export function FileManagerView({
   navigateTo,
   navigateToPath,
   onEntryClick,
+  onBackgroundClick,
+  onMarqueeStart,
+  onMarqueeChange,
+  onSelectAll,
+  selectedEntries,
+  confirmDeleteForever,
   onPositionBackgroundContextMenu,
   onPositionEntryContextMenu,
   openFile,
@@ -179,7 +193,7 @@ export function FileManagerView({
   renamePending,
   rootLabel,
   searchQuery,
-  selectedFiles,
+  selection,
   showBackgroundContextMenu,
   showContextMenu,
   showEmptyTrashConfirm,
@@ -210,7 +224,10 @@ export function FileManagerView({
   return (
     <div
       ref={rootRef}
-      className="@container/files relative flex h-full"
+      // Focusable so the keyboard belongs to this window only: keys are read
+      // from here, not from the whole page.
+      tabIndex={-1}
+      className="@container/files relative flex h-full outline-none"
       onClick={() => {
         dispatch({ type: "HIDE_CONTEXT_MENU" });
         dispatch({ type: "HIDE_BACKGROUND_CONTEXT_MENU" });
@@ -311,11 +328,14 @@ export function FileManagerView({
           showSaveOpenFile={openFileViewer?.mode === "text"}
           pendingEntryPath={pendingEntryPath}
           searchQuery={searchQuery}
-          selectedFiles={selectedFiles}
+          selectedFiles={selection.selected}
           sortedEntries={sortedEntries}
           totalEntriesCount={totalEntriesCount}
           viewMode={viewMode}
           onBackgroundContextMenu={onPositionBackgroundContextMenu}
+          onBackgroundClick={onBackgroundClick}
+          onMarqueeStart={onMarqueeStart}
+          onMarqueeChange={onMarqueeChange}
           onChangeOpenFileDraft={(value: SetStateAction<string>) => {
             if (!openFileKey) return;
             dispatch({
@@ -359,10 +379,10 @@ export function FileManagerView({
           isStarredView={isStarredView}
           isTrashView={isTrashView}
           rootLabel={rootLabel}
-          selectedFilesCount={selectedFiles.size}
+          selectedFilesCount={selectedEntries.length}
           statusNotice={statusNotice}
           onTrashSelected={() => {
-            void actions.handleTrashSelected();
+            void actions.handleMoveToTrash(selectedEntries);
           }}
         />
       </div>
@@ -381,6 +401,14 @@ export function FileManagerView({
         showBackgroundContextMenu={showBackgroundContextMenu}
         showContextMenu={showContextMenu}
         showEmptyTrashConfirm={showEmptyTrashConfirm}
+        confirmDeleteForever={confirmDeleteForever}
+        canSelectAll={sortedEntries.length > 0}
+        onCancelDeleteForever={() => dispatch({ type: "CANCEL_DELETE_FOREVER" })}
+        onConfirmDeleteForever={(entries) => {
+          void actions.confirmDeleteForever(entries);
+        }}
+        onEmptyTrash={actions.handleEmptyTrash}
+        onSelectAll={onSelectAll}
         showNetworkDialog={showNetworkDialog}
         showGoogleDriveDialog={showGoogleDriveDialog}
         showUsbDialog={showUsbDialog}
@@ -406,14 +434,14 @@ export function FileManagerView({
         onConflictResolution={(choice) => {
           void actions.handleConflictResolution(choice);
         }}
-        onCopyContextEntry={() => showContextMenu && actions.setClipboardFromEntries([showContextMenu.entry], "copy")}
+        onCopyContextEntry={() => showContextMenu && actions.setClipboardFromEntries(showContextMenu.targets, "copy")}
         onCopyContextPath={() => showContextMenu && void actions.handleCopyEntryPath(showContextMenu.entry)}
-        onCutContextEntry={() => showContextMenu && actions.setClipboardFromEntries([showContextMenu.entry], "move")}
-        onDeleteContextEntry={() => showContextMenu && void actions.handleDeleteFromTrash(showContextMenu.entry)}
-        onDownloadContextEntry={() => showContextMenu && actions.handleDownloadEntry(showContextMenu.entry)}
+        onCutContextEntry={() => showContextMenu && actions.setClipboardFromEntries(showContextMenu.targets, "move")}
+        onDeleteForeverContextEntry={() => showContextMenu && actions.handleDeleteFromTrash(showContextMenu.targets)}
+        onDownloadContextEntry={() => showContextMenu && actions.handleDownloadEntries(showContextMenu.targets)}
         onUnzipContextEntry={() => showContextMenu && void actions.handleUnzipEntry(showContextMenu.entry)}
         onGetInfoContextEntry={() => showContextMenu && void actions.handleGetInfo(showContextMenu.entry)}
-        onMoveContextEntryToTrash={() => showContextMenu && void actions.handleMoveSelectedToTrash(showContextMenu.entry)}
+        onMoveContextEntryToTrash={() => showContextMenu && void actions.handleMoveToTrash(showContextMenu.targets)}
         onNavigateToNetwork={() => {
           dispatch({ type: "NAVIGATE_TO_PATH", path: ["Network"] });
           dispatch({ type: "HIDE_NETWORK_DIALOG" });
@@ -429,11 +457,13 @@ export function FileManagerView({
         onPasteIntoContextEntry={() => {
           if (!showContextMenu) return;
           void actions.handlePasteToDestination(
-            showContextMenu.entry.type === "folder" ? showContextMenu.entry.path : toFilePath(currentPath),
+            showContextMenu.targets.length === 1 && showContextMenu.entry.type === "folder"
+              ? showContextMenu.entry.path
+              : toFilePath(currentPath),
           );
         }}
         onRenameContextEntry={() => showContextMenu && actions.handleRenameEntry(showContextMenu.entry)}
-        onRestoreContextEntry={() => showContextMenu && void actions.handleRestoreFromTrash(showContextMenu.entry)}
+        onRestoreContextEntry={() => showContextMenu && void actions.handleRestoreFromTrash(showContextMenu.targets)}
         onSubmitCreateEntryDialog={() => {
           void actions.submitCreateEntryDialog();
         }}

@@ -64,6 +64,15 @@ import {
   initialState,
 } from "@/modules/files/components/manager/file-manager-state";
 import { FileManagerView } from "@/modules/files/components/manager/file-manager-view";
+import {
+  clickItem,
+  contextClickItem,
+  marqueeSelect,
+  pruneSelection,
+  selectAll,
+  selectedInOrder,
+  type Selection,
+} from "@/modules/files/lib/selection";
 
 export function FileManager() {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -207,7 +216,7 @@ export function FileManager() {
   const counts = useMemo(() => getBrowserCounts(sortedEntries), [sortedEntries]);
   const clipboardDisplayName = getClipboardDisplayName(state.clipboardState);
   const contextShare =
-    state.showContextMenu?.entry.type === "folder"
+    state.showContextMenu?.targets.length === 1 && state.showContextMenu.entry.type === "folder"
       ? localSharesByPath.get(state.showContextMenu.entry.path)
       : undefined;
   const trashItemCount = viewFlags.isTrashView
@@ -252,7 +261,6 @@ export function FileManager() {
     renameFileEntryMutation,
     restoreFromTrashMutation,
     saveFileContentMutation,
-    selectedFiles: state.selectedFiles,
     setStatusNotice,
     sortedEntries,
     systemHostname: systemMetricsQuery.data?.hostname ?? "",
@@ -284,56 +292,70 @@ export function FileManager() {
     dispatch({ type: "NAVIGATE_TO_PATH", path: normalizePathForBackend(pathSegments) });
   }
 
-  function handleEntryClick(event: MouseEvent, entry: FileEntry) {
-    if (event.ctrlKey || event.metaKey) {
-      const next = new Set(state.selectedFiles);
-      if (next.has(entry.name)) next.delete(entry.name);
-      else next.add(entry.name);
-      dispatch({ type: "SET_SELECTED_FILES", files: next });
-      dispatch({ type: "SELECT_FILE", name: entry.name });
-      return;
-    }
-    if (event.shiftKey && state.selectedFile) {
-      const anchor = sortedEntries.findIndex((candidate) => candidate.name === state.selectedFile);
-      const clicked = sortedEntries.findIndex((candidate) => candidate.name === entry.name);
-      if (anchor !== -1 && clicked !== -1) {
-        const [from, to] = anchor <= clicked ? [anchor, clicked] : [clicked, anchor];
-        dispatch({
-          type: "SET_SELECTED_FILES",
-          files: new Set(sortedEntries.slice(from, to + 1).map((candidate) => candidate.name)),
-        });
-      }
-      dispatch({ type: "SELECT_FILE", name: entry.name });
-      return;
-    }
-    dispatch({ type: "SET_SELECTED_FILES", files: new Set([entry.name]) });
-    dispatch({ type: "SELECT_FILE", name: entry.name });
+  const order = useMemo(() => visibleEntries.map((entry) => entry.path), [visibleEntries]);
+  const entriesByPath = useMemo(
+    () => new Map(visibleEntries.map((entry) => [entry.path, entry])),
+    [visibleEntries],
+  );
+  const selectedEntries = useMemo(
+    () =>
+      selectedInOrder(state.selection, order)
+        .map((path) => entriesByPath.get(path))
+        .filter((entry): entry is FileEntry => Boolean(entry)),
+    [entriesByPath, order, state.selection],
+  );
+
+  // A live update or a refresh can take items away; the selection follows.
+  useEffect(() => {
+    const pruned = pruneSelection(state.selection, order);
+    if (pruned !== state.selection) dispatch({ type: "SET_SELECTION", selection: pruned });
+  }, [order, state.selection]);
+
+  function setSelection(selection: Selection) {
+    dispatch({ type: "SET_SELECTION", selection });
   }
 
+  function handleEntryClick(event: MouseEvent, entry: FileEntry) {
+    rootRef.current?.focus({ preventScroll: true });
+    setSelection(
+      clickItem(state.selection, entry.path, order, {
+        toggle: event.ctrlKey || event.metaKey,
+        range: event.shiftKey,
+      }),
+    );
+  }
+
+  const marqueeBase = useRef<Selection>(state.selection);
+
   useFileManagerKeyboard({
+    rootRef,
     clipboardState: state.clipboardState,
-    createEntryDialogOpen: Boolean(state.createEntryDialog),
+    overlayOpen: Boolean(
+      state.createEntryDialog ||
+        state.renameDialog ||
+        state.fileInfoDialog ||
+        state.showEmptyTrashConfirm ||
+        state.confirmDeleteForever ||
+        state.showContextMenu ||
+        state.showBackgroundContextMenu ||
+        state.pasteConflict,
+    ),
     currentPath: state.currentPath,
     dispatch,
-    fileInfoDialogOpen: Boolean(state.fileInfoDialog),
     isStarredView: viewFlags.isStarredView,
     isTrashView: viewFlags.isTrashView,
     onCopyEntries: actions.setClipboardFromEntries,
-    onDeleteFromTrash: actions.handleDeleteFromTrash,
-    onMoveToTrash: actions.handleMoveSelectedToTrash,
+    onDeleteForever: actions.handleDeleteFromTrash,
+    onMoveToTrash: (entries) => void actions.handleMoveToTrash(entries),
     onNavigateTo: navigateTo,
     onNavigateUp: () => dispatch({ type: "NAVIGATE_UP" }),
     onPaste: actions.handlePasteToDestination,
     onRenameEntry: actions.handleRenameEntry,
     openFileOpen: Boolean(state.openFile),
-    pasteConflict: state.pasteConflict,
-    renameDialogOpen: Boolean(state.renameDialog),
     searchQuery: state.searchQuery,
-    selectedFile: state.selectedFile,
-    selectedFiles: state.selectedFiles,
-    showContextMenuOpen: Boolean(state.showContextMenu),
-    showEmptyTrashConfirmOpen: state.showEmptyTrashConfirm,
-    sortedEntries,
+    selection: state.selection,
+    sortedEntries: visibleEntries,
+    viewMode: state.viewMode,
   });
 
   function positionMenu(event: MouseEvent, dimensions: { width: number; height: number }) {
@@ -390,20 +412,40 @@ export function FileManager() {
       navigateTo={navigateTo}
       navigateToPath={navigateToPath}
       onEntryClick={handleEntryClick}
+      onBackgroundClick={(additive) => {
+        rootRef.current?.focus({ preventScroll: true });
+        if (!additive) dispatch({ type: "CLEAR_SELECTION" });
+      }}
+      onMarqueeStart={(additive) => {
+        rootRef.current?.focus({ preventScroll: true });
+        marqueeBase.current = state.selection;
+        if (!additive) dispatch({ type: "CLEAR_SELECTION" });
+      }}
+      onMarqueeChange={(paths, additive) => {
+        const inOrder = order.filter((path) => paths.includes(path));
+        setSelection(marqueeSelect(marqueeBase.current, inOrder, { additive }));
+      }}
+      onSelectAll={() => setSelection(selectAll(order))}
+      selectedEntries={selectedEntries}
       onPositionBackgroundContextMenu={(event) => {
-        if (viewFlags.isTrashView || viewFlags.isStarredView) return;
+        if (viewFlags.isStarredView) return;
         event.preventDefault();
-        const next = positionMenu(event, { width: 176, height: 112 });
+        const next = positionMenu(event, { width: 240, height: viewFlags.isTrashView ? 120 : 220 });
         if (!next) return;
         dispatch({ type: "SHOW_BACKGROUND_CONTEXT_MENU", ...next });
       }}
       onPositionEntryContextMenu={(event, entry) => {
         event.preventDefault();
         event.stopPropagation();
-        const next = positionMenu(event, { width: 220, height: 260 });
+        rootRef.current?.focus({ preventScroll: true });
+        const selection = contextClickItem(state.selection, entry.path);
+        setSelection(selection);
+        const targets = selectedInOrder(selection, order)
+          .map((path) => entriesByPath.get(path))
+          .filter((candidate): candidate is FileEntry => Boolean(candidate));
+        const next = positionMenu(event, { width: 240, height: targets.length > 1 ? 330 : 470 });
         if (!next) return;
-        dispatch({ type: "SHOW_CONTEXT_MENU", entry, ...next });
-        dispatch({ type: "SELECT_FILE", name: entry.name });
+        dispatch({ type: "SHOW_CONTEXT_MENU", menu: { ...next, entry, targets } });
       }}
       openFile={state.openFile}
       hasUnsavedChanges={openFileState.hasUnsavedChanges}
@@ -419,7 +461,8 @@ export function FileManager() {
       renamePending={renameFileEntryMutation.isPending}
       rootLabel={rootLabel}
       searchQuery={state.searchQuery}
-      selectedFiles={state.selectedFiles}
+      selection={state.selection}
+      confirmDeleteForever={state.confirmDeleteForever}
       showBackgroundContextMenu={state.showBackgroundContextMenu}
       showContextMenu={state.showContextMenu}
       showEmptyTrashConfirm={state.showEmptyTrashConfirm}
