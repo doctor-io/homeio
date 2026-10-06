@@ -17,7 +17,7 @@ export function StorePageHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-3">
+    <div className="flex shrink-0 flex-wrap items-end gap-3">
       <button
         type="button"
         aria-label="Show the store menu"
@@ -26,7 +26,7 @@ export function StorePageHeader({
       >
         <Menu className="size-4" />
       </button>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-[min(100%,240px)] flex-1 flex-col gap-0.5">
         {subtitle ? <span className="truncate text-[13px] font-bold text-fg-2">{subtitle}</span> : null}
         <h1 className="truncate text-[32px] leading-tight font-extrabold tracking-[-0.02em]">{title}</h1>
       </div>

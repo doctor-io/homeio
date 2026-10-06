@@ -119,4 +119,26 @@ describe("a valueless flag does not swallow the image (D-10)", () => {
       expect(convertDockerRunToCompose(command, "fallback")).toContain("image: 'alpine'");
     }
   });
+
+  it("reads a command pasted over several lines with backslashes", () => {
+    for (const newline of ["\n", "\r\n"]) {
+      const compose = convertDockerRunToCompose(
+        `docker run -d --name it-tools \\${newline}  -p 8080:80 -e TZ=Europe/Paris \\${newline}  corentinth/it-tools:latest`,
+        "fallback",
+      );
+
+      expect(compose).toContain("image: 'corentinth/it-tools:latest'");
+      expect(compose).toContain("- '8080:80'");
+      expect(compose).toContain("- 'TZ=Europe/Paris'");
+      expect(compose).not.toContain("x-homeio");
+    }
+  });
+
+  it("keeps the restart policy it was given", () => {
+    expect(convertDockerRunToCompose("docker run --restart always nginx", "web")).toContain("restart: 'always'");
+    expect(convertDockerRunToCompose("docker run --restart=no nginx", "web")).toContain("restart: 'no'");
+    const plain = convertDockerRunToCompose("docker run nginx", "web");
+    expect(plain).toContain("restart: 'unless-stopped'");
+    expect(plain).not.toContain("x-homeio");
+  });
 });

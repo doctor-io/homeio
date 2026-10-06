@@ -7,6 +7,7 @@ import { queryKeys } from "@/lib/shared/query-keys";
 import { cn } from "@/lib/utils";
 import { AppConfiguratorPanel } from "@/modules/apps/components/configurator/app-configurator-panel";
 import { StoreAppAction, StoreAppCard, StoreAppGrid } from "@/modules/apps/components/store/store-app-card";
+import { CustomAppPage } from "@/modules/apps/components/store/custom-app-page";
 import { StoreAppPage } from "@/modules/apps/components/store/store-app-page";
 import { FeaturedCard, StorePageHeader } from "@/modules/apps/components/store/store-discover";
 import {
@@ -302,7 +303,7 @@ export function AppStore({
     }
 
     if (!searching && view.kind === "custom") {
-      return <AppConfiguratorPanel context="custom_install" onClose={() => navigate({ kind: "discover" })} />;
+      return <CustomAppPage onOpenSidebar={openSidebar} onStarted={showApp} />;
     }
 
     if (catalogQuery.isLoading && !catalog) {

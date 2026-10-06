@@ -14,7 +14,6 @@ export type DesktopWindowId =
   | "monitor"
   | "notifications"
   | "app-store"
-  | "custom-install"
   | "app-settings"
   | "terminal"
   | "disk-manager";
@@ -98,15 +97,6 @@ export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
     defaultWidth: 640,
     defaultHeight: 520,
     commandSubtitle: "Activity feed",
-    inLauncher: false,
-  },
-  {
-    id: "custom-install",
-    title: "Install a custom app",
-    icon: "containers",
-    defaultWidth: 760,
-    defaultHeight: 640,
-    commandSubtitle: "Install from a compose file",
     inLauncher: false,
   },
   {

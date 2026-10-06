@@ -15,7 +15,6 @@ export type RecentCommandAction =
         | "monitor"
         | "notifications"
         | "app-settings"
-        | "custom-install"
         | "disk-manager";
     }
   | {
@@ -45,7 +44,6 @@ function isWindowId(value: unknown): value is WindowRecentAction["windowId"] {
     value === "monitor" ||
     value === "notifications" ||
     value === "app-settings" ||
-    value === "custom-install" ||
     value === "disk-manager"
   );
 }

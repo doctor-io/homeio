@@ -550,14 +550,6 @@ function DesktopShellInner() {
         />
       ),
     },
-    "custom-install": {
-      render: () => (
-        <AppConfiguratorPanel
-          context="custom_install"
-          onClose={() => closeWindow("custom-install")}
-        />
-      ),
-    },
     "app-settings": {
       enabled: appSettingsTarget !== null,
       title: appSettingsTarget

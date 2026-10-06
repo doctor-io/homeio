@@ -28,32 +28,28 @@ export function ComposeRiskNotice({
     <div
       role="alertdialog"
       aria-label="Confirm host access"
-      className="rounded-lg border border-status-amber/40 bg-status-amber/10 px-3 py-2.5"
+      className="flex flex-col gap-2.5 rounded-[20px] bg-warn-soft px-[18px] py-4 text-warn-ink"
     >
-      <p className="text-xs font-medium text-status-amber">
-        This app asks for privileged access to your server
-      </p>
+      <p className="text-[15px] font-extrabold">This app asks for privileged access to your server</p>
 
-      <ul className="mt-2 flex flex-col gap-1.5">
+      <ul className="flex flex-col gap-1.5">
         {risks.map((risk) => (
-          <li key={`${risk.service}-${risk.code}`} className="text-2xs text-status-amber/90">
-            <span className="font-medium text-status-amber">{risk.service}</span>
+          <li key={`${risk.service}-${risk.code}`} className="text-[13px] font-semibold">
+            <span className="font-extrabold">{risk.service}</span>
             {" — "}
             {risk.detail}
           </li>
         ))}
       </ul>
 
-      <p className="mt-2 text-2xs text-status-amber/80">
-        Install it only if you trust the source.
-      </p>
+      <p className="text-[13px] font-semibold">Install it only if you trust the source.</p>
 
-      <div className="mt-2.5 flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
           onClick={onConfirm}
           disabled={isBusy}
-          className="cursor-pointer rounded-md border border-status-amber/50 bg-status-amber/20 px-2.5 py-1 text-2xs font-medium text-status-amber transition-colors hover:bg-status-amber/30 disabled:opacity-60"
+          className="h-10 rounded-full bg-warn px-4 text-sm font-extrabold text-white transition-[filter] hover:brightness-110 disabled:opacity-60"
         >
           {isBusy ? "Installing…" : "I understand, install anyway"}
         </button>
@@ -61,7 +57,7 @@ export function ComposeRiskNotice({
           type="button"
           onClick={onCancel}
           disabled={isBusy}
-          className="cursor-pointer rounded-md border border-glass-border px-2.5 py-1 text-2xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+          className="h-10 rounded-full bg-surface px-4 text-sm font-bold text-fg transition-colors hover:bg-surface-2 disabled:opacity-60"
         >
           Cancel
         </button>
