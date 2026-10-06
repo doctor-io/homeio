@@ -12,6 +12,10 @@ export type ContainerStats = {
   networkTx: number;
   blockRead: number;
   blockWrite: number;
+  /** Docker's human status line, e.g. "Up 3 days" or "Exited (1) 2 minutes ago". */
+  status?: string;
+  /** Host ports this container publishes, without duplicates (IPv4 and IPv6 bindings count once). */
+  publishedPorts?: { port: number; protocol: string }[];
 };
 
 /** Shape returned by both the REST endpoint and the SSE "stats.updated" event. */

@@ -5,26 +5,14 @@ import { serverEnv } from "@/lib/server/env";
 import { LruCache } from "@/lib/server/cache/lru";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import { logServerAction } from "@/lib/server/logging/logger";
-import type { DockerInfo } from "@/lib/shared/contracts/docker";
+import type { ContainerStats, DockerInfo } from "@/lib/shared/contracts/docker";
 import * as dockerPlatform from "@/lib/server/platform/docker";
 
 
 const STATS_CACHE_KEY = "all";
 const statsCache = new LruCache<ContainerStats[]>(1, 5_000);
 
-export type ContainerStats = {
-  id: string;
-  name: string;
-  state: string;
-  cpuPercent: number;
-  memoryUsed: number;
-  memoryLimit: number;
-  memoryPercent: number;
-  networkRx: number;
-  networkTx: number;
-  blockRead: number;
-  blockWrite: number;
-};
+export type { ContainerStats };
 
 export type DockerStatsResult = {
   containers: ContainerStats[];
@@ -53,6 +41,17 @@ type DockerContainer = {
 };
 
 export type { DockerContainer };
+
+/** The host ports a container publishes, once each: Docker lists IPv4 and IPv6 bindings apart. */
+export function publishedPorts(container: Pick<DockerContainer, "Ports">) {
+  const seen = new Map<string, { port: number; protocol: string }>();
+  for (const binding of container.Ports ?? []) {
+    if (!binding.PublicPort) continue;
+    const protocol = binding.Type ?? "tcp";
+    seen.set(`${binding.PublicPort}/${protocol}`, { port: binding.PublicPort, protocol });
+  }
+  return [...seen.values()].sort((a, b) => a.port - b.port);
+}
 
 type DockerStatsResponse = {
   cpu_stats: {
@@ -271,7 +270,7 @@ async function collectAllContainersStats(): Promise<ContainerStats[]> {
     "/containers/json?all=true",
   );
 
-  const statsPromises = containers.map(async (container) => {
+  const statsPromises = containers.map(async (container): Promise<ContainerStats | null> => {
     const stats = await getContainerStats(container.Id);
 
     if (!stats) {
@@ -293,6 +292,8 @@ async function collectAllContainersStats(): Promise<ContainerStats[]> {
       networkTx: network.tx,
       blockRead: blockIO.read,
       blockWrite: blockIO.write,
+      status: container.Status,
+      publishedPorts: publishedPorts(container),
     } satisfies ContainerStats;
   });
 

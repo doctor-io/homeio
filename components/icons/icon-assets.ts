@@ -60,6 +60,11 @@ export const HOMEIO_ICONS = {
   "category-ai": `${HOMEIO}/category-ai.svg`,
   "category-finance": `${HOMEIO}/category-finance.svg`,
   "category-social": `${HOMEIO}/category-social.svg`,
+  // Monitor charts and disks.
+  "metric-cpu": `${HOMEIO}/metric-cpu.svg`,
+  "metric-memory": `${HOMEIO}/metric-memory.svg`,
+  "metric-temperature": `${HOMEIO}/metric-temperature.svg`,
+  "disk-nvme": `${HOMEIO}/disk-nvme.svg`,
 } as const;
 
 export type HomeioIconName = keyof typeof HOMEIO_ICONS;

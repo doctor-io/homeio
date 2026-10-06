@@ -1,5 +1,6 @@
 "use client";
 
+import { smoothPath } from "@/lib/client/smooth-path";
 import { cn } from "@/lib/utils";
 import type { AppLogLine } from "@/modules/apps/components/app-window/app-window-hooks";
 import { useEffect, useRef } from "react";
@@ -14,27 +15,12 @@ export function formatBytes(bytes: number) {
   return `${value >= 100 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
 }
 
-/** A smooth line through the points, as drawn on the canvas (monotone, lightly softened). */
+/** Values evenly spaced across the card, scaled to the highest one. */
 function curvePath(values: number[], width: number, height: number) {
   if (values.length < 2) return null;
   const max = Math.max(...values, 1e-9);
-  const ys = values.map((value) => height - 4 - (value / max) * (height - 10));
-  const soft = ys.map((y, index) => (index === 0 || index === ys.length - 1 ? y : ys[index - 1]! * 0.25 + y * 0.5 + ys[index + 1]! * 0.25));
-  const step = width / (soft.length - 1);
-  const points = soft.map((y, index) => [index * step, y] as const);
-  const slopes: number[] = [];
-  for (let index = 0; index < points.length - 1; index += 1) slopes.push((points[index + 1]![1] - points[index]![1]) / step);
-  const tangents = points.map((_, index) =>
-    index === 0 ? slopes[0]! : index === points.length - 1 ? slopes[slopes.length - 1]! : slopes[index - 1]! * slopes[index]! <= 0 ? 0 : (slopes[index - 1]! + slopes[index]!) / 2,
-  );
-  let path = `M0,${points[0]![1].toFixed(1)}`;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const [x0, y0] = points[index]!;
-    const [x1, y1] = points[index + 1]!;
-    const h = step / 3;
-    path += ` C${(x0 + h).toFixed(1)},${(y0 + tangents[index]! * h).toFixed(1)} ${(x1 - h).toFixed(1)},${(y1 - tangents[index + 1]! * h).toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
-  }
-  return path;
+  const step = width / (values.length - 1);
+  return smoothPath(values.map((value, index) => [index * step, height - 4 - (value / max) * (height - 10)] as const));
 }
 
 /** "CPU 0.4%" with its line, from the app overview. */

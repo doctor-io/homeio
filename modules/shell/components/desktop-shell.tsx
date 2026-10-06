@@ -537,7 +537,18 @@ function DesktopShellInner() {
       ),
     },
     monitor: {
-      render: () => <Monitor onOpenDiskManager={() => openWindow("disk-manager")} />,
+      render: () => (
+        <Monitor
+          onOpenDiskManager={() => openWindow("disk-manager")}
+          onOpenApp={(target, tab) => {
+            setAppWindowTarget({ target, tab });
+            openWindow("app");
+          }}
+          onOpenTerminal={(containerName) =>
+            requestTerminalCommand(`docker exec ${containerName} /bin/sh -c "pwd && ls"`, "interactive")
+          }
+        />
+      ),
     },
     notifications: {
       render: () => <NotificationsPanel />,
