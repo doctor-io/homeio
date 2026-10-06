@@ -27,23 +27,20 @@ export type AppGridMenuAction =
   | "terminal"
   | "settings"
   | "update"
+  | "update-now"
   | "copy-url"
   | "remove";
 
 type UseAppGridControllerOptions = {
   onCopyUrl?: (target: AppActionTarget) => void;
   onOpenDashboard?: (target: AppActionTarget) => void;
-  onOpenSettings?: (target: AppActionTarget) => void;
   onOpenTerminal?: (target: AppActionTarget) => void;
-  onViewLogs?: (target: AppActionTarget) => void;
 };
 
 export function useAppGridController({
   onCopyUrl,
   onOpenDashboard,
-  onOpenSettings,
   onOpenTerminal,
-  onViewLogs,
 }: UseAppGridControllerOptions) {
   const installedAppsQuery = useInstalledApps();
   const unmanagedContainersQuery = useUnmanagedContainers();
@@ -56,6 +53,7 @@ export function useAppGridController({
     startApp,
     stopApp,
     restartApp,
+    updateApp,
     checkAppUpdates,
   } = useSharedStoreActions();
   const [statusByAppId, setStatusByAppId] = useState<
@@ -245,16 +243,13 @@ export function useAppGridController({
         } finally {
           clearAppStatus(menuApp.id);
         }
-      } else if (action === "logs") {
-        const resolvedTarget = requireAppActionTarget(menuApp, {
-          requireContainerName: true,
-        });
-        if (!resolvedTarget) {
-          setActionError("Container name is not available for this app.");
-          closeContextMenu();
-          return;
+      } else if (action === "update-now") {
+        updateAppStatus(menuApp.id, "updating");
+        try {
+          await updateApp({ appId: menuApp.id });
+        } finally {
+          clearAppStatus(menuApp.id);
         }
-        onViewLogs?.(resolvedTarget);
       } else if (action === "terminal") {
         const resolvedTarget = requireAppActionTarget(menuApp, {
           requireContainerName: true,
@@ -265,13 +260,6 @@ export function useAppGridController({
           return;
         }
         onOpenTerminal?.(resolvedTarget);
-      } else if (action === "settings") {
-        const resolvedTarget = requireAppActionTarget(menuApp);
-        if (!resolvedTarget) {
-          closeContextMenu();
-          return;
-        }
-        onOpenSettings?.(resolvedTarget);
       } else if (action === "copy-url") {
         const resolvedTarget = requireAppActionTarget(menuApp, {
           requireDashboardUrl: true,

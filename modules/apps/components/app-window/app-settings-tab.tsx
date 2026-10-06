@@ -1,0 +1,275 @@
+"use client";
+
+import { Loader2 } from "@/components/icons/platform-icons";
+import { cn } from "@/lib/utils";
+import {
+  buildSettingsPayloadFromClassic,
+  classicStateToCompose,
+  safeComposeToClassicState,
+  type ClassicConfigState,
+} from "@/modules/apps/components/configurator/configurator-mapper";
+import type { AppWindowData } from "@/modules/apps/components/app-window/app-window-model";
+import { HealthPolicyCard } from "@/modules/apps/components/health-policy-card";
+import { ComposeEditor } from "@/modules/apps/components/store/compose-editor";
+import { ComposeForm } from "@/modules/apps/components/store/compose-form";
+import { readCompose } from "@/modules/apps/components/store/custom-app-model";
+import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
+import { useAppCompose } from "@/modules/apps/hooks/useAppCompose";
+import { useMemo, useState } from "react";
+
+/** The settings a person can tell apart, one string each. */
+function settingsOf(state: ClassicConfigState) {
+  return new Set([
+    `image ${state.dockerImage}`,
+    `restart ${state.restartPolicy}`,
+    ...state.ports.map((port) => `port ${port.host}:${port.container}/${port.protocol}`),
+    ...state.volumes.map((volume) => `folder ${volume.host}:${volume.container}`),
+    ...state.envVars.map((row) => `env ${row.key}=${row.value}`),
+  ]);
+}
+
+/**
+ * How many settings differ, the way a person counts them: a changed tag is one
+ * change, not every line the form rewrote around it.
+ */
+export function countChanges(before: ClassicConfigState, after: ClassicConfigState) {
+  const a = settingsOf(before);
+  const b = settingsOf(after);
+  const removed = [...a].filter((item) => !b.has(item)).length;
+  const added = [...b].filter((item) => !a.has(item)).length;
+  return Math.max(removed, added);
+}
+
+function SettingsEditor({
+  data,
+  initialCompose,
+  initialState,
+  primaryServiceName,
+}: {
+  data: AppWindowData;
+  initialCompose: string;
+  initialState: ClassicConfigState;
+  primaryServiceName?: string;
+}) {
+  const { saveAppSettings } = useSharedStoreActions();
+  const [mode, setMode] = useState<"form" | "file">("form");
+  const [draft, setDraft] = useState(initialCompose);
+  const [formState, setFormState] = useState(initialState);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Typed in the file: an edit the form can't see (a command, a label) still counts.
+  const [fileEdited, setFileEdited] = useState(false);
+  const reading = useMemo(() => readCompose(draft), [draft]);
+  const parsedDraft = useMemo(
+    () =>
+      safeComposeToClassicState({
+        composeDraft: draft,
+        seed: { title: initialState.title, iconUrl: initialState.iconUrl, webUiLink: initialState.webUiLink },
+        appId: data.appId,
+        primaryServiceName,
+      }).state,
+    [data.appId, draft, initialState.iconUrl, initialState.title, initialState.webUiLink, primaryServiceName],
+  );
+  const counted = parsedDraft ? countChanges(initialState, parsedDraft) : 0;
+  const changes = counted > 0 ? counted : fileEdited && draft.trim() !== initialCompose.trim() ? 1 : 0;
+
+  function switchMode(next: "form" | "file") {
+    if (next === "form") {
+      const parsed = safeComposeToClassicState({
+        composeDraft: draft,
+        seed: { title: initialState.title, iconUrl: initialState.iconUrl, webUiLink: initialState.webUiLink },
+        appId: data.appId,
+        primaryServiceName,
+      });
+      if (!parsed.state) {
+        setError("The file can’t be read, so it can’t be shown as a form. Fix it first.");
+        return;
+      }
+      setFormState(parsed.state);
+    }
+    setError(null);
+    setMode(next);
+  }
+
+  function discard() {
+    setFileEdited(false);
+    setDraft(initialCompose);
+    setFormState(initialState);
+    setError(null);
+  }
+
+  async function save() {
+    const parsed = safeComposeToClassicState({
+      composeDraft: draft,
+      seed: { title: initialState.title, iconUrl: initialState.iconUrl, webUiLink: initialState.webUiLink },
+      appId: data.appId,
+      primaryServiceName,
+    });
+    if (!parsed.state) {
+      setError(parsed.error ?? "The file can’t be read.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await saveAppSettings(
+        buildSettingsPayloadFromClassic({
+          appId: data.appId,
+          current: parsed.state,
+          initial: initialState,
+          composeSource: draft,
+          initialComposeSource: initialCompose,
+        }),
+      );
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The settings weren’t saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-[22px]">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex min-w-[min(100%,220px)] flex-1 flex-col gap-0.5">
+          <span className="text-[13px] font-bold text-fg-2">{data.name}</span>
+          <h1 className="text-[30px] leading-tight font-extrabold tracking-[-0.02em]">Settings</h1>
+        </div>
+        <div role="tablist" aria-label="Edit as" className="flex gap-0.5 rounded-[20px] bg-surface-2 p-1">
+          {(
+            [
+              ["form", "Form"],
+              ["file", "docker-compose.yml"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mode === id}
+              onClick={() => switchMode(id)}
+              className={cn(
+                "h-8 rounded-2xl px-4 text-[13.5px]",
+                mode === id ? "bg-surface font-extrabold shadow-[var(--shadow-hairline)]" : "font-semibold hover:bg-hover",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {mode === "form" ? (
+        <ComposeForm
+          state={formState}
+          onChange={(next) => {
+            setFormState(next);
+            setDraft((current) => classicStateToCompose(next, current, { appId: data.appId, primaryServiceName }));
+          }}
+        />
+      ) : (
+        <div className="flex min-h-[360px] flex-1 flex-col">
+          <ComposeEditor
+            value={draft}
+            reading={reading}
+            onChange={(next) => {
+              setFileEdited(true);
+              setDraft(next);
+            }}
+          />
+        </div>
+      )}
+
+      <HealthPolicyCard appId={data.appId} />
+
+      {error ? (
+        <p role="alert" className="rounded-[16px] bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="sticky bottom-0 flex shrink-0 flex-wrap items-center gap-3 rounded-[22px] bg-surface py-3 pr-3.5 pl-[18px] shadow-[var(--shadow-float)]">
+        <span className={cn("size-[9px] shrink-0 rounded-full", changes > 0 ? "bg-accent-fill" : "bg-fg-3")} />
+        <span className="min-w-0 flex-1 text-sm font-bold">
+          {changes === 0
+            ? "No changes"
+            : `${changes} ${changes === 1 ? "change" : "changes"} · saving recreates the container, so it is offline for a moment`}
+        </span>
+        <button
+          type="button"
+          onClick={discard}
+          disabled={changes === 0 || saving}
+          className="h-11 rounded-full bg-surface-2 px-[18px] text-sm font-bold hover:bg-surface-3 disabled:opacity-50"
+        >
+          Discard
+        </button>
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={changes === 0 || saving || data.busy || !reading.ok}
+          className="flex h-11 items-center gap-2 rounded-full bg-accent-fill px-5 text-sm font-extrabold text-white hover:brightness-110 disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+          Save and restart
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AppSettingsTab({ data }: { data: AppWindowData }) {
+  const composeQuery = useAppCompose(data.appId, true, "installed");
+  const compose = composeQuery.data?.compose;
+  const primaryServiceName = composeQuery.data?.primaryServiceName;
+
+  const initialState = useMemo(() => {
+    if (!compose) return null;
+    return safeComposeToClassicState({
+      composeDraft: compose,
+      seed: {
+        title: data.name,
+        iconUrl: data.logoUrl ?? "",
+        fallbackPort: data.port,
+        webUiLink: data.installed?.webUiUrl ?? null,
+      },
+      appId: data.appId,
+      primaryServiceName,
+    }).state;
+  }, [compose, data.appId, data.installed?.webUiUrl, data.logoUrl, data.name, data.port, primaryServiceName]);
+
+  if (composeQuery.isLoading) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <Loader2 className="size-6 animate-spin text-fg-3" />
+      </div>
+    );
+  }
+  if (!compose || !initialState) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+        <p className="text-[15px] font-semibold text-fg-2">
+          {composeQuery.error instanceof Error && composeQuery.error.message.includes("installed_compose_missing")
+            ? "This app’s compose file is missing, so its settings can’t be shown."
+            : "The app’s compose file didn’t load."}
+        </p>
+        <button
+          type="button"
+          onClick={() => void composeQuery.refetch()}
+          className="h-11 rounded-full bg-surface-2 px-5 text-[15px] font-bold hover:bg-surface-3"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+  // Keyed by the file, so a save that changes it starts the editor afresh.
+  return (
+    <SettingsEditor
+      key={compose}
+      data={data}
+      initialCompose={compose}
+      initialState={initialState}
+      primaryServiceName={primaryServiceName}
+    />
+  );
+}

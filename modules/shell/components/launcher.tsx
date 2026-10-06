@@ -3,10 +3,10 @@
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import {
-  Copy,
+  Download,
   ExternalLink,
+  Globe,
   Play,
-  RefreshCw,
   RotateCcw,
   ScrollText,
   Settings2,
@@ -20,8 +20,10 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuShortcut,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { StatusDot } from "@/components/ui/status-chip";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { RecentCommandAction } from "@/lib/desktop/recent-actions";
 import { cn } from "@/lib/utils";
@@ -29,7 +31,8 @@ import {
   type AppGridMenuAction,
   useAppGridController,
 } from "@/modules/apps/components/app-grid-controller";
-import type { AppActionTarget, AppItem } from "@/modules/apps/components/app-grid-presenters";
+import { resolveAppActionTarget, type AppActionTarget, type AppItem } from "@/modules/apps/components/app-grid-presenters";
+import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { appStatusView } from "@/modules/apps/lib/app-status";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
@@ -54,9 +57,9 @@ type LauncherProps = {
   onOpenSettingsSection: (id: string) => void;
   onOpenAppStoreSearch: (input: { search: string; appId?: string }) => void;
   onSelectRecentAction: (action: RecentCommandAction) => void;
-  onViewLogs: (target: AppActionTarget) => void;
   onOpenTerminal: (target: AppActionTarget) => void;
-  onOpenAppSettings: (target: AppActionTarget) => void;
+  /** Opens the app window on one of its tabs. */
+  onOpenApp: (target: AppActionTarget, tab: AppWindowTab) => void;
 };
 
 type Filter = "all" | "running" | "updates" | "attention";
@@ -92,25 +95,16 @@ export function Launcher({
   onOpenSettingsSection,
   onOpenAppStoreSearch,
   onSelectRecentAction,
-  onViewLogs,
   onOpenTerminal,
-  onOpenAppSettings,
+  onOpenApp,
 }: LauncherProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const inputRef = useRef<HTMLInputElement>(null);
   const controller = useAppGridController({
-    onViewLogs: (target) => {
-      onClose();
-      onViewLogs(target);
-    },
     onOpenTerminal: (target) => {
       onClose();
       onOpenTerminal(target);
-    },
-    onOpenSettings: (target) => {
-      onClose();
-      onOpenAppSettings(target);
     },
   });
 
@@ -140,8 +134,16 @@ export function Launcher({
   const tools = DESKTOP_WINDOWS.filter((spec) => spec.inLauncher);
   const trimmed = query.trim();
 
-  function runAppAction(app: AppItem, action: AppGridMenuAction) {
-    void controller.handleMenuAction(action, app);
+  function runAppAction(app: AppItem, action: AppGridMenuAction | "network") {
+    // Settings, network and logs are tabs of the app window now.
+    const tab: AppWindowTab | null =
+      action === "settings" ? "settings" : action === "network" ? "network" : action === "logs" ? "logs" : null;
+    if (tab) {
+      onClose();
+      onOpenApp(resolveAppActionTarget(app), tab);
+      return;
+    }
+    void controller.handleMenuAction(action as AppGridMenuAction, app);
   }
 
   return (
@@ -318,6 +320,7 @@ export function Launcher({
                       app={app}
                       label={app.updateAvailable && view.tone === "ok" ? "Update ready" : view.label}
                       labelClass={app.updateAvailable && view.tone === "ok" ? STATE_COLOURS.info : STATE_COLOURS[view.tone]}
+                      tone={view.tone}
                       busy={app.status === "updating"}
                       onOpen={() => {
                         void controller.openDashboardForApp(app);
@@ -349,6 +352,7 @@ function AppLauncherTile({
   app,
   label,
   labelClass,
+  tone,
   busy,
   onOpen,
   onAction,
@@ -356,12 +360,19 @@ function AppLauncherTile({
   app: AppItem;
   label: string;
   labelClass: string;
+  tone: "ok" | "neutral" | "info" | "warn" | "danger";
   busy: boolean;
   onOpen: () => void;
-  onAction: (action: AppGridMenuAction) => void;
+  onAction: (action: AppGridMenuAction | "network") => void;
 }) {
   const running = app.status === "running" || app.status === "partial";
   const hasUrl = Boolean(app.webUiUrl || app.webUiPort);
+  const managed = app.status !== "unmanaged";
+  const address = app.webUiUrl
+    ? app.webUiUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")
+    : app.webUiPort && typeof window !== "undefined"
+      ? `${window.location.hostname}:${app.webUiPort}`
+      : null;
   const Fallback = app.icon;
   return (
     <ContextMenu>
@@ -369,7 +380,7 @@ function AppLauncherTile({
         <button
           type="button"
           onClick={onOpen}
-          className="flex flex-col items-center gap-2 rounded-[20px] py-3 transition-colors hover:bg-hover"
+          className="flex flex-col items-center gap-2 rounded-[20px] py-3 transition-colors hover:bg-hover data-[state=open]:bg-hover"
         >
           <AppTile
             src={app.logoUrl}
@@ -382,9 +393,24 @@ function AppLauncherTile({
           <span className={cn("-mt-1 text-xs font-bold", labelClass)}>{label}</span>
         </button>
       </ContextMenuTrigger>
-      <ContextMenuContent>
+      {/* "Right-click an app" on the canvas: who it is and how it is, then what to do. */}
+      <ContextMenuContent aria-label={app.name} className="w-[300px]">
+        <div className="flex items-center gap-2.5 px-2.5 pt-2 pb-2.5">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[15px] font-extrabold">{app.name}</span>
+            <span className="truncate text-[12.5px] font-semibold text-fg-2">
+              {address ? `${label} · ${address}` : label}
+            </span>
+          </span>
+          <StatusDot tone={tone} pulse={tone === "ok"} />
+        </div>
         <ContextMenuItem disabled={!hasUrl} onSelect={() => onAction("open")}>
           <ExternalLink /> Open
+          <ContextMenuShortcut>Enter</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem disabled={busy} onSelect={() => onAction("restart")}>
+          <RotateCcw /> Restart
         </ContextMenuItem>
         {running ? (
           <ContextMenuItem disabled={busy} onSelect={() => onAction("stop")}>
@@ -395,29 +421,39 @@ function AppLauncherTile({
             <Play /> Start
           </ContextMenuItem>
         )}
-        <ContextMenuItem disabled={busy} onSelect={() => onAction("restart")}>
-          <RotateCcw /> Restart
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => onAction("logs")}>
-          <ScrollText /> Logs
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => onAction("terminal")}>
-          <TerminalSquare /> Open in Terminal
-        </ContextMenuItem>
+        {managed && app.updateAvailable ? (
+          <ContextMenuItem disabled={busy} onSelect={() => onAction("update-now")}>
+            <Download /> Update
+            <span className="ml-auto flex h-[22px] items-center rounded-full bg-accent-soft px-2 text-[11.5px] font-extrabold text-accent-ink">
+              New
+            </span>
+          </ContextMenuItem>
+        ) : null}
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => onAction("settings")}>
-          <Settings2 /> App settings
+        {managed ? (
+          <>
+            <ContextMenuItem onSelect={() => onAction("settings")}>
+              <Settings2 /> Settings…
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => onAction("network")}>
+              <Globe /> Network and access…
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("logs")}>
+              <ScrollText /> Logs
+            </ContextMenuItem>
+          </>
+        ) : null}
+        <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("terminal")}>
+          <TerminalSquare /> Terminal
         </ContextMenuItem>
-        <ContextMenuItem disabled={busy} onSelect={() => onAction("update")}>
-          <RefreshCw /> Check for updates
-        </ContextMenuItem>
-        <ContextMenuItem disabled={!hasUrl} onSelect={() => onAction("copy-url")}>
-          <Copy /> Copy link
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => onAction("remove")}>
-          <Trash2 /> Uninstall
-        </ContextMenuItem>
+        {managed ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => onAction("remove")}>
+              <Trash2 /> Uninstall…
+            </ContextMenuItem>
+          </>
+        ) : null}
       </ContextMenuContent>
     </ContextMenu>
   );

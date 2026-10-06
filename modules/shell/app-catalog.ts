@@ -14,7 +14,7 @@ export type DesktopWindowId =
   | "monitor"
   | "notifications"
   | "app-store"
-  | "app-settings"
+  | "app"
   | "terminal"
   | "disk-manager";
 
@@ -100,12 +100,12 @@ export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
     inLauncher: false,
   },
   {
-    id: "app-settings",
-    title: "App settings",
+    id: "app",
+    title: "App",
     icon: "apps",
-    defaultWidth: 920,
-    defaultHeight: 700,
-    commandSubtitle: "App configuration",
+    defaultWidth: 1240,
+    defaultHeight: 760,
+    commandSubtitle: "An installed app",
     inLauncher: false,
   },
 ];

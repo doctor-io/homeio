@@ -23,11 +23,11 @@ const STATE_LABELS: Record<AppHealth["state"], string> = {
 };
 
 const STATE_TONES: Record<AppHealth["state"], string> = {
-  unknown: "bg-white/25",
-  healthy: "bg-status-green",
-  restarting: "bg-status-amber",
-  unhealthy: "bg-status-red",
-  stopped_by_policy: "bg-status-red",
+  unknown: "bg-fg-3",
+  healthy: "bg-ok",
+  restarting: "bg-warn",
+  unhealthy: "bg-danger",
+  stopped_by_policy: "bg-danger",
 };
 
 const MUTE_HOURS = 24;
@@ -95,32 +95,32 @@ export function HealthPolicyCard({ appId }: HealthPolicyCardProps) {
   const state = health?.state ?? "unknown";
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-glass-border bg-black/20 p-3">
+    <section aria-label="Health and recovery" className="flex flex-col gap-3 rounded-[22px] bg-surface px-[18px] py-4 shadow-[var(--shadow-hairline)]">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-foreground">Health &amp; recovery</span>
+        <h2 className="text-base font-extrabold">Health and recovery</h2>
         <span className="flex items-center gap-1.5">
           <span aria-hidden="true" className={`size-2 rounded-full ${STATE_TONES[state]}`} />
-          <span className="text-2xs text-muted-foreground">{STATE_LABELS[state]}</span>
+          <span className="text-[13px] font-bold text-fg-2">{STATE_LABELS[state]}</span>
         </span>
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="restart-policy" className="text-2xs font-medium text-muted-foreground">
+        <label htmlFor="restart-policy" className="text-[13px] font-bold">
           Restart policy
         </label>
         <select
           id="restart-policy"
           value={policy}
           onChange={(event) => setPolicy(event.target.value as RestartPolicy)}
-          className="cursor-pointer rounded-lg border border-glass-border bg-black/30 px-2.5 py-2 text-xs text-foreground outline-none transition-colors focus:border-primary/50"
+          className="h-11 cursor-pointer rounded-[14px] border border-line-strong bg-surface px-3 text-sm font-semibold text-fg outline-none focus:border-accent-fill focus:ring-[3px] focus:ring-ring/30"
         >
           {RESTART_POLICIES.map((value) => (
-            <option key={value} value={value} className="bg-neutral-900">
+            <option key={value} value={value}>
               {RESTART_POLICY_LABELS[value]}
             </option>
           ))}
         </select>
-        <p className="text-2xs leading-relaxed text-muted-foreground">
+        <p className="text-[13px] font-semibold text-fg-2">
           {RESTART_POLICY_HINTS[policy]}
         </p>
       </div>
@@ -129,7 +129,7 @@ export function HealthPolicyCard({ appId }: HealthPolicyCardProps) {
       {policy !== "no" && (
         <div className="flex gap-2">
           <div className="flex flex-1 flex-col gap-1.5">
-            <label htmlFor="max-restarts" className="text-2xs font-medium text-muted-foreground">
+            <label htmlFor="max-restarts" className="text-[13px] font-bold">
               Give up after
             </label>
             <input
@@ -139,11 +139,11 @@ export function HealthPolicyCard({ appId }: HealthPolicyCardProps) {
               max={50}
               value={maxRestarts}
               onChange={(event) => setMaxRestarts(Number(event.target.value))}
-              className="rounded-lg border border-glass-border bg-black/30 px-2.5 py-2 text-xs text-foreground outline-none focus:border-primary/50"
+              className="h-11 rounded-[14px] border border-line-strong bg-surface px-3 text-sm font-semibold text-fg outline-none focus:border-accent-fill focus:ring-[3px] focus:ring-ring/30"
             />
           </div>
           <div className="flex flex-1 flex-col gap-1.5">
-            <label htmlFor="window-minutes" className="text-2xs font-medium text-muted-foreground">
+            <label htmlFor="window-minutes" className="text-[13px] font-bold">
               restarts within (min)
             </label>
             <input
@@ -153,21 +153,21 @@ export function HealthPolicyCard({ appId }: HealthPolicyCardProps) {
               max={1440}
               value={windowMinutes}
               onChange={(event) => setWindowMinutes(Number(event.target.value))}
-              className="rounded-lg border border-glass-border bg-black/30 px-2.5 py-2 text-xs text-foreground outline-none focus:border-primary/50"
+              className="h-11 rounded-[14px] border border-line-strong bg-surface px-3 text-sm font-semibold text-fg outline-none focus:border-accent-fill focus:ring-[3px] focus:ring-ring/30"
             />
           </div>
         </div>
       )}
 
       {health && health.restartCount > 0 && (
-        <p className="text-2xs text-muted-foreground">
+        <p className="text-[13px] font-semibold text-fg-2">
           {health.restartCount} restart{health.restartCount === 1 ? "" : "s"} counted in the
           current window.
         </p>
       )}
 
       {error && (
-        <p className="text-2xs text-status-red" role="alert">
+        <p className="text-[13px] font-semibold text-danger-ink" role="alert">
           {error}
         </p>
       )}
@@ -177,7 +177,7 @@ export function HealthPolicyCard({ appId }: HealthPolicyCardProps) {
           type="button"
           onClick={() => void save()}
           disabled={isSaving}
-          className="cursor-pointer rounded-md bg-primary px-3 py-1.5 text-2xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+          className="h-10 cursor-pointer rounded-full bg-accent-fill px-4 text-sm font-extrabold text-white transition-[filter] hover:brightness-110 disabled:opacity-60"
         >
           {isSaving ? "Saving…" : "Save policy"}
         </button>
@@ -192,16 +192,16 @@ export function HealthPolicyCard({ appId }: HealthPolicyCardProps) {
             })
           }
           disabled={isSaving}
-          className="cursor-pointer rounded-md border border-glass-border px-3 py-1.5 text-2xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+          className="h-10 cursor-pointer rounded-full bg-surface-2 px-4 text-sm font-bold text-fg transition-colors hover:bg-surface-3 disabled:opacity-60"
         >
           {/* Debugging an app means wanting the watchdog to stop interfering. */}
           {isMuted ? "Resume auto-heal" : `Mute for ${MUTE_HOURS} h`}
         </button>
 
         {savedAt !== null && !isSaving && !error && (
-          <span className="text-2xs text-status-green">Saved</span>
+          <span className="text-[13px] font-bold text-ok-ink">Saved</span>
         )}
       </div>
-    </div>
+    </section>
   );
 }

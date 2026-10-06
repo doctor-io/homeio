@@ -60,7 +60,7 @@ export function ComposeForm({
   const set = (patch: Partial<ClassicConfigState>) => onChange({ ...state, ...patch });
 
   return (
-    <div className="grid grid-cols-1 items-start gap-3 @3xl/store:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-3 @3xl:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-3">
         <section aria-label="Container" className={CARD}>
           <h2 className="text-base font-extrabold">Container</h2>

@@ -3,12 +3,20 @@
 import { createContext, useContext } from "react";
 
 /**
- * A spot at the start of a window's title bar, where the icon is, that the
- * window's app can fill through a portal — the App Store puts its Back button
- * there. While it holds something the app icon steps aside.
+ * Spots in a window's title bar that the window's app can fill through a
+ * portal. `leading` is where the icon is — the App Store puts its Back button
+ * there, an app window its logo — and the icon steps aside while it holds
+ * something. `center` sits between the title and the window controls, for
+ * tabs.
  */
-export const WindowLeadingSlotContext = createContext<HTMLElement | null>(null);
+export type WindowHeaderSlots = { leading: HTMLElement | null; center: HTMLElement | null };
+
+export const WindowHeaderSlotsContext = createContext<WindowHeaderSlots>({ leading: null, center: null });
+
+export function useWindowHeaderSlots() {
+  return useContext(WindowHeaderSlotsContext);
+}
 
 export function useWindowLeadingSlot() {
-  return useContext(WindowLeadingSlotContext);
+  return useContext(WindowHeaderSlotsContext).leading;
 }

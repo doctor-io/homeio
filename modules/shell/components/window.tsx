@@ -3,8 +3,8 @@
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
-import { WindowLeadingSlotContext } from "@/components/ui/window-leading-slot";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { WindowHeaderSlotsContext } from "@/components/ui/window-leading-slot";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type WindowState = "open" | "closing" | "minimized";
 
@@ -129,6 +129,8 @@ export function Window({
   const [isCompact, setIsCompact] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
   const [leadingSlot, setLeadingSlot] = useState<HTMLElement | null>(null);
+  const [centerSlot, setCenterSlot] = useState<HTMLElement | null>(null);
+  const headerSlots = useMemo(() => ({ leading: leadingSlot, center: centerSlot }), [leadingSlot, centerSlot]);
   const gesture = useRef<{
     kind: "move" | Edge;
     startX: number;
@@ -250,7 +252,7 @@ export function Window({
         {subtitle ? (
           <span className="truncate text-sm font-semibold text-fg-2">{subtitle}</span>
         ) : null}
-        <span className="flex-1" />
+        <span ref={setCenterSlot} className="flex min-w-0 flex-1 justify-center" />
         <button type="button" aria-label="Minimize" className={CONTROL} onClick={onMinimize}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
             <path d="M6 12h12" />
@@ -288,7 +290,7 @@ export function Window({
           bare ? "" : isCompact ? "bg-bg" : "mx-3 mb-3 rounded-[22px] bg-bg",
         )}
       >
-        <WindowLeadingSlotContext.Provider value={leadingSlot}>{children}</WindowLeadingSlotContext.Provider>
+        <WindowHeaderSlotsContext.Provider value={headerSlots}>{children}</WindowHeaderSlotsContext.Provider>
       </div>
 
       {!fills

@@ -13,13 +13,10 @@ import {
   type RecentCommandAction,
 } from "@/lib/desktop/recent-actions";
 import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
-import { AppLogsDialog } from "@/modules/apps/components/app-logs-dialog";
 import { AppStore } from "@/modules/apps/components/app-store";
-import { AppConfiguratorPanel } from "@/modules/apps/components/configurator/app-configurator-panel";
-import {
-  StoreActionsProvider,
-  useSharedStoreActions,
-} from "@/modules/apps/hooks/StoreActionsContext";
+import { AppWindow } from "@/modules/apps/components/app-window/app-window";
+import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
+import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { FileManager } from "@/modules/files/components/file-manager";
 import { SETTINGS_SECTIONS } from "@/modules/settings/components/panel/catalog";
 import {
@@ -127,10 +124,11 @@ function DesktopShellInner() {
   const [terminalMode, setTerminalMode] = useState<"interactive" | "logs">(
     "interactive",
   );
-  const [appSettingsTarget, setAppSettingsTarget] =
-    useState<AppActionTarget | null>(null);
-  const [logsTarget, setLogsTarget] = useState<AppActionTarget | null>(null);
-  const shellStoreActions = useSharedStoreActions();
+  // The installed app shown in the app window, and which of its tabs.
+  const [appWindowTarget, setAppWindowTarget] = useState<{
+    target: AppActionTarget;
+    tab: AppWindowTab;
+  } | null>(null);
   const terminalCommandIdRef = useRef(0);
   const closeTimersRef = useRef<Partial<Record<DesktopWindowId, number>>>({});
   const appStoreLaunchNonceRef = useRef(0);
@@ -289,7 +287,8 @@ function DesktopShellInner() {
         return;
       }
       const spec = DESKTOP_WINDOWS_BY_ID.get(id);
-      if (spec) {
+      // The app window needs an app; it is not something to reopen from the recent list.
+      if (spec && id !== "app") {
         rememberAction({
           key: `window:${id}`,
           kind: "window",
@@ -550,25 +549,24 @@ function DesktopShellInner() {
         />
       ),
     },
-    "app-settings": {
-      enabled: appSettingsTarget !== null,
-      title: appSettingsTarget
-        ? `${appSettingsTarget.appName} settings`
-        : undefined,
+    app: {
+      enabled: appWindowTarget !== null,
+      title: appWindowTarget?.target.appName,
       onClose: () => {
-        closeWindow("app-settings");
-        setAppSettingsTarget(null);
+        closeWindow("app");
+        setAppWindowTarget(null);
       },
       render: () =>
-        appSettingsTarget ? (
-          <AppConfiguratorPanel
-            context="installed_edit"
-            target={appSettingsTarget}
-            actions={{ saveAppSettings: shellStoreActions.saveAppSettings }}
-            onClose={() => {
-              closeWindow("app-settings");
-              setAppSettingsTarget(null);
-            }}
+        appWindowTarget ? (
+          <AppWindow
+            key={appWindowTarget.target.appId}
+            appId={appWindowTarget.target.appId}
+            appName={appWindowTarget.target.appName}
+            tab={appWindowTarget.tab}
+            onTabChange={(tab) => setAppWindowTarget((current) => (current ? { ...current, tab } : current))}
+            onOpenTerminal={(containerName) =>
+              requestTerminalCommand(`docker exec ${containerName} /bin/sh -c "pwd && ls"`, "interactive")
+            }
           />
         ) : null,
     },
@@ -690,17 +688,16 @@ function DesktopShellInner() {
             onOpenSettingsSection={openSettingsSection}
             onOpenAppStoreSearch={openAppStoreSearch}
             onSelectRecentAction={handleSelectRecentAction}
-            onViewLogs={(target) => setLogsTarget(target)}
+            onOpenApp={(target, tab) => {
+              setAppWindowTarget({ target, tab });
+              openWindow("app");
+            }}
             onOpenTerminal={({ containerName }) =>
               requestTerminalCommand(
                 `docker exec ${containerName} /bin/sh -c "pwd && ls"`,
                 "interactive",
               )
             }
-            onOpenAppSettings={(target) => {
-              setAppSettingsTarget(target);
-              openWindow("app-settings");
-            }}
           />
         </div>
       ) : null}
@@ -740,7 +737,6 @@ function DesktopShellInner() {
         />
       )}
 
-      <AppLogsDialog target={logsTarget} onClose={() => setLogsTarget(null)} />
 
       <DesktopTour open={tour.isOpen} onClose={tour.close} />
 
