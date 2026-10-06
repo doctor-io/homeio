@@ -68,12 +68,12 @@ export function CustomAppSourceActions({ appId, disabled = false }: CustomAppSou
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={check}
           disabled={disabled || state.phase === "checking"}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-glass-border bg-background/55 px-3 py-2 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface-2 px-4 text-sm font-bold text-fg transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <RefreshCw className={`size-3.5 ${state.phase === "checking" ? "animate-spin" : ""}`} />
           {state.phase === "checking" ? "Checking…" : "Check source"}
@@ -82,33 +82,33 @@ export function CustomAppSourceActions({ appId, disabled = false }: CustomAppSou
         <a
           href={`/api/v1/store/custom-apps/${encodeURIComponent(appId)}/compose`}
           download
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-glass-border bg-background/55 px-3 py-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          className="flex h-9 items-center justify-center gap-1.5 rounded-full bg-surface-2 px-4 text-sm font-bold text-fg transition-colors hover:bg-surface-3"
         >
           <Download className="size-3.5" /> Export
         </a>
       </div>
 
       {state.phase === "unchanged" && (
-        <p className="text-2xs text-muted-foreground">
+        <p className="text-[13px] font-semibold text-fg-2">
           Up to date with its source{importedOn ? ` · imported ${importedOn}` : ""}.
         </p>
       )}
 
       {state.phase === "changed" && (
-        <p className="text-2xs text-status-amber">
+        <p className="text-[13px] font-semibold text-warn-ink">
           The source has changed since this was imported. Import it again from the same URL to
           take the update — you will be shown what it asks for before it installs.
         </p>
       )}
 
       {state.phase === "not_imported" && (
-        <p className="text-2xs text-muted-foreground">
+        <p className="text-[13px] font-semibold text-fg-2">
           This app was pasted rather than imported, so there is no source to check.
         </p>
       )}
 
       {state.phase === "error" && (
-        <p className="text-2xs text-status-red" role="alert">
+        <p className="text-[13px] font-semibold text-danger-ink" role="alert">
           {state.message}
         </p>
       )}

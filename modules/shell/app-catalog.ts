@@ -30,6 +30,8 @@ export type DesktopWindowSpec = {
   commandSubtitle: string;
   /** Shown in the launcher's "Homeio" grid. */
   inLauncher: boolean;
+  /** The app lays its own panels on the glass; see Window's `bare`. */
+  bare?: boolean;
 };
 
 export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
@@ -41,6 +43,7 @@ export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
     defaultHeight: 700,
     commandSubtitle: "Folder and file browser",
     inLauncher: true,
+    bare: true,
   },
   {
     id: "terminal",
@@ -64,10 +67,11 @@ export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
     id: "app-store",
     title: "App Store",
     icon: "app-store",
-    defaultWidth: 1080,
-    defaultHeight: 700,
+    defaultWidth: 1200,
+    defaultHeight: 782,
     commandSubtitle: "Browse and install apps",
     inLauncher: true,
+    bare: true,
   },
   {
     id: "disk-manager",

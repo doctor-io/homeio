@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppOperationState } from "@/modules/apps/hooks/useStoreActions";
-import type { InstalledStackConfig, StoreAppDetail, StoreAppSummary } from "@/lib/shared/contracts/apps";
+import type { InstalledStackConfig, StoreAppDetail, StoreAppSummary, StoreCatalogSource } from "@/lib/shared/contracts/apps";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { createTestQueryClient, createWrapper } from "@/test/query-client-wrapper";
 
@@ -131,7 +131,7 @@ function setup({
   categories = [{ id: "media", name: "Media", description: "Media apps", appCount: apps.length }],
   featuredAppIds = [apps[0]?.id].filter(Boolean) as string[],
   recommendedAppIds = [apps[0]?.id].filter(Boolean) as string[],
-  onOpenCustomInstall = () => {},
+  sources = [],
 }: {
   apps?: StoreAppSummary[];
   detail?: StoreAppDetail | null;
@@ -139,7 +139,7 @@ function setup({
   categories?: Array<{ id: string; name: string; description: string; appCount: number }>;
   featuredAppIds?: string[];
   recommendedAppIds?: string[];
-  onOpenCustomInstall?: () => void;
+  sources?: StoreCatalogSource[];
 } = {}) {
   const client = createTestQueryClient();
   const invalidateSpy = vi.spyOn(client, "invalidateQueries");
@@ -217,25 +217,28 @@ function setup({
     error: null,
   });
   useStoreSourcesMock.mockReturnValue({
-    data: [],
+    data: sources,
     isLoading: false,
     isError: false,
     error: null,
   });
-  useStoreSourceActionsMock.mockReturnValue({
-    addSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-    updateSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-    refreshSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-    removeSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-  });
+  const sourceMutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), reset: vi.fn(), isPending: false, error: null, variables: undefined });
+  const sourceActions = {
+    addSource: sourceMutation(),
+    updateSource: sourceMutation(),
+    refreshSource: sourceMutation(),
+    removeSource: sourceMutation(),
+  };
+  useStoreSourceActionsMock.mockReturnValue(sourceActions);
 
-  render(<AppStore onOpenCustomInstall={onOpenCustomInstall} />, {
+  render(<AppStore />, {
     wrapper: createWrapper(client),
   });
 
   return {
     client,
     invalidateSpy,
+    sourceActions,
     installApp,
     installCustomApp,
     updateApp,
@@ -275,299 +278,299 @@ describe("AppStore", () => {
     });
 
     await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: queryKeys.storeCatalog,
-      });
-      expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: queryKeys.installedApps,
-      });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.storeCatalog });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.installedApps });
     });
   });
 
-  it("renders CasaOS catalog sections and the category filter", () => {
+  it("opens on Discover with the canvas's sidebar", () => {
     setup();
 
-    expect(screen.getAllByText("Plex").length).toBeGreaterThan(0);
-    expect(screen.getAllByAltText("Plex").length).toBeGreaterThan(0);
-    expect(screen.getByText("Featured")).toBeTruthy();
-    expect(screen.getByText("Recommended")).toBeTruthy();
-
-    // Categories are a row of pills, not a column. "All" rather than "All Apps",
-    // which the toolbar already uses for the install-state tab.
-    const filter = screen.getByRole("group", { name: "Filter by category" });
-    expect(within(filter).getByRole("button", { name: "All" })).toBeTruthy();
-    expect(within(filter).getByTitle("Media apps")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "App Store" });
+    expect(within(nav).getByPlaceholderText("Search 1 apps")).toBeTruthy();
+    expect(
+      within(nav)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Discover", "Installed", "Updates", "Sources", "Custom app", "Media1"]);
+    expect(within(nav).getByRole("button", { name: "Discover" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { level: 1, name: "Discover" })).toBeTruthy();
   });
 
-  it("opens the source management dialog from the install menu", async () => {
-    useStoreSourcesMock.mockReturnValue({
-      data: [
-        {
-          id: "official-casaos",
-          name: "Official CasaOS",
-          url: "https://github.com/IceWhaleTech/CasaOS-AppStore",
-          kind: "official",
-          enabled: true,
-          status: "ready",
-          sourcePath: "/DATA/AppStore/CasaOS-AppStore",
-          suppressedAppIds: [],
-          addedAt: "2026-02-23T10:00:00.000Z",
-          updatedAt: "2026-02-23T10:00:00.000Z",
-          lastSyncedAt: "2026-02-23T10:00:00.000Z",
-          lastError: null,
-        },
-      ],
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
+  it("features one app this week with Install and Details", () => {
+    const { installApp } = setup({ detail: installableAppDetail });
 
-    setup();
-
-    fireEvent.click(screen.getByRole("button", { name: "Install menu" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Manage Sources" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Store Sources")).toBeTruthy();
-      expect(screen.getByLabelText("ZIP URL")).toBeTruthy();
-    });
-  });
-
-  it("falls back to generic icon when logo fails", () => {
-    setup();
-
-    const image = screen.getAllByAltText("Plex")[0];
-    fireEvent.error(image);
-
-    expect(screen.getAllByLabelText("Plex").length).toBeGreaterThan(0);
-  });
-
-  it("triggers install action from app detail", () => {
-    const { installApp } = setup({
-      detail: installableAppDetail,
-    });
-
-    fireEvent.click(screen.getAllByRole("button", { name: /plex/i })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: /^install$/i }));
+    const featured = screen.getByRole("article", { name: "Featured: Plex" });
+    expect(within(featured).getByText("Featured this week")).toBeTruthy();
+    fireEvent.click(within(featured).getByRole("button", { name: "Install" }));
 
     expect(installApp).toHaveBeenCalledWith({ appId: "plex" });
+    // Installing shows the app page, where the steps appear.
+    expect(screen.getByRole("heading", { level: 1, name: "Plex" })).toBeTruthy();
   });
 
-  it("pages through every featured app rather than showing the first two", () => {
-    const featured = ["plex", "jellyfin", "immich"].map((id, index) => ({
-      ...summaryApp,
-      id,
-      name: `Featured ${index}`,
-    }));
+  it("lists popular apps with Get and Open, without the featured one", () => {
+    const apps = [
+      summaryApp,
+      { ...summaryApp, id: "jellyfin", name: "Jellyfin" },
+      { ...installedSummaryApp, id: "navidrome", name: "Navidrome" },
+    ];
+    setup({ apps, featuredAppIds: apps.map((app) => app.id) });
 
-    setup({ apps: featured, featuredAppIds: featured.map((app) => app.id) });
-
-    const hero = screen.getByRole("region", { name: "Featured apps" });
-    for (const app of featured) {
-      expect(
-        within(hero).getByRole("button", { name: `View details for ${app.name}` }),
-      ).toBeTruthy();
-    }
-    expect(within(hero).getByRole("button", { name: /more featured apps/i })).toBeTruthy();
+    // The featured app changes every week, among those not installed yet.
+    const hero = screen.getByRole("article", { name: /^Featured: / }).getAttribute("aria-label")!.replace("Featured: ", "");
+    expect(["Plex", "Jellyfin"]).toContain(hero);
+    const popular = screen.getByRole("group", { name: "Popular with Homeio users" });
+    const names = within(popular)
+      .getAllByRole("button", { name: /view details for/i })
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names).toHaveLength(2);
+    expect(names).not.toContain(`View details for ${hero}`);
+    expect(within(popular).getByRole("button", { name: "Get" })).toBeTruthy();
+    expect(within(popular).getByRole("link", { name: "Open" }).getAttribute("href")).toMatch(/:32400$/);
   });
 
-  it("installs straight from the catalog row without opening the detail panel", () => {
-    const { installApp } = setup({
-      detail: installableAppDetail,
-    });
+  it("keeps a card to logo, name, one line and its action", () => {
+    setup({ apps: [installedSummaryApp], featuredAppIds: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Installed1" }));
 
-    const catalog = screen.getByRole("group", { name: "Catalog" });
-    fireEvent.click(within(catalog).getByRole("button", { name: /^install$/i }));
-
-    expect(installApp).toHaveBeenCalledWith({ appId: "plex" });
-    // The row action must not be a shortcut into the detail view.
-    expect(screen.queryByRole("button", { name: /back to store/i })).toBeNull();
+    const list = screen.getByRole("group", { name: "Installed" });
+    const card = within(list).getByRole("button", { name: /view details for plex/i });
+    expect(within(card).getByText("Plex")).toBeTruthy();
+    expect(within(card).getByText("Media server")).toBeTruthy();
+    expect(within(card).queryByText("Official CasaOS")).toBeNull();
+    expect(within(card).queryByText(/32400/)).toBeNull();
   });
 
-  it("keeps the catalog row to name, description and action", () => {
-    setup({ apps: [installedSummaryApp] });
-
-    const catalog = screen.getByRole("group", { name: "Catalog" });
-    const row = within(catalog).getByRole("button", { name: /view details for plex/i });
-
-    expect(within(row).getByText("Plex")).toBeTruthy();
-    expect(within(row).getByText("Media server")).toBeTruthy();
-    // Category, port and the official source belong to the detail panel.
-    expect(within(row).queryByText("Media")).toBeNull();
-    expect(within(row).queryByText(/32400/)).toBeNull();
-    expect(within(row).queryByText("Official CasaOS")).toBeNull();
-  });
-
-  it("flags a source on the row only when it is not the official catalog", () => {
+  it("filters by category from the sidebar", () => {
+    const apps = [summaryApp, { ...summaryApp, id: "gitea", name: "Gitea", categories: ["Developer"] }];
     setup({
-      apps: [
-        {
-          ...installedSummaryApp,
-          sourceId: "my-compose",
-          sourceName: "My Compose",
-          sourceKind: "custom",
-        },
+      apps,
+      categories: [
+        { id: "media", name: "Media", description: "", appCount: 1 },
+        { id: "developer", name: "Developer", description: "", appCount: 1 },
       ],
     });
 
-    const catalog = screen.getByRole("group", { name: "Catalog" });
-    const row = within(catalog).getByRole("button", { name: /view details for plex/i });
+    fireEvent.click(screen.getByRole("button", { name: "Developer1" }));
 
-    expect(within(row).getByText("My Compose")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Developer" })).toBeTruthy();
+    const list = screen.getByRole("group", { name: "Developer" });
+    expect(within(list).getByText("Gitea")).toBeTruthy();
+    expect(within(list).queryByText("Plex")).toBeNull();
   });
 
-  it("keeps the row itself a way into the detail panel", () => {
-    setup({ detail: installableAppDetail });
+  it("searches the whole catalog from the sidebar field", () => {
+    setup({ apps: [summaryApp, { ...summaryApp, id: "gitea", name: "Gitea", description: "Git hosting" }] });
 
-    const catalog = screen.getByRole("group", { name: "Catalog" });
-    fireEvent.click(within(catalog).getByRole("button", { name: /view details for plex/i }));
+    fireEvent.change(screen.getByLabelText("Search apps"), { target: { value: "git" } });
 
-    expect(screen.getByRole("button", { name: /back to store/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Results for “git”" })).toBeTruthy();
+    const results = screen.getByRole("group", { name: "Search results" });
+    expect(within(results).getByText("Gitea")).toBeTruthy();
+    expect(within(results).queryByText("Plex")).toBeNull();
   });
 
-  it("uses installed apps query for the installed count badge", () => {
-    useStoreCatalogMock.mockReturnValue({
-      data: {
-        apps: [summaryApp],
-        categories: [{ id: "media", name: "Media", description: "Media apps", appCount: 1 }],
-        featuredAppIds: [],
-        recommendedAppIds: [],
-        sourcePath: "/DATA/AppStore/CasaOS-AppStore",
-        sources: [],
+  it("shows only apps with an update under Updates", () => {
+    const { updateApp } = setup({
+      apps: [updatableSummaryApp, { ...summaryApp, id: "gitea", name: "Gitea" }],
+      featuredAppIds: [],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Updates1" }));
+    const list = screen.getByRole("group", { name: "Updates" });
+    expect(within(list).queryByText("Gitea")).toBeNull();
+    fireEvent.click(within(list).getByRole("button", { name: "Update" }));
+
+    expect(updateApp).toHaveBeenCalledWith({ appId: "plex" });
+  });
+
+  it("counts installed apps from the installed apps query", () => {
+    setup({ apps: [installedSummaryApp, { ...installedSummaryApp, id: "jellyfin", name: "Jellyfin" }] });
+
+    expect(screen.getByRole("button", { name: "Installed2" })).toBeTruthy();
+  });
+
+  it("opens an app page with its facts, and comes back", () => {
+    setup({ detail: installableAppDetail, featuredAppIds: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Media1" }));
+    fireEvent.click(screen.getByRole("button", { name: /view details for plex/i }));
+
+    expect(screen.getByRole("heading", { level: 1, name: "Plex" })).toBeTruthy();
+    expect(screen.getByText("Media · from the Official CasaOS catalogue")).toBeTruthy();
+    expect(screen.getByText("Install Plex from CasaOS.")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Plex preview" })).toBeTruthy();
+    expect(screen.getByText("Official CasaOS")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Media" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Media" })).toBeTruthy();
+  });
+
+  it("shows the install steps while an app installs", () => {
+    setup({
+      detail: installableAppDetail,
+      operationsByApp: {
+        plex: {
+          operationId: "op-1",
+          appId: "plex",
+          action: "install",
+          status: "running",
+          progressPercent: 47,
+          step: "pull-images",
+          message: null,
+        },
       },
-      isLoading: false,
-      isError: false,
-    });
-    useStoreAppMock.mockReturnValue({
-      data: null,
-      isLoading: false,
-    });
-    useStoreActionsMock.mockReturnValue({
-      operationsByApp: {},
-      installApp: vi.fn(),
-      installCustomApp: vi.fn(),
-      updateApp: vi.fn(),
-      redeployApp: vi.fn(),
-      uninstallApp: vi.fn(),
-    });
-    useStoreOperationMock.mockReturnValue({
-      operation: null,
-      latestEvent: null,
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
-    useInstalledAppsMock.mockReturnValue({
-      data: [
-        {
-          id: "plex",
-          name: "Plex",
-          stackName: "plex-stack",
-          composePath: "/tmp/stacks/plex/docker-compose.yml",
-          webUiPort: 32400,
-          containerName: "plex",
-          status: "running",
-          activeOperation: null,
-          updatedAt: "2026-02-23T10:00:00.000Z",
-        },
-        {
-          id: "jellyfin",
-          name: "Jellyfin",
-          stackName: "jellyfin-stack",
-          composePath: "/tmp/stacks/jellyfin/docker-compose.yml",
-          webUiPort: 8096,
-          containerName: "jellyfin",
-          status: "running",
-          activeOperation: null,
-          updatedAt: "2026-02-23T10:00:00.000Z",
-        },
-      ],
-      isLoading: false,
-      isError: false,
-    });
-    useAppComposeMock.mockReturnValue({
-      data: null,
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
-    useStoreSourcesMock.mockReturnValue({
-      data: [],
-      isLoading: false,
-      isError: false,
-      error: null,
-    });
-    useStoreSourceActionsMock.mockReturnValue({
-      addSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-      updateSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-      refreshSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
-      removeSource: { mutateAsync: vi.fn(), isPending: false, variables: undefined },
     });
 
-    const client = createTestQueryClient();
-    render(<AppStore onOpenCustomInstall={() => {}} />, {
-      wrapper: createWrapper(client),
-    });
+    const popularOrFeatured = screen.getByRole("article", { name: "Featured: Plex" });
+    fireEvent.click(within(popularOrFeatured).getByRole("button", { name: "47%" }));
 
-    expect(screen.getByRole("button", { name: "Installed (2)" })).toBeTruthy();
+    const installing = screen.getByRole("region", { name: "Installing Plex" });
+    expect(within(installing).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("47");
+    const steps = within(installing).getAllByRole("listitem").map((item) => item.textContent);
+    expect(steps[0]).toContain("Prepared the settings");
+    expect(steps[1]).toContain("Downloading images");
+    expect(steps[1]).toContain("49% downloaded");
+    expect(steps[3]).toContain("Starting Plex");
+
+    fireEvent.click(within(installing).getByRole("button", { name: "Keep going in the background" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Discover" })).toBeTruthy();
   });
 
-  it("triggers uninstall from detail actions", async () => {
+  it("says why an install failed and offers to try again", () => {
+    const { installApp } = setup({
+      detail: installableAppDetail,
+      operationsByApp: {
+        plex: {
+          operationId: "op-1",
+          appId: "plex",
+          action: "install",
+          status: "error",
+          progressPercent: 15,
+          step: "failed",
+          message: "Port 32400 is taken",
+        },
+      },
+    });
+
+    fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Failed" }));
+    expect(screen.getByRole("alert").textContent).toBe("Installing didn’t finish: Port 32400 is taken");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(installApp).toHaveBeenCalledWith({ appId: "plex" });
+  });
+
+  it("uninstalls from the app page after asking", async () => {
     const { uninstallApp } = setup({
       apps: [installedSummaryApp],
       detail: appDetail,
       featuredAppIds: [],
-      recommendedAppIds: [],
     });
 
-    fireEvent.click(screen.getAllByRole("button", { name: /plex/i })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: /uninstall/i }));
-
-    expect(screen.getByText("Screenshots")).toBeTruthy();
-    expect(screen.getByText("Platform")).toBeTruthy();
-    expect(screen.getByText("Docker")).toBeTruthy();
-    expect(screen.getByText("https://github.com/plex")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Installed1" }));
+    fireEvent.click(screen.getByRole("button", { name: /view details for plex/i }));
+    expect(screen.getByRole("link", { name: "Open" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall" }));
     expect(screen.getByText((_, element) => element?.textContent === "Uninstall Plex?")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Uninstall" }).at(-1)!);
 
     await waitFor(() => {
-      expect(uninstallApp).toHaveBeenCalledWith({
-        appId: "plex",
-        removeVolumes: false,
-      });
+      expect(uninstallApp).toHaveBeenCalledWith({ appId: "plex", removeVolumes: false });
     });
   });
 
-  it("shows update action and triggers update when update is available", () => {
+  it("offers the new version on the app page", () => {
     const { updateApp } = setup({
       apps: [updatableSummaryApp],
       detail: updatableAppDetail,
       featuredAppIds: [],
-      recommendedAppIds: [],
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /plex/i }));
-    const detailUpdateButton = screen.getByRole("button", { name: /^update$/i });
-    fireEvent.click(detailUpdateButton);
+    fireEvent.click(screen.getByRole("button", { name: "Updates1" }));
+    fireEvent.click(screen.getByRole("button", { name: /view details for plex/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Update to 1.41.3" }));
 
-    expect(screen.getByText("Update available")).toBeTruthy();
     expect(updateApp).toHaveBeenCalledWith({ appId: "plex" });
+    expect(screen.getByText("1.41.2")).toBeTruthy();
   });
 
-  it("opens custom install settings panel from app detail", () => {
-    setup({
-      apps: [installedSummaryApp],
-      detail: appDetail,
-      featuredAppIds: [],
-      recommendedAppIds: [],
-    });
+  it("opens the install settings from the app page", () => {
+    setup({ detail: installableAppDetail });
 
-    fireEvent.click(screen.getByRole("button", { name: /plex/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^custom$/i }));
-
+    fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change settings first" }));
     expect(screen.getByText("Install Plex")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /close configurator/i }));
     expect(screen.queryByText("Install Plex")).toBeNull();
+  });
+
+  it("falls back to the Apps glyph when a logo fails", () => {
+    setup();
+
+    const featured = screen.getByRole("article", { name: "Featured: Plex" });
+    const logo = featured.querySelector('img[src="https://cdn.example.com/plex.png"]')!;
+    fireEvent.error(logo);
+
+    expect(featured.querySelector('img[src="https://cdn.example.com/plex.png"]')).toBeNull();
+    expect(featured.querySelector('img[src="/icons/homeio/apps.svg"]')).toBeTruthy();
+  });
+
+  it("manages sources: list, switch, add", () => {
+    const sources: StoreCatalogSource[] = [
+      {
+        id: "official-casaos",
+        name: "Official CasaOS",
+        url: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+        kind: "official",
+        enabled: true,
+        status: "ready",
+        sourcePath: "/DATA/AppStore/CasaOS-AppStore",
+        suppressedAppIds: [],
+        addedAt: "2026-02-23T10:00:00.000Z",
+        updatedAt: "2026-02-23T10:00:00.000Z",
+        lastSyncedAt: null,
+        lastError: null,
+      },
+      {
+        id: "bigbear",
+        name: "BigBearCasaOS",
+        url: "https://github.com/bigbeartechworld/big-bear-casaos",
+        kind: "remote",
+        enabled: false,
+        status: "ready",
+        sourcePath: "/DATA/AppStore/bigbear",
+        suppressedAppIds: [],
+        addedAt: "2026-02-23T10:00:00.000Z",
+        updatedAt: "2026-02-23T10:00:00.000Z",
+        lastSyncedAt: null,
+        lastError: null,
+      },
+    ];
+    const { sourceActions } = setup({ sources });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
+    expect(screen.getByRole("heading", { level: 1, name: "App sources" })).toBeTruthy();
+    expect(screen.getByText("Official")).toBeTruthy();
+    expect(screen.getByText("Community")).toBeTruthy();
+    expect(screen.getByText("Paused")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Use BigBearCasaOS" }));
+    expect(sourceActions.updateSource.mutate).toHaveBeenCalledWith(
+      { sourceId: "bigbear", payload: { enabled: true } },
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add a source" }));
+    const dialog = screen.getByRole("dialog", { name: "Add a source" });
+    expect(within(dialog).getByText(/not reviewed by Homeio/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Address"), {
+      target: { value: "https://github.com/x/store.zip" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add source" }));
+
+    expect(sourceActions.addSource.mutate).toHaveBeenCalledWith(
+      { url: "https://github.com/x/store.zip" },
+      expect.anything(),
+    );
   });
 });

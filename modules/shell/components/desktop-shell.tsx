@@ -546,7 +546,6 @@ function DesktopShellInner() {
     "app-store": {
       render: () => (
         <AppStore
-          onOpenCustomInstall={() => openWindow("custom-install")}
           launchRequest={appStoreLaunchRequest}
         />
       ),
@@ -653,6 +652,7 @@ function DesktopShellInner() {
             onClosed={() => finishClose(spec.id)}
             defaultWidth={spec.defaultWidth}
             defaultHeight={spec.defaultHeight}
+            bare={spec.bare}
           >
             {body.render()}
           </Window>

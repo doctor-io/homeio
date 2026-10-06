@@ -48,6 +48,18 @@ export const HOMEIO_ICONS = {
   "add-share": `${HOMEIO}/add-share.svg`,
   "cloud-on-demand": `${HOMEIO}/cloud-on-demand.svg`,
   "secret-key": `${HOMEIO}/secret-key.svg`,
+  // App Store categories. Media, Files, Home, Networking, Security and
+  // Developer are the canvas's; the others are drawn the same way.
+  "category-media": `${HOMEIO}/category-media.svg`,
+  "category-files": `${HOMEIO}/category-files.svg`,
+  "category-home": `${HOMEIO}/category-home.svg`,
+  "category-networking": `${HOMEIO}/category-networking.svg`,
+  "category-security": `${HOMEIO}/category-security.svg`,
+  "category-developer": `${HOMEIO}/category-developer.svg`,
+  "category-productivity": `${HOMEIO}/category-productivity.svg`,
+  "category-ai": `${HOMEIO}/category-ai.svg`,
+  "category-finance": `${HOMEIO}/category-finance.svg`,
+  "category-social": `${HOMEIO}/category-social.svg`,
 } as const;
 
 export type HomeioIconName = keyof typeof HOMEIO_ICONS;

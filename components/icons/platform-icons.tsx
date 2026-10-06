@@ -73,6 +73,7 @@ export {
   Home,
   Info,
   LayoutGrid,
+  Menu,
   Link2,
   List,
   Loader2,

@@ -3,6 +3,7 @@
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
+import { WindowLeadingSlotContext } from "@/components/ui/window-leading-slot";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type WindowState = "open" | "closing" | "minimized";
@@ -23,6 +24,11 @@ type WindowProps = {
   onClosed: () => void;
   defaultWidth?: number;
   defaultHeight?: number;
+  /**
+   * The app draws its own panels on the window glass (a sidebar beside a
+   * content panel), so the frame adds no inset panel of its own.
+   */
+  bare?: boolean;
 };
 
 /** Floating taskbar: 60px island + 12px gap below and above. */
@@ -116,11 +122,13 @@ export function Window({
   onClosed,
   defaultWidth = 900,
   defaultHeight = 600,
+  bare = false,
 }: WindowProps) {
   const [rect, setRect] = useState<Rect | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
+  const [leadingSlot, setLeadingSlot] = useState<HTMLElement | null>(null);
   const gesture = useRef<{
     kind: "move" | Edge;
     startX: number;
@@ -234,7 +242,10 @@ export function Window({
           setIsMaximized((value) => !value);
         }}
       >
-        <HomeioIcon name={icon} size={24} />
+        <span ref={setLeadingSlot} className="peer contents" />
+        <span className="flex peer-[:not(:empty)]:hidden">
+          <HomeioIcon name={icon} size={24} />
+        </span>
         <h2 className="truncate text-[15px] font-bold">{title}</h2>
         {subtitle ? (
           <span className="truncate text-sm font-semibold text-fg-2">{subtitle}</span>
@@ -273,11 +284,11 @@ export function Window({
 
       <div
         className={cn(
-          "relative min-h-0 flex-1 overflow-hidden bg-bg",
-          isCompact ? "" : "mx-3 mb-3 rounded-[22px]",
+          "relative min-h-0 flex-1 overflow-hidden",
+          bare ? "" : isCompact ? "bg-bg" : "mx-3 mb-3 rounded-[22px] bg-bg",
         )}
       >
-        {children}
+        <WindowLeadingSlotContext.Provider value={leadingSlot}>{children}</WindowLeadingSlotContext.Provider>
       </div>
 
       {!fills

@@ -32,10 +32,12 @@ type AppTileProps = {
   className?: string;
   lift?: boolean;
   fallback?: React.ReactNode;
+  /** The logo failed to load; the caller can switch to the fallback. */
+  onError?: () => void;
 };
 
 /** A third-party app logo on the white squircle every app gets, in both themes. */
-export function AppTile({ src, size = 46, className, lift = false, fallback }: AppTileProps) {
+export function AppTile({ src, size = 46, className, lift = false, fallback, onError }: AppTileProps) {
   const logo = Math.round(size * 0.65);
   return (
     <span
@@ -54,6 +56,7 @@ export function AppTile({ src, size = 46, className, lift = false, fallback }: A
           draggable={false}
           className={cn("object-contain", lift && "homeio-lift")}
           style={{ width: logo, height: logo }}
+          onError={onError}
         />
       ) : (
         fallback
