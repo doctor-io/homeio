@@ -22,14 +22,13 @@ vi.mock("@/modules/shell/components/full-screen-shell", () => ({
 vi.mock("@/components/providers/realtime-bootstrap", () => ({
   RealtimeBootstrap: () => null,
 }));
-vi.mock("@/modules/onboarding/components/setup-wizard", () => ({
-  SetupWizard: () => null,
+vi.mock("@/modules/onboarding/components/first-run/first-run", () => ({
+  FirstRun: () => null,
 }));
-// The setup page reads the wallpaper once it decides not to redirect. Stubbing
-// it keeps this suite off the database, which it otherwise reaches for through
-// the repository's own error handling.
-vi.mock("@/lib/server/modules/settings/appearance-repository", () => ({
-  readAppearanceSettings: async () => ({ wallpaper: "/images/1.jpg" }),
+// The setup page reads the wallpaper and the server's name once it decides not
+// to redirect. Stubbing it keeps this suite off the database.
+vi.mock("@/lib/server/modules/onboarding/first-run-page", () => ({
+  readFirstRunPageProps: async () => ({ hostname: "homeio", version: "2.0.0", wallpaper: "/images/1.jpg", telemetryNote: "" }),
 }));
 
 import HomePage from "@/app/page";

@@ -172,3 +172,10 @@ if (typeof window !== "undefined") {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+// next/font resolves fonts at build time, which vitest doesn't run; each font
+// it is asked for is a plain class name here.
+vi.mock("next/font/google", () => {
+  const font = () => ({ className: "", variable: "", style: { fontFamily: "" } });
+  return { Dancing_Script: font, Figtree: font, JetBrains_Mono: font };
+});

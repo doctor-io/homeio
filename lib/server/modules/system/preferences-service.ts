@@ -8,7 +8,12 @@ import * as host from "@/lib/server/platform/host";
 import { ProcessError } from "@/lib/server/platform/process";
 import { isCommandMissing } from "@/lib/server/platform/process";
 
-const ALLOWED_TIMEZONE_SET = new Set<string>(SYSTEM_TIMEZONE_OPTIONS);
+const ALLOWED_TIMEZONE_SET = new Set<string>([
+  ...SYSTEM_TIMEZONE_OPTIONS,
+  // Every IANA zone this runtime knows, so a server in Algiers or Montreal can
+  // use its own; the short list above only orders the common ones first.
+  ...(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []),
+]);
 const PREFERENCES_CACHE_TTL_MS = 30_000;
 
 function normalizeHostname(input: string) {
@@ -168,7 +173,9 @@ async function applySystemPreferences(input: SystemPreferences) {
     throw new Error("Invalid timezone. Choose one of the supported timezone options.");
   }
 
-  if (hostname !== current.hostname) {
+  // Compared normalised: a name the system spells with capitals is the same
+  // name, and renaming it would restart avahi for nothing.
+  if (hostname !== normalizeHostname(current.hostname)) {
     try {
       await host.setHostname(hostname);
     } catch (error) {

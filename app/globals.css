@@ -50,6 +50,9 @@
   --info-ink: #1450b8;
   --violet: #8b5cf6;
   --roadmap-soft: #f1eafe;
+  --wizard-glass: rgba(255, 255, 255, 0.84);
+  --wizard-edge: rgba(255, 255, 255, 0.9);
+  --wizard-veil: rgba(20, 12, 4, 0.12);
   --roadmap-ink: #6d3fd0;
 
   /* Glass: taskbar islands, widgets and panels over the wallpaper */
@@ -178,6 +181,9 @@
   --info-soft: rgba(77, 141, 255, 0.18);
   --info-ink: #8db8ff;
   --roadmap-soft: rgba(139, 92, 246, 0.2);
+  --wizard-glass: rgba(22, 23, 28, 0.84);
+  --wizard-edge: rgba(255, 255, 255, 0.08);
+  --wizard-veil: rgba(5, 6, 9, 0.35);
   --roadmap-ink: #c4a8ff;
 
   --glass-bar: rgba(26, 27, 32, 0.72);
@@ -530,6 +536,87 @@
 @keyframes homeio-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* First-run wizard ("CSetup"): the track slides a card's width, the card in
+   focus grows to full size, its contents rise in, the current dot widens, and
+   the opening Welcome is written stroke by stroke, then filled. */
+@keyframes homeio-wiz-forward {
+  from {
+    translate: 800px 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+@keyframes homeio-wiz-backward {
+  from {
+    translate: -800px 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+@keyframes homeio-wiz-focus {
+  from {
+    opacity: 0.45;
+    scale: 0.9;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes homeio-wiz-rise {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes homeio-wiz-dot {
+  from {
+    width: 8px;
+  }
+  to {
+    width: 30px;
+  }
+}
+@keyframes homeio-hand-draw {
+  from {
+    stroke-dashoffset: 1600;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes homeio-hand-fill {
+  from {
+    fill-opacity: 0;
+  }
+  to {
+    fill-opacity: 1;
+  }
+}
+@keyframes homeio-hand-reveal {
+  from {
+    clip-path: inset(-30% 100% -30% 0);
+  }
+  to {
+    clip-path: inset(-30% -5% -30% 0);
+  }
+}
+@keyframes homeio-intro-hint {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
   }
 }
 

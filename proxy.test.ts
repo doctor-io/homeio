@@ -131,6 +131,35 @@ describe("middleware auth guard", () => {
     expect(response.cookies.get("homeio_session")?.value).toBe("");
   });
 
+  it("keeps the session registration just made while \"no users\" is still cached", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    const answer = (hasUsers: boolean) =>
+      new Response(JSON.stringify({ data: { hasUsers } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const fetchMock = vi
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(answer(false))
+      .mockResolvedValueOnce(answer(true));
+
+    // The wizard loaded /register on an empty server, which cached "none".
+    await proxy(new NextRequest("http://localhost/register"));
+
+    // Seconds later the account exists and the wizard saves its first step.
+    const token = createToken("session-1", Math.floor(Date.now() / 1000) + 3600, secret);
+    const response = await proxy(
+      new NextRequest("http://localhost/api/v1/setup/step", {
+        method: "POST",
+        headers: { cookie: `homeio_session=${token}` },
+      }),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.status).toBe(200);
+    expect(response.cookies.get("homeio_session")).toBeUndefined();
+  });
+
   it("allows recovery route access without redirecting authenticated users", async () => {
     process.env.AUTH_SESSION_SECRET = secret;
 

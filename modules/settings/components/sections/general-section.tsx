@@ -119,7 +119,9 @@ function TimezoneDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const browserZone = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : null;
-  const options = browserZone && !prefs.timezoneOptions.includes(browserZone) ? [browserZone, ...prefs.timezoneOptions] : prefs.timezoneOptions;
+  // Every zone the browser knows; the server accepts any IANA zone.
+  const known = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  const options = [...new Set([prefs.timezone, ...(browserZone ? [browserZone] : []), ...prefs.timezoneOptions, ...known])];
 
   async function save() {
     setSaving(true);

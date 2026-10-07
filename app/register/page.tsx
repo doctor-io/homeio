@@ -1,24 +1,10 @@
-import { RegisterForm } from "@/components/auth/register-form";
-import { AuthCard } from "@/modules/shell/components/auth-card";
-import { FullScreenShell } from "@/modules/shell/components/full-screen-shell";
-import { readAppearanceSettings } from "@/lib/server/modules/settings/appearance-repository";
+import { readFirstRunPageProps } from "@/lib/server/modules/onboarding/first-run-page";
+import { FirstRun } from "@/modules/onboarding/components/first-run/first-run";
 
-// The wallpaper is read per request, so the page cannot be prerendered.
+// The wallpaper and the server's name are read per request.
 export const dynamic = "force-dynamic";
 
+/** A server with no account yet: the handwritten Welcome, then setup from the start. */
 export default async function RegisterPage() {
-  // Same reason as /login: the client hook's fetch 401s without a session, so
-  // the wallpaper has to arrive from the server or it is always the default.
-  const { wallpaper } = await readAppearanceSettings();
-
-  return (
-    <FullScreenShell
-      wallpaper={wallpaper}
-      center={
-        <AuthCard>
-          <RegisterForm />
-        </AuthCard>
-      }
-    />
-  );
+  return <FirstRun {...await readFirstRunPageProps()} />;
 }

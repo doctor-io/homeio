@@ -107,8 +107,8 @@ export async function verifySessionTokenInMiddleware(
   return safeEqual(expected, parsed.signature);
 }
 
-async function hasUsersInDb(request: NextRequest) {
-  if (authStatusCache && authStatusCache.expiresAt > Date.now()) {
+async function hasUsersInDb(request: NextRequest, { fresh = false } = {}) {
+  if (!fresh && authStatusCache && authStatusCache.expiresAt > Date.now()) {
     return authStatusCache.hasUsers;
   }
 
@@ -244,7 +244,8 @@ async function route(request: NextRequest) {
   const isAuthenticated = await verifySessionTokenInMiddleware(sessionToken);
 
   if (PUBLIC_ROUTES.has(pathname)) {
-    const hasUsers = await hasUsersInDb(request);
+    const cached = await hasUsersInDb(request);
+    const hasUsers = cached || (isAuthenticated && (await hasUsersInDb(request, { fresh: true })));
     const expectedPublicPath = getAuthEntryPath(hasUsers);
 
     if (isAuthenticated) {
@@ -273,7 +274,10 @@ async function route(request: NextRequest) {
   }
 
   if (isAuthenticated) {
-    const hasUsers = await hasUsersInDb(request);
+    // A session and "nobody here" from the cache: registration has just made
+    // the account and signed it in, inside the cache's window. Ask again rather
+    // than throw away the session the first-run wizard is about to use.
+    const hasUsers = (await hasUsersInDb(request)) || (await hasUsersInDb(request, { fresh: true }));
 
     if (!hasUsers) {
       if (pathname.startsWith("/api/")) {

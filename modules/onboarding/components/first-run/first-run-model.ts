@@ -1,0 +1,200 @@
+import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { ONBOARDING_LAST_STEP, type OnboardingStepNumber } from "@/lib/shared/contracts/onboarding";
+
+/**
+ * The first-run wizard from the canvas ("CSetup"): a handwritten Welcome, a
+ * welcome card, the account, then six steps on a horizontal track, then a
+ * summary. The account is created through /api/auth/register; the six steps
+ * after it are the ones the server remembers (step 1–6), so a reload resumes.
+ */
+
+export type FirstRunStep =
+  | "intro"
+  | "welcome"
+  | "account"
+  | "time"
+  | "remote"
+  | "twofactor"
+  | "phone"
+  | "apps"
+  | "backup"
+  | "done";
+
+/** Every step but the intro sits on the track. */
+export type TrackStep = Exclude<FirstRunStep, "intro">;
+
+/** The numbered steps, with the dots under the track. */
+export const NUMBERED: TrackStep[] = ["account", "time", "remote", "twofactor", "phone", "apps", "backup"];
+
+/** The steps after the account, in the server's step numbers 1 to 6. */
+export const SAVED_STEPS: FirstRunStep[] = ["time", "remote", "twofactor", "phone", "apps", "backup"];
+
+export const FLOW: TrackStep[] = ["welcome", ...NUMBERED, "done"];
+
+export function serverStepFor(step: FirstRunStep): OnboardingStepNumber | null {
+  const index = SAVED_STEPS.indexOf(step);
+  return index === -1 ? null : ((index + 1) as OnboardingStepNumber);
+}
+
+export function stepForServer(step: number): FirstRunStep {
+  const index = Math.min(Math.max(step, 1), ONBOARDING_LAST_STEP) - 1;
+  return SAVED_STEPS[index] ?? "time";
+}
+
+export function nextStep(step: FirstRunStep): TrackStep | null {
+  if (step === "intro") return "welcome";
+  const index = FLOW.indexOf(step);
+  return index === -1 || index === FLOW.length - 1 ? null : FLOW[index + 1];
+}
+
+export function previousStep(step: FirstRunStep): TrackStep | null {
+  if (step === "intro") return null;
+  const index = FLOW.indexOf(step);
+  return index <= 0 ? null : FLOW[index - 1];
+}
+
+type StepCopy = { kicker: string; title: string; lead: string; next: string; eta: string };
+
+export function copyFor(step: FirstRunStep, version: string): StepCopy {
+  const n = step === "intro" ? -1 : NUMBERED.indexOf(step);
+  const kicker = n >= 0 ? `Step ${n + 1} of ${NUMBERED.length}` : "";
+  switch (step) {
+    case "welcome":
+      return {
+        kicker: `Homeio ${version}`,
+        title: "Welcome to Homeio",
+        lead: "Your apps, files and photos, on a server you own. Setup takes about three minutes.",
+        next: "Get started",
+        eta: "About 3 minutes",
+      };
+    case "account":
+      return {
+        kicker,
+        title: "Create your account",
+        lead: "It is the only account on this server. From now on you unlock Homeio with your password.",
+        next: "Create account",
+        eta: "About 3 minutes",
+      };
+    case "time":
+      return {
+        kicker,
+        title: "Time and storage",
+        lead: "Homeio set the clock from your browser. Choose where app data lives.",
+        next: "Continue",
+        eta: "About 3 minutes",
+      };
+    case "remote":
+      return {
+        kicker,
+        title: "Reach Homeio from anywhere",
+        lead: "Pick how you get in when you are away from home. You can add the other one later.",
+        next: "Continue",
+        eta: "About 2 minutes",
+      };
+    case "twofactor":
+      return {
+        kicker,
+        title: "Protect your account",
+        lead: "A code from your phone, on top of your password, when you sign in from a new browser.",
+        next: "Turn on",
+        eta: "About 2 minutes",
+      };
+    case "phone":
+      return {
+        kicker,
+        title: "Add your phone",
+        lead: "Scan this with the Homeio app. Your phone signs in without a password and gets alerts.",
+        next: "I have scanned it",
+        eta: "About 1 minute",
+      };
+    case "apps":
+      return {
+        kicker,
+        title: "Pick your first apps",
+        lead: "They install in the background while you finish. Add more from the App Store any time.",
+        next: "Continue",
+        eta: "Almost done",
+      };
+    case "backup":
+      return {
+        kicker,
+        title: "Back up Homeio",
+        lead: "Settings, users and app configuration. App data such as photos is backed up by each app.",
+        next: "Finish",
+        eta: "Last step",
+      };
+    case "done":
+      return { kicker: "All set", title: "Homeio is ready", lead: "", next: "Open my desktop", eta: "Done" };
+    case "intro":
+      return { kicker: "", title: "", lead: "", next: "", eta: "" };
+  }
+}
+
+/** What a neighbouring card shows: its icon, title, and what was chosen or what comes. */
+export const PEEKS: Record<TrackStep, { icon: HomeioIconName; title: string; upcoming: string }> = {
+  welcome: { icon: "homeio-box", title: "Welcome to Homeio", upcoming: "Setup takes about three minutes" },
+  account: { icon: "users", title: "Your account", upcoming: "One account, unlocked with your password" },
+  time: { icon: "clock", title: "Time and storage", upcoming: "Clock and where app data lives" },
+  remote: { icon: "tailscale", title: "Remote access", upcoming: "Tailscale, Cloudflare or home only" },
+  twofactor: { icon: "secret-key", title: "Two-factor sign-in", upcoming: "A code from your phone when you sign in" },
+  phone: { icon: "phone", title: "Your phone", upcoming: "Scan a code with the Homeio app" },
+  apps: { icon: "app-store", title: "First apps", upcoming: "Pick a few to install now" },
+  backup: { icon: "backup", title: "Backups", upcoming: "Keep a copy of your settings" },
+  done: { icon: "homeio-box", title: "Homeio is ready", upcoming: "A summary, then your desktop" },
+};
+
+/** What each finished step settled, for the card it leaves behind and the summary. */
+export type FirstRunAnswers = {
+  username?: string;
+  timezone?: string;
+  storage?: string;
+  remote?: string;
+  twoFactor?: boolean;
+  phone?: boolean;
+  apps?: string[];
+  backup?: string;
+};
+
+export function summaryFor(step: FirstRunStep, answers: FirstRunAnswers): string {
+  switch (step) {
+    case "welcome":
+      return "Setup takes about three minutes";
+    case "account":
+      return answers.username ? `${answers.username} · password set` : "Password set";
+    case "time":
+      return [answers.timezone, answers.storage].filter(Boolean).join(" · ") || "Skipped";
+    case "remote":
+      return answers.remote ?? "Home only";
+    case "twofactor":
+      return answers.twoFactor ? "On · backup codes saved" : "Skipped";
+    case "phone":
+      return answers.phone ? "Pairing code shown" : "Skipped";
+    case "apps":
+      return answers.apps?.length ? `${answers.apps.join(" and ")} installing` : "None for now";
+    case "backup":
+      return answers.backup ?? "By hand";
+    default:
+      return "";
+  }
+}
+
+export type PasswordCheck = { text: string; ok: boolean; optional?: boolean };
+
+export const MIN_PASSWORD = 12;
+
+export function passwordChecks(password: string, again: string): PasswordCheck[] {
+  return [
+    { text: `${MIN_PASSWORD} characters or more`, ok: password.length >= MIN_PASSWORD },
+    { text: "Both passwords match", ok: password.length > 0 && password === again },
+    { text: "A number or symbol (optional)", ok: /[^A-Za-z]/.test(password), optional: true },
+  ];
+}
+
+/** The server's rule for a username: 3 to 32 lowercase letters, digits, - or _. */
+export function normalizeUsername(value: string) {
+  return value.trim().toLowerCase();
+}
+
+export function isValidUsername(value: string) {
+  return /^[a-z0-9_-]{3,32}$/.test(normalizeUsername(value));
+}
