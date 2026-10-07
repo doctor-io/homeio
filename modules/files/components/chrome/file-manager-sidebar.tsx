@@ -34,6 +34,8 @@ export type StorageGauge = {
   percent: number;
   /** "318 GB free of 476 GB", or null while unknown. */
   text: string | null;
+  freeBytes: number | null;
+  totalBytes: number | null;
 };
 
 type SidebarProps = {

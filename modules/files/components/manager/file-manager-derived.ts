@@ -151,12 +151,14 @@ export function getStorageSummary(
     | undefined,
 ) {
   if (!storage || storage.totalBytes <= 0) {
-    return { percent: 0, text: null };
+    return { percent: 0, text: null, freeBytes: null, totalBytes: null };
   }
   const free = storage.availableBytes ?? Math.max(storage.totalBytes - storage.usedBytes, 0);
   return {
     percent: clampPercent(storage.usedPercent),
     text: `${formatStorageValue(free)} free of ${formatStorageValue(storage.totalBytes)}`,
+    freeBytes: free,
+    totalBytes: storage.totalBytes,
   };
 }
 

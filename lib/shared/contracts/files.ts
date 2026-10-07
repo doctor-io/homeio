@@ -231,6 +231,20 @@ export type TrashDeleteRequest = {
   path: string;
 };
 
+/** "Free up space": what can go safely, and the biggest files for the owner to judge. */
+export type CleanupSummary = {
+  trash: { count: number; bytes: number | null };
+  /** Files in Downloads not changed for 30 days. */
+  oldDownloads: { count: number; bytes: number };
+  /** Docker images no container uses; null when Docker can't be asked. */
+  unusedImages: { bytes: number } | null;
+  biggest: { path: string; bytes: number }[];
+};
+
+export type CleanupRequest = { trash?: boolean; oldDownloads?: boolean; unusedImages?: boolean };
+
+export type CleanupResult = { done: ("trash" | "oldDownloads" | "unusedImages")[] };
+
 export type TrashSummaryResponse = {
   /** Items at the top of the Trash, as listed. */
   itemCount: number;

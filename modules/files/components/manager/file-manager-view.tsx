@@ -15,6 +15,14 @@ import { FileManagerFileArea } from "@/modules/files/components/content/file-man
 import { FileManagerDialogLayer } from "@/modules/files/components/manager/file-manager-dialog-layer";
 import { validateEntryName } from "@/modules/files/components/manager/file-manager-derived";
 import { GoogleDrivePanel } from "@/modules/files/components/panels/google-drive-panel";
+import {
+  ALMOST_FULL_PERCENT,
+  DiskFullBanner,
+  FreeUpAside,
+  FreeUpDialog,
+  UploadStopped,
+  uploadThatWontFit,
+} from "@/modules/files/components/dialogs/free-up-space";
 import { buildAssetUrl, toFilePath } from "@/modules/files/hooks/useFiles";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
@@ -254,6 +262,21 @@ export function FileManagerView({
     trash: isTrashView ? { count: currentEntriesCount, bytes: trashTotalBytes } : null,
   });
   const canUpload = !isTrashView && !isStarredView;
+  const [freeUpOpen, setFreeUpOpen] = useState(false);
+  const [uploadStopped, setUploadStopped] = useState<{ name: string; needsBytes: number } | null>(null);
+  const space = { percent: storage.percent, freeBytes: storage.freeBytes, totalBytes: storage.totalBytes };
+  const almostFull = storage.text !== null && storage.percent >= ALMOST_FULL_PERCENT;
+  // On the data disk only: a USB drive or a share has its own room.
+  const onDataDisk = !currentUsbDrive && currentPath[0] !== "Network";
+
+  function startUpload(files: File[]) {
+    const tooBig = onDataDisk ? uploadThatWontFit(files, storage.freeBytes) : null;
+    if (tooBig) {
+      setUploadStopped(tooBig);
+      return;
+    }
+    void actions.handleUploadFiles(files);
+  }
 
   return (
     <div
@@ -345,11 +368,10 @@ export function FileManagerView({
             onToggleGlobalSearch={() => dispatch({ type: "TOGGLE_GLOBAL_SEARCH" })}
             onToggleIncludeHidden={() => dispatch({ type: "TOGGLE_INCLUDE_HIDDEN" })}
             onToggleSortDir={() => dispatch({ type: "TOGGLE_SORT_DIR" })}
-            onUploadInputChange={(files) => {
-              void actions.handleUploadFiles(files);
-            }}
+            onUploadInputChange={startUpload}
           />
         </div>
+        {almostFull && onDataDisk && !isTrashView ? <DiskFullBanner space={space} onFreeUp={() => setFreeUpOpen(true)} /> : null}
         {currentUsbDrive ? (
           <UsbDriveCard
             drive={currentUsbDrive}
@@ -360,6 +382,8 @@ export function FileManagerView({
             }}
           />
         ) : null}
+        <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
         <FileManagerFileArea
           directoryErrorMessage={directoryErrorMessage}
           directoryIsError={directoryIsError}
@@ -395,7 +419,7 @@ export function FileManagerView({
             event.preventDefault();
             dispatch({ type: "SET_DRAG_OVER", value: false });
             if (isTrashView || isStarredView) return;
-            void actions.handleUploadFiles(Array.from(event.dataTransfer.files));
+            startUpload(Array.from(event.dataTransfer.files));
           }}
           onEntryClick={onEntryClick}
           onEntryContextMenu={onPositionEntryContextMenu}
@@ -407,6 +431,17 @@ export function FileManagerView({
             void actions.handleRestoreFromTrash([entry]);
           }}
         />
+        </div>
+        {almostFull && onDataDisk && !isTrashView ? (
+          <div className="hidden shrink-0 pt-4 pr-[22px] pb-4 @6xl/files:block">
+            <FreeUpAside
+              space={space}
+              onFreeUp={() => setFreeUpOpen(true)}
+              onReviewDownloads={() => navigateToPath(["Download"])}
+            />
+          </div>
+        ) : null}
+        </div>
         {isDragOver && canUpload ? (
           <div
             aria-label="Drop to upload"
@@ -440,6 +475,28 @@ export function FileManagerView({
               void actions.handleRestoreFromTrash(selectedEntries);
             }}
             onDeleteForever={() => actions.handleDeleteFromTrash(selectedEntries)}
+          />
+        ) : null}
+        {uploadStopped && storage.freeBytes !== null ? (
+          <UploadStopped
+            name={uploadStopped.name}
+            needsBytes={uploadStopped.needsBytes}
+            freeBytes={storage.freeBytes}
+            onFreeUp={() => {
+              setUploadStopped(null);
+              setFreeUpOpen(true);
+            }}
+            onDismiss={() => setUploadStopped(null)}
+          />
+        ) : null}
+        {freeUpOpen ? (
+          <FreeUpDialog
+            space={space}
+            onClose={() => setFreeUpOpen(false)}
+            onShowPath={(segments) => {
+              setFreeUpOpen(false);
+              navigateToPath(segments);
+            }}
           />
         ) : null}
         {statusNotice ? (
