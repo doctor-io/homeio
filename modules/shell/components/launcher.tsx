@@ -36,6 +36,8 @@ import type { AppWindowTab } from "@/modules/apps/components/app-window/app-wind
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { appStatusView } from "@/modules/apps/lib/app-status";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
+import { formatFileSize, normalizePathForDisplay } from "@/modules/files/components/file-manager-presenters";
+import { useSearchFiles } from "@/modules/files/hooks/useFiles";
 import { DESKTOP_WINDOWS, type DesktopWindowId } from "@/modules/shell/app-catalog";
 import { Command } from "cmdk";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -60,6 +62,8 @@ type LauncherProps = {
   onOpenTerminal: (target: AppActionTarget) => void;
   /** Opens the app window on one of its tabs. */
   onOpenApp: (target: AppActionTarget, tab: AppWindowTab) => void;
+  /** Opens Files at a folder. */
+  onOpenFilesAt: (path: string[]) => void;
 };
 
 type Filter = "all" | "running" | "updates" | "attention";
@@ -97,8 +101,11 @@ export function Launcher({
   onSelectRecentAction,
   onOpenTerminal,
   onOpenApp,
+  onOpenFilesAt,
 }: LauncherProps) {
   const [query, setQuery] = useState("");
+  // The highlighted result, so Tab can jump to the best match's actions.
+  const [highlighted, setHighlighted] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const inputRef = useRef<HTMLInputElement>(null);
   const controller = useAppGridController({
@@ -150,10 +157,16 @@ export function Launcher({
     <div
       className="fixed inset-0 z-[300] font-sans text-fg"
       onKeyDown={(event) => {
+        // A dialog opened from here is portalled out; its Escape is its own.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (event.key === "Escape") {
           event.stopPropagation();
-          if (query) setQuery("");
-          else onClose();
+          onClose();
+        }
+        const best = trimmed ? views.find(({ app }) => matches(app.name, trimmed)) : undefined;
+        if (event.key === "Tab" && best) {
+          event.preventDefault();
+          setHighlighted(`action:restart:${best.app.id}`);
         }
       }}
     >
@@ -168,6 +181,8 @@ export function Launcher({
         label="App launcher"
         shouldFilter={false}
         loop
+        value={highlighted}
+        onValueChange={setHighlighted}
         data-state={state}
         className="homeio-anim-dialog pointer-events-none absolute inset-x-0 top-11 bottom-[96px] mx-auto flex w-[min(1040px,calc(100vw-32px))] flex-col items-center gap-[22px]"
       >
@@ -185,14 +200,7 @@ export function Launcher({
             className="min-w-0 flex-1 bg-transparent text-[17px] font-medium text-fg outline-none placeholder:text-fg-3"
           />
           {query ? (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => setQuery("")}
-              className="flex size-8 items-center justify-center rounded-full hover:bg-hover"
-            >
-              <X className="size-4" />
-            </button>
+            <span className="shrink-0 text-xs font-bold text-fg-3">Esc to close</span>
           ) : (
             <span
               title="Press the Super key (⊞ or ⌘) anywhere to open this"
@@ -224,7 +232,11 @@ export function Launcher({
               void controller.openDashboardForApp(app);
               onClose();
             }}
-            onAppAction={runAppAction}
+            onAppAction={(app, action) => runAppAction(app, action)}
+            onOpenFilesAt={(path) => {
+              onClose();
+              onOpenFilesAt(path);
+            }}
           />
         ) : (
           <div className="pointer-events-auto flex min-h-0 w-full flex-1 flex-col items-center gap-[22px] overflow-y-auto pb-4">
@@ -339,6 +351,7 @@ export function Launcher({
       <UninstallAppDialog
         open={controller.uninstallDialogOpen}
         appName={controller.uninstallDialogAppName}
+        logoUrl={controller.uninstallDialogLogoUrl}
         isSubmitting={controller.uninstallDialogSubmitting}
         error={controller.uninstallDialogError}
         onOpenChange={controller.handleUninstallDialogOpenChange}
@@ -476,7 +489,7 @@ function ResultRow({
   icon: React.ReactNode;
   title: string;
   subtitle?: string;
-  kind: string;
+  kind: React.ReactNode;
   onSelect: () => void;
 }) {
   return (
@@ -503,6 +516,7 @@ function SearchResults({
   onSelectRecentAction,
   onOpenApp,
   onAppAction,
+  onOpenFilesAt,
 }: {
   query: string;
   apps: { app: AppItem; view: ReturnType<typeof itemView> }[];
@@ -514,35 +528,92 @@ function SearchResults({
   onOpenAppStoreSearch: (input: { search: string; appId?: string }) => void;
   onSelectRecentAction: (action: RecentCommandAction) => void;
   onOpenApp: (app: AppItem) => void;
-  onAppAction: (app: AppItem, action: AppGridMenuAction) => void;
+  onAppAction: (app: AppItem, action: AppGridMenuAction | "network") => void;
+  onOpenFilesAt: (path: string[]) => void;
 }) {
   const debounced = useDebouncedValue(query, 180);
   const store = useStoreCatalog({ search: debounced || undefined });
+  const files = useSearchFiles({ query: debounced, enabled: debounced.length >= 2 });
 
   const appMatches = apps.filter(({ app }) => matches(app.name, query));
   const toolMatches = tools.filter((spec) => matches(`${spec.title} ${spec.commandSubtitle}`, query));
   const best = appMatches[0];
+  const otherMatches = appMatches.slice(1, 4);
   const settingMatches = settingsSections.filter((section) => matches(section.label, query));
   const recentMatches = recentActions
     .filter((action) => matches(`${action.title} ${action.subtitle}`, query))
     .slice(0, 3);
+  const fileMatches = (files.data?.entries ?? []).slice(0, 3);
   const installedIds = new Set(apps.map(({ app }) => app.id));
   const storeMatches = (store.data?.apps ?? []).filter((app) => !installedIds.has(app.id)).slice(0, 5);
 
   const actionIcon = (name: HomeioIconName) => <HomeioIcon name={name} size={40} />;
+  const address = (app: AppItem) =>
+    app.webUiUrl
+      ? app.webUiUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")
+      : app.webUiPort && typeof window !== "undefined"
+        ? `${window.location.hostname}:${app.webUiPort}`
+        : null;
 
   return (
     <Command.List className="pointer-events-auto w-[min(720px,100%)] min-h-0 overflow-y-auto rounded-[28px] bg-glass-strong p-2 shadow-[var(--shadow-panel)] backdrop-blur-[30px]">
       <Command.Empty className="flex flex-col items-center gap-1 py-10 text-center">
         <span className="text-[15px] font-extrabold">
-          {store.isFetching ? "Searching…" : `Nothing found for “${query}”`}
+          {store.isFetching || files.isFetching ? "Searching…" : `Nothing found for “${query}”`}
         </span>
-        <span className="text-sm font-medium text-fg-2">Try an app name, a setting or a tool.</span>
+        <span className="text-sm font-medium text-fg-2">Try an app name, a setting, a tool or a file.</span>
       </Command.Empty>
 
-      {appMatches.length > 0 || toolMatches.length > 0 ? (
+      {best ? (
         <Command.Group heading="Best match" className={GROUP_HEADING}>
-          {appMatches.slice(0, 4).map(({ app, view }) => (
+          <ResultRow
+            value={`app:${best.app.id}`}
+            icon={<AppTile src={best.app.logoUrl} size={40} fallback={<best.app.icon className="size-6 text-fg-2" />} />}
+            title={best.app.name}
+            subtitle={[best.view.label, address(best.app)].filter(Boolean).join(" · ")}
+            kind={
+              <span className="flex items-center gap-1.5">
+                <kbd className="rounded-md bg-surface-2 px-1.5 py-0.5 font-sans text-[11px] font-extrabold text-fg-2">Enter</kbd>
+                Open
+              </span>
+            }
+            onSelect={() => onOpenApp(best.app)}
+          />
+        </Command.Group>
+      ) : null}
+
+      {best ? (
+        <Command.Group heading="Actions" className={GROUP_HEADING}>
+          <ResultRow
+            value={`action:restart:${best.app.id}`}
+            icon={actionIcon("auto-heal")}
+            title={`Restart ${best.app.name}`}
+            subtitle="Stops and starts it again"
+            kind="Action"
+            onSelect={() => onAppAction(best.app, "restart")}
+          />
+          <ResultRow
+            value={`action:logs:${best.app.id}`}
+            icon={actionIcon("logs")}
+            title={`Show ${best.app.name} logs`}
+            subtitle="Live, with errors highlighted"
+            kind="Action"
+            onSelect={() => onAppAction(best.app, "logs")}
+          />
+          <ResultRow
+            value={`action:update:${best.app.id}`}
+            icon={actionIcon("update")}
+            title={best.app.updateAvailable ? `Update ${best.app.name}` : `Check ${best.app.name} for updates`}
+            subtitle={best.app.updateAvailable ? "A new version is available" : "Asks the store for a newer version"}
+            kind="Action"
+            onSelect={() => onAppAction(best.app, best.app.updateAvailable ? "update-now" : "update")}
+          />
+        </Command.Group>
+      ) : null}
+
+      {otherMatches.length > 0 || toolMatches.length > 0 ? (
+        <Command.Group heading={best ? "Also matching" : "Best match"} className={GROUP_HEADING}>
+          {otherMatches.map(({ app, view }) => (
             <ResultRow
               key={app.id}
               value={`app:${app.id}`}
@@ -567,37 +638,18 @@ function SearchResults({
         </Command.Group>
       ) : null}
 
-      {best ? (
-        <Command.Group heading="Actions" className={GROUP_HEADING}>
-          <ResultRow
-            value={`action:restart:${best.app.id}`}
-            icon={actionIcon("auto-heal")}
-            title={`Restart ${best.app.name}`}
-            subtitle="Stops and starts it again"
-            kind="Action"
-            onSelect={() => onAppAction(best.app, "restart")}
-          />
-          <ResultRow
-            value={`action:logs:${best.app.id}`}
-            icon={actionIcon("terminal")}
-            title={`Show ${best.app.name} logs`}
-            subtitle="Live container output"
-            kind="Action"
-            onSelect={() => onAppAction(best.app, "logs")}
-          />
-          <ResultRow
-            value={`action:update:${best.app.id}`}
-            icon={actionIcon("app-store")}
-            title={best.app.updateAvailable ? `Update ${best.app.name}` : `Check ${best.app.name} for updates`}
-            subtitle={best.app.updateAvailable ? "A new version is available" : "Asks the store for a newer version"}
-            kind="Action"
-            onSelect={() => onAppAction(best.app, "update")}
-          />
-        </Command.Group>
-      ) : null}
-
-      {settingMatches.length > 0 || recentMatches.length > 0 ? (
-        <Command.Group heading="Settings" className={GROUP_HEADING}>
+      {best || settingMatches.length > 0 || recentMatches.length > 0 || fileMatches.length > 0 ? (
+        <Command.Group heading="Settings and files" className={GROUP_HEADING}>
+          {best && best.app.status !== "unmanaged" ? (
+            <ResultRow
+              value={`setting:network:${best.app.id}`}
+              icon={actionIcon("network")}
+              title={`${best.app.name} network and access`}
+              subtitle="Ports, Tailscale and public link"
+              kind="Setting"
+              onSelect={() => onAppAction(best.app, "network")}
+            />
+          ) : null}
           {settingMatches.map((section) => (
             <ResultRow
               key={section.id}
@@ -620,6 +672,23 @@ function SearchResults({
               onSelect={() => onSelectRecentAction(action)}
             />
           ))}
+          {fileMatches.map((entry) => {
+            const segments = entry.path.split("/").filter(Boolean);
+            const folder = segments.slice(0, -1);
+            return (
+              <ResultRow
+                key={entry.path}
+                value={`file:${entry.path}`}
+                icon={actionIcon(entry.type === "folder" ? "folder-data" : "files")}
+                title={entry.name}
+                subtitle={[["Data", ...normalizePathForDisplay(folder)].join(" › "), entry.sizeBytes ? formatFileSize(entry.sizeBytes) : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+                kind={entry.type === "folder" ? "Folder" : "File"}
+                onSelect={() => onOpenFilesAt(entry.type === "folder" ? segments : folder)}
+              />
+            );
+          })}
         </Command.Group>
       ) : null}
 
@@ -640,9 +709,9 @@ function SearchResults({
       ) : null}
 
       <div className="mt-1 flex flex-wrap items-center gap-4 border-t border-hairline px-3 pt-2.5 pb-1 text-xs font-bold text-fg-3">
-        <span>↑ ↓ move</span>
+        <span>↑↓ move</span>
         <span>Enter open</span>
-        <span>Esc clear</span>
+        {best ? <span>Tab actions for {best.app.name}</span> : null}
         <span className="ml-auto">The Super key opens this anywhere</span>
       </div>
     </Command.List>

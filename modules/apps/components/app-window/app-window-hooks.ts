@@ -101,7 +101,7 @@ export function useAppLogs(appId: string, containerName: string | null, enabled:
         const parsed = new Date(data.timestamp);
         const time = Number.isNaN(parsed.getTime())
           ? ""
-          : parsed.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+          : parsed.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false });
         setState("live");
         setLines((current) => [...current, { id: (counter += 1), time, stream: data.stream, message: data.message }].slice(-LOG_LINES));
       } catch {

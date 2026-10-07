@@ -1,7 +1,7 @@
 "use client";
 
 import { useCurrentUser } from "@/hooks/useCurrentUser";
-import { useEffect, useMemo, useReducer, useRef, type MouseEvent } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
 import {
   getEditorLanguage,
   normalizePathForBackend,
@@ -75,12 +75,18 @@ import {
   type Selection,
 } from "@/modules/files/lib/selection";
 
-export function FileManager() {
+export function FileManager({ openRequest }: { openRequest?: { nonce: number; path: string[] } | null } = {}) {
   const rootRef = useRef<HTMLDivElement>(null);
   const statusNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const uploadAbortControllerRef = useRef<AbortController | null>(null);
   const [state, dispatch] = useReducer(fileManagerReducer, initialState);
+  // "Open in Files" from elsewhere (the launcher's search): go there once per request.
+  const [seenRequest, setSeenRequest] = useState<number | null>(null);
+  if (openRequest && openRequest.nonce !== seenRequest) {
+    setSeenRequest(openRequest.nonce);
+    dispatch({ type: "NAVIGATE_TO_PATH", path: normalizePathForBackend(openRequest.path) });
+  }
   const currentUserQuery = useCurrentUser();
 
   const filesRootQuery = useFilesRoot();

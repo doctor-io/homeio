@@ -336,6 +336,7 @@ export function useAppGridController({
     openDashboardForApp,
     primaryOperation,
     uninstallDialogAppName: uninstallTarget?.name ?? null,
+    uninstallDialogLogoUrl: uninstallTarget?.logoUrl ?? null,
     uninstallDialogError: uninstallError,
     uninstallDialogOpen: Boolean(uninstallAppId),
     uninstallDialogSubmitting: uninstallPending,

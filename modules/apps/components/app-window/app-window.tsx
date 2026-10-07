@@ -3,17 +3,17 @@
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import { useWindowHeaderSlots } from "@/components/ui/window-leading-slot";
 import { cn } from "@/lib/utils";
+import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
 import { AppNetworkTab } from "@/modules/apps/components/app-window/app-network-tab";
 import { AppOverview } from "@/modules/apps/components/app-window/app-overview";
 import { AppSettingsTab } from "@/modules/apps/components/app-window/app-settings-tab";
-import { useAppLogs } from "@/modules/apps/components/app-window/app-window-hooks";
 import {
   APP_WINDOW_TABS,
   useAppWindowData,
   type AppWindowData,
   type AppWindowTab,
 } from "@/modules/apps/components/app-window/app-window-model";
-import { CARD, GLYPHS, InfoRow, LogPanel } from "@/modules/apps/components/app-window/app-window-parts";
+import { CARD, GLYPHS, InfoRow } from "@/modules/apps/components/app-window/app-window-parts";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useState } from "react";
@@ -45,27 +45,6 @@ function StorageTab({ data }: { data: AppWindowData }) {
         )}
       </section>
       <p className="text-[13px] font-semibold text-fg-2">Change the folders under Settings.</p>
-    </div>
-  );
-}
-
-function LogsTab({ data, onOpenTerminal }: { data: AppWindowData; onOpenTerminal: () => void }) {
-  const logs = useAppLogs(data.appId, data.containerName, true);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col px-3.5 py-3.5">
-      <LogPanel
-        lines={logs.lines}
-        state={logs.state}
-        error={data.containerName ? logs.error : "This app has no container to read from."}
-        className="flex-1"
-        actions={
-          data.containerName ? (
-            <button type="button" onClick={onOpenTerminal} className="text-[13.5px] font-bold text-[#8DB8FF] hover:underline">
-              Open in Terminal
-            </button>
-          ) : null
-        }
-      />
     </div>
   );
 }
@@ -132,11 +111,13 @@ export function AppWindow({
       {tab === "settings" ? <AppSettingsTab data={data} /> : null}
       {tab === "network" ? <AppNetworkTab data={data} /> : null}
       {tab === "storage" ? <StorageTab data={data} /> : null}
-      {tab === "logs" ? <LogsTab key={data.containerName ?? "none"} data={data} onOpenTerminal={openTerminal} /> : null}
+      {tab === "logs" ? <AppLogsTab key={data.containerName ?? "none"} data={data} /> : null}
 
       <UninstallAppDialog
         open={uninstalling}
         appName={data.name}
+        logoUrl={data.logoUrl}
+        dataPath={data.folders[0]?.host ?? null}
         isSubmitting={uninstallPending}
         error={uninstallError}
         onOpenChange={(open) => {

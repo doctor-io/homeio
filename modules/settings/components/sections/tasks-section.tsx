@@ -2,21 +2,13 @@
 
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import {
-  CRON_PRESETS,
-  SHELL_COMMAND_ALLOWLIST,
-  type ScheduledTaskConfig,
-  type ScheduledTaskRecord,
-  type ScheduledTaskType,
-} from "@/lib/shared/contracts/scheduled-tasks";
-import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
+import type { ScheduledTaskRecord, ScheduledTaskType } from "@/lib/shared/contracts/scheduled-tasks";
 import { useScheduledTasks } from "@/modules/settings/hooks/useScheduledTasks";
+import { NewTaskDialog } from "@/modules/settings/components/sections/new-task-dialog";
 import {
   Card,
   CardGrid,
   Chip,
-  Field,
-  FIELD,
   Hero,
   LogBlock,
   Notice,
@@ -40,14 +32,6 @@ const TYPES: Record<ScheduledTaskType, { label: string; icon: HomeioIconName }> 
   "pull-images": { label: "pull images", icon: "apps" },
 };
 
-const TYPE_NAMES: Record<ScheduledTaskType, string> = {
-  shell: "Run a command",
-  script: "Run a bash script",
-  "restart-app": "Restart an app",
-  backup: "Back up Homeio",
-  "pull-images": "Pull Docker images",
-};
-
 /** "Every night at 03:00" for the presets, the cron line otherwise. */
 export function describeCron(cron: string) {
   const known: Record<string, string> = {
@@ -65,153 +49,6 @@ function taskState(task: ScheduledTaskRecord): { chip: string; tone: Tone } {
   if (task.lastRunStatus === "success") return { chip: "Last run OK", tone: "ok" };
   const next = formatWhen(task.nextRunAt);
   return { chip: next ? `Next ${next}` : "Waiting", tone: "info" };
-}
-
-type Draft = {
-  label: string;
-  taskType: ScheduledTaskType;
-  shellCommand: string;
-  script: string;
-  appId: string;
-  cronPreset: string;
-  customCron: string;
-};
-
-const EMPTY: Draft = {
-  label: "",
-  taskType: "shell",
-  shellCommand: SHELL_COMMAND_ALLOWLIST[0],
-  script: "",
-  appId: "",
-  cronPreset: CRON_PRESETS[1].value,
-  customCron: "0 3 * * *",
-};
-
-function NewTaskDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { createTask } = useScheduledTasks();
-  const { data: apps = [] } = useInstalledApps();
-  const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const patch = (next: Partial<Draft>) => setDraft((current) => ({ ...current, ...next }));
-  const cron = draft.cronPreset === "custom" ? draft.customCron.trim() : draft.cronPreset;
-  const ready =
-    draft.label.trim().length > 0 &&
-    cron.length > 0 &&
-    (draft.taskType !== "script" || draft.script.trim().length > 0) &&
-    (draft.taskType !== "restart-app" || draft.appId.length > 0);
-
-  function config(): ScheduledTaskConfig {
-    if (draft.taskType === "shell") return { type: "shell", command: draft.shellCommand as (typeof SHELL_COMMAND_ALLOWLIST)[number] };
-    if (draft.taskType === "script") return { type: "script", script: draft.script };
-    if (draft.taskType === "restart-app") {
-      return { type: "restart-app", appId: draft.appId, appName: apps.find((app) => app.id === draft.appId)?.name ?? draft.appId };
-    }
-    if (draft.taskType === "backup") return { type: "backup" };
-    return { type: "pull-images" };
-  }
-
-  async function save() {
-    if (!ready) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await createTask({ label: draft.label.trim(), taskType: draft.taskType, taskConfig: config(), cronExpression: cron, enabled: true });
-      setDraft(EMPTY);
-      onOpenChange(false);
-    } catch (reason) {
-      setError(errorText(reason, "The task couldn’t be created."));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[86vh] overflow-y-auto sm:max-w-[520px]">
-        <DialogHeader>
-          <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Homeio runs it on the schedule you pick, and keeps what it printed last.</DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-3.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <Field label="Name">
-            <input autoFocus className={FIELD} value={draft.label} onChange={(event) => patch({ label: event.target.value })} placeholder="Clean Docker images" />
-          </Field>
-          <Field label="What it does">
-            <select className={FIELD} value={draft.taskType} onChange={(event) => patch({ taskType: event.target.value as ScheduledTaskType })}>
-              {(Object.keys(TYPE_NAMES) as ScheduledTaskType[]).map((type) => (
-                <option key={type} value={type}>
-                  {TYPE_NAMES[type]}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {draft.taskType === "shell" ? (
-            <Field label="Command">
-              <select className={cn(FIELD, "font-mono text-[13px]")} value={draft.shellCommand} onChange={(event) => patch({ shellCommand: event.target.value })}>
-                {SHELL_COMMAND_ALLOWLIST.map((command) => (
-                  <option key={command} value={command}>
-                    {command}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : null}
-          {draft.taskType === "script" ? (
-            <Field label="Bash script" hint="Runs with bash -c and stops after 2 minutes.">
-              <textarea
-                rows={6}
-                spellCheck={false}
-                className={cn(FIELD, "h-auto py-2.5 font-mono text-[13px] font-medium")}
-                value={draft.script}
-                onChange={(event) => patch({ script: event.target.value })}
-                placeholder={"#!/bin/bash\n# your commands here"}
-              />
-            </Field>
-          ) : null}
-          {draft.taskType === "restart-app" ? (
-            <Field label="App">
-              <select className={FIELD} value={draft.appId} onChange={(event) => patch({ appId: event.target.value })}>
-                <option value="">Choose an app…</option>
-                {apps.map((app) => (
-                  <option key={app.id} value={app.id}>
-                    {app.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : null}
-          <Field label="When" hint={draft.cronPreset === "custom" ? "Minute, hour, day of the month, month, day of the week." : undefined}>
-            <select className={FIELD} value={draft.cronPreset} onChange={(event) => patch({ cronPreset: event.target.value })}>
-              {CRON_PRESETS.map((preset) => (
-                <option key={preset.value} value={preset.value}>
-                  {preset.value === "custom" ? "Custom schedule…" : describeCron(preset.value)}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {draft.cronPreset === "custom" ? (
-            <input aria-label="Cron schedule" className={cn(FIELD, "font-mono")} value={draft.customCron} onChange={(event) => patch({ customCron: event.target.value })} />
-          ) : null}
-          {error ? <Notice tone="bad">{error}</Notice> : null}
-          <DialogFooter>
-            <button type="button" className={SECONDARY_BUTTON} onClick={() => onOpenChange(false)}>
-              Cancel
-            </button>
-            <button type="submit" className={PRIMARY_BUTTON} disabled={!ready || saving}>
-              {saving ? "Creating…" : "Create task"}
-            </button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function TaskDialog({ task, onOpenChange }: { task: ScheduledTaskRecord; onOpenChange: (open: boolean) => void }) {

@@ -75,9 +75,9 @@ export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
   {
     id: "disk-manager",
     title: "Disks",
-    icon: "storage",
-    defaultWidth: 980,
-    defaultHeight: 640,
+    icon: "data-disk",
+    defaultWidth: 1240,
+    defaultHeight: 760,
     commandSubtitle: "Disks and partitions",
     inLauncher: true,
   },

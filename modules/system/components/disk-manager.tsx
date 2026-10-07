@@ -1,691 +1,659 @@
 "use client";
 
-import { useState } from "react";
-import { toast } from "sonner";
-import { cn } from "@/lib/utils";
-import { PANEL_INSET } from "@/lib/ui/surface-tokens";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import type { HomeioIconName } from "@/components/icons/icon-assets";
 import {
-  useDisks,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import type { DiskDevice, DiskFilesystem, DiskMonitorEntry, DiskPartition } from "@/lib/shared/contracts/disks";
+import type { StorageVolumeMetrics } from "@/lib/shared/contracts/system";
+import { cn } from "@/lib/utils";
+import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
+import { useDiskMonitor } from "@/modules/system/hooks/useDiskMonitor";
+import {
+  useDiskCreatePartition,
   useDiskFormat,
   useDiskMount,
   useDiskUnmount,
-  useDiskCreatePartition,
-  useDiskDeletePartition,
   useDiskWipe,
+  useDisks,
 } from "@/modules/system/hooks/useDisks";
-import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
-import type { DiskDevice, DiskFilesystem, DiskPartition } from "@/lib/shared/contracts/disks";
-import { DISK_FILESYSTEMS } from "@/lib/shared/contracts/disks";
-import {
-  RefreshCw    as ArrowSyncRegular,
-  HardDrive    as HardDriveRegular,
-  AlertTriangle as WarningRegular,
-  X            as DismissRegular,
-  Check        as CheckmarkRegular,
-  Download     as ArrowDownloadRegular,
-  Upload       as ArrowUploadRegular,
-  Trash2       as DeleteRegular,
-  Plus         as AddRegular,
-} from "@/components/icons/platform-icons";
+import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
+import { useState } from "react";
+import { toast } from "sonner";
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
+// "Disks and partitions" and "Format a partition" from the system tools boards.
 
-function formatBytes(bytes: number | null): string {
-  if (bytes === null) return "—";
-  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(1)} TB`;
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(0)} MB`;
-  return `${(bytes / 1e3).toFixed(0)} KB`;
+const MIB = 1024 * 1024;
+
+export function formatDiskSize(bytes: number | null | undefined) {
+  if (!bytes || bytes <= 0) return "–";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  return `${value >= 100 || unit === 0 ? Math.round(value) : Number(value.toFixed(1))} ${units[unit]}`;
 }
 
-const FS_COLOR: Record<string, string> = {
-  ext4: "bg-primary/70",
-  ext3: "bg-primary/50",
-  btrfs: "bg-violet-500/70",
-  xfs: "bg-emerald-500/70",
-  ntfs: "bg-orange-400/70",
-  vfat: "bg-sky-400/70",
-  exfat: "bg-sky-500/60",
-  swap: "bg-status-red/60",
-};
+const ORDINALS = ["Second", "Third", "Fourth", "Fifth", "Sixth"];
 
-function fsColor(fstype: string | null): string {
-  return fstype ? (FS_COLOR[fstype.toLowerCase()] ?? "bg-muted-foreground/30") : "bg-muted-foreground/20";
+/** The disk Linux runs from: one of its partitions is mounted at /. */
+function isSystemDisk(disk: DiskDevice) {
+  return disk.partitions.some((partition) => partition.mountpoint === "/" || partition.mountpoint === "/boot");
 }
 
-const MEDIA_BADGE: Record<string, { label: string; color: string }> = {
-  nvme:      { label: "NVMe",      color: "text-violet-400" },
-  ssd:       { label: "SSD",       color: "text-sky-400" },
-  hdd:       { label: "HDD",       color: "text-amber-400" },
-  removable: { label: "USB",       color: "text-emerald-400" },
-  unknown:   { label: "Disk",      color: "text-muted-foreground/60" },
-};
+function isPluggedIn(disk: DiskDevice) {
+  return disk.isRemovable || disk.mediaType === "removable" || disk.transport === "usb";
+}
 
-// ─── sub-components ───────────────────────────────────────────────────────────
+/** "System disk", "Second disk"… for disks inside the box; the model for one plugged in. */
+export function diskNames(disks: DiskDevice[]) {
+  const names = new Map<string, string>();
+  let ordinal = 0;
+  for (const disk of disks) {
+    if (isPluggedIn(disk)) names.set(disk.name, disk.model ?? disk.vendor ?? disk.name);
+    else if (isSystemDisk(disk)) names.set(disk.name, "System disk");
+    else names.set(disk.name, `${ORDINALS[ordinal++] ?? "Another"} disk`);
+  }
+  return names;
+}
 
-function DiskCard({ disk, selected, onClick }: { disk: DiskDevice; selected: boolean; onClick: () => void }) {
-  const badge = MEDIA_BADGE[disk.mediaType] ?? MEDIA_BADGE.unknown!;
+function diskIcon(disk: DiskDevice): HomeioIconName {
+  if (isPluggedIn(disk)) return "usb-drive";
+  return disk.mediaType === "hdd" ? "hdd" : "disk-nvme";
+}
+
+function partitionName(partition: DiskPartition) {
+  return partition.label ? `${partition.name} · ${partition.label}` : partition.name;
+}
+
+function usedOn(partition: DiskPartition, volumes: StorageVolumeMetrics[]) {
+  const volume = volumes.find(
+    (entry) => entry.device === partition.device || (partition.mountpoint && entry.mountPath === partition.mountpoint),
+  );
+  return volume ? volume.usedBytes : null;
+}
+
+function smartLine(smart: DiskMonitorEntry | undefined) {
+  if (!smart) return null;
+  const parts = [];
+  if (smart.temperatureCelsius !== null) parts.push(`${smart.temperatureCelsius} °C`);
+  if (smart.health === "healthy") parts.push("no errors in SMART");
+  else if (smart.health === "degraded") parts.push("SMART reports errors");
+  return parts.join(" · ") || null;
+}
+
+const PILL = "h-11 shrink-0 rounded-full px-5 text-[15px] font-bold whitespace-nowrap transition-colors disabled:opacity-50";
+const SMALL = "h-8 shrink-0 rounded-full bg-surface-2 px-3.5 text-[13px] font-bold whitespace-nowrap hover:bg-surface-3 disabled:opacity-50";
+
+function DiskListItem({
+  disk,
+  name,
+  smart,
+  selected,
+  onSelect,
+  onEject,
+}: {
+  disk: DiskDevice;
+  name: string;
+  smart: DiskMonitorEntry | undefined;
+  selected: boolean;
+  onSelect: () => void;
+  onEject?: () => void;
+}) {
+  const fs = disk.partitions.find((partition) => partition.fstype)?.fstype;
+  const sub = isPluggedIn(disk)
+    ? [disk.name, formatDiskSize(disk.sizeBytes), fs].filter(Boolean).join(" · ")
+    : isSystemDisk(disk)
+      ? `${disk.name} · ${formatDiskSize(disk.sizeBytes)}`
+      : [formatDiskSize(disk.sizeBytes), disk.mediaType === "nvme" ? "NVMe" : disk.mediaType === "hdd" ? "Hard disk" : "SSD"].join(" · ");
   return (
-    <button
-      onClick={onClick}
+    <div
       className={cn(
-        "flex w-full flex-col gap-1 rounded-xl border px-3 py-2.5 text-left transition-colors",
-        selected
-          ? "border-primary/40 bg-primary/10 text-foreground"
-          : "border-glass-border bg-background/40 text-muted-foreground hover:bg-background/60 hover:text-foreground",
+        "flex items-center gap-3 rounded-[18px] p-3 transition-colors",
+        selected ? "bg-surface shadow-[var(--shadow-hairline)]" : "hover:bg-hover",
       )}
     >
-      <div className="flex items-center gap-2">
-        <HardDriveRegular className={cn("size-3.5 shrink-0", selected ? "text-primary" : badge.color)} />
-        <span className="truncate text-sm font-medium">{disk.device}</span>
-      </div>
-      {disk.model && (
-        <p className="truncate pl-5 text-2xs text-muted-foreground/70">{disk.model}</p>
-      )}
-      <div className="flex items-center gap-2 pl-5">
-        <span className={cn("text-2xs font-medium", badge.color)}>{badge.label}</span>
-        <span className="text-2xs text-muted-foreground/60">{formatBytes(disk.sizeBytes)}</span>
-        <span className="text-2xs text-muted-foreground/40">{disk.partitions.length}p</span>
-      </div>
-    </button>
-  );
-}
-
-function PartitionBar({ partitions, totalBytes }: { partitions: DiskPartition[]; totalBytes: number | null }) {
-  if (!totalBytes || totalBytes === 0) return null;
-
-  const sized = partitions.filter((p) => p.sizeBytes !== null && p.sizeBytes > 0);
-  const usedBytes = sized.reduce((s, p) => s + (p.sizeBytes ?? 0), 0);
-  const freeBytes = Math.max(0, totalBytes - usedBytes);
-  const freePct = (freeBytes / totalBytes) * 100;
-
-  return (
-    <div className="flex h-6 w-full overflow-hidden rounded-lg border border-glass-border/60">
-      {sized.map((p) => {
-        const pct = ((p.sizeBytes ?? 0) / totalBytes) * 100;
-        return (
-          <div
-            key={p.name}
-            title={`${p.device} — ${p.fstype ?? "unformatted"} — ${formatBytes(p.sizeBytes)}`}
-            className={cn("h-full transition-all", fsColor(p.fstype))}
-            style={{ width: `${pct}%` }}
-          />
-        );
-      })}
-      {freePct > 0.5 && (
-        <div
-          className="h-full flex-1 bg-background/50"
-          title={`Unallocated — ${formatBytes(freeBytes)}`}
-        />
-      )}
+      <button type="button" onClick={onSelect} aria-current={selected ? "true" : undefined} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <HomeioIcon name={diskIcon(disk)} size={46} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[15px] font-extrabold">{name}</span>
+          <span className="truncate text-xs font-semibold text-fg-2">{sub}</span>
+        </span>
+      </button>
+      {onEject ? (
+        <button type="button" onClick={onEject} className={SMALL}>
+          Eject
+        </button>
+      ) : isSystemDisk(disk) ? (
+        <span className="flex h-7 items-center rounded-full bg-surface-2 px-3 text-[13px] font-extrabold text-fg-2">System</span>
+      ) : smart?.health === "healthy" ? (
+        <span className="flex h-7 items-center gap-1.5 rounded-full bg-ok-soft px-3 text-[13px] font-extrabold text-ok-ink">
+          <span className="size-[7px] rounded-full bg-ok" />
+          Healthy
+        </span>
+      ) : smart?.health === "degraded" ? (
+        <span className="flex h-7 items-center rounded-full bg-danger-soft px-3 text-[13px] font-extrabold text-danger-ink">Check it</span>
+      ) : null}
     </div>
   );
 }
 
-// ─── confirm banner ───────────────────────────────────────────────────────────
-
-type ConfirmState =
-  | { type: "format"; device: string; filesystem: DiskFilesystem; label: string }
-  | { type: "delete"; device: string }
-  | { type: "wipe"; disk: string };
-
-function ConfirmBanner({
-  state,
-  onConfirm,
-  onCancel,
-  isPending,
-}: {
-  state: ConfirmState;
-  onConfirm: () => void;
-  onCancel: () => void;
-  isPending: boolean;
-}) {
-  const messages: Record<ConfirmState["type"], string> = {
-    format: `Format ${state.type === "format" ? state.device : ""} as ${state.type === "format" ? state.filesystem : ""}? All data will be lost.`,
-    delete: `Delete partition ${state.type === "delete" ? state.device : ""}? This cannot be undone.`,
-    wipe: `Wipe all data and partitions from ${state.type === "wipe" ? state.disk : ""}? This is irreversible.`,
-  };
-
+function PartitionBar({ disk, volumes }: { disk: DiskDevice; volumes: StorageVolumeMetrics[] }) {
+  const total = disk.sizeBytes ?? disk.partitions.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
+  if (!total) return null;
+  const used = disk.partitions.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
+  const free = Math.max(0, total - used);
+  const label = disk.partitions
+    .map((partition, index) => `Partition ${index + 1} uses ${formatDiskSize(partition.sizeBytes)}`)
+    .concat(free > total * 0.01 ? [`${formatDiskSize(free)} free`] : [])
+    .join(", ");
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-status-red/30 bg-status-red/10 px-4 py-2.5">
-      <WarningRegular className="size-4 shrink-0 text-status-red" />
-      <p className="flex-1 text-xs text-foreground">{messages[state.type]}</p>
-      <div className="flex items-center gap-1.5">
-        <button
-          onClick={onCancel}
-          disabled={isPending}
-          className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
-        >
-          <DismissRegular className="size-3.5" />
-          Cancel
-        </button>
-        <button
-          onClick={onConfirm}
-          disabled={isPending}
-          className="flex items-center gap-1.5 rounded-lg bg-status-red/20 px-3 py-1.5 text-xs font-medium text-status-red transition-colors hover:bg-status-red/30 disabled:opacity-50"
-        >
-          <CheckmarkRegular className="size-3.5" />
-          {isPending ? "Working…" : "Confirm"}
-        </button>
+    <div className="rounded-[22px] bg-surface p-[18px] shadow-[var(--shadow-hairline)]">
+      <div role="img" aria-label={label} className="flex h-14 gap-1">
+        {disk.partitions.map((partition) => {
+          const share = ((partition.sizeBytes ?? 0) / total) * 100;
+          const usedBytes = usedOn(partition, volumes);
+          const fill = usedBytes !== null && partition.sizeBytes ? (usedBytes / partition.sizeBytes) * 100 : null;
+          return (
+            <span
+              key={partition.name}
+              className="relative flex min-w-[56px] flex-col justify-center overflow-hidden rounded-[14px] bg-accent-fill px-4 text-white"
+              style={{ width: `${share}%` }}
+            >
+              {fill !== null ? (
+                <span className="absolute inset-x-0 bottom-0 h-1.5 bg-white/25">
+                  <span className="block h-1.5 bg-white" style={{ width: `${fill}%` }} />
+                </span>
+              ) : null}
+              <span className="relative truncate text-sm font-extrabold">
+                {[partition.label ?? partition.name, partition.fstype].filter(Boolean).join(" · ")}
+              </span>
+              <span className="relative truncate text-xs font-semibold opacity-85">
+                {formatDiskSize(partition.sizeBytes)}
+                {usedBytes !== null ? ` · ${formatDiskSize(usedBytes)} used` : ""}
+              </span>
+            </span>
+          );
+        })}
+        {free > total * 0.01 ? (
+          <span className="flex min-w-[96px] flex-1 flex-col justify-center rounded-[14px] border-2 border-dashed border-fg-2 px-4 text-fg-2">
+            <span className="text-sm font-extrabold">Free space</span>
+            <span className="text-xs font-semibold">{formatDiskSize(free)}</span>
+          </span>
+        ) : null}
       </div>
     </div>
   );
 }
 
-// ─── mount form ───────────────────────────────────────────────────────────────
-
-function MountForm({
-  device,
-  onMount,
-  onCancel,
-  isPending,
-}: {
-  device: string;
-  onMount: (mountPoint: string, addToFstab: boolean) => void;
-  onCancel: () => void;
-  isPending: boolean;
-}) {
-  const safeName = device.replace(/[^a-zA-Z0-9]/g, "_").replace(/^_+/, "");
-  const [mountPoint, setMountPoint] = useState(`/mnt/${safeName}`);
-  const [addToFstab, setAddToFstab] = useState(false);
-
-  return (
-    <div className={cn(PANEL_INSET, "flex flex-col gap-3 p-3")}>
-      <p className="text-xs font-medium text-foreground">Mount {device}</p>
-      <div className="flex flex-col gap-1.5">
-        <label className="text-2xs text-muted-foreground">Mount point</label>
-        <input
-          value={mountPoint}
-          onChange={(e) => setMountPoint(e.target.value)}
-          className="rounded-lg border border-glass-border bg-background/55 px-3 py-1.5 text-xs text-foreground outline-none focus:border-primary/40"
-          placeholder="/mnt/data"
-        />
-      </div>
-      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <input
-          type="checkbox"
-          checked={addToFstab}
-          onChange={(e) => setAddToFstab(e.target.checked)}
-          className="rounded"
-        />
-        Auto-mount at boot (add to /etc/fstab)
-      </label>
-      <div className="flex items-center justify-end gap-1.5">
-        <button
-          onClick={onCancel}
-          className="rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={() => onMount(mountPoint, addToFstab)}
-          disabled={isPending || !mountPoint.startsWith("/")}
-          className="rounded-lg bg-primary/20 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/30 disabled:opacity-50"
-        >
-          {isPending ? "Mounting…" : "Mount"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── format form ──────────────────────────────────────────────────────────────
-
-function FormatForm({
-  device,
-  onFormat,
-  onCancel,
-}: {
-  device: string;
-  onFormat: (filesystem: DiskFilesystem, label: string) => void;
-  onCancel: () => void;
-}) {
-  const [filesystem, setFilesystem] = useState<DiskFilesystem>("ext4");
-  const [label, setLabel] = useState("");
-
-  return (
-    <div className={cn(PANEL_INSET, "flex flex-col gap-3 p-3")}>
-      <p className="text-xs font-medium text-foreground">Format {device}</p>
-      <div className="flex gap-3">
-        <div className="flex flex-1 flex-col gap-1.5">
-          <label className="text-2xs text-muted-foreground">Filesystem</label>
-          <select
-            value={filesystem}
-            onChange={(e) => setFilesystem(e.target.value as DiskFilesystem)}
-            className="rounded-lg border border-glass-border bg-background/55 px-3 py-1.5 text-xs text-foreground outline-none focus:border-primary/40"
-          >
-            {DISK_FILESYSTEMS.map((fs) => (
-              <option key={fs} value={fs}>{fs}</option>
-            ))}
-          </select>
-        </div>
-        <div className="flex flex-1 flex-col gap-1.5">
-          <label className="text-2xs text-muted-foreground">Label (optional)</label>
-          <input
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="data"
-            className="rounded-lg border border-glass-border bg-background/55 px-3 py-1.5 text-xs text-foreground outline-none focus:border-primary/40"
-          />
-        </div>
-      </div>
-      <div className="flex items-center justify-end gap-1.5">
-        <button
-          onClick={onCancel}
-          className="rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={() => onFormat(filesystem, label)}
-          className="rounded-lg bg-status-amber/20 px-3 py-1.5 text-xs font-medium text-status-amber transition-colors hover:bg-status-amber/30"
-        >
-          Continue →
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── create partition form ────────────────────────────────────────────────────
-
-function CreatePartitionForm({
-  disk,
-  onCreate,
-  onCancel,
-  isPending,
-}: {
-  disk: string;
-  onCreate: (start: string, end: string) => void;
-  onCancel: () => void;
-  isPending: boolean;
-}) {
-  const [start, setStart] = useState("1MiB");
-  const [end, setEnd] = useState("100%");
-
-  return (
-    <div className={cn(PANEL_INSET, "flex flex-col gap-3 p-3")}>
-      <p className="text-xs font-medium text-foreground">New partition on {disk}</p>
-      <div className="flex gap-3">
-        {[
-          { label: "Start", value: start, setter: setStart, placeholder: "1MiB or 0%" },
-          { label: "End", value: end, setter: setEnd, placeholder: "100% or 50GiB" },
-        ].map(({ label, value, setter, placeholder }) => (
-          <div key={label} className="flex flex-1 flex-col gap-1.5">
-            <label className="text-2xs text-muted-foreground">{label}</label>
-            <input
-              value={value}
-              onChange={(e) => setter(e.target.value)}
-              placeholder={placeholder}
-              className="rounded-lg border border-glass-border bg-background/55 px-3 py-1.5 text-xs font-mono text-foreground outline-none focus:border-primary/40"
-            />
-          </div>
-        ))}
-      </div>
-      <p className="text-2xs text-muted-foreground/60">
-        Use % for proportional (e.g. 0%, 100%) or size units (1MiB, 50GiB).
-      </p>
-      <div className="flex items-center justify-end gap-1.5">
-        <button
-          onClick={onCancel}
-          className="rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={() => onCreate(start, end)}
-          disabled={isPending}
-          className="rounded-lg bg-primary/20 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/30 disabled:opacity-50"
-        >
-          {isPending ? "Creating…" : "Create"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── partition row ────────────────────────────────────────────────────────────
-
-function PartitionRow({
-  partition,
-  onFormat,
-  onMount,
-  onUnmount,
-  onDelete,
-}: {
-  partition: DiskPartition;
-  onFormat: () => void;
-  onMount: () => void;
-  onUnmount: () => void;
-  onDelete: () => void;
-}) {
-  const isMounted = Boolean(partition.mountpoint);
-
-  return (
-    <div className="grid grid-cols-[1.4fr_0.9fr_0.8fr_1.2fr_auto] items-center gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-background/30">
-      <div className="flex items-center gap-2 min-w-0">
-        <div className={cn("size-2 shrink-0 rounded-sm", fsColor(partition.fstype))} />
-        <span className="font-mono font-medium text-foreground truncate">{partition.device}</span>
-      </div>
-      <span className="text-muted-foreground/80">{partition.fstype ?? <span className="text-muted-foreground/40">—</span>}</span>
-      <span className="font-mono text-muted-foreground/80">{formatBytes(partition.sizeBytes)}</span>
-      <span className={cn("font-mono truncate", isMounted ? "text-status-green" : "text-muted-foreground/40")}>
-        {partition.mountpoint ?? "—"}
-      </span>
-      <div className="flex items-center gap-1">
-        <button
-          onClick={onFormat}
-          title="Format"
-          className="rounded-md p-1 text-muted-foreground/50 transition-colors hover:bg-background/60 hover:text-status-amber"
-        >
-          <ArrowSyncRegular className="size-3.5" />
-        </button>
-        {isMounted ? (
-          <button
-            onClick={onUnmount}
-            title="Unmount"
-            className="rounded-md p-1 text-muted-foreground/50 transition-colors hover:bg-background/60 hover:text-foreground"
-          >
-            <ArrowUploadRegular className="size-3.5" />
-          </button>
-        ) : (
-          <button
-            onClick={onMount}
-            title="Mount"
-            className="rounded-md p-1 text-muted-foreground/50 transition-colors hover:bg-background/60 hover:text-primary"
-          >
-            <ArrowDownloadRegular className="size-3.5" />
-          </button>
-        )}
-        <button
-          onClick={onDelete}
-          title="Delete partition"
-          className="rounded-md p-1 text-muted-foreground/50 transition-colors hover:bg-background/60 hover:text-status-red"
-        >
-          <DeleteRegular className="size-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─── disk detail panel ────────────────────────────────────────────────────────
-
-type ActiveForm =
-  | { type: "format"; device: string }
-  | { type: "mount"; device: string }
-  | { type: "create-partition" }
+type Pending =
+  | { kind: "format"; partition: DiskPartition }
+  | { kind: "mount"; partition: DiskPartition }
+  | { kind: "wipe" }
   | null;
 
-function DiskDetail({ disk }: { disk: DiskDevice }) {
-  const [activeForm, setActiveForm] = useState<ActiveForm>(null);
-  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-  const [pendingFormat, setPendingFormat] = useState<{ filesystem: DiskFilesystem; label: string } | null>(null);
+const FORMATS: { id: DiskFilesystem; label: string; detail: string; recommended?: boolean }[] = [
+  { id: "ext4", label: "ext4", detail: "Best for the server and its apps", recommended: true },
+  { id: "exfat", label: "exFAT", detail: "Also opens on Windows and Mac" },
+  { id: "ntfs", label: "NTFS", detail: "For a disk you move to Windows" },
+];
 
-  const formatMutation = useDiskFormat();
-  const mountMutation = useDiskMount();
-  const unmountMutation = useDiskUnmount();
-  const createPartitionMutation = useDiskCreatePartition();
-  const deletePartitionMutation = useDiskDeletePartition();
-  const wipeMutation = useDiskWipe();
+function mountPathFor(name: string) {
+  const clean = name.trim().replace(/[^A-Za-z0-9 _-]/g, "").trim();
+  return clean ? `/DATA/${clean}` : null;
+}
 
-  const anyPending =
-    formatMutation.isPending ||
-    mountMutation.isPending ||
-    unmountMutation.isPending ||
-    createPartitionMutation.isPending ||
-    deletePartitionMutation.isPending ||
-    wipeMutation.isPending;
+/** "Format a partition": pick a format and a name, then confirm with the password. */
+function FormatDialog({
+  partition,
+  diskName,
+  usedBytes,
+  onClose,
+}: {
+  partition: DiskPartition;
+  diskName: string;
+  usedBytes: number | null;
+  onClose: () => void;
+}) {
+  const format = useDiskFormat();
+  const mount = useDiskMount();
+  const [filesystem, setFilesystem] = useState<DiskFilesystem>("ext4");
+  const [name, setName] = useState(partition.label ?? "");
+  const [mountAtStart, setMountAtStart] = useState(true);
+  const mountPath = mountPathFor(name);
+  const shownName = partition.label ?? partition.name;
+  const busy = format.isPending || mount.isPending;
 
-  async function handleConfirm() {
-    if (!confirmState) return;
+  async function submit() {
     try {
-      if (confirmState.type === "format") {
-        await formatMutation.mutateAsync({
-          device: confirmState.device,
-          filesystem: confirmState.filesystem,
-          label: confirmState.label || undefined,
-        });
-        toast.success(`Formatted ${confirmState.device} as ${confirmState.filesystem}`);
-      } else if (confirmState.type === "delete") {
-        await deletePartitionMutation.mutateAsync({ device: confirmState.device });
-        toast.success(`Deleted partition ${confirmState.device}`);
-      } else if (confirmState.type === "wipe") {
-        await wipeMutation.mutateAsync({ disk: confirmState.disk });
-        toast.success(`Wiped disk ${confirmState.disk}`);
+      await format.mutateAsync({ device: partition.device, filesystem, label: name.trim() || undefined });
+      if (mountAtStart && mountPath) {
+        await mount.mutateAsync({ device: partition.device, mountPoint: mountPath, addToFstab: true });
       }
-    } catch (e) {
-      // Closing the password prompt is an answer, not a fault. Reporting it as
-      // one tells the user something broke when they are the one who stopped it.
-      if (!isElevationCancelled(e)) {
-        toast.error(e instanceof Error ? e.message : "Action failed");
-      }
-    } finally {
-      setConfirmState(null);
-      setPendingFormat(null);
-      setActiveForm(null);
-    }
-  }
-
-  function handleFormatSubmit(filesystem: DiskFilesystem, label: string) {
-    if (activeForm?.type !== "format") return;
-    setPendingFormat({ filesystem, label });
-    setConfirmState({ type: "format", device: activeForm.device, filesystem, label });
-    setActiveForm(null);
-  }
-
-  async function handleMount(mountPoint: string, addToFstab: boolean) {
-    if (activeForm?.type !== "mount") return;
-    try {
-      await mountMutation.mutateAsync({ device: activeForm.device, mountPoint, addToFstab });
-      toast.success(`Mounted ${activeForm.device} at ${mountPoint}`);
-      setActiveForm(null);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Mount failed");
-    }
-  }
-
-  async function handleUnmount(device: string) {
-    try {
-      await unmountMutation.mutateAsync({ device });
-      toast.success(`Unmounted ${device}`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Unmount failed");
-    }
-  }
-
-  async function handleCreatePartition(start: string, end: string) {
-    try {
-      await createPartitionMutation.mutateAsync({ disk: disk.device, start, end });
-      toast.success("Partition created");
-      setActiveForm(null);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Create failed");
+      toast.success(`${shownName} is formatted as ${filesystem}`);
+      onClose();
+    } catch (error) {
+      if (!isElevationCancelled(error)) toast.error(error instanceof Error ? error.message : "The format didn’t finish.");
     }
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3">
-      {/* Disk header */}
-      <div className={cn(PANEL_INSET, "flex items-center gap-3 px-4 py-3")}>
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-glass-border bg-background/55">
-          <HardDriveRegular className="size-4 text-primary" />
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent showCloseButton={false} className="gap-[18px] p-7 pb-6 font-sans sm:max-w-[600px]">
+        <div className="flex items-center gap-3.5">
+          <HomeioIcon name="disk-nvme" size={56} />
+          <div className="flex min-w-0 flex-col gap-1">
+            <DialogTitle className="text-[28px] leading-tight font-extrabold tracking-[-0.02em]">Format {shownName}</DialogTitle>
+            <DialogDescription className="text-[15px] font-medium text-fg-2">
+              {partition.name} on the {diskName.toLowerCase()} · {formatDiskSize(partition.sizeBytes)}
+            </DialogDescription>
+          </div>
         </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-foreground">
-            {disk.model ?? disk.device}
-          </p>
-          <p className="font-mono text-2xs text-muted-foreground/70">
-            {disk.device} · {formatBytes(disk.sizeBytes)} · {MEDIA_BADGE[disk.mediaType]?.label ?? "Disk"}
-          </p>
-        </div>
-        {disk.serial && (
-          <span className="font-mono text-2xs text-muted-foreground/50">{disk.serial}</span>
-        )}
-      </div>
-
-      {/* Partition bar */}
-      {disk.partitions.length > 0 && (
-        <PartitionBar partitions={disk.partitions} totalBytes={disk.sizeBytes} />
-      )}
-
-      {/* Partition table */}
-      <div className={cn(PANEL_INSET, "overflow-hidden")}>
-        <div className="grid grid-cols-[1.4fr_0.9fr_0.8fr_1.2fr_auto] gap-3 border-b border-glass-border/50 px-4 py-2 text-3xs font-semibold uppercase tracking-[0.14em] text-muted-foreground/50">
-          <span>Partition</span>
-          <span>Filesystem</span>
-          <span>Size</span>
-          <span>Mount Point</span>
-          <span />
-        </div>
-
-        {disk.partitions.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground/60">
-            No partitions found
-          </p>
-        ) : (
-          <div className="divide-y divide-glass-border/40">
-            {disk.partitions.map((partition) => (
-              <PartitionRow
-                key={partition.name}
-                partition={partition}
-                onFormat={() => setActiveForm({ type: "format", device: partition.device })}
-                onMount={() => setActiveForm({ type: "mount", device: partition.device })}
-                onUnmount={() => handleUnmount(partition.device)}
-                onDelete={() => setConfirmState({ type: "delete", device: partition.device })}
-              />
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-extrabold">Format</span>
+          <div role="radiogroup" aria-label="Format" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {FORMATS.map((item) => (
+              <label
+                key={item.id}
+                className={cn(
+                  "flex cursor-pointer flex-col gap-1 rounded-[18px] border-2 p-3.5",
+                  filesystem === item.id ? "border-accent-fill bg-accent-soft" : "border-line hover:bg-hover",
+                )}
+              >
+                <input type="radio" name="format" className="peer sr-only" checked={filesystem === item.id} onChange={() => setFilesystem(item.id)} />
+                <span className="flex flex-wrap items-center gap-2 text-base font-extrabold">
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-[18px] shrink-0 rounded-full",
+                      filesystem === item.id ? "border-[6px] border-accent-fill" : "border-2 border-fg-2",
+                    )}
+                  />
+                  {item.label}
+                  {item.recommended ? (
+                    <span className="flex h-6 items-center rounded-full bg-ok-soft px-2.5 text-xs font-extrabold text-ok-ink">Recommended</span>
+                  ) : null}
+                </span>
+                <span className="text-[13px] font-semibold text-fg-2">{item.detail}</span>
+              </label>
             ))}
           </div>
-        )}
+        </div>
+        <label className="flex flex-col gap-2 text-sm font-extrabold">
+          Name
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={16}
+            className="h-12 rounded-[14px] border border-line-strong bg-surface px-4 text-[15px] font-semibold outline-none focus:border-2 focus:border-accent-fill"
+          />
+        </label>
+        {mountPath ? (
+          <div className="flex items-center gap-3">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-[15px] font-extrabold">Mount at {mountPath} when the server starts</span>
+              <span className="text-[13px] font-semibold text-fg-2">Apps that keep data there find it after every restart.</span>
+            </span>
+            <Switch checked={mountAtStart} onCheckedChange={setMountAtStart} aria-label={`Mount at ${mountPath} when the server starts`} />
+          </div>
+        ) : null}
+        <div role="alert" className="flex gap-3 rounded-[18px] bg-danger-soft px-4 py-3.5 text-danger-ink">
+          <span className="text-lg font-black">!</span>
+          <span className="flex flex-col gap-0.5">
+            <span className="text-[15px] font-extrabold">
+              {usedBytes ? `Erases ${formatDiskSize(usedBytes)} of files on ${shownName}` : `Erases everything on ${shownName}`}
+            </span>
+            <span className="text-[13px] font-semibold">
+              {partition.mountpoint ? `Apps reading ${partition.mountpoint} lose it while it runs.` : "It can’t be undone."}
+            </span>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="min-w-0 flex-1 text-[13px] font-semibold text-fg-2">Next, you confirm with your password.</span>
+          <button type="button" onClick={onClose} disabled={busy} className={cn(PILL, "bg-surface-2 hover:bg-surface-3")}>
+            Cancel
+          </button>
+          <button type="button" onClick={() => void submit()} disabled={busy} className={cn(PILL, "bg-[#D92D20] font-extrabold text-white hover:brightness-110")}>
+            {busy ? "Formatting…" : "Format…"}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MountDialog({ partition, onClose }: { partition: DiskPartition; onClose: () => void }) {
+  const mount = useDiskMount();
+  const [path, setPath] = useState(mountPathFor(partition.label ?? partition.name) ?? "/DATA/Disk");
+  const [atStart, setAtStart] = useState(true);
+
+  async function submit() {
+    try {
+      await mount.mutateAsync({ device: partition.device, mountPoint: path.trim(), addToFstab: atStart });
+      toast.success(`${partition.label ?? partition.name} is at ${path.trim()}`);
+      onClose();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The mount didn’t work.");
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent showCloseButton={false} className="gap-4 font-sans sm:max-w-[480px]">
+        <DialogTitle className="text-[28px] leading-tight font-extrabold tracking-[-0.02em]">Mount {partition.label ?? partition.name}</DialogTitle>
+        <DialogDescription className="text-[15px] font-medium text-fg-2">Its files then show in Files at this folder.</DialogDescription>
+        <label className="flex flex-col gap-2 text-sm font-extrabold">
+          Folder
+          <input
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+            className="h-12 rounded-[14px] border border-line-strong bg-surface px-4 font-mono text-[15px] outline-none focus:border-2 focus:border-accent-fill"
+          />
+        </label>
+        <div className="flex items-center gap-3">
+          <span className="min-w-0 flex-1 text-[15px] font-extrabold">Mount it when the server starts</span>
+          <Switch checked={atStart} onCheckedChange={setAtStart} aria-label="Mount it when the server starts" />
+        </div>
+        <div className="flex justify-end gap-2.5">
+          <button type="button" onClick={onClose} className={cn(PILL, "bg-surface-2 hover:bg-surface-3")}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={mount.isPending || !path.trim().startsWith("/")}
+            className={cn(PILL, "bg-accent-fill font-extrabold text-white hover:brightness-110")}
+          >
+            {mount.isPending ? "Mounting…" : "Mount"}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DiskDetail({
+  disk,
+  name,
+  smart,
+  volumes,
+  readOnly,
+}: {
+  disk: DiskDevice;
+  name: string;
+  smart: DiskMonitorEntry | undefined;
+  volumes: StorageVolumeMetrics[];
+  readOnly: boolean;
+}) {
+  const [pending, setPending] = useState<Pending>(null);
+  const unmount = useDiskUnmount();
+  const wipe = useDiskWipe();
+  const create = useDiskCreatePartition();
+  const system = isSystemDisk(disk);
+  const partitioned = disk.partitions.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
+  const free = disk.sizeBytes ? disk.sizeBytes - partitioned : 0;
+  const hasFree = disk.sizeBytes !== null && free > disk.sizeBytes * 0.01 && free > 64 * MIB;
+  const subtitle = [disk.name, disk.model, formatDiskSize(disk.sizeBytes), smartLine(smart)].filter(Boolean).join(" · ");
+
+  async function run(action: () => Promise<unknown>, done: string) {
+    try {
+      await action();
+      toast.success(done);
+    } catch (error) {
+      if (!isElevationCancelled(error)) toast.error(error instanceof Error ? error.message : "That didn’t work.");
+    }
+  }
+
+  const tiles = [
+    smart?.temperatureCelsius != null ? { icon: "metric-temperature" as const, label: "Temperature", value: `${smart.temperatureCelsius} °C`, hint: "Right now" } : null,
+    smart?.powerOnHours != null
+      ? {
+          icon: "clock" as const,
+          label: "Powered on",
+          value: `${smart.powerOnHours.toLocaleString()} h`,
+          hint: smart.powerOnHours < 24 * 45 ? `About ${Math.max(1, Math.round(smart.powerOnHours / 24))} days` : `About ${Math.round(smart.powerOnHours / (24 * 30))} months`,
+        }
+      : null,
+    smart?.health && smart.health !== "unknown"
+      ? {
+          icon: "category-security" as const,
+          label: "Health",
+          value: smart.health === "healthy" ? "Good" : "Errors",
+          hint: smart.health === "healthy" ? "SMART check passed" : "SMART reports errors",
+        }
+      : null,
+  ].filter((tile): tile is NonNullable<typeof tile> => tile !== null);
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto py-[18px] pr-5 pl-1">
+      <div className="flex flex-wrap items-end gap-2.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h1 className="truncate text-[32px] leading-tight font-extrabold tracking-[-0.02em]">{name}</h1>
+          <span className="truncate text-sm font-semibold text-fg-2">{subtitle}</span>
+        </div>
+        {!system ? (
+          <button type="button" disabled={readOnly} onClick={() => setPending({ kind: "wipe" })} className={cn(PILL, "bg-surface-2 hover:bg-surface-3")}>
+            Wipe disk
+          </button>
+        ) : null}
       </div>
 
-      {/* Inline forms */}
-      {activeForm?.type === "format" && (
-        <FormatForm
-          device={activeForm.device}
-          onFormat={handleFormatSubmit}
-          onCancel={() => setActiveForm(null)}
-        />
-      )}
+      <PartitionBar disk={disk} volumes={volumes} />
 
-      {activeForm?.type === "mount" && (
-        <MountForm
-          device={activeForm.device}
-          onMount={handleMount}
-          onCancel={() => setActiveForm(null)}
-          isPending={mountMutation.isPending}
-        />
-      )}
-
-      {activeForm?.type === "create-partition" && (
-        <CreatePartitionForm
-          disk={disk.device}
-          onCreate={handleCreatePartition}
-          onCancel={() => setActiveForm(null)}
-          isPending={createPartitionMutation.isPending}
-        />
-      )}
-
-      {/* Confirm banner */}
-      {confirmState && (
-        <ConfirmBanner
-          state={confirmState}
-          onConfirm={handleConfirm}
-          onCancel={() => { setConfirmState(null); setPendingFormat(null); }}
-          isPending={anyPending}
-        />
-      )}
-
-      {/* Disk-level actions */}
-      <div className="flex items-center justify-between">
-        <button
-          onClick={() => setActiveForm({ type: "create-partition" })}
-          disabled={anyPending}
-          className="flex items-center gap-1.5 rounded-xl border border-glass-border bg-background/40 px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground disabled:opacity-40"
-        >
-          <AddRegular className="size-3.5" />
-          Create Partition
-        </button>
-        <button
-          onClick={() => setConfirmState({ type: "wipe", disk: disk.device })}
-          disabled={anyPending}
-          className="flex items-center gap-1.5 rounded-xl border border-status-red/25 bg-status-red/8 px-3 py-2 text-xs text-status-red transition-colors hover:bg-status-red/15 disabled:opacity-40"
-        >
-          <WarningRegular className="size-3.5" />
-          Wipe Disk
-        </button>
+      <div className="overflow-x-auto rounded-[20px] bg-surface shadow-[var(--shadow-hairline)]">
+        <div className="min-w-[700px]">
+          <div className="grid h-10 grid-cols-[1.4fr_0.7fr_1.2fr_0.8fr_1fr_196px] items-center border-b border-line px-4 text-[13px] font-bold text-fg-2">
+            <span>Partition</span>
+            <span>Format</span>
+            <span>Mounted at</span>
+            <span>Size</span>
+            <span>Used</span>
+            <span />
+          </div>
+          {disk.partitions.map((partition) => {
+            const used = usedOn(partition, volumes);
+            const isRoot = partition.mountpoint === "/" || partition.mountpoint === "/boot" || partition.mountpoint === "/boot/efi";
+            return (
+              <div key={partition.name} className="grid min-h-[52px] grid-cols-[1.4fr_0.7fr_1.2fr_0.8fr_1fr_196px] items-center border-b border-line px-4 text-sm font-semibold last:border-b-0">
+                <span className="flex min-w-0 items-center gap-2 font-extrabold">
+                  <span className="size-2.5 shrink-0 rounded-[3px] bg-accent-fill" />
+                  <span className="truncate">{partitionName(partition)}</span>
+                </span>
+                <span>{partition.fstype ?? "–"}</span>
+                <span className="truncate font-mono text-[13px]">{partition.mountpoint ?? "Not mounted"}</span>
+                <span>{formatDiskSize(partition.sizeBytes)}</span>
+                <span>{used !== null ? `${formatDiskSize(used)} used` : "–"}</span>
+                <span className="flex justify-end gap-1.5">
+                  {!isRoot ? (
+                    <>
+                      <button type="button" disabled={readOnly} onClick={() => setPending({ kind: "format", partition })} className={SMALL}>
+                        Format
+                      </button>
+                      {partition.mountpoint ? (
+                        <button
+                          type="button"
+                          disabled={readOnly || unmount.isPending}
+                          onClick={() => void run(() => unmount.mutateAsync({ device: partition.device }), `${partition.label ?? partition.name} is unmounted`)}
+                          className={SMALL}
+                        >
+                          Unmount
+                        </button>
+                      ) : (
+                        <button type="button" disabled={readOnly || !partition.fstype} onClick={() => setPending({ kind: "mount", partition })} className={SMALL}>
+                          Mount
+                        </button>
+                      )}
+                    </>
+                  ) : null}
+                </span>
+              </div>
+            );
+          })}
+          {hasFree ? (
+            <div className="grid min-h-[52px] grid-cols-[1.4fr_0.7fr_1.2fr_0.8fr_1fr_196px] items-center px-4 text-sm font-semibold text-fg-2">
+              <span className="flex items-center gap-2 font-extrabold">
+                <span className="size-2.5 shrink-0 rounded-[3px] border-2 border-dashed border-fg-2" />
+                Free space
+              </span>
+              <span>–</span>
+              <span>Not used yet</span>
+              <span>{formatDiskSize(free)}</span>
+              <span>–</span>
+              <span className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={readOnly || create.isPending}
+                  onClick={() =>
+                    void run(
+                      () => create.mutateAsync({ disk: disk.device, start: `${Math.ceil(partitioned / MIB) + 1}MiB`, end: "100%" }),
+                      "A partition fills the free space",
+                    )
+                  }
+                  className={SMALL}
+                >
+                  Create partition
+                </button>
+              </span>
+            </div>
+          ) : null}
+          {disk.partitions.length === 0 && !hasFree ? (
+            <p className="px-4 py-4 text-sm font-semibold text-fg-2">No partition on this disk.</p>
+          ) : null}
+        </div>
       </div>
+
+      {tiles.length > 0 ? (
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {tiles.map((tile) => (
+            <div key={tile.label} className="flex flex-col gap-1 rounded-[20px] bg-surface px-4 py-3.5 shadow-[var(--shadow-hairline)]">
+              <span className="flex items-center gap-2 text-[13px] font-bold text-fg-2">
+                <HomeioIcon name={tile.icon} size={24} />
+                {tile.label}
+              </span>
+              <span className="text-[22px] font-extrabold">{tile.value}</span>
+              <span className="text-xs font-semibold text-fg-2">{tile.hint}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {pending?.kind === "format" ? (
+        <FormatDialog
+          partition={pending.partition}
+          diskName={name}
+          usedBytes={usedOn(pending.partition, volumes)}
+          onClose={() => setPending(null)}
+        />
+      ) : null}
+      {pending?.kind === "mount" ? <MountDialog partition={pending.partition} onClose={() => setPending(null)} /> : null}
+      <AlertDialog open={pending?.kind === "wipe"} onOpenChange={(open) => !open && setPending(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Wipe the {name.toLowerCase()}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Every partition and every file on {disk.name} is erased. Next, you confirm with your password.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-danger-fill text-white hover:brightness-110"
+              onClick={() => void run(() => wipe.mutateAsync({ disk: disk.device }), `${name} is wiped`)}
+            >
+              Wipe disk
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
-// ─── DiskManager (root) ───────────────────────────────────────────────────────
-
 export function DiskManager() {
-  const { data, isLoading, refetch, isRefetching } = useDisks();
-  const [selectedDisk, setSelectedDisk] = useState<string | null>(null);
+  const { data, isLoading } = useDisks();
+  const monitor = useDiskMonitor(true);
+  const { data: metrics } = useSystemMetrics();
+  const unmount = useDiskUnmount();
+  const [selected, setSelected] = useState<string | null>(null);
 
   const disks = data?.disks ?? [];
-  const active = disks.find((d) => d.name === selectedDisk) ?? disks[0] ?? null;
+  const names = diskNames(disks);
+  const inside = disks.filter((disk) => !isPluggedIn(disk));
+  const plugged = disks.filter(isPluggedIn);
+  // A second disk is what you came for, more often than the system one.
+  const active =
+    disks.find((disk) => disk.name === selected) ?? inside.find((disk) => !isSystemDisk(disk)) ?? disks[0] ?? null;
+  const smartFor = (disk: DiskDevice) => monitor.data?.disks.find((entry) => entry.name === disk.name);
+  const volumes = metrics?.storage?.volumes ?? [];
+
+  async function eject(disk: DiskDevice) {
+    try {
+      for (const partition of disk.partitions.filter((entry) => entry.mountpoint)) {
+        await unmount.mutateAsync({ device: partition.device });
+      }
+      toast.success(`${names.get(disk.name)} can be unplugged`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "It didn’t eject.");
+    }
+  }
+
+  const item = (disk: DiskDevice) => (
+    <DiskListItem
+      key={disk.name}
+      disk={disk}
+      name={names.get(disk.name) ?? disk.name}
+      smart={smartFor(disk)}
+      selected={disk.name === active?.name}
+      onSelect={() => setSelected(disk.name)}
+      onEject={isPluggedIn(disk) && !data?.readOnly ? () => void eject(disk) : undefined}
+    />
+  );
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-glass-border/60 px-4 py-2.5">
-        <span className="text-sm font-medium text-foreground">
-          {isLoading ? "Loading…" : `${disks.length} disk${disks.length !== 1 ? "s" : ""} detected`}
-        </span>
-        <button
-          onClick={() => refetch()}
-          disabled={isRefetching}
-          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground disabled:opacity-50"
-        >
-          <ArrowSyncRegular className={cn("size-3.5", isRefetching && "animate-spin")} />
-          Refresh
-        </button>
-      </div>
-
-      {data?.readOnly ? (
-        <p className="shrink-0 border-b border-glass-border/60 px-4 py-2 text-[11px] text-muted-foreground">
-          Homeio runs in Docker, so disks are shown read-only: formatting, partitioning, mounting and
-          wiping need the script install on the host.
-        </p>
-      ) : null}
-
-      {/* Body */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Disk list sidebar */}
-        <div className="flex w-52 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-glass-border/60 p-2">
-          {isLoading ? (
-            <p className="px-3 py-4 text-center text-xs text-muted-foreground/60">Detecting disks…</p>
-          ) : disks.length === 0 ? (
-            <p className="px-3 py-4 text-center text-xs text-muted-foreground/60">
-              {data?.unavailableReason ?? "No disks found"}
+    <div className="flex h-full px-3 pb-3 font-sans text-fg">
+      <div className="@container/disks flex min-h-0 flex-1 overflow-hidden rounded-[22px] bg-bg">
+        <nav aria-label="Disks" className="flex w-[300px] shrink-0 flex-col gap-1 overflow-y-auto px-3 py-4">
+          {isLoading ? <p className="px-3 py-2 text-sm font-semibold text-fg-2">Looking for disks…</p> : null}
+          {inside.length > 0 ? <span className="px-3 pt-1 pb-2 text-xs font-extrabold text-fg-2">Inside the box</span> : null}
+          {inside.map(item)}
+          {plugged.length > 0 ? <span className="px-3 pt-3.5 pb-2 text-xs font-extrabold text-fg-2">Plugged in</span> : null}
+          {plugged.map(item)}
+          {!isLoading && disks.length === 0 ? (
+            <p className="px-3 py-2 text-sm font-semibold text-fg-2">{data?.unavailableReason ?? "No disks found."}</p>
+          ) : null}
+          {data?.readOnly ? (
+            <p className="mt-auto px-3 pt-4 text-xs font-semibold text-fg-2">
+              Homeio runs in Docker here, so disks are shown read-only: formatting, partitioning, mounting and wiping need
+              the script install on the host.
             </p>
-          ) : (
-            disks.map((disk) => (
-              <DiskCard
-                key={disk.name}
-                disk={disk}
-                selected={disk.name === (active?.name ?? "")}
-                onClick={() => setSelectedDisk(disk.name)}
-              />
-            ))
-          )}
-        </div>
-
-        {/* Detail panel */}
+          ) : null}
+        </nav>
         {active ? (
-          // disabled on a fieldset disables every button inside it.
-          <fieldset disabled={data?.readOnly} className="m-0 flex min-w-0 flex-1 border-0 p-0">
-            <DiskDetail key={active.name} disk={active} />
-          </fieldset>
+          <DiskDetail
+            key={active.name}
+            disk={active}
+            name={names.get(active.name) ?? active.name}
+            smart={smartFor(active)}
+            volumes={volumes}
+            readOnly={Boolean(data?.readOnly)}
+          />
         ) : (
-          <div className="flex flex-1 items-center justify-center">
-            <div className="flex flex-col items-center gap-2 text-center">
-              <HardDriveRegular className="size-10 text-muted-foreground/20" />
-              <p className="text-sm text-muted-foreground/60">Select a disk</p>
-            </div>
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+            <HomeioIcon name="data-disk" size={72} className="opacity-60" />
+            <p className="text-[15px] font-semibold text-fg-2">{isLoading ? "Looking for disks…" : "No disk to show."}</p>
           </div>
         )}
       </div>

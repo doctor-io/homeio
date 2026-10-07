@@ -466,6 +466,7 @@ export function AppStore({
       <UninstallAppDialog
         open={Boolean(uninstallTarget)}
         appName={uninstallTarget?.name ?? null}
+        logoUrl={uninstallTarget?.logoUrl ?? null}
         isSubmitting={uninstallPending}
         error={uninstallError}
         onOpenChange={(open) => {

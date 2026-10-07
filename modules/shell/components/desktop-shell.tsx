@@ -119,6 +119,7 @@ function DesktopShellInner() {
     appId?: string;
   } | null>(null);
   const [recentActions, setRecentActions] = useState<RecentCommandAction[]>([]);
+  const [filesOpenRequest, setFilesOpenRequest] = useState<{ nonce: number; path: string[] } | null>(null);
   const [terminalCommandRequest, setTerminalCommandRequest] = useState<{
     id: number;
     command: string;
@@ -524,7 +525,7 @@ function DesktopShellInner() {
   // contents here.
   const windowBodies: Record<DesktopWindowId, DesktopWindowBody> = {
     files: {
-      render: () => <FileManager />,
+      render: () => <FileManager openRequest={filesOpenRequest} />,
     },
     settings: {
       render: () => (
@@ -720,6 +721,10 @@ function DesktopShellInner() {
             onOpenApp={(target, tab) => {
               setAppWindowTarget({ target, tab });
               openWindow("app");
+            }}
+            onOpenFilesAt={(path) => {
+              setFilesOpenRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, path }));
+              openWindow("files");
             }}
             onOpenTerminal={({ containerName }) =>
               requestTerminalCommand(
