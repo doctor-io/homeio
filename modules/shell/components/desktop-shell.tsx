@@ -55,6 +55,8 @@ import {
 } from "@/modules/shell/window-manager/window-manager";
 import { useExitTransition } from "@/modules/shell/hooks/useExitTransition";
 import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
+import { SnapLayer } from "@/modules/shell/components/snap-layer";
+import { snapStore } from "@/modules/shell/window-manager/snap";
 import { toast } from "sonner";
 import { ConnectionLostScreen } from "./connection-lost-screen";
 import { DesktopWallpaper } from "./desktop-wallpaper";
@@ -260,6 +262,8 @@ function DesktopShellInner() {
       delete closeTimersRef.current[id];
     }
     dispatchWindows({ type: "closed", id });
+    // A closed window gives its zone back; it opens floating next time.
+    snapStore.release(id);
   }, []);
 
   const closeWindow = useCallback(
@@ -658,6 +662,7 @@ function DesktopShellInner() {
         return (
           <Window
             key={spec.id}
+            id={spec.id}
             title={body.title ?? spec.title}
             icon={spec.icon}
             state={
@@ -681,6 +686,14 @@ function DesktopShellInner() {
           </Window>
         );
       })}
+
+      <SnapLayer
+        isVisible={(id) =>
+          windows.order.includes(id as DesktopWindowId) &&
+          !windows.minimized.includes(id as DesktopWindowId) &&
+          !windows.closing.includes(id as DesktopWindowId)
+        }
+      />
 
       {calendar.mounted || notificationCenter.mounted ? (
         <div

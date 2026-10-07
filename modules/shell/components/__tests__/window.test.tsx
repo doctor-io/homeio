@@ -6,6 +6,7 @@ import { TASKBAR_CLEARANCE, Window } from "@/modules/shell/components/window";
 
 function renderWindow(overrides: Partial<React.ComponentProps<typeof Window>> = {}) {
   const props = {
+    id: "store",
     title: "App Store",
     icon: "app-store" as const,
     state: "open" as const,

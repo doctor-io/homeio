@@ -4,11 +4,23 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
 import { WindowHeaderSlotsContext } from "@/components/ui/window-leading-slot";
+import {
+  TASKBAR_CLEARANCE,
+  edgeZone,
+  snapStore,
+  useSnapState,
+  workArea,
+  zoneRect,
+  type SnapLayout,
+  type SnapZone,
+} from "@/modules/shell/window-manager/snap";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type WindowState = "open" | "closing" | "minimized";
 
 type WindowProps = {
+  /** Which window this is, for snapping. */
+  id: string;
   title: string;
   /** Second, quieter part of the title (a path, an app name). */
   subtitle?: string;
@@ -31,8 +43,7 @@ type WindowProps = {
   bare?: boolean;
 };
 
-/** Floating taskbar: 60px island + 12px gap below and above. */
-export const TASKBAR_CLEARANCE = 84;
+export { TASKBAR_CLEARANCE } from "@/modules/shell/window-manager/snap";
 const SCREEN_GAP = 12;
 
 /** Below this width there is no room for a window to float; it fills the screen. */
@@ -43,6 +54,16 @@ const MIN_WINDOW_WIDTH = 420;
 const MIN_WINDOW_HEIGHT = 320;
 
 type Rect = { x: number; y: number; w: number; h: number };
+
+/** The snap bar cell or screen edge under the pointer while a title bar is dragged. */
+function snapTargetAt(clientX: number, clientY: number): SnapZone | null {
+  const cell = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-snap-zone]");
+  if (cell?.dataset.snapZone) {
+    const [layout, index] = cell.dataset.snapZone.split(":");
+    return { layout: layout as SnapLayout, index: Number(index) };
+  }
+  return edgeZone(clientX, window.innerWidth);
+}
 type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
 const EDGES: { edge: Edge; className: string }[] = [
@@ -56,12 +77,6 @@ const EDGES: { edge: Edge; className: string }[] = [
   { edge: "sw", className: "bottom-0 left-0 size-4 cursor-nesw-resize" },
 ];
 
-function workArea() {
-  return {
-    width: window.innerWidth,
-    height: window.innerHeight - TASKBAR_CLEARANCE,
-  };
-}
 
 /**
  * Sizes are requests, clamped to what the display can show: a window that
@@ -109,6 +124,7 @@ const CONTROL =
   "flex size-[34px] items-center justify-center rounded-full bg-window-control text-fg transition-colors hover:bg-pressed focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40";
 
 export function Window({
+  id,
   title,
   subtitle,
   icon,
@@ -131,6 +147,8 @@ export function Window({
   const [leadingSlot, setLeadingSlot] = useState<HTMLElement | null>(null);
   const [centerSlot, setCenterSlot] = useState<HTMLElement | null>(null);
   const headerSlots = useMemo(() => ({ leading: leadingSlot, center: centerSlot }), [leadingSlot, centerSlot]);
+  const snap = useSnapState();
+  const zone = snap.snapped[id];
   const gesture = useRef<{
     kind: "move" | Edge;
     startX: number;
@@ -157,17 +175,28 @@ export function Window({
   }, [defaultWidth, defaultHeight]);
 
   const fills = isMaximized || isCompact;
+  const snapped = zone && !fills ? zoneRect(zone, workArea(), snap.ratio) : null;
 
   const startGesture = useCallback(
     (kind: "move" | Edge, event: React.PointerEvent<HTMLElement>) => {
       if (event.button !== 0 || !rect || fills) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
-      gesture.current = { kind, startX: event.clientX, startY: event.clientY, startRect: rect };
+      let startRect = rect;
+      if (snapped) {
+        // Dragging a snapped window out takes it back to its floating size,
+        // under the pointer at the same share of the title bar.
+        const share = (event.clientX - snapped.x) / snapped.w;
+        startRect = { ...rect, x: event.clientX - rect.w * share, y: snapped.y };
+        setRect(startRect);
+        snapStore.release(id);
+      }
+      gesture.current = { kind, startX: event.clientX, startY: event.clientY, startRect };
+      if (kind === "move") snapStore.dragStart(id, title);
       setIsInteracting(true);
       onFocus();
     },
-    [fills, onFocus, rect],
+    [fills, id, onFocus, rect, snapped, title],
   );
 
   const moveGesture = useCallback((event: React.PointerEvent<HTMLElement>) => {
@@ -183,6 +212,7 @@ export function Window({
         x: Math.min(Math.max(active.startRect.x + dx, 80 - active.startRect.w), area.width - 80),
         y: Math.min(Math.max(active.startRect.y + dy, 0), area.height - 52),
       });
+      snapStore.dragOver(snapTargetAt(event.clientX, event.clientY));
     } else {
       setRect(resizeRect(active.startRect, active.kind, dx, dy));
     }
@@ -191,6 +221,11 @@ export function Window({
   const endGesture = useCallback((event: React.PointerEvent<HTMLElement>) => {
     if (!gesture.current) return;
     event.currentTarget.releasePointerCapture(event.pointerId);
+    // The floating rect stays as it was dropped, so the window gets that size back when it leaves the zone.
+    if (gesture.current.kind === "move") {
+      const landed = snapStore.dragEnd();
+      if (landed) setRect(gesture.current.startRect);
+    }
     gesture.current = null;
     setIsInteracting(false);
   }, []);
@@ -202,7 +237,9 @@ export function Window({
         right: isCompact ? 0 : SCREEN_GAP,
         bottom: TASKBAR_CLEARANCE,
       }
-    : rect
+    : snapped
+      ? { left: snapped.x, top: snapped.y, width: snapped.w, height: snapped.h }
+      : rect
       ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h }
       : { visibility: "hidden" };
 
@@ -219,7 +256,7 @@ export function Window({
         "backdrop-blur-[36px] backdrop-saturate-[1.8]",
         isCompact ? "rounded-none" : "rounded-[28px]",
         isFocused ? "shadow-[var(--shadow-window)]" : "shadow-[var(--shadow-float)]",
-        !isInteracting && "transition-[left,top,width,height,box-shadow] duration-200 ease-[var(--ease-open)]",
+        !isInteracting && !snap.resizing && "transition-[left,top,width,height,box-shadow] duration-200 ease-[var(--ease-open)]",
       )}
       style={{ ...placement, zIndex }}
       onPointerDownCapture={onFocus}
@@ -293,7 +330,7 @@ export function Window({
         <WindowHeaderSlotsContext.Provider value={headerSlots}>{children}</WindowHeaderSlotsContext.Provider>
       </div>
 
-      {!fills
+      {!fills && !snapped
         ? EDGES.map(({ edge, className }) => (
             <span
               key={edge}
