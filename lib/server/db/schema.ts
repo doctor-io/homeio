@@ -65,6 +65,8 @@ export const appStacks = pgTable(
     webUiUrl: text("web_ui_url"),
     /** Subdomain this app is published under when the tunnel is enabled. */
     tunnelSubdomain: text("tunnel_subdomain"),
+    /** Where this app keeps its data, fixed at install; null means STORE_APP_DATA_ROOT. */
+    appDataRoot: text("app_data_root"),
     envJson: jsonb("env_json").notNull().default({}),
     displayName: text("display_name"),
     iconUrl: text("icon_url"),

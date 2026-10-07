@@ -54,6 +54,17 @@ export function resolveStoreAppDataRoot() {
   return path.join(resolvedDataRoot, "AppData");
 }
 
+/**
+ * Where a new app keeps its data: AppData in the folder chosen at first run,
+ * or the default when none was chosen or it is the system disk itself.
+ */
+export function resolveAppDataRootFor(storageRoot: string | null) {
+  if (!storageRoot || !path.isAbsolute(storageRoot) || path.resolve(storageRoot) === "/") {
+    return resolveStoreAppDataRoot();
+  }
+  return path.join(path.resolve(storageRoot), "AppData");
+}
+
 export function resolveDataRootDirectory() {
   if (resolvedDataRoot) {
     return resolvedDataRoot;

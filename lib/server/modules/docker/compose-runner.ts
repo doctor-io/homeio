@@ -126,7 +126,10 @@ export function applyWebUiPortOverride(composeContent: string, webUiPort: number
   const updated = lines.map((line) => {
     if (replaced) return line;
 
-    const match = line.match(/^(\s*-\s*["']?)(\d+)(:\d+(?::\d+)?(?:\/[a-z]+)?["']?\s*)$/i);
+    // Short form `- "8000:80"`, or the long form's `published: "8000"` most CasaOS templates use.
+    const match =
+      line.match(/^(\s*-\s*["']?)(\d+)(:\d+(?::\d+)?(?:\/[a-z]+)?["']?\s*)$/i) ??
+      line.match(/^(\s*published:\s*["']?)(\d+)(["']?\s*(?:#.*)?)$/);
     if (!match) return line;
 
     replaced = true;
@@ -352,6 +355,8 @@ function resolveAppScopedBindSource(appDataRoot: string, appId: string, target: 
 
 function shouldRewriteAppDataBindSource(input: {
   appDataRoot: string;
+  /** Other app-data folders a template may name, like the /DATA/AppData CasaOS templates write. */
+  otherAppDataRoots?: string[];
   appId: string;
   source: string;
   target: string;
@@ -361,7 +366,8 @@ function shouldRewriteAppDataBindSource(input: {
     return false;
   }
 
-  if (!path.isAbsolute(input.source) || !isPathWithinRoot(input.source, input.appDataRoot)) {
+  const roots = [input.appDataRoot, ...(input.otherAppDataRoots ?? [])];
+  if (!path.isAbsolute(input.source) || !roots.some((root) => isPathWithinRoot(input.source, root))) {
     return false;
   }
 
@@ -844,10 +850,12 @@ export function normalizeComposeStorageBindings(
   options?: {
     appId?: string;
     strategy?: ComposeStorageMappingStrategy;
+    otherAppDataRoots?: string[];
   },
 ) {
   const strategy = options?.strategy ?? "legacy_named_source";
   const appId = options?.appId ?? "";
+  const otherAppDataRoots = options?.otherAppDataRoots;
 
   const lines = composeContent.split(/\r?\n/);
   const pathStack: Array<{ indent: number; key: string }> = [];
@@ -906,6 +914,7 @@ export function normalizeComposeStorageBindings(
         convertedNamedVolumes.add(volumeSpec.source);
       } else if (shouldRewriteAppDataBindSource({
         appDataRoot,
+        otherAppDataRoots,
         appId,
         source: volumeSpec.source,
         target: volumeSpec.target,
@@ -951,6 +960,7 @@ export function normalizeComposeStorageBindings(
       convertedNamedVolumes.add(source);
     } else if (shouldRewriteAppDataBindSource({
       appDataRoot,
+      otherAppDataRoots,
       appId,
       source,
       target,
@@ -990,6 +1000,9 @@ export function normalizeComposeStorageBindings(
   };
 }
 
+/** Where CasaOS templates write app data, whatever this server's own folder is. */
+const CASAOS_APP_DATA_ROOT = "/DATA/AppData";
+
 export async function materializeInlineStackFiles(input: {
   appId: string;
   stackName: string;
@@ -997,6 +1010,8 @@ export async function materializeInlineStackFiles(input: {
   env: Record<string, string>;
   webUiPort: number | null;
   storageMappingStrategy?: ComposeStorageMappingStrategy;
+  /** The app's own data folder; the default one when not given. */
+  appDataRoot?: string;
 }) {
   let composeContent = input.composeContent;
   if (input.webUiPort !== null) {
@@ -1005,10 +1020,12 @@ export async function materializeInlineStackFiles(input: {
 
   await ensureDataRootDirectories();
   const stacksRoot = resolveStoreStacksRoot();
-  const appDataRoot = resolveStoreAppDataRoot();
+  const defaultAppDataRoot = resolveStoreAppDataRoot();
+  const appDataRoot = input.appDataRoot ?? defaultAppDataRoot;
   const normalized = normalizeComposeStorageBindings(composeContent, stacksRoot, appDataRoot, {
     appId: input.appId,
     strategy: input.storageMappingStrategy,
+    otherAppDataRoots: [CASAOS_APP_DATA_ROOT, defaultAppDataRoot].filter((root) => root !== appDataRoot),
   });
   const ownershipOverrides = resolveComposeBindMountOwnershipOverrides(normalized.composeContent, {
     ...input.env,
@@ -1360,6 +1377,8 @@ export async function getComposeRuntimeInfo(input: {
 export async function cleanupComposeDataOnUninstall(input: {
   composePath: string;
   removeVolumes?: boolean;
+  /** The app's own data folder; the default one when not given. */
+  appDataRoot?: string | null;
 }) {
   const cleanupSummary: {
     bindMountDirectories: string[];
@@ -1391,7 +1410,7 @@ export async function cleanupComposeDataOnUninstall(input: {
     },
     async () => {
       const stacksRoot = resolveStoreStacksRoot();
-      const appDataRoot = resolveStoreAppDataRoot();
+      const appDataRoot = input.appDataRoot ?? resolveStoreAppDataRoot();
       const stackDir = path.dirname(input.composePath);
       const envPath = path.join(stackDir, ".env");
       const stackAppId = path.basename(stackDir);

@@ -33,6 +33,10 @@ vi.mock("@/lib/server/modules/store/custom-apps", () => ({
 
 vi.mock("@/lib/server/modules/store/docker-client", () => ({}));
 
+vi.mock("@/lib/server/modules/onboarding/repository", () => ({
+  findOnboardingRow: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@/lib/server/modules/apps/service", () => ({
   invalidateInstalledAppsCache: vi.fn(),
 }));

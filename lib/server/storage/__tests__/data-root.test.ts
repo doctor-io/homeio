@@ -46,4 +46,14 @@ describe("data-root storage resolution", () => {
       path.join(process.cwd(), "DATA", "Apps"),
     );
   });
+
+  it("puts new app data in AppData of the first-run folder, unless that is the system disk", async () => {
+    vi.resetModules();
+    const { resolveAppDataRootFor } = await import("@/lib/server/storage/data-root");
+
+    expect(resolveAppDataRootFor("/mnt/disk")).toBe("/mnt/disk/AppData");
+    expect(resolveAppDataRootFor("/")).toBe("/DATA/AppData");
+    expect(resolveAppDataRootFor(null)).toBe("/DATA/AppData");
+    expect(resolveAppDataRootFor("relative/path")).toBe("/DATA/AppData");
+  });
 });

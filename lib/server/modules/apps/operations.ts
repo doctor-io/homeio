@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { copyFile, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   cleanupComposeDataOnUninstall,
@@ -41,6 +41,8 @@ import {
 import { resolveInstalledComposePath } from "@/lib/server/modules/apps/installed-compose-path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { serverEnv } from "@/lib/server/env";
+import { findOnboardingRow } from "@/lib/server/modules/onboarding/repository";
+import { resolveAppDataRootFor, resolveStoreAppDataRoot } from "@/lib/server/storage/data-root";
 import type {
   InstalledStackConfig,
   StoreOperation,
@@ -614,6 +616,12 @@ async function runInstallOrRedeployOperation(
     message: "Materializing compose files",
   });
 
+  // A new app goes to the folder chosen at first run; an installed one stays
+  // where its data already is, whatever that choice became since.
+  const appDataRoot = isFreshInstall
+    ? await chooseNewAppDataRoot()
+    : (existingStack?.appDataRoot ?? undefined);
+
   const materialized = await materializeInlineStackFiles({
     appId: params.appId,
     stackName,
@@ -621,6 +629,7 @@ async function runInstallOrRedeployOperation(
     env: effectiveEnv,
     webUiPort: requestedPort,
     storageMappingStrategy,
+    appDataRoot,
   });
 
   await patchOperationAndEmit({
@@ -724,7 +733,29 @@ async function runInstallOrRedeployOperation(
     webUiPort: materialized.webUiPort,
     env: effectiveEnv,
     markInstalledAt: true,
+    ...(isFreshInstall ? { appDataRoot } : {}),
   });
+}
+
+/** The first-run folder when it can be written to, else the default one. */
+async function chooseNewAppDataRoot() {
+  const chosen = resolveAppDataRootFor((await findOnboardingRow())?.defaultStorageRoot ?? null);
+  const fallback = resolveStoreAppDataRoot();
+  if (chosen === fallback) return fallback;
+  try {
+    await mkdir(chosen, { recursive: true });
+    return chosen;
+  } catch (error) {
+    logServerAction({
+      level: "warn",
+      layer: "service",
+      action: "store.apps.data-root",
+      status: "error",
+      message: `Cannot use ${chosen} for app data, using ${fallback}`,
+      meta: { reason: error instanceof Error ? error.message : String(error) },
+    });
+    return fallback;
+  }
 }
 
 async function runUpdateOperation(
@@ -1100,6 +1131,7 @@ async function runUninstallOperation(operationId: string, params: OperationParam
   await cleanupComposeDataOnUninstall({
     composePath: stack.composePath,
     removeVolumes: params.removeVolumes,
+    appDataRoot: stack.appDataRoot,
   });
 
   await patchOperationAndEmit({

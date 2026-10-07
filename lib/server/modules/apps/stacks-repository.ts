@@ -87,6 +87,7 @@ function mapStackRow(row: {
   webUiPort: number | null;
   webUiUrl: string | null;
   tunnelSubdomain: string | null;
+  appDataRoot: string | null;
   envJson: unknown;
   displayName: string | null;
   iconUrl: string | null;
@@ -104,6 +105,7 @@ function mapStackRow(row: {
     webUiPort: row.webUiPort,
     webUiUrl: row.webUiUrl ?? null,
     tunnelSubdomain: row.tunnelSubdomain ?? null,
+    appDataRoot: row.appDataRoot ?? null,
     env: parseEnvJson(row.envJson),
     displayName: row.displayName ?? null,
     iconUrl: row.iconUrl ?? null,
@@ -196,6 +198,8 @@ export async function upsertInstalledStack(input: {
   webUiPort: number | null;
   env: Record<string, string>;
   markInstalledAt?: boolean;
+  /** Only on a fresh install: a recorded root is never moved. */
+  appDataRoot?: string;
 }) {
   if (!(await hasTable("app_stacks"))) return;
 
@@ -209,6 +213,7 @@ export async function upsertInstalledStack(input: {
       status: input.status,
       webUiPort: input.webUiPort,
       envJson: input.env,
+      appDataRoot: input.appDataRoot ?? null,
       installedAt: input.markInstalledAt ? sql`NOW()` : null,
       updatedAt: sql`NOW()`,
     })
@@ -221,6 +226,7 @@ export async function upsertInstalledStack(input: {
         status: input.status,
         webUiPort: input.webUiPort,
         envJson: input.env,
+        appDataRoot: sql`COALESCE(${appStacks.appDataRoot}, ${input.appDataRoot ?? null})`,
         installedAt: input.markInstalledAt
           ? sql`CASE WHEN ${appStacks.installedAt} IS NULL THEN NOW() ELSE ${appStacks.installedAt} END`
           : sql`${appStacks.installedAt}`,

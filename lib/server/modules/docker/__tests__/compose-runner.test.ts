@@ -31,6 +31,17 @@ services:
     expect(updated).toContain(`- "3100:3000"`);
   });
 
+  it("overrides the published port in long-form port mappings", () => {
+    const compose = `services:
+  app:
+    ports:
+      - target: 8000
+        published: "8000"
+        protocol: tcp
+`;
+    expect(applyWebUiPortOverride(compose, 18000)).toContain('published: "18000"');
+  });
+
   it("keeps compose unchanged when no published port mapping exists", () => {
     const compose = `
 services:
@@ -196,6 +207,44 @@ services:
     expect(Array.from(normalized.bindMountDirectories)).toContain(
       "/DATA/AppData/cloudflared/data",
     );
+  });
+
+  it("moves CasaOS /DATA/AppData bind mounts into the app's own data folder", () => {
+    const compose = `
+services:
+  app:
+    image: nginx:latest
+    volumes:
+      - /DATA/AppData/$AppID/config:/config
+      - /srv/media:/media
+`;
+
+    const normalized = normalizeComposeStorageBindings(compose, "/DATA/Apps", "/mnt/disk/AppData", {
+      appId: "jellyfin",
+      strategy: "app_target_path",
+      otherAppDataRoots: ["/DATA/AppData"],
+    });
+
+    expect(normalized.composeContent).toContain("- /mnt/disk/AppData/jellyfin/config:/config");
+    expect(normalized.composeContent).toContain("- /srv/media:/media");
+  });
+
+  it("leaves an installed app's paths alone on redeploy", () => {
+    const compose = `
+services:
+  app:
+    image: nginx:latest
+    volumes:
+      - /DATA/AppData/jellyfin/config:/config
+`;
+
+    const normalized = normalizeComposeStorageBindings(compose, "/DATA/Apps", "/mnt/disk/AppData", {
+      appId: "jellyfin",
+      strategy: "legacy_named_source",
+      otherAppDataRoots: ["/DATA/AppData"],
+    });
+
+    expect(normalized.composeContent).toContain("- /DATA/AppData/jellyfin/config:/config");
   });
 
   it("collects app-data ownership overrides for Grafana bind mounts", () => {

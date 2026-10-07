@@ -132,6 +132,8 @@ export type InstalledStackConfig = {
   webUiPort: number | null;
   webUiUrl: string | null;
   tunnelSubdomain: string | null;
+  /** Where the app keeps its data, fixed at install; null for apps from before that was recorded. */
+  appDataRoot?: string | null;
   env: Record<string, string>;
   displayName: string | null;
   iconUrl: string | null;
