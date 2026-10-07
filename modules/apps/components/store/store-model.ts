@@ -151,3 +151,61 @@ export function installSteps(operation: Pick<AppOperationState, "step" | "progre
     state: index < currentIndex ? "done" : index === currentIndex ? "now" : "later",
   }));
 }
+
+export type FailedStep = { label: string; detail: string; failed: boolean };
+
+/** The steps up to the one an install failed in, as on the "Install failed" board. */
+export function failedSteps(failedAt: string | undefined, appName: string, why: string): FailedStep[] {
+  const index = STEP_ORDER.indexOf(STEP_ALIASES[failedAt ?? ""] ?? "render");
+  const steps = [
+    { label: "Prepared the settings", detail: "Ports, folders and variables" },
+    { label: "Downloaded images", detail: "From the image registry" },
+    { label: "Started the containers", detail: "docker compose up" },
+    { label: `Starting ${appName}`, detail: why },
+  ];
+  const failing = ["Preparing the settings", "Downloading images", "Starting the containers", `Starting ${appName}`];
+  return steps.slice(0, index + 1).map((step, at) =>
+    at === index ? { label: failing[at], detail: why, failed: true } : { ...step, failed: false },
+  );
+}
+
+/**
+ * A failure caused by a host port someone else holds: Homeio's own check names
+ * the app, Docker's refusal only names the port.
+ */
+export function portConflict(message: string | null | undefined): { port: number; owner: string | null } | null {
+  if (!message) return null;
+  const ours = /webUiPort (\d+) is already used by "([^"]+)"/.exec(message);
+  if (ours) return { port: Number(ours[1]), owner: ours[2] };
+  const docker = /:(\d+)\b[^\n]*?(?:port is already allocated|address already in use)/i.exec(message);
+  return docker ? { port: Number(docker[1]), owner: null } : null;
+}
+
+/** The first port after `port` that no installed app publishes. */
+export function nextFreePort(port: number, taken: Iterable<number>) {
+  const used = new Set(taken);
+  let next = port + 1;
+  while (used.has(next) && next < 65535) next += 1;
+  return next;
+}
+
+const STARTERS = ["jellyfin", "immich", "nextcloud", "homeassistant", "vaultwarden", "adguardhome"];
+const TILES = 6;
+
+/** Well-known starters first, as on the canvas, then the catalog's own picks, then anything. */
+export function pickStarters(apps: StoreAppSummary[], recommended: string[]): StoreAppSummary[] {
+  const pool = apps.filter((app) => app.status === "not_installed");
+  const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const find = (id: string) => pool.find((app) => app.id === id || squash(app.id) === squash(id) || squash(app.name) === squash(id));
+  const chosen: StoreAppSummary[] = [];
+  for (const id of [...STARTERS, ...recommended]) {
+    const app = find(id);
+    if (app && !chosen.includes(app)) chosen.push(app);
+    if (chosen.length === TILES) return chosen;
+  }
+  for (const app of pool) {
+    if (chosen.length === TILES) break;
+    if (!chosen.includes(app)) chosen.push(app);
+  }
+  return chosen;
+}

@@ -408,7 +408,8 @@ describe("DesktopShell reboot handling", () => {
     });
   }
 
-  const taskbarButton = (name: string) => screen.getByRole("button", { name });
+  // A minimized window's button reads "App Store, minimized".
+  const taskbarButton = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}(, minimized)?$`) });
 
   it("raises an open window from the taskbar instead of closing it", () => {
     signedIn();

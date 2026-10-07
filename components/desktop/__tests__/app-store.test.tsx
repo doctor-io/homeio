@@ -454,10 +454,36 @@ describe("AppStore", () => {
     });
 
     fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Failed" }));
-    expect(screen.getByRole("alert").textContent).toBe("Installing didn’t finish: Port 32400 is taken");
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByRole("heading", { name: "Plex didn’t start" })).toBeTruthy();
+    expect(within(alert).getAllByText("Port 32400 is taken").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(installApp).toHaveBeenCalledWith({ appId: "plex" });
+  });
+
+  it("offers the next free port when Docker says the port is taken", () => {
+    const { installApp } = setup({
+      detail: installableAppDetail,
+      operationsByApp: {
+        plex: {
+          operationId: "op-1",
+          appId: "plex",
+          action: "install",
+          status: "error",
+          progressPercent: 60,
+          step: "failed",
+          failedStep: "compose-up",
+          message: "Bind for 0.0.0.0:32400 failed: port is already allocated",
+        },
+      },
+    });
+
+    fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Failed" }));
+    expect(screen.getByText("Starting the containers")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use 32401 and retry" }));
+
+    expect(installApp).toHaveBeenCalledWith({ appId: "plex", webUiPort: 32401 });
   });
 
   it("uninstalls from the app page after asking", async () => {

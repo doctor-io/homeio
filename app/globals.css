@@ -46,6 +46,7 @@
   --danger-soft: #fdecec;
   --danger-ink: #c62a2f;
   --danger-fill: #c62a2f;
+  --danger-edge: #f5c2c0;
   --info-soft: #e4edfd;
   --info-ink: #1450b8;
   --violet: #8b5cf6;
@@ -178,6 +179,7 @@
   --danger-soft: rgba(229, 72, 77, 0.16);
   --danger-ink: #ff8a8a;
   --danger-fill: #d93a3a;
+  --danger-edge: rgba(229, 72, 77, 0.35);
   --info-soft: rgba(77, 141, 255, 0.18);
   --info-ink: #8db8ff;
   --roadmap-soft: rgba(139, 92, 246, 0.2);
@@ -276,6 +278,7 @@
   --color-warn-soft: var(--warn-soft);
   --color-warn-ink: var(--warn-ink);
   --color-danger: var(--danger);
+  --color-danger-edge: var(--danger-edge);
   --color-danger-soft: var(--danger-soft);
   --color-danger-ink: var(--danger-ink);
   --color-danger-fill: var(--danger-fill);
@@ -480,6 +483,16 @@
   }
   50% {
     transform: translateY(-4px);
+  }
+}
+
+@keyframes homeio-shimmer {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -866,6 +879,9 @@
   }
   .animate-homeio-pulse {
     animation: homeio-pulse 2.4s ease-in-out infinite;
+  }
+  .animate-homeio-shimmer {
+    animation: homeio-shimmer 1.4s ease-in-out infinite;
   }
   .animate-homeio-slide {
     animation: homeio-slide 1.4s ease-in-out infinite;

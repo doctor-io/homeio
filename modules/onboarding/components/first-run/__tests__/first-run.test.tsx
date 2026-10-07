@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoreAppSummary } from "@/lib/shared/contracts/apps";
 import { createTestQueryClient, createWrapper } from "@/test/query-client-wrapper";
 import { FirstRun } from "@/modules/onboarding/components/first-run/first-run";
-import { pickStarters } from "@/modules/onboarding/components/first-run/finish-steps";
+import { pickStarters } from "@/modules/apps/components/store/store-model";
 import {
   isValidUsername,
   nextStep,

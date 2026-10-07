@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, Loader2 } from "@/components/icons/platform-icons";
+import { ChevronLeft } from "@/components/icons/platform-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import type { StoreAppDetail, StoreAppSummary } from "@/lib/shared/contracts/apps";
 import { queryKeys } from "@/lib/shared/query-keys";
@@ -18,13 +18,15 @@ import {
 } from "@/modules/apps/components/store/store-model";
 import { StoreSidebar } from "@/modules/apps/components/store/store-sidebar";
 import { StoreSourcesPage } from "@/modules/apps/components/store/store-sources-page";
+import { CatalogOffline, StoreSkeleton, isCatalogOffline } from "@/modules/apps/components/store/store-states";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { useStoreApp } from "@/modules/apps/hooks/useStoreApp";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
 import { useStoreOperation } from "@/modules/apps/hooks/useStoreOperation";
-import { useStoreSources } from "@/modules/apps/hooks/useStoreSources";
+import { useStoreSourceActions, useStoreSources } from "@/modules/apps/hooks/useStoreSources";
+import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
 import { useWindowLeadingSlot } from "@/components/ui/window-leading-slot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -54,8 +56,10 @@ function emptyListText(view: StoreView | "search") {
 
 export function AppStore({
   launchRequest,
+  onOpenNetworkSettings,
 }: {
   launchRequest?: { nonce: number; search?: string; appId?: string } | null;
+  onOpenNetworkSettings?: () => void;
 }) {
   const [view, setView] = useState<StoreView>({ kind: "discover" });
   const [search, setSearch] = useState("");
@@ -77,6 +81,9 @@ export function AppStore({
   const catalogQuery = useStoreCatalog();
   const sourcesQuery = useStoreSources();
   const installedQuery = useInstalledApps();
+  const { refreshSource } = useStoreSourceActions();
+  const { data: metrics } = useSystemMetrics();
+  const [retrying, setRetrying] = useState(false);
 
   const catalog = catalogQuery.data;
   const apps = useMemo(() => catalog?.apps ?? [], [catalog]);
@@ -198,6 +205,20 @@ export function AppStore({
     void run(() => installApp({ appId: app.id, webUiPort: app.webUiPort ?? undefined }), "The install didn’t start.");
   }
 
+  async function retryCatalog() {
+    setRetrying(true);
+    // Each enabled source is asked again; one that still fails just stays failed.
+    await Promise.allSettled(
+      sources.filter((source) => source.enabled).map((source) => refreshSource.mutateAsync(source.id)),
+    );
+    await catalogQuery.refetch();
+    setRetrying(false);
+  }
+
+  function retryOnPort(app: StoreAppSummary, port: number) {
+    void run(() => installApp({ appId: app.id, webUiPort: port }), "The install didn’t start.");
+  }
+
   function update(app: StoreAppSummary) {
     void run(() => updateApp({ appId: app.id }), "The update didn’t start.");
   }
@@ -285,6 +306,9 @@ export function AppStore({
             onUpdate={() => shown && update(shown)}
             onUninstall={() => shown && setUninstallTarget(shown)}
             onRemoveCustom={() => shown && void removeCustomApp(shown)}
+            onRetryOnPort={(port) => shown && retryOnPort(shown, port)}
+            ownerName={(appId) => installedById.get(appId)?.name ?? appById.get(appId)?.name ?? appId}
+            takenPorts={(installedQuery.data ?? []).flatMap((entry) => (entry.webUiPort ? [entry.webUiPort] : []))}
           />
         </>
       );
@@ -306,26 +330,16 @@ export function AppStore({
       return <CustomAppPage onOpenSidebar={openSidebar} onStarted={showApp} />;
     }
 
-    if (catalogQuery.isLoading && !catalog) {
+    if ((catalogQuery.isError && !catalog) || isCatalogOffline(sources, apps.length)) {
       return (
-        <div className="flex flex-1 items-center justify-center">
-          <Loader2 className="size-6 animate-spin text-fg-3" />
-        </div>
-      );
-    }
-
-    if (catalogQuery.isError && !catalog) {
-      return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-          <p className="text-[15px] font-semibold text-fg-2">The app catalog didn’t load.</p>
-          <button
-            type="button"
-            onClick={() => void catalogQuery.refetch()}
-            className="h-11 rounded-full bg-surface-2 px-5 text-[15px] font-bold hover:bg-surface-3"
-          >
-            Try again
-          </button>
-        </div>
+        <CatalogOffline
+          sources={sources}
+          installed={installedQuery.data ?? []}
+          serverName={metrics?.hostname ?? "this server"}
+          retrying={retrying}
+          onRetry={() => void retryCatalog()}
+          onOpenNetworkSettings={onOpenNetworkSettings}
+        />
       );
     }
 
@@ -391,6 +405,14 @@ export function AppStore({
             Show more apps
           </button>
         ) : null}
+      </div>
+    );
+  }
+
+  if (catalogQuery.isLoading && !catalog) {
+    return (
+      <div className="@container/storewin h-full font-sans text-fg">
+        <StoreSkeleton />
       </div>
     );
   }

@@ -27,7 +27,22 @@ type AppOperationState = {
   progressPercent: number;
   step: string;
   message: string | null;
+  /** On a failure, the step that was running when it failed. */
+  failedStep?: string;
 };
+
+/** Keeps the step a failure happened in: the server reports it as "failed". */
+function withFailedStep(previous: AppOperationState | undefined, next: AppOperationState): AppOperationState {
+  if (next.status !== "error") return next;
+  const failedStep =
+    previous?.operationId === next.operationId ? (previous.failedStep ?? previous.step) : undefined;
+  return failedStep && failedStep !== "failed" ? { ...next, failedStep } : next;
+}
+
+/** A failed install stays on screen with its fix; anything else clears itself. */
+function lingers(state: AppOperationState) {
+  return state.status === "error" && state.action === "install";
+}
 
 type StartActionResult = {
   appId: string;
@@ -404,7 +419,7 @@ export function useStoreActions(): StoreActionsHandle {
 
         setOperationsByApp((previous) => ({
           ...previous,
-          [snapshot.appId]: nextState,
+          [snapshot.appId]: withFailedStep(previous[snapshot.appId], nextState),
         }));
 
         queryClient.setQueryData(queryKeys.storeOperation(snapshot.id), snapshot);
@@ -416,9 +431,11 @@ export function useStoreActions(): StoreActionsHandle {
           const lingerMs = snapshot.status === "success"
             ? OPERATION_SUCCESS_LINGER_MS
             : OPERATION_ERROR_LINGER_MS;
-          setTimeout(() => {
-            clearTrackedOperation(snapshot.appId, snapshot.id);
-          }, lingerMs);
+          if (!lingers(nextState)) {
+            setTimeout(() => {
+              clearTrackedOperation(snapshot.appId, snapshot.id);
+            }, lingerMs);
+          }
         }
       };
 
@@ -481,7 +498,7 @@ export function useStoreActions(): StoreActionsHandle {
 
           setOperationsByApp((previous) => ({
             ...previous,
-            [event.appId]: mapEventToState(event),
+            [event.appId]: withFailedStep(previous[event.appId], mapEventToState(event)),
           }));
 
           queryClient.setQueryData(
@@ -506,9 +523,11 @@ export function useStoreActions(): StoreActionsHandle {
             const lingerMs = event.status === "success"
               ? OPERATION_SUCCESS_LINGER_MS
               : OPERATION_ERROR_LINGER_MS;
-            setTimeout(() => {
-              clearTrackedOperation(event.appId, event.operationId);
-            }, lingerMs);
+            if (!lingers(mapEventToState(event))) {
+              setTimeout(() => {
+                clearTrackedOperation(event.appId, event.operationId);
+              }, lingerMs);
+            }
           }
         },
         onError: () => {

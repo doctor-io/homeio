@@ -16,7 +16,9 @@ import type { AppActionTarget } from "@/modules/apps/components/app-grid-present
 import { AppStore } from "@/modules/apps/components/app-store";
 import { AppWindow } from "@/modules/apps/components/app-window/app-window";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
+import { EmptyDesktop } from "@/modules/apps/components/empty-desktop";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
+import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { FileManager } from "@/modules/files/components/file-manager";
 import { SETTINGS_SECTIONS } from "@/modules/settings/components/settings-model";
 import {
@@ -147,6 +149,7 @@ function DesktopShellInner() {
   // One notification feed for the taskbar badge and the panel, so marking the
   // list read clears the badge too.
   const statusBar = useStatusBarData();
+  const installedApps = useInstalledApps();
   useNetworkEventsSse(true);
 
   const launcher = useExitTransition(panel === "launcher");
@@ -475,9 +478,10 @@ function DesktopShellInner() {
         icon: spec.icon,
         running: windows.order.includes(id) && !windows.closing.includes(id),
         active: focusedWindow === id,
+        minimized: windows.minimized.includes(id),
       };
     },
-    [focusedWindow, windows.closing, windows.order],
+    [focusedWindow, windows.closing, windows.minimized, windows.order],
   );
   const pinnedEntries = useMemo(() => TASKBAR_PINNED.map(taskbarEntry), [taskbarEntry]);
   const otherEntries = useMemo(
@@ -560,6 +564,7 @@ function DesktopShellInner() {
       render: () => (
         <AppStore
           launchRequest={appStoreLaunchRequest}
+          onOpenNetworkSettings={() => openSettingsSection("network")}
         />
       ),
     },
@@ -620,7 +625,15 @@ function DesktopShellInner() {
         </div>
       )}
 
-      {appearance.widgetsEnabled ? (
+      {/* A brand-new server with nothing open greets you instead of a bare wallpaper. */}
+      {installedApps.data?.length === 0 && windows.order.length === 0 && !currentUser?.isDemoMode ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[84px] z-10 flex items-center justify-center pb-[4vh]">
+          <EmptyDesktop
+            onOpenStore={(appId) => (appId ? openAppStoreSearch({ search: "", appId }) : openTool("app-store"))}
+            onRestore={() => openSettingsSection("backup")}
+          />
+        </div>
+      ) : appearance.widgetsEnabled ? (
         <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
           <DesktopWidgets
             onOpen={(target) => {

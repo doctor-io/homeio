@@ -1,15 +1,19 @@
 "use client";
 
-import { Check, Loader2 } from "@/components/icons/platform-icons";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { Check, Loader2, X } from "@/components/icons/platform-icons";
 import type { StoreAppDetail, StoreAppSummary } from "@/lib/shared/contracts/apps";
 import { getStoreOperationActionLabel } from "@/lib/shared/store-operations";
 import { cn } from "@/lib/utils";
 import { CustomAppSourceActions } from "@/modules/apps/components/custom-app-source-actions";
 import { StoreLogo } from "@/modules/apps/components/store/store-app-card";
 import {
+  failedSteps,
   imageTag,
   installSteps,
   isOperationBusy,
+  nextFreePort,
+  portConflict,
   webAddressLabel,
 } from "@/modules/apps/components/store/store-model";
 import type { AppOperationState } from "@/modules/apps/hooks/useStoreActions";
@@ -92,6 +96,92 @@ function OperationCard({
   );
 }
 
+/** "Install failed, fix offered": what broke, where it stopped, and the way out. */
+function FailedCard({
+  app,
+  operation,
+  ownerName,
+  takenPorts,
+  onRetry,
+  onRetryOnPort,
+  onConfigure,
+}: {
+  app: StoreAppSummary;
+  operation: AppOperationState;
+  ownerName: (appId: string) => string;
+  takenPorts: number[];
+  onRetry: () => void;
+  onRetryOnPort: (port: number) => void;
+  onConfigure: () => void;
+}) {
+  const conflict = portConflict(operation.message);
+  const freePort = conflict ? nextFreePort(conflict.port, [conflict.port, ...takenPorts]) : null;
+  const host = typeof window !== "undefined" ? window.location.hostname : "homeio.local";
+  const why = conflict ? `Port ${conflict.port} is in use` : "Stopped here";
+  return (
+    <section role="alert" className={cn(CARD, "border border-danger-edge")}>
+      <div className="flex flex-col gap-1">
+        <h2 className="text-lg font-extrabold">{app.name} didn’t start</h2>
+        <span className="text-[15px] font-medium text-fg-2">
+          {conflict
+            ? `Port ${conflict.port} is already used by ${conflict.owner ? ownerName(conflict.owner) : "another container"}, so ${app.name} could not open its web page.`
+            : (operation.message ?? "The install stopped before it finished.")}
+        </span>
+      </div>
+      <ol className="flex flex-col">
+        {failedSteps(operation.failedStep, app.name, why).map((step) => (
+          <li key={step.label} className="flex min-h-11 items-center gap-3">
+            <span
+              className={cn(
+                "flex size-[26px] shrink-0 items-center justify-center rounded-full text-white",
+                step.failed ? "bg-[#E5484D]" : "bg-[#16A34A]",
+              )}
+            >
+              {step.failed ? <X className="size-3.5" strokeWidth={3.2} /> : <Check className="size-3.5" strokeWidth={3.2} />}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="text-[15px] font-extrabold">{step.label}</span>
+              <span className="truncate text-[13px] font-semibold text-fg-2">{step.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      {freePort ? (
+        <div className="flex items-center gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5">
+          <HomeioIcon name="network" size={34} />
+          <span className="flex min-w-0 flex-col">
+            <span className="text-[15px] font-extrabold text-accent-ink">Use port {freePort} instead</span>
+            <span className="text-[13px] font-semibold text-fg-2">
+              Nothing else changes. {app.name} opens at {host}:{freePort}.
+            </span>
+          </span>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2.5">
+        {freePort ? (
+          <>
+            <button type="button" onClick={() => onRetryOnPort(freePort)} className={PRIMARY}>
+              Use {freePort} and retry
+            </button>
+            <button type="button" onClick={onConfigure} className={SECONDARY}>
+              Choose another port
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={onRetry} className={PRIMARY}>
+              Try again
+            </button>
+            <button type="button" onClick={onConfigure} className={SECONDARY}>
+              Change settings first
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function StoreAppPage({
   app,
   detail,
@@ -106,6 +196,9 @@ export function StoreAppPage({
   onUpdate,
   onUninstall,
   onRemoveCustom,
+  onRetryOnPort,
+  ownerName,
+  takenPorts,
 }: {
   app: StoreAppSummary | null;
   detail: StoreAppDetail | null | undefined;
@@ -120,6 +213,9 @@ export function StoreAppPage({
   onUpdate: () => void;
   onUninstall: () => void;
   onRemoveCustom: () => void;
+  onRetryOnPort: (port: number) => void;
+  ownerName: (appId: string) => string;
+  takenPorts: number[];
 }) {
   const shown = detail ?? app;
   if (!shown) {
@@ -132,6 +228,7 @@ export function StoreAppPage({
 
   const busy = isOperationBusy(operation);
   const failed = operation?.status === "error";
+  const installFailed = failed && operation?.action === "install" && shown.status !== "installed";
   const installed = shown.status === "installed";
   const version = imageTag(shown.installedImage ?? shown.image);
   const newVersion = shown.updateAvailable ? imageTag(shown.image) : null;
@@ -157,6 +254,16 @@ export function StoreAppPage({
 
         {operation && busy ? (
           <OperationCard app={shown} operation={operation} onBackground={onBack} />
+        ) : installFailed && operation ? (
+          <FailedCard
+            app={shown}
+            operation={operation}
+            ownerName={ownerName}
+            takenPorts={takenPorts}
+            onRetry={onInstall}
+            onRetryOnPort={onRetryOnPort}
+            onConfigure={onConfigure}
+          />
         ) : (
           <section aria-label={`About ${shown.name}`} className={CARD}>
             {failed ? (
@@ -210,7 +317,7 @@ export function StoreAppPage({
         )}
       </div>
 
-      <aside className="hidden w-[300px] shrink-0 flex-col gap-3.5 @3xl/store:flex">
+      <aside className={cn("hidden w-[300px] shrink-0 flex-col gap-3.5", installFailed ? null : "@3xl/store:flex")}>
         {screenshot ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img

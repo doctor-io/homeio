@@ -2,7 +2,9 @@
 
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { useEffect, useRef, useState } from "react";
 
 // The split floating taskbar from the canvas: apps in a centre island, clock,
@@ -18,6 +20,8 @@ export type TaskbarWindow = {
   running: boolean;
   /** The top visible window. */
   active: boolean;
+  /** Open but put away in the taskbar. */
+  minimized: boolean;
 };
 
 type TaskbarProps = {
@@ -54,12 +58,12 @@ function Separator() {
 }
 
 function TaskButton({ entry, onClick }: { entry: TaskbarWindow; onClick: () => void }) {
-  return (
+  const button = (
     <button
       type="button"
-      aria-label={entry.title}
+      aria-label={entry.minimized ? `${entry.title}, minimized` : entry.title}
       aria-pressed={entry.active}
-      title={entry.title}
+      title={entry.minimized ? undefined : entry.title}
       onClick={onClick}
       className={cn(
         "relative flex size-[50px] shrink-0 items-center justify-center rounded-[15px] transition-colors duration-150",
@@ -75,6 +79,80 @@ function TaskButton({ entry, onClick }: { entry: TaskbarWindow; onClick: () => v
         )}
       />
     </button>
+  );
+  if (!entry.minimized) return button;
+  // "Stacked windows, minimized preview": hovering a put-away window says what it is.
+  return (
+    <TooltipPrimitive.Provider delayDuration={250}>
+      <TooltipPrimitive.Root>
+        <TooltipPrimitive.Trigger asChild>{button}</TooltipPrimitive.Trigger>
+        <TooltipPrimitive.Portal>
+          <TooltipPrimitive.Content
+            side="top"
+            sideOffset={14}
+            className="homeio-anim-pop z-[720] flex w-[260px] items-center gap-2 rounded-[20px] bg-surface p-3 font-sans text-sm font-extrabold text-fg shadow-[0_16px_40px_rgba(0,0,0,0.22)]"
+          >
+            <HomeioIcon name={entry.icon} size={22} />
+            <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+            <span className="flex h-[22px] items-center rounded-full bg-surface-2 px-2 text-[11px] font-extrabold text-fg-2">
+              Minimized
+            </span>
+            <TooltipPrimitive.Arrow width={16} height={8} className="fill-surface" />
+          </TooltipPrimitive.Content>
+        </TooltipPrimitive.Portal>
+      </TooltipPrimitive.Root>
+    </TooltipPrimitive.Provider>
+  );
+}
+
+/** "Taskbar overflow, long names": the windows that don't fit, by name. */
+function OverflowMenu({ hidden, onWindowClick }: { hidden: TaskbarWindow[]; onWindowClick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${hidden.length} more windows`}
+          className={cn(
+            "flex h-[50px] min-w-[50px] shrink-0 items-center justify-center rounded-[15px] px-2.5 text-[15px] font-extrabold",
+            open ? "bg-pressed" : "bg-hover",
+          )}
+        >
+          +{hidden.length}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        sideOffset={14}
+        role="menu"
+        aria-label={`${hidden.length} more windows`}
+        className="flex w-[300px] flex-col gap-0.5 border-0 bg-surface p-2.5 font-sans shadow-[0_16px_40px_rgba(0,0,0,0.22)] backdrop-blur-none"
+      >
+        <span className="px-2.5 pt-1 pb-2 text-[13px] font-extrabold text-fg-2">
+          {hidden.length} more {hidden.length === 1 ? "window" : "windows"}
+        </span>
+        {hidden.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onWindowClick(entry.id);
+            }}
+            className="flex h-[50px] min-w-0 items-center gap-3 rounded-[14px] px-2.5 text-left hover:bg-hover"
+          >
+            <HomeioIcon name={entry.icon} size={34} />
+            <span className="min-w-0 flex-1 truncate text-sm font-bold">{entry.title}</span>
+            <span
+              aria-label={entry.minimized ? "Minimized" : "Open"}
+              className={cn("size-2 shrink-0 rounded-full", entry.minimized ? "bg-fg-3/60" : "bg-ok")}
+            />
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -147,17 +225,7 @@ export function Taskbar({
         {visibleOthers.map((entry) => (
           <TaskButton key={entry.id} entry={entry} onClick={() => onWindowClick(entry.id)} />
         ))}
-        {hidden.length > 0 ? (
-          <button
-            type="button"
-            aria-label={`${hidden.length} more windows`}
-            title={hidden.map((entry) => entry.title).join(", ")}
-            onClick={() => onWindowClick(hidden[0].id)}
-            className="flex h-[50px] min-w-[50px] items-center justify-center rounded-[15px] bg-hover px-2.5 text-[15px] font-extrabold"
-          >
-            +{hidden.length}
-          </button>
-        ) : null}
+        {hidden.length > 0 ? <OverflowMenu hidden={hidden} onWindowClick={onWindowClick} /> : null}
       </nav>
       </div>
 

@@ -8,28 +8,8 @@ import type { FirstRunAnswers } from "@/modules/onboarding/components/first-run/
 import { ChoiceCard, RISE_340, StepError, StepFooter, errorMessage, sendJson } from "@/modules/onboarding/components/first-run/wizard-parts";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { fetchSystemBackupsRequest, saveBackupSettingsRequest } from "@/modules/settings/hooks/backend/api";
+import { pickStarters } from "@/modules/apps/components/store/store-model";
 import { useEffect, useState } from "react";
-
-const STARTERS = ["jellyfin", "immich", "nextcloud", "homeassistant", "vaultwarden", "adguardhome"];
-const TILES = 6;
-
-/** Well-known starters first, as on the canvas, then the catalog's own picks, then anything. */
-export function pickStarters(apps: StoreAppSummary[], recommended: string[]): StoreAppSummary[] {
-  const pool = apps.filter((app) => app.status === "not_installed");
-  const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const find = (id: string) => pool.find((app) => app.id === id || squash(app.id) === squash(id) || squash(app.name) === squash(id));
-  const chosen: StoreAppSummary[] = [];
-  for (const id of [...STARTERS, ...recommended]) {
-    const app = find(id);
-    if (app && !chosen.includes(app)) chosen.push(app);
-    if (chosen.length === TILES) return chosen;
-  }
-  for (const app of pool) {
-    if (chosen.length === TILES) break;
-    if (!chosen.includes(app)) chosen.push(app);
-  }
-  return chosen;
-}
 
 /** "Media", "Productivity": what an app is for, in a word from its store. */
 function purpose(app: StoreAppSummary) {
