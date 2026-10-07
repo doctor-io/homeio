@@ -47,8 +47,9 @@ function isPublicApiRoute(pathname: string) {
     // unspent and unexpired; the proxy has no database and cannot.
     pathname === "/api/v1/auth/pairing/claim" ||
     pathname === "/api/v1/logs" ||
-    // Share links: the token in the path is the permission, checked by the route.
-    pathname.startsWith("/api/public/share/")
+    // Routes for people without a session, each checking its own permission:
+    // share links hold a token, the wizard's restore refuses once an account exists.
+    pathname.startsWith("/api/public/")
   );
 }
 

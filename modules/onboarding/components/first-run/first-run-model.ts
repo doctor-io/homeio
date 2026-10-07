@@ -11,6 +11,8 @@ import { ONBOARDING_LAST_STEP, type OnboardingStepNumber } from "@/lib/shared/co
 export type FirstRunStep =
   | "intro"
   | "welcome"
+  | "restore"
+  | "restoring"
   | "account"
   | "time"
   | "remote"
@@ -20,8 +22,14 @@ export type FirstRunStep =
   | "backup"
   | "done";
 
-/** Every step but the intro sits on the track. */
-export type TrackStep = Exclude<FirstRunStep, "intro">;
+/** Every step but the intro sits on the track; "signin" only shows as the card after restoring. */
+export type TrackStep = Exclude<FirstRunStep, "intro"> | "signin";
+
+/** Restoring is a side road off the welcome card: welcome, restore, restoring, then sign in. */
+const RESTORE_ROAD: Partial<Record<FirstRunStep, [TrackStep, TrackStep]>> = {
+  restore: ["welcome", "restoring"],
+  restoring: ["restore", "signin"],
+};
 
 /** The numbered steps, with the dots under the track. */
 export const NUMBERED: TrackStep[] = ["account", "time", "remote", "twofactor", "phone", "apps", "backup"];
@@ -43,12 +51,14 @@ export function stepForServer(step: number): FirstRunStep {
 
 export function nextStep(step: FirstRunStep): TrackStep | null {
   if (step === "intro") return "welcome";
+  if (RESTORE_ROAD[step]) return RESTORE_ROAD[step][1];
   const index = FLOW.indexOf(step);
   return index === -1 || index === FLOW.length - 1 ? null : FLOW[index + 1];
 }
 
 export function previousStep(step: FirstRunStep): TrackStep | null {
   if (step === "intro") return null;
+  if (RESTORE_ROAD[step]) return RESTORE_ROAD[step][0];
   const index = FLOW.indexOf(step);
   return index <= 0 ? null : FLOW[index - 1];
 }
@@ -66,6 +76,22 @@ export function copyFor(step: FirstRunStep, version: string): StepCopy {
         lead: "Your apps, files and photos, on a server you own. Setup takes about three minutes.",
         next: "Get started",
         eta: "About 3 minutes",
+      };
+    case "restore":
+      return {
+        kicker: "Restore",
+        title: "Restore from a backup",
+        lead: "Bring back your account, settings, apps and files from a Homeio backup. What is on the data disk now is replaced by the backup.",
+        next: "Restore this backup",
+        eta: "About 5 minutes",
+      };
+    case "restoring":
+      return {
+        kicker: "Restoring",
+        title: "Bringing Homeio back",
+        lead: "When it is done, you sign in with the password you had then.",
+        next: "",
+        eta: "A few minutes",
       };
     case "account":
       return {
@@ -133,6 +159,9 @@ export function copyFor(step: FirstRunStep, version: string): StepCopy {
 /** What a neighbouring card shows: its icon, title, and what was chosen or what comes. */
 export const PEEKS: Record<TrackStep, { icon: HomeioIconName; title: string; upcoming: string }> = {
   welcome: { icon: "homeio-box", title: "Welcome to Homeio", upcoming: "Setup takes about three minutes" },
+  restore: { icon: "backup", title: "Restore from a backup", upcoming: "Pick a backup" },
+  restoring: { icon: "update", title: "Restoring", upcoming: "Takes a few minutes" },
+  signin: { icon: "secret-key", title: "Sign in", upcoming: "With the password from your backup" },
   account: { icon: "users", title: "Your account", upcoming: "One account, unlocked with your password" },
   time: { icon: "clock", title: "Time and storage", upcoming: "Clock and where app data lives" },
   remote: { icon: "tailscale", title: "Remote access", upcoming: "Tailscale, Cloudflare or home only" },
@@ -155,7 +184,7 @@ export type FirstRunAnswers = {
   backup?: string;
 };
 
-export function summaryFor(step: FirstRunStep, answers: FirstRunAnswers): string {
+export function summaryFor(step: FirstRunStep | TrackStep, answers: FirstRunAnswers): string {
   switch (step) {
     case "welcome":
       return "Setup takes about three minutes";

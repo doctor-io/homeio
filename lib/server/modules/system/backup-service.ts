@@ -746,6 +746,29 @@ export function parseSystemRestoreOutcome(raw: string): SystemRestoreOutcome | n
   }
 }
 
+/**
+ * Backups kept in some other folder, like a USB disk's Backups/homeio. The
+ * archive is looked for next to its manifest, never where the manifest says:
+ * a disk carried from another server names paths on that server.
+ */
+export async function listBackupsInDirectory(directory: string): Promise<SystemBackupSummary[]> {
+  let entries: string[];
+  try {
+    entries = await readdir(directory);
+  } catch {
+    return [];
+  }
+  const manifests = await Promise.all(
+    entries
+      .filter((entry) => entry.endsWith(".manifest.json"))
+      .map((entry) => parseBackupManifest(path.join(directory, entry))),
+  );
+  return manifests
+    .filter((entry): entry is SystemBackupSummary => entry !== null && /^backup-[0-9A-Za-z-]+$/.test(entry.id))
+    .map((entry) => ({ ...entry, backupPath: getBackupArchivePath(directory, entry.id) }))
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
 export async function scheduleSystemBackupRestore(backupId: string) {
   const backups = await listSystemBackups();
   const backup = backups.find((entry) => entry.id === backupId);
@@ -754,6 +777,11 @@ export async function scheduleSystemBackupRestore(backupId: string) {
     throw new Error("Backup not found");
   }
 
+  return scheduleRestoreOf(backup);
+}
+
+/** Starts the restore script for a backup already found and checked by the caller. */
+export async function scheduleRestoreOf(backup: SystemBackupSummary) {
   await stat(backup.backupPath);
   await mkdir(path.dirname(RESTORE_LOG_PATH), { recursive: true });
   const restoreId = randomUUID();

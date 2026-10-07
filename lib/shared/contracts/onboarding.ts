@@ -1,3 +1,6 @@
+import type { SystemBackupSummary, SystemFeatureAvailability } from "@/lib/shared/contracts/system";
+
+
 export const ONBOARDING_FIRST_STEP = 1;
 export const ONBOARDING_LAST_STEP = 6;
 
@@ -41,3 +44,14 @@ export function isOnboardingStepNumber(value: unknown): value is OnboardingStepN
 export function shouldEnterSetup(status: OnboardingStatus): boolean {
   return status === "pending";
 }
+
+/** Backups the first-run wizard can restore from: on this server, and on each USB disk. */
+export type SetupBackupSources = {
+  availability: SystemFeatureAvailability;
+  server: SystemBackupSummary[];
+  usb: { driveId: string; name: string; backups: SystemBackupSummary[] }[];
+};
+
+export type SetupRestoreRequest =
+  | { source: "server"; backupId: string }
+  | { source: "usb"; driveId: string; backupId: string };

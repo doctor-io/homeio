@@ -41,6 +41,7 @@ import {
     buildRestoreShellCommand,
     getSystemBackupAvailability,
     getSystemBackupsSnapshot,
+    listBackupsInDirectory,
     parseSystemRestoreOutcome,
     resolveManagedBackupRoot,
     runSystemBackupNow,
@@ -683,5 +684,34 @@ describe("backup-service", () => {
 
     const tarArgs = tarInvocation?.[1] as string[];
     expect(tarArgs).not.toContain("stacks-root");
+  });
+});
+
+describe("listBackupsInDirectory", () => {
+  it("reads a carried disk's backups and looks for each archive beside its manifest", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "homeio-usb-backups-"));
+    try {
+      const manifest = {
+        id: "backup-2026-09-30T03-00-00Z",
+        createdAt: "2026-09-30T03:00:00.000Z",
+        sizeBytes: 42,
+        appVersion: "2.0.16",
+        hostname: "homeio",
+        backupPath: "/DATA/Backups/homeio/backup-2026-09-30T03-00-00Z.tar.gz",
+      };
+      await writeFile(path.join(directory, `${manifest.id}.manifest.json`), JSON.stringify(manifest));
+      await writeFile(path.join(directory, "evil.manifest.json"), JSON.stringify({ ...manifest, id: "../../etc/passwd" }));
+
+      const backups = await listBackupsInDirectory(directory);
+
+      expect(backups.map((backup) => backup.id)).toEqual([manifest.id]);
+      expect(backups[0].backupPath).toBe(path.join(directory, `${manifest.id}.tar.gz`));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("finds nothing in a folder that isn't there", async () => {
+    expect(await listBackupsInDirectory("/no/such/folder")).toEqual([]);
   });
 });

@@ -6,6 +6,7 @@ import { HOMEIO_WALLPAPER, resolveWallpaperSrc } from "@/lib/desktop/appearance"
 import type { OnboardingState } from "@/lib/shared/contracts/onboarding";
 import { cn } from "@/lib/utils";
 import { AccountStep, WelcomeArt, WelcomeStep } from "@/modules/onboarding/components/first-run/account-steps";
+import { RestoreStep, RestoringStep, type StartedRestore } from "@/modules/onboarding/components/first-run/restore-steps";
 import { AppsStep, BackupStep, DoneArt, DoneStep, doneLead } from "@/modules/onboarding/components/first-run/finish-steps";
 import {
   NUMBERED,
@@ -131,6 +132,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
     ...(resume?.defaultStorageRoot ? { storage: resume.defaultStorageRoot } : {}),
   }));
   const [error, setError] = useState<string | null>(null);
+  const [started, setStarted] = useState<StartedRestore | null>(null);
 
   const move = useCallback((to: FirstRunStep, way: "forward" | "backward") => {
     setDirection(way);
@@ -148,7 +150,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   const advance = useCallback(
     async (patch: FirstRunAnswers | null, saved?: Record<string, string | null>) => {
       const to = nextStep(step);
-      if (!to) return;
+      if (!to || to === "signin") return;
       try {
         if (to === "done") await sendJson("/api/v1/setup/complete", "POST", {}, "Setup couldn’t finish.");
         else await record(to, saved);
@@ -166,7 +168,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   const back = useCallback(() => {
     const to = previousStep(step);
     // The account exists once made: going back stops at the first step after it.
-    if (!to || to === "account" || to === "welcome") return;
+    if (!to || to === "account" || to === "welcome" || to === "signin") return;
     void record(to).catch(() => undefined);
     move(to, "backward");
   }, [move, record, step]);
@@ -187,7 +189,20 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   if (step === "done") art = <DoneArt />;
 
   let body = null;
-  if (step === "welcome") body = <WelcomeStep next={copy.next} onNext={() => move("account", "forward")} />;
+  if (step === "welcome")
+    body = <WelcomeStep next={copy.next} onNext={() => move("account", "forward")} onRestore={() => move("restore", "forward")} />;
+  if (step === "restore")
+    body = (
+      <RestoreStep
+        next={copy.next}
+        onBack={() => move("welcome", "backward")}
+        onStarted={(restore) => {
+          setStarted(restore);
+          move("restoring", "forward");
+        }}
+      />
+    );
+  if (step === "restoring" && started) body = <RestoringStep started={started} onBack={() => move("restore", "backward")} />;
   if (step === "account")
     body = (
       <AccountStep

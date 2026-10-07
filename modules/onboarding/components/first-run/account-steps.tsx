@@ -28,7 +28,7 @@ const PERKS: { title: string; sub: string; icon: HomeioIconName }[] = [
   { title: "Private by default", sub: "Nothing leaves your network unless you say so", icon: "secret-key" },
 ];
 
-export function WelcomeStep({ next, onNext }: { next: string; onNext: () => void }) {
+export function WelcomeStep({ next, onNext, onRestore }: { next: string; onNext: () => void; onRestore: () => void }) {
   return (
     <>
       <ul className={cn("flex flex-col gap-3.5", RISE_340)}>
@@ -42,7 +42,22 @@ export function WelcomeStep({ next, onNext }: { next: string; onNext: () => void
           </li>
         ))}
       </ul>
-      <StepFooter next={next} onNext={onNext} />
+      <StepFooter
+        next={next}
+        onNext={onNext}
+        leading={
+          <button
+            type="button"
+            onClick={onRestore}
+            className="flex h-[52px] items-center gap-2 rounded-full bg-window-control pr-5 pl-4 text-[15px] font-bold hover:bg-hover"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />
+            </svg>
+            Restore from a backup
+          </button>
+        }
+      />
     </>
   );
 }
