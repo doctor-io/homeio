@@ -11,6 +11,8 @@ import {
 import { GoogleDriveDialog } from "@/modules/files/components/dialogs/google-drive-dialog";
 import { ConflictDialog } from "@/modules/files/components/dialogs/conflict-dialog";
 import { TransferDialog } from "@/modules/files/components/dialogs/transfer-dialog";
+import { ShareLinkDialog } from "@/modules/files/components/dialogs/share-link-dialog";
+import { useState } from "react";
 import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
@@ -149,8 +151,12 @@ export function FileManagerDialogLayer({
   uploadProgress,
   unzipPending,
 }: FileManagerDialogLayerProps) {
+  const [shareLinkEntry, setShareLinkEntry] = useState<FileEntry | null>(null);
+
   return (
     <>
+      {shareLinkEntry ? <ShareLinkDialog entry={shareLinkEntry} onClose={() => setShareLinkEntry(null)} /> : null}
+
       {showContextMenu ? (
         <FileManagerContextMenu
           contextShareActive={Boolean(contextShare)}
@@ -172,6 +178,7 @@ export function FileManagerDialogLayer({
           onPaste={onPasteIntoContextEntry}
           onRename={onRenameContextEntry}
           onRestore={onRestoreContextEntry}
+          onShareLink={() => setShareLinkEntry(showContextMenu.targets[0] ?? null)}
           onToggleShare={onToggleContextShare}
           onToggleStar={onToggleContextStar}
         />

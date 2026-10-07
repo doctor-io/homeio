@@ -168,6 +168,20 @@ export const filesNetworkShares = pgTable(
   ],
 );
 
+/** Public links to one file; the token is the whole secret. */
+export const fileShareLinks = pgTable(
+  "file_share_links",
+  {
+    token: text("token").primaryKey(),
+    path: text("path").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    passwordHash: text("password_hash"),
+    allowDownload: boolean("allow_download").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("file_share_links_path_idx").on(table.path)],
+);
+
 export const filesLocalShares = pgTable(
   "files_local_shares",
   {

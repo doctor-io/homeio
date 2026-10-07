@@ -118,6 +118,7 @@ export {
   SearchIcon,
   Server,
   Settings,
+  Share2,
   Settings2,
   Shield,
   ShieldAlert,

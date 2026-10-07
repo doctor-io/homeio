@@ -14,6 +14,7 @@ import {
   Info,
   Link2,
   Scissors,
+  Share2,
   Star,
   Trash2,
   Users,
@@ -54,6 +55,7 @@ export function FileManagerContextMenu({
   onPaste,
   onRename,
   onRestore,
+  onShareLink,
   onToggleShare,
   onToggleStar,
   onUnzip,
@@ -80,6 +82,7 @@ export function FileManagerContextMenu({
   onPaste: () => void;
   onRename: () => void;
   onRestore: () => void;
+  onShareLink: () => void;
   onToggleShare: () => void;
   onToggleStar: () => void;
   onUnzip: () => void;
@@ -131,6 +134,7 @@ export function FileManagerContextMenu({
         onClick={run(onDownload)}
       />
       {single?.type === "file" && single.ext === "zip" ? <MenuItem icon={<FileArchive />} label="Unzip here" onClick={run(onUnzip)} /> : null}
+      {single?.type === "file" ? <MenuItem icon={<Share2 />} label="Share a link…" onClick={run(onShareLink)} /> : null}
       {single?.type === "folder" ? (
         <MenuItem icon={<Users />} label={contextShareActive ? "Stop sharing on the network" : "Share on the network"} onClick={run(onToggleShare)} />
       ) : null}

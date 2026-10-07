@@ -46,7 +46,9 @@ function isPublicApiRoute(pathname: string) {
     // the code buys it. The route handler decides whether the code is real,
     // unspent and unexpired; the proxy has no database and cannot.
     pathname === "/api/v1/auth/pairing/claim" ||
-    pathname === "/api/v1/logs"
+    pathname === "/api/v1/logs" ||
+    // Share links: the token in the path is the permission, checked by the route.
+    pathname.startsWith("/api/public/share/")
   );
 }
 
@@ -226,6 +228,11 @@ async function route(request: NextRequest) {
   // pairing code, and sends an authenticated one to /, which would silently
   // skip claiming. The page spends the code and redirects itself.
   if (pathname === "/pair") {
+    return NextResponse.next();
+  }
+
+  // A share link's page, for people without an account.
+  if (pathname.startsWith("/s/")) {
     return NextResponse.next();
   }
 

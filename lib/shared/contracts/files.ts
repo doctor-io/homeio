@@ -259,3 +259,22 @@ export type TrashEmptyResponse = {
 export type FileUnzipResponse = {
   destinationPath: string;
 };
+
+/** A public link to one file, as its owner sees it. */
+export type FileShareLink = {
+  token: string;
+  path: string;
+  expiresAt: string | null;
+  hasPassword: boolean;
+  allowDownload: boolean;
+  createdAt: string;
+};
+
+export type SaveFileShareLinkRequest = {
+  path: string;
+  /** null: never expires; undefined keeps the current end. */
+  expiresInDays?: number | null;
+  /** undefined keeps the password, null removes it. */
+  password?: string | null;
+  allowDownload: boolean;
+};
