@@ -18,7 +18,7 @@ import { AppWindow } from "@/modules/apps/components/app-window/app-window";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { FileManager } from "@/modules/files/components/file-manager";
-import { SETTINGS_SECTIONS } from "@/modules/settings/components/panel/catalog";
+import { SETTINGS_SECTIONS } from "@/modules/settings/components/settings-model";
 import {
   DESKTOP_WINDOWS,
   DESKTOP_WINDOWS_BY_ID,
@@ -138,7 +138,6 @@ function DesktopShellInner() {
     updateAppearance,
     wallpapers,
     accentColors,
-    wallpaperAccentColor,
     resolvedTheme,
   } = useDesktopAppearance();
   const rebootRecovery = useRebootRecovery();
@@ -530,9 +529,13 @@ function DesktopShellInner() {
           wallpaperOptions={wallpapers}
           accentOptions={accentColors}
           onAppearanceChange={updateAppearance}
-          wallpaperAccentColor={wallpaperAccentColor}
           selectedSection={settingsSectionRequest}
           onOpenDiskManager={() => openWindow("disk-manager")}
+          onOpenTerminal={() => {
+            setTerminalMode("interactive");
+            openWindow("terminal");
+          }}
+          onOpenFiles={() => openWindow("files")}
         />
       ),
     },
@@ -617,15 +620,17 @@ function DesktopShellInner() {
         </div>
       )}
 
-      <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
-        <DesktopWidgets
-          onOpen={(target) => {
-            if (target === "launcher") setPanel("launcher");
-            else if (target === "backups") openSettingsSection("backup");
-            else openTool(target);
-          }}
-        />
-      </div>
+      {appearance.widgetsEnabled ? (
+        <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
+          <DesktopWidgets
+            onOpen={(target) => {
+              if (target === "launcher") setPanel("launcher");
+              else if (target === "backups") openSettingsSection("backup");
+              else openTool(target);
+            }}
+          />
+        </div>
+      ) : null}
 
       {DESKTOP_WINDOWS.map((spec) => {
         const body = windowBodies[spec.id];

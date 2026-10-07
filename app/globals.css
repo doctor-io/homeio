@@ -49,6 +49,8 @@
   --info-soft: #e4edfd;
   --info-ink: #1450b8;
   --violet: #8b5cf6;
+  --roadmap-soft: #f1eafe;
+  --roadmap-ink: #6d3fd0;
 
   /* Glass: taskbar islands, widgets and panels over the wallpaper */
   --glass-bar: rgba(255, 255, 255, 0.74);
@@ -175,6 +177,8 @@
   --danger-fill: #d93a3a;
   --info-soft: rgba(77, 141, 255, 0.18);
   --info-ink: #8db8ff;
+  --roadmap-soft: rgba(139, 92, 246, 0.2);
+  --roadmap-ink: #c4a8ff;
 
   --glass-bar: rgba(26, 27, 32, 0.72);
   --glass-card: rgba(30, 31, 37, 0.74);
@@ -271,6 +275,8 @@
   --color-danger-fill: var(--danger-fill);
   --color-info-soft: var(--info-soft);
   --color-info-ink: var(--info-ink);
+  --color-roadmap-soft: var(--roadmap-soft);
+  --color-roadmap-ink: var(--roadmap-ink);
   --color-glass-bar: var(--glass-bar);
   --color-glass-card: var(--glass-card);
   --color-glass-panel: var(--glass-panel);
@@ -327,6 +333,18 @@
 :root[data-desktop-animations="off"] * {
   transition: none !important;
   animation: none !important;
+}
+
+/* "Reduce transparency and motion": solid surfaces where there was glass. */
+:root[data-desktop-animations="off"] {
+  --glass-bar: var(--surface);
+  --glass-card: var(--surface);
+  --glass-panel: var(--bg);
+  --glass-strong: var(--surface);
+  --window-glass: var(--surface);
+}
+:root[data-desktop-animations="off"] * {
+  backdrop-filter: none !important;
 }
 
 /* Layers, bottom to top: desktop and widgets (10), windows (100 + stack),

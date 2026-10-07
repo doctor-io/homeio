@@ -25,6 +25,8 @@ export type AppearanceSettings = {
   radius: number
   fontSize: DesktopFontSize
   animationsEnabled: boolean
+  /** Storage, system, apps, backup and network cards beside the windows. */
+  widgetsEnabled: boolean
 }
 
 export const APPEARANCE_CHANGED_EVENT = "desktop.appearance.changed"
@@ -34,11 +36,11 @@ export const DEFAULT_APPEARANCE_RADIUS = 12
 
 export const ACCENT_COLORS: AccentColorOption[] = [
   { name: "Blue", value: "#1A66E0" },
-  { name: "Teal", value: "oklch(0.72 0.14 190)" },
-  { name: "Green", value: "oklch(0.72 0.18 155)" },
-  { name: "Amber", value: "oklch(0.78 0.15 80)" },
-  { name: "Rose", value: "oklch(0.65 0.2 10)" },
-  { name: "Violet", value: "oklch(0.6 0.2 300)" },
+  { name: "Violet", value: "#7C4DDB" },
+  { name: "Green", value: "#16A34A" },
+  { name: "Orange", value: "#E36A0B" },
+  { name: "Red", value: "#D93A3A" },
+  { name: "Graphite", value: "#4B515C" },
 ]
 
 /** The accent every install had before the v2 redesign. A saved value equal to
@@ -76,6 +78,7 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   radius: DEFAULT_APPEARANCE_RADIUS,
   fontSize: "default",
   animationsEnabled: true,
+  widgetsEnabled: true,
 }
 
 const desktopThemes: DesktopTheme[] = ["dark", "light", "system"]
@@ -129,6 +132,10 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
       typeof value.animationsEnabled === "boolean"
         ? value.animationsEnabled
         : DEFAULT_APPEARANCE_SETTINGS.animationsEnabled,
+    widgetsEnabled:
+      typeof value.widgetsEnabled === "boolean"
+        ? value.widgetsEnabled
+        : DEFAULT_APPEARANCE_SETTINGS.widgetsEnabled,
   }
 }
 

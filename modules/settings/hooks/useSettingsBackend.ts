@@ -527,6 +527,7 @@ export function useSettingsBackend() {
       latestVersion: null,
       updateAvailable: false,
       checkedAt: null,
+      canSelfUpdate: true,
     };
 
     return {
@@ -534,6 +535,7 @@ export function useSettingsBackend() {
       latestVersion: data.latestVersion,
       updateAvailable: data.updateAvailable,
       checkedAt: data.checkedAt,
+      canSelfUpdate: data.canSelfUpdate !== false,
       isLoading: systemUpdatesQuery.isLoading,
       unavailable: !isUpdateRecoveryActive && Boolean(systemUpdatesQuery.error),
       warning:

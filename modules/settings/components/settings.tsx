@@ -1,232 +1,217 @@
 "use client";
 
-import { ChevronLeftIcon as ChevronLeft, Star } from "@/components/icons/platform-icons";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { Search, X } from "@/components/icons/platform-icons";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import type { AccentColorOption, AppearanceSettings, WallpaperOption } from "@/lib/desktop/appearance";
 import { cn } from "@/lib/utils";
+import { AdvancedSection } from "@/modules/settings/components/sections/advanced-section";
+import { AppearanceSection } from "@/modules/settings/components/sections/appearance-section";
+import { BackupAction, BackupSection } from "@/modules/settings/components/sections/backup-section";
+import { DockerSection } from "@/modules/settings/components/sections/docker-section";
+import { GeneralSection } from "@/modules/settings/components/sections/general-section";
+import { IntegrationsSection } from "@/modules/settings/components/sections/integrations-section";
+import { NetworkSection } from "@/modules/settings/components/sections/network-section";
+import { NotificationsSection } from "@/modules/settings/components/sections/notifications-section";
+import { PowerSection } from "@/modules/settings/components/sections/power-section";
+import { SecuritySection } from "@/modules/settings/components/sections/security-section";
+import { StorageAction, StorageSection } from "@/modules/settings/components/sections/storage-section";
+import { TasksSection } from "@/modules/settings/components/sections/tasks-section";
+import { UpdatesSection } from "@/modules/settings/components/sections/updates-section";
+import { UsersSection } from "@/modules/settings/components/sections/users-section";
 import {
-    useActiveSettingsSection,
-    useBackupSettingsController,
-    useGeneralSettingsController,
-    useNotificationSettingsController,
-    useSecuritySettingsController,
-    useUpdatesAutoCheckEffect,
-} from "@/modules/settings/components/panel/controllers";
-import {
-    SETTINGS_SECTION_GROUPS,
-    SETTINGS_SECTION_IDS,
-} from "@/modules/settings/components/panel/catalog";
-import { buildSettingsSectionDefinitions } from "@/modules/settings/components/panel/registry";
-import {
-    SETTINGS_BADGE_SURFACE,
-    SETTINGS_PANEL_SHELL,
-} from "@/modules/settings/components/panel/surface";
-import type { SettingsPanelProps } from "@/modules/settings/components/panel/types";
+  isSettingsSectionId,
+  matchesSettingsSearch,
+  SETTINGS_SECTIONS,
+  type SettingsSectionId,
+} from "@/modules/settings/components/settings-model";
+import { PRIMARY_BUTTON, SectionHeader } from "@/modules/settings/components/settings-parts";
 import { useSettingsBackend } from "@/modules/settings/hooks/useSettingsBackend";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
+export type SettingsPanelProps = {
+  appearance: AppearanceSettings;
+  wallpaperOptions: WallpaperOption[];
+  accentOptions: AccentColorOption[];
+  onAppearanceChange: (patch: Partial<AppearanceSettings>) => void;
+  /** A section to show, from the launcher, a notification or another window. */
+  selectedSection?: string | null;
+  onOpenDiskManager?: () => void;
+  onOpenTerminal?: () => void;
+  onOpenFiles?: () => void;
+};
+
+function SettingsSidebar({
+  active,
+  search,
+  onSearch,
+  onSelect,
+  className,
+}: {
+  active: SettingsSectionId;
+  search: string;
+  onSearch: (value: string) => void;
+  onSelect: (id: SettingsSectionId) => void;
+  className?: string;
+}) {
+  const shown = SETTINGS_SECTIONS.filter((section) => matchesSettingsSearch(section, search));
+  const searching = search.trim().length > 0;
+
+  return (
+    <nav aria-label="Settings" className={cn("flex min-h-0 w-[240px] shrink-0 flex-col gap-0.5 pt-0.5", className)}>
+      <label className="mb-2 flex h-[42px] shrink-0 items-center gap-2 rounded-full bg-surface-2 px-3.5 text-fg-2 focus-within:ring-[3px] focus-within:ring-ring/40">
+        <Search className="size-[15px] shrink-0" strokeWidth={2.4} />
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && shown[0]) onSelect(shown[0].id);
+            if (event.key === "Escape" && search) {
+              event.stopPropagation();
+              onSearch("");
+            }
+          }}
+          placeholder="Search settings"
+          aria-label="Search settings"
+          className="min-w-0 flex-1 bg-transparent text-sm font-medium text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
+        />
+        {search ? (
+          <button type="button" aria-label="Clear the search" onClick={() => onSearch("")} className="text-fg-3 hover:text-fg">
+            <X className="size-4" />
+          </button>
+        ) : null}
+      </label>
+      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-1">
+        {shown.map((section, index) => {
+          const current = section.id === active;
+          const newGroup = !searching && index > 0 && shown[index - 1].group !== section.group;
+          return (
+            <button
+              key={section.id}
+              type="button"
+              aria-current={current ? "page" : undefined}
+              onClick={() => onSelect(section.id)}
+              className={cn(
+                "flex h-10 shrink-0 items-center gap-3 rounded-full px-2.5 text-left text-[14.5px] transition-colors",
+                newGroup && "mt-2.5",
+                current ? "bg-info-soft font-extrabold text-info-ink" : "font-semibold text-fg hover:bg-hover",
+              )}
+            >
+              <HomeioIcon name={section.icon} size={30} lift />
+              {section.label}
+            </button>
+          );
+        })}
+        {shown.length === 0 ? <p className="px-3 py-2 text-sm font-semibold text-fg-2">Nothing matches.</p> : null}
+      </div>
+    </nav>
+  );
+}
+
+/** The Settings window from the canvas: the sections on the glass, one section beside them. */
 export function SettingsPanel({
   appearance,
   wallpaperOptions,
   accentOptions,
   onAppearanceChange,
-  wallpaperAccentColor,
   selectedSection,
   onOpenDiskManager,
+  onOpenTerminal,
+  onOpenFiles,
 }: SettingsPanelProps) {
-  const settingsBackend = useSettingsBackend();
-  const desktopPreferences = useDesktopPreferences();
-  const { activeSection, setActiveSection } = useActiveSettingsSection(
-    selectedSection,
-    SETTINGS_SECTION_IDS,
-  );
+  const backend = useSettingsBackend();
+  const preferences = useDesktopPreferences();
+  const { data: user } = useCurrentUser();
+  const isDemoMode = backend.general.isDemoMode;
 
-  const generalController = useGeneralSettingsController(
-    settingsBackend.generalPreferences,
-    settingsBackend.actions.saveGeneralPreferences,
-  );
-  const securityController = useSecuritySettingsController(
-    settingsBackend.security,
-    settingsBackend.actions.saveSecuritySettings,
-  );
-  const backupController = useBackupSettingsController(
-    settingsBackend.backup.settings,
-    settingsBackend.actions.saveBackupSettings,
-  );
-  const notificationController =
-    useNotificationSettingsController(desktopPreferences);
+  const [active, setActive] = useState<SettingsSectionId>(isSettingsSectionId(selectedSection) ? selectedSection : "general");
+  const [search, setSearch] = useState("");
+  // Narrow windows show the list or a section, not both.
+  const [showNav, setShowNav] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
 
-  useUpdatesAutoCheckEffect({
-    activeSection,
-    isHydrated: desktopPreferences.isHydrated,
-    autoCheckEnabled: desktopPreferences.preferences.autoCheckUpdates,
-    onCheckForUpdates: settingsBackend.actions.checkForUpdates,
-  });
+  // A request from elsewhere (launcher, notification) moves to that section.
+  const [handledRequest, setHandledRequest] = useState(selectedSection ?? null);
+  if ((selectedSection ?? null) !== handledRequest) {
+    setHandledRequest(selectedSection ?? null);
+    if (isSettingsSectionId(selectedSection)) {
+      setActive(selectedSection);
+      setShowNav(false);
+    }
+  }
 
-  const sectionDefinitions = buildSettingsSectionDefinitions({
-    appearance,
-    wallpaperOptions,
-    accentOptions,
-    onAppearanceChange,
-    wallpaperAccentColor,
-    desktopPreferences,
-    settingsBackend,
-    generalController,
-    securityController,
-    notificationController,
-    backupController,
-    onOpenDiskManager,
-  });
-  const activeDefinition =
-    sectionDefinitions.find((section) => section.id === activeSection) ??
-    sectionDefinitions[0];
+  const section = SETTINGS_SECTIONS.find((entry) => entry.id === active) ?? SETTINGS_SECTIONS[0];
 
-  // Which pane has the panel while it is too narrow for both. The switch
-  // itself is CSS (see @container/settings below), so there is no width to
-  // measure and no observer whose first reading can land before the window has
-  // been sized.
-  const [compactView, setCompactView] = useState<"nav" | "section">("nav");
+  function select(id: SettingsSectionId) {
+    setActive(id);
+    setShowNav(false);
+  }
+
+  let action: ReactNode = null;
+  if (active === "storage") action = <StorageAction onOpenDiskManager={onOpenDiskManager} />;
+  if (active === "backup") action = <BackupAction backend={backend} />;
+  if (active === "scheduled-tasks") {
+    action = (
+      <button type="button" className={PRIMARY_BUTTON} disabled={isDemoMode} onClick={() => setCreatingTask(true)}>
+        New task
+      </button>
+    );
+  }
+
+  const bodies: Record<SettingsSectionId, () => ReactNode> = {
+    general: () => <GeneralSection backend={backend} onOpenSection={select} />,
+    appearance: () => (
+      <AppearanceSection
+        appearance={appearance}
+        wallpaperOptions={wallpaperOptions}
+        accentOptions={accentOptions}
+        onAppearanceChange={onAppearanceChange}
+      />
+    ),
+    updates: () => <UpdatesSection backend={backend} preferences={preferences} />,
+    network: () => <NetworkSection backend={backend} onOpenSection={select} />,
+    storage: () => <StorageSection backend={backend} onOpenFiles={onOpenFiles} />,
+    docker: () => <DockerSection backend={backend} />,
+    integrations: () => <IntegrationsSection />,
+    "scheduled-tasks": () => <TasksSection creating={creatingTask} onCreatingChange={setCreatingTask} />,
+    backup: () => <BackupSection backend={backend} />,
+    users: () => (
+      <UsersSection
+        username={user?.username ?? backend.general.username}
+        twoFactor={user?.twoFactor ?? backend.general.twoFactor}
+        isDemoMode={isDemoMode}
+      />
+    ),
+    security: () => <SecuritySection backend={backend} isDemoMode={isDemoMode} />,
+    notifications: () => <NotificationsSection preferences={preferences} isDemoMode={isDemoMode} />,
+    power: () => <PowerSection backend={backend} isDemoMode={isDemoMode} />,
+    advanced: () => <AdvancedSection onOpenTerminal={onOpenTerminal} />,
+  };
 
   return (
-    <div className="@container/settings flex h-full">
-      <aside
-        className={cn(
-          "m-2 flex-col",
-          SETTINGS_PANEL_SHELL,
-          // Narrow: the list has the panel until a section is chosen.
-          compactView === "nav" ? "flex w-full" : "hidden",
-          // Wide: always a fixed column beside the section.
-          "@2xl/settings:flex @2xl/settings:w-52 @2xl/settings:shrink-0",
-        )}
-      >
-        <div className="flex-1 overflow-y-auto px-2 py-3">
-          {SETTINGS_SECTION_GROUPS.map((group) => {
-            const sections = sectionDefinitions.filter(
-              (section) => section.group === group.id,
-            );
-            if (sections.length === 0) return null;
-            return (
-              <div key={group.id} className="mb-3">
-                <div
-                  className={cn(
-                    "mb-1 px-3 text-3xs font-semibold uppercase tracking-[0.16em]",
-                    group.id === "danger"
-                      ? "text-status-red/60"
-                      : "text-muted-foreground/50",
-                  )}
-                >
-                  {group.label}
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  {sections.map((section) => {
-                    const isActive = activeSection === section.id;
-                    return (
-                      <button
-                        key={section.id}
-                        onClick={() => {
-                          setActiveSection(section.id);
-                          setCompactView("section");
-                        }}
-                        className={cn(
-                          "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                          isActive
-                            ? "bg-primary/15 text-foreground"
-                            : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
-                        )}
-                      >
-                        <section.icon
-                          className={cn(
-                            "size-4 shrink-0",
-                            isActive
-                              ? "text-primary"
-                              : "text-muted-foreground/60",
-                          )}
-                        />
-                        <span className="flex-1 truncate text-left text-sm font-medium">
-                          {section.label}
-                        </span>
-                        {section.badge && (
-                          <span
-                            className={cn(
-                              SETTINGS_BADGE_SURFACE,
-                              "flex size-5 items-center justify-center text-xs font-bold text-primary",
-                            )}
-                          >
-                            {section.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="shrink-0 border-t border-glass-border/60 px-4 py-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="size-1.5 rounded-full bg-status-green" />
-              <span className="text-xs font-medium text-muted-foreground">
-                {settingsBackend.general.hostname}
-              </span>
-            </div>
-            <a
-              href="https://github.com/doctor-io/homeio"
-              target="_blank"
-              rel="noreferrer"
-              title="Star Homeio on GitHub"
-              className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
-            >
-              <Star className="size-3 text-amber-400" />
-              <span>Star</span>
-            </a>
-          </div>
-          <span className="mt-0.5 block text-2xs text-muted-foreground/60">
-            {settingsBackend.general.appVersion} ·{" "}
-            {settingsBackend.general.platform}
-          </span>
-        </div>
-      </aside>
-
+    <div className="@container/settings flex h-full gap-3.5 px-3.5 pb-3.5 font-sans text-fg">
+      <SettingsSidebar
+        active={active}
+        search={search}
+        onSearch={setSearch}
+        onSelect={select}
+        className={showNav ? "flex w-full @3xl/settings:w-[240px]" : "hidden @3xl/settings:flex"}
+      />
       <main
+        aria-label={section.label}
         className={cn(
-          "flex-1 overflow-y-auto @2xl/settings:block",
-          compactView === "section" ? "block" : "hidden",
+          "min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto rounded-3xl bg-bg px-6 py-[22px]",
+          showNav ? "hidden @3xl/settings:flex" : "flex",
         )}
       >
-        <div className="max-w-2xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex min-w-0 items-center gap-2">
-              {/* Only while the list is hidden — see @container/settings. */}
-              <button
-                type="button"
-                onClick={() => setCompactView("nav")}
-                aria-label="Back to settings list"
-                className="-ml-1 inline-flex size-7 shrink-0 items-center justify-center rounded-[var(--system-radius-icon)] text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground @2xl/settings:hidden"
-              >
-                <ChevronLeft className="size-4" />
-              </button>
-              <h2 className="truncate text-base font-semibold text-foreground">
-                {activeDefinition.label}
-              </h2>
-            </div>
-            {!activeDefinition.liveApply && activeDefinition.save ? (
-              <button
-                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-primary text-primary-foreground transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 enabled:hover:bg-primary/90"
-                disabled={!activeDefinition.save.canSave}
-                title={activeDefinition.save.title}
-                onClick={() => {
-                  void activeDefinition.save?.onSave?.();
-                }}
-              >
-                {activeDefinition.save.pending
-                  ? (activeDefinition.save.label ?? "Saving...")
-                  : (activeDefinition.save.label ?? "Save Changes")}
-              </button>
-            ) : null}
-          </div>
-          {activeDefinition.render()}
+        <SectionHeader group={section.group} title={section.label} onOpenNav={() => setShowNav(true)}>
+          {action}
+        </SectionHeader>
+        {/* Keyed, so a section's dialogs and drafts start fresh each visit. */}
+        <div key={active} className="contents">
+          {bodies[active]()}
         </div>
       </main>
     </div>

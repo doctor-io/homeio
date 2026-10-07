@@ -1,0 +1,148 @@
+"use client";
+
+import { imageTag } from "@/modules/apps/components/store/store-model";
+import { StoreLogo } from "@/modules/apps/components/store/store-app-card";
+import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
+import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
+import {
+  Card,
+  CardGrid,
+  Hero,
+  Notice,
+  PRIMARY_BUTTON,
+  Row,
+  RowButton,
+  RowSwitch,
+  RowValue,
+  SECONDARY_BUTTON,
+  errorText,
+} from "@/modules/settings/components/settings-parts";
+import { formatWhen, type SettingsBackend } from "@/modules/settings/components/settings-model";
+import type { DesktopPreferencesApi } from "@/modules/settings/components/settings-model";
+import { useEffect, useRef, useState } from "react";
+
+const RELEASES = "https://github.com/doctor-io/homeio/releases";
+
+export function UpdatesSection({ backend, preferences }: { backend: SettingsBackend; preferences: DesktopPreferencesApi }) {
+  const updates = backend.updates;
+  const catalog = useStoreCatalog({ installedOnly: true });
+  const { updateApp, operationsByApp } = useSharedStoreActions();
+  const [appError, setAppError] = useState<string | null>(null);
+
+  // Opening Updates checks once, when the server is allowed to check by itself.
+  const checked = useRef(false);
+  const autoCheck = preferences.preferences.autoCheckUpdates;
+  const { checkForUpdates } = backend.actions;
+  useEffect(() => {
+    if (checked.current || !preferences.isHydrated || !autoCheck) return;
+    checked.current = true;
+    void checkForUpdates().catch(() => undefined);
+  }, [autoCheck, checkForUpdates, preferences.isHydrated]);
+
+  const apps = (catalog.data?.apps ?? []).filter((app) => app.status === "installed" && app.updateAvailable);
+  const busy = (appId: string) => {
+    const operation = operationsByApp[appId];
+    return Boolean(operation && operation.status !== "success" && operation.status !== "error");
+  };
+
+  async function update(appIds: string[]) {
+    setAppError(null);
+    for (const appId of appIds) {
+      try {
+        await updateApp({ appId });
+      } catch (reason) {
+        setAppError(errorText(reason, "The update couldn’t start."));
+        return;
+      }
+    }
+  }
+
+  const ready = updates.updateAvailable && Boolean(updates.latestVersion);
+  const lastChecked = formatWhen(updates.checkedAt);
+  const applying = updates.isApplying || updates.isRecoveryActive;
+
+  return (
+    <>
+      {updates.warning ? <Notice>{updates.warning}</Notice> : null}
+      {updates.checkError ? <Notice tone="bad">{updates.checkError}</Notice> : null}
+      {updates.applyError ? <Notice tone="bad">{updates.applyError}</Notice> : null}
+      {updates.isRecoveryActive ? (
+        <Notice tone="info">Homeio is restarting to finish the update. This page reconnects by itself.</Notice>
+      ) : null}
+      <Hero
+        label="Updates"
+        icon="homeio-box"
+        iconSize={104}
+        title={ready ? `Homeio ${updates.latestVersion} is ready` : `Homeio ${updates.currentVersion} is up to date`}
+        sub={
+          ready
+            ? `You have ${updates.currentVersion} · your apps keep running`
+            : lastChecked
+              ? `Checked ${lastChecked}`
+              : "Not checked yet"
+        }
+        chips={
+          ready
+            ? [{ text: "New version", tone: "info" }]
+            : [{ text: "Up to date", tone: "ok" }]
+        }
+        actions={
+          ready ? (
+            updates.canSelfUpdate ? (
+              <button type="button" className={PRIMARY_BUTTON} disabled={applying} onClick={() => void backend.actions.applySystemUpdate()}>
+                {applying ? "Updating…" : "Update now"}
+              </button>
+            ) : (
+              <span className="text-sm font-semibold text-fg-2">This server runs in Docker: pull the new image to update.</span>
+            )
+          ) : (
+            <button type="button" className={SECONDARY_BUTTON} disabled={updates.isChecking} onClick={() => void checkForUpdates().catch(() => undefined)}>
+              {updates.isChecking ? "Checking…" : "Check now"}
+            </button>
+          )
+        }
+      />
+      <CardGrid>
+        <Card title={ready ? `What’s new in ${updates.latestVersion}` : "What’s new"}>
+          <Row icon="update" label="Release notes" hint="Every change, on GitHub">
+            <a href={RELEASES} target="_blank" rel="noreferrer" className="h-[34px] shrink-0 content-center rounded-full bg-surface-2 px-3.5 text-[13px] font-extrabold hover:bg-surface-3">
+              Read
+            </a>
+          </Row>
+        </Card>
+        <Card
+          title={apps.length === 0 ? "Apps" : `Apps · ${apps.length} ${apps.length === 1 ? "update" : "updates"}`}
+          cta={apps.length > 1 ? { label: "Update all", onClick: () => void update(apps.map((app) => app.id)) } : undefined}
+        >
+          {apps.length === 0 ? (
+            <Row icon="apps" label="Every app is up to date" hint={catalog.isLoading ? "Checking…" : "Compared with each app’s store"} />
+          ) : (
+            apps.map((app) => {
+              const from = imageTag(app.installedImage);
+              const to = imageTag(app.image);
+              return (
+                <Row key={app.id} logo={<StoreLogo app={app} size={36} />} label={app.name} hint={from && to && from !== to ? `${from} → ${to}` : "New image available"}>
+                  <RowButton onClick={() => void update([app.id])} disabled={busy(app.id)}>
+                    {busy(app.id) ? "Updating…" : "Update"}
+                  </RowButton>
+                </Row>
+              );
+            })
+          )}
+          {appError ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{appError}</p> : null}
+        </Card>
+        <Card title="How updates happen" wide>
+          <Row icon="update" label="Look for updates by themselves" hint="Checks when you open this page">
+            <RowSwitch label="Look for updates by themselves" checked={autoCheck} onChange={(on) => preferences.setAutoCheckUpdates(on)} />
+          </Row>
+          <Row icon="homeio-box" label="Homeio updates" hint="You choose when Homeio itself updates">
+            <RowValue>Ask me first</RowValue>
+          </Row>
+          <Row icon="category-developer" label="Channel" hint="Published releases only">
+            <RowValue>Stable</RowValue>
+          </Row>
+        </Card>
+      </CardGrid>
+    </>
+  );
+}

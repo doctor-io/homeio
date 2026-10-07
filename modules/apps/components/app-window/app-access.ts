@@ -24,6 +24,15 @@ async function saveExposure(payload: { appId: string; exposed: boolean; subdomai
   return json.data;
 }
 
+/** Every app's public address through the tunnel; read only while the tunnel runs. */
+export function useTunnelExposures(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.cloudflareTunnelExposures,
+    queryFn: fetchExposures,
+    enabled,
+  });
+}
+
 export type AppRoute = {
   id: "home" | "tailscale" | "public";
   name: string;
@@ -47,11 +56,7 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
   const tailscale = useTailscaleStatus();
   const tunnel = useTunnelState();
   const tunnelReady = tunnel.enabled && tunnel.running;
-  const exposures = useQuery({
-    queryKey: queryKeys.cloudflareTunnelExposures,
-    queryFn: fetchExposures,
-    enabled: tunnelReady,
-  });
+  const exposures = useTunnelExposures(tunnelReady);
   const exposure = exposures.data?.find((entry) => entry.appId === app.appId) ?? null;
   const save = useMutation({
     mutationFn: saveExposure,

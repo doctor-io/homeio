@@ -13,18 +13,18 @@ import { useDiskMonitor } from "@/modules/system/hooks/useDiskMonitor";
 
 const BAR_COLORS = ["#1A66E0", "#8B5CF6", "#F59E0B", "#16A34A"];
 
-function size(bytes: number | null) {
+export function diskSize(bytes: number | null) {
   if (bytes === null) return null;
   return bytes >= 1e12 ? `${(bytes / 1e12).toFixed(bytes >= 1e13 ? 0 : 1)} TB` : `${Math.round(bytes / 1e9)} GB`;
 }
 
-function diskIcon(disk: DiskMonitorEntry): HomeioIconName {
+export function diskIcon(disk: DiskMonitorEntry): HomeioIconName {
   if (disk.isRemovable || disk.mediaType === "removable" || disk.transport === "usb") return "usb-drive";
   return disk.mediaType === "hdd" ? "data-disk" : "disk-nvme";
 }
 
 /** What a disk is for, from where its partitions are mounted. */
-function role(disk: DiskMonitorEntry) {
+export function diskRole(disk: DiskMonitorEntry) {
   const mounts = disk.partitions.map((partition) => partition.mountpoint ?? "");
   if (mounts.includes("/")) return "system";
   const data = mounts.find((mount) => mount.startsWith("/DATA"));
@@ -34,7 +34,7 @@ function role(disk: DiskMonitorEntry) {
 }
 
 /** Used and total from the volumes the server measured on this disk's partitions. */
-function usage(disk: DiskMonitorEntry, volumes: NonNullable<SystemMetricsSnapshot["storage"]>["volumes"]) {
+export function diskUsage(disk: DiskMonitorEntry, volumes: NonNullable<SystemMetricsSnapshot["storage"]>["volumes"]) {
   const mine = (volumes ?? []).filter((volume) => {
     const device = volume.device.replace(/^\/dev\//, "");
     return device === disk.name || disk.partitions.some((partition) => partition.name === device);
@@ -52,8 +52,8 @@ function DiskCard({ disk, index, volumes }: { disk: DiskMonitorEntry; index: num
       : disk.health === "degraded"
         ? { tone: "danger" as const, label: "Failing" }
         : { tone: "warn" as const, label: "No SMART data" };
-  const used = usage(disk, volumes);
-  const model = [[disk.vendor, disk.model].filter(Boolean).join(" ") || null, size(disk.sizeBytes), role(disk)].filter(Boolean).join(" · ");
+  const used = diskUsage(disk, volumes);
+  const model = [[disk.vendor, disk.model].filter(Boolean).join(" ") || null, diskSize(disk.sizeBytes), diskRole(disk)].filter(Boolean).join(" · ");
   const mbps = (value: number | null) => (value === null ? "—" : `${(value / 1e6).toFixed(value >= 1e7 ? 0 : 1)} MB/s`);
   const stats = [
     { k: "Read", v: mbps(disk.readBytesPerSec) },
@@ -85,7 +85,7 @@ function DiskCard({ disk, index, volumes }: { disk: DiskMonitorEntry; index: num
         />
       </div>
       <span className="text-sm font-bold">
-        {used ? `${size(used.used)} used · ${size(used.total - used.used)} free` : "Not mounted here"}
+        {used ? `${diskSize(used.used)} used · ${diskSize(used.total - used.used)} free` : "Not mounted here"}
       </span>
       <div className="grid grid-cols-2 gap-2">
         {stats.map((stat) => (

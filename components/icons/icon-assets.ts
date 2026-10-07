@@ -65,6 +65,27 @@ export const HOMEIO_ICONS = {
   "metric-memory": `${HOMEIO}/metric-memory.svg`,
   "metric-temperature": `${HOMEIO}/metric-temperature.svg`,
   "disk-nvme": `${HOMEIO}/disk-nvme.svg`,
+  // Settings sections and their rows.
+  "settings-general": `${HOMEIO}/settings-general.svg`,
+  appearance: `${HOMEIO}/appearance.svg`,
+  integrations: `${HOMEIO}/integrations.svg`,
+  "scheduled-tasks": `${HOMEIO}/scheduled-tasks.svg`,
+  users: `${HOMEIO}/users.svg`,
+  advanced: `${HOMEIO}/advanced.svg`,
+  language: `${HOMEIO}/language.svg`,
+  clock: `${HOMEIO}/clock.svg`,
+  heart: `${HOMEIO}/heart.svg`,
+  bug: `${HOMEIO}/bug.svg`,
+  phone: `${HOMEIO}/phone.svg`,
+  mail: `${HOMEIO}/mail.svg`,
+  webhook: `${HOMEIO}/webhook.svg`,
+  router: `${HOMEIO}/router.svg`,
+  battery: `${HOMEIO}/battery.svg`,
+  "terminal-tool": `${HOMEIO}/terminal-tool.svg`,
+  logs: `${HOMEIO}/logs.svg`,
+  ntfy: `${HOMEIO}/ntfy.svg`,
+  "shared-folder": `${HOMEIO}/shared-folder.svg`,
+  hdd: `${HOMEIO}/hdd.svg`,
 } as const;
 
 export type HomeioIconName = keyof typeof HOMEIO_ICONS;

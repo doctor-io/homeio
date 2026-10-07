@@ -28,8 +28,8 @@ describe("sanitizeAppearanceSettings", () => {
   });
 
   it("keeps an accent the user picked", () => {
-    expect(sanitizeAppearanceSettings({ accentColor: "oklch(0.6 0.2 300)" }).accentColor).toBe(
-      "oklch(0.6 0.2 300)",
+    expect(sanitizeAppearanceSettings({ accentColor: "#7C4DDB" }).accentColor).toBe(
+      "#7C4DDB",
     );
   });
 

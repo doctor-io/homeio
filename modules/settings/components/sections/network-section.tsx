@@ -1,0 +1,137 @@
+"use client";
+
+import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
+import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
+import { useNetworkOverview } from "@/modules/system/hooks/useNetworkOverview";
+import { useTailscaleStatus, useTunnelState } from "@/modules/system/hooks/useQuickStatus";
+import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
+import {
+  Card,
+  CardGrid,
+  Chip,
+  Gallery,
+  GalleryItem,
+  Hero,
+  NetworkPath,
+  Notice,
+  Row,
+  RowButton,
+  RowValue,
+} from "@/modules/settings/components/settings-parts";
+import type { SettingsBackend, SettingsSectionId } from "@/modules/settings/components/settings-model";
+
+function mbps(value: number | null | undefined) {
+  if (value === null || value === undefined) return "—";
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} Mbps`;
+}
+
+export function NetworkSection({
+  backend,
+  onOpenSection,
+}: {
+  backend: SettingsBackend;
+  onOpenSection: (id: SettingsSectionId) => void;
+}) {
+  const overview = useNetworkOverview(true);
+  const tailscale = useTailscaleStatus();
+  const tunnel = useTunnelState();
+  const tunnelReady = tunnel.enabled && tunnel.running;
+  const exposures = useTunnelExposures(tunnelReady);
+  const { data: metrics } = useSystemMetrics();
+
+  const data = overview.data;
+  const main = data?.interfaces.find((iface) => iface.isDefault) ?? data?.interfaces.find((iface) => iface.up && iface.ip4) ?? null;
+  const connected = Boolean(main?.ip4) || backend.network.connected;
+  const wired = main?.kind === "wired";
+  const kind = main?.kind === "wireless" ? "Wi-Fi" : main?.kind === "vpn" ? "VPN" : "Wired";
+  const speed = main?.speedMbps ? linkSpeed(main.speedMbps) : null;
+  const tailnet = tailscale.data?.connected ? (tailscale.data.dnsName?.replace(/\.$/, "") ?? null) : null;
+  const publicCount = (exposures.data ?? []).filter((entry) => entry.exposed).length;
+  const hostname = backend.general.hostname;
+  const dns = data?.dnsServers ?? [];
+  const download = metrics?.wifi.downloadMbps ?? main?.downloadMbps ?? null;
+
+  const how = !connected
+    ? "No network address yet"
+    : [
+        wired ? `Wired${speed ? ` at ${speed}` : ""}` : main?.kind === "wireless" ? `On Wi-Fi${backend.network.ssid !== "--" ? ` ${backend.network.ssid}` : ""}` : "Connected",
+        tailnet ? "reachable from anywhere through Tailscale" : tunnelReady ? "reachable from the internet through Cloudflare Tunnel" : "reachable on the home network",
+      ].join(", ");
+
+  return (
+    <>
+      {data?.inContainer ? (
+        <Notice>Homeio runs in Docker, so these are the container’s interfaces, gateway and DNS, not the server’s.</Notice>
+      ) : null}
+      <Hero
+        label="Network"
+        title={connected ? "Connected" : "Offline"}
+        sub={how}
+        chips={[
+          ...(main?.ip4 ? [{ text: `${main.iface} · ${main.ip4}`, tone: "ok" as const }] : [{ text: "No address", tone: "bad" as const }]),
+          ...(tailnet ? [{ text: "Tailscale connected", tone: "info" as const }] : []),
+        ]}
+        aside={
+          <NetworkPath
+            steps={[
+              { icon: "language", label: "Internet", sub: `↓ ${mbps(download)}` },
+              { icon: "router", label: "Router", sub: data?.gateway ?? "—" },
+              { icon: "homeio-box", label: hostname, sub: main?.ip4 ?? "—" },
+            ]}
+          />
+        }
+      />
+      <CardGrid>
+        <Card title="This connection">
+          <Row icon="network" label={main?.iface ?? "No interface"}>
+            {main ? (
+              <Chip tone={main.up === false ? "off" : "ok"}>
+                {main.up === false ? "Down" : `${kind}${speed ? ` · ${speed}` : ""}`}
+              </Chip>
+            ) : null}
+          </Row>
+          <Row icon="router" label="Address" hint={main?.ip4 ? (main.dhcp ? `${main.ip4} · given by the router` : `${main.ip4} · fixed on this server`) : "None yet"}>
+            <RowValue>{main?.dhcp ? "Automatic" : main?.ip4 ? "Fixed" : "—"}</RowValue>
+          </Row>
+          <Row icon="secret-key" label="DNS" hint={dns.length > 1 ? `Then ${dns.slice(1).join(", ")}` : dns.length === 1 ? "One server" : "None found"}>
+            <RowValue>{dns[0] ?? "—"}</RowValue>
+          </Row>
+        </Card>
+        <Card title="Reach it from anywhere">
+          <Gallery cols={2}>
+            <GalleryItem
+              icon="tailscale"
+              title="Tailscale"
+              sub={tailnet ?? (tailscale.data?.installed ? "Installed, not signed in" : "Private access from your devices")}
+              chip={tailnet ? "Connected" : "Not set up"}
+              tone={tailnet ? "ok" : "off"}
+              action={{ label: tailnet ? "Manage" : "Set up", onClick: () => onOpenSection("integrations") }}
+            />
+            <GalleryItem
+              icon="public-access"
+              title="Cloudflare Tunnel"
+              sub={
+                tunnelReady
+                  ? `${publicCount} public ${publicCount === 1 ? "address" : "addresses"}`
+                  : tunnel.enabled
+                    ? "Not running"
+                    : "Public addresses for chosen apps"
+              }
+              chip={tunnelReady ? "Running" : tunnel.enabled ? "Stopped" : "Not set up"}
+              tone={tunnelReady ? "ok" : tunnel.enabled ? "warn" : "off"}
+              action={{ label: tunnel.enabled ? "Addresses" : "Set up", onClick: () => onOpenSection("integrations") }}
+            />
+          </Gallery>
+        </Card>
+        <Card title="Domains and certificates" wide roadmap>
+          <Row icon="backup-code" label={tunnel.domain || "Your own domain"} hint="HTTPS renewed for you" disabled />
+          <Row icon="language" label="Add a domain" hint="Certificate issued automatically" disabled>
+            <RowButton tone="primary" disabled>
+              Add
+            </RowButton>
+          </Row>
+        </Card>
+      </CardGrid>
+    </>
+  );
+}
