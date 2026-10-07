@@ -100,3 +100,30 @@ export function useNotifications() {
     clearAll: clearAllMutation.mutate,
   };
 }
+
+/** Do not disturb: kept on the server, so the phone stops hearing too. */
+export function useDoNotDisturb() {
+  const queryClient = useQueryClient();
+  const { data: enabled = false } = useQuery({
+    queryKey: queryKeys.doNotDisturb,
+    queryFn: async () => {
+      const res = await fetch("/api/v1/notifications/do-not-disturb");
+      if (!res.ok) throw new Error("Failed to read do not disturb");
+      return ((await res.json()) as { enabled: boolean }).enabled;
+    },
+    staleTime: 60_000,
+  });
+  const mutation = useMutation({
+    mutationFn: async (next: boolean) => {
+      const res = await fetch("/api/v1/notifications/do-not-disturb", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (!res.ok) throw new Error("Failed to change do not disturb");
+    },
+    onMutate: (next) => queryClient.setQueryData(queryKeys.doNotDisturb, next),
+    onError: (_error, next) => queryClient.setQueryData(queryKeys.doNotDisturb, !next),
+  });
+  return { enabled, setEnabled: mutation.mutate };
+}

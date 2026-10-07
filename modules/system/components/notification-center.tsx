@@ -12,6 +12,7 @@ import {
   useTailscaleStatus,
   useTunnelState,
 } from "@/modules/system/hooks/useQuickStatus";
+import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
 import { useSystemUpdateStatus } from "@/modules/system/hooks/useSystemUpdateStatus";
 import { useEffect, useState } from "react";
 
@@ -37,7 +38,8 @@ type Tile = {
   icon: HomeioIconName;
   on: boolean;
   section?: string;
-  disabled?: boolean;
+  /** Switches in place instead of opening a settings section. */
+  onToggle?: () => void;
 };
 
 function useTiles(): Tile[] {
@@ -47,6 +49,7 @@ function useTiles(): Tile[] {
   const { data: backups } = useBackupsState();
   const { data: updates } = useSystemUpdateStatus();
   const next = nextBackupAt(backups?.settings);
+  const doNotDisturb = useDoNotDisturb();
 
   return [
     {
@@ -90,10 +93,10 @@ function useTiles(): Tile[] {
     },
     {
       label: "Do not disturb",
-      detail: "Coming soon",
+      detail: doNotDisturb.enabled ? "On" : "Off",
       icon: "do-not-disturb",
-      on: false,
-      disabled: true,
+      on: doNotDisturb.enabled,
+      onToggle: () => doNotDisturb.setEnabled(!doNotDisturb.enabled),
     },
   ];
 }
@@ -158,15 +161,13 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
             key={tile.label}
             type="button"
             aria-pressed={tile.on}
-            disabled={tile.disabled}
-            onClick={() => tile.section && onOpenSettings(tile.section)}
+            onClick={() => (tile.onToggle ? tile.onToggle() : tile.section && onOpenSettings(tile.section))}
             className={cn(
               "flex h-[66px] items-center gap-3 rounded-[22px] px-3.5 text-left shadow-[var(--shadow-hairline)] transition-[background-color,transform] duration-150 active:scale-[0.98]",
               tile.on ? "bg-accent-fill text-white" : "bg-surface text-fg hover:bg-surface-2",
-              tile.disabled && "cursor-not-allowed opacity-60",
             )}
           >
-            <HomeioIcon name={tile.icon} size={38} lift={!tile.disabled} />
+            <HomeioIcon name={tile.icon} size={38} lift />
             <span className="flex min-w-0 flex-col">
               <span className="text-sm font-extrabold">{tile.label}</span>
               <span className="truncate text-xs font-semibold opacity-85">{tile.detail}</span>

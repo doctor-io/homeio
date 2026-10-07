@@ -39,6 +39,7 @@ export const queryKeys = {
   logs: (source: "homeio" | "system" | "docker") =>
     ["logs", source] as const,
   notifications: ["notifications"] as const,
+  doNotDisturb: ["notifications", "do-not-disturb"] as const,
   scheduledTasks: ["scheduled-tasks"] as const,
   taskExecutions: (taskId: string) => ["scheduled-tasks", taskId, "executions"] as const,
   googleOAuthConfig: ["google-oauth", "config"] as const,

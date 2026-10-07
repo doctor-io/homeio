@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockReadPushConfig } = vi.hoisted(() => ({ mockReadPushConfig: vi.fn() }));
+const { mockReadPushConfig, mockReadDoNotDisturb } = vi.hoisted(() => ({
+  mockReadPushConfig: vi.fn(),
+  mockReadDoNotDisturb: vi.fn(),
+}));
+
+vi.mock("@/lib/server/modules/notifications/do-not-disturb", () => ({
+  readDoNotDisturb: mockReadDoNotDisturb,
+}));
 
 vi.mock("@/lib/server/modules/notifications/push-config", () => ({
   readPushConfig: mockReadPushConfig,
@@ -38,6 +45,7 @@ const pinging = { ...configured, includeContent: false };
 beforeEach(() => {
   vi.clearAllMocks();
   mockReadPushConfig.mockResolvedValue(configured);
+  mockReadDoNotDisturb.mockResolvedValue(false);
 });
 
 describe("dispatchPush", () => {
@@ -47,6 +55,15 @@ describe("dispatchPush", () => {
     await dispatchPush(notification, transport);
 
     expect(transport.send).toHaveBeenCalledWith(notification, configured);
+  });
+
+  it("stays quiet during do not disturb", async () => {
+    mockReadDoNotDisturb.mockResolvedValue(true);
+    const transport = { name: "test", send: vi.fn(async () => undefined) };
+
+    await dispatchPush(notification, transport);
+
+    expect(transport.send).not.toHaveBeenCalled();
   });
 
   it("stays quiet when push is off", async () => {

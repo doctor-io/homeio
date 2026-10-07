@@ -54,6 +54,7 @@ import {
   type WindowManagerState,
 } from "@/modules/shell/window-manager/window-manager";
 import { useExitTransition } from "@/modules/shell/hooks/useExitTransition";
+import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
 import { toast } from "sonner";
 import { ConnectionLostScreen } from "./connection-lost-screen";
 import { DesktopWallpaper } from "./desktop-wallpaper";
@@ -150,6 +151,8 @@ function DesktopShellInner() {
   // One notification feed for the taskbar badge and the panel, so marking the
   // list read clears the badge too.
   const statusBar = useStatusBarData();
+  // Do not disturb hides the count; the notifications still wait in the panel.
+  const { enabled: doNotDisturb } = useDoNotDisturb();
   const installedApps = useInstalledApps();
   useNetworkEventsSse(true);
 
@@ -740,7 +743,7 @@ function DesktopShellInner() {
         pinned={pinnedEntries}
         others={otherEntries}
         panel={panel}
-        unreadCount={statusBar.unreadCount}
+        unreadCount={doNotDisturb ? 0 : statusBar.unreadCount}
         serverName={currentUser?.isDemoMode ? "homeio" : statusBar.serverName}
         onTogglePanel={togglePanel}
         onWindowClick={(id) => {

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { logServerAction } from "@/lib/server/logging/logger";
+import { readDoNotDisturb } from "@/lib/server/modules/notifications/do-not-disturb";
 import { readPushConfig, type PushConfig } from "@/lib/server/modules/notifications/push-config";
 import type { NotificationKind, NotificationRecord } from "@/lib/shared/contracts/notifications";
 
@@ -146,6 +147,8 @@ export async function dispatchPush(
   try {
     const config = await readPushConfig();
     if (!config.enabled || !config.ntfyTopic) return;
+    // Do not disturb keeps the notification on the server, for the panel, and stops here.
+    if (await readDoNotDisturb()) return;
 
     await transport.send(notification, config);
 

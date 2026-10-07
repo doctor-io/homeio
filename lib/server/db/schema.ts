@@ -276,6 +276,7 @@ export const settings = pgTable("settings", {
   cloudflareApiTokenTag: text("cloudflare_api_token_tag"),
   telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   telemetryInstanceId: text("telemetry_instance_id"),
+  doNotDisturb: boolean("do_not_disturb").notNull().default(false),
 });
 
 export const filesGoogleDriveTokens = pgTable(
