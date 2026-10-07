@@ -33,7 +33,6 @@ type TaskbarProps = {
   serverName: string;
   onTogglePanel: (panel: TaskbarPanel) => void;
   onWindowClick: (id: string) => void;
-  onServerClick: () => void;
 };
 
 /** Beyond this many entries the centre island folds the rest into "+N". */
@@ -164,7 +163,6 @@ export function Taskbar({
   serverName,
   onTogglePanel,
   onWindowClick,
-  onServerClick,
 }: TaskbarProps) {
   const now = useClock();
   const rightIsland = useRef<HTMLDivElement>(null);
@@ -232,7 +230,7 @@ export function Taskbar({
       <div
         ref={rightIsland}
         role="group"
-        aria-label="Clock, notifications and server"
+        aria-label="Clock and server"
         className={cn(ISLAND, "gap-1.5 px-2 tabular-nums")}
       >
         <button
@@ -253,30 +251,26 @@ export function Taskbar({
         <Separator />
         <button
           type="button"
-          aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} new` : "Notifications"}
+          aria-label={`Server ${serverName}, notifications and quick settings${unreadCount > 0 ? `, ${unreadCount} new` : ""}`}
           aria-expanded={panel === "notifications"}
           data-tour="notifications"
           onClick={() => onTogglePanel("notifications")}
           className={cn(panelButton(panel === "notifications"), "relative size-11")}
         >
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" />
-            <path d="M10 20.5a2 2 0 0 0 4 0" />
+          {/* The server itself, like the Control Center glyph on a Mac: one button for its state, alerts and switches. */}
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <rect x="3" y="3.5" width="18" height="7.5" rx="2.5" />
+            <rect x="3" y="13" width="18" height="7.5" rx="2.5" />
+            <path d="M13 7.25h4M13 16.75h4" />
+            {/* The top bay's light is the server's state. */}
+            <circle cx="7.25" cy="7.25" r="1.75" fill="#22C55E" stroke="none" />
+            <circle cx="7.25" cy="16.75" r="0.6" fill="currentColor" />
           </svg>
           {unreadCount > 0 ? (
             <span className="animate-homeio-in absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-surface bg-danger px-1 text-[10px] font-extrabold text-white">
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           ) : null}
-        </button>
-        <button
-          type="button"
-          aria-label={`Server ${serverName}, online`}
-          onClick={onServerClick}
-          className="flex h-11 items-center gap-2 rounded-[15px] px-2.5 text-sm font-bold hover:bg-hover"
-        >
-          <span className="animate-homeio-pulse size-[9px] rounded-full bg-ok shadow-[0_0_0_3px_rgba(34,197,94,0.2)]" />
-          <span className="hidden max-w-32 truncate lg:inline">{serverName}</span>
         </button>
       </div>
     </div>

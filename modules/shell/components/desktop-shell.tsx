@@ -752,7 +752,6 @@ function DesktopShellInner() {
           }
           dispatchWindows({ type: "taskbar", id: windowId });
         }}
-        onServerClick={() => openTool("monitor")}
       />
 
       <UpdateReminder

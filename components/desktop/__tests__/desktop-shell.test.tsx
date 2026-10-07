@@ -500,6 +500,6 @@ describe("DesktopShell reboot handling", () => {
     signedIn();
     renderDesktopShell();
 
-    expect(screen.getByRole("button", { name: "Notifications, 2 new" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /notifications and quick settings, 2 new$/ })).toBeTruthy();
   });
 });

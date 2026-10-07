@@ -24,7 +24,6 @@ function renderTaskbar(others: TaskbarWindow[], onWindowClick = vi.fn()) {
       serverName="homeio"
       onTogglePanel={vi.fn()}
       onWindowClick={onWindowClick}
-      onServerClick={vi.fn()}
     />,
   );
   return onWindowClick;
