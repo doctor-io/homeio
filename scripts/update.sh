@@ -151,6 +151,24 @@ backend = systemd
 CONF
 }
 
+# smartctl is what lets Monitor and Settings say whether a disk is healthy
+# (systeminformation reads SMART through it). Without recommends: those pull
+# in a mail server. In a container there is no raw disk to read and smartd
+# would only fail at every boot, so it is turned off there.
+ensure_disk_health_tool() {
+	if ! command_exists smartctl; then
+		print_status "Installing smartmontools (disk health)..."
+		apt-get update -qq >/dev/null 2>&1 || true
+		apt-get install -y -qq --no-install-recommends smartmontools >/dev/null 2>&1 || {
+			print_warn "Could not install smartmontools; disk health will show as unknown."
+			return 0
+		}
+	fi
+	if systemd-detect-virt --container --quiet 2>/dev/null; then
+		systemctl disable --now smartd >/dev/null 2>&1 || true
+	fi
+}
+
 ensure_security_dependencies() {
 	print_status "Ensuring security dependencies (ufw, fail2ban)..."
 
@@ -739,6 +757,7 @@ main() {
 	deploy_from_git
 
 	ensure_security_dependencies
+	ensure_disk_health_tool
 	install_go
 	install_dependencies_if_needed
 	run_database_migrations
