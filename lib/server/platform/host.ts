@@ -82,6 +82,22 @@ export async function setFirewallDefault(policy: FirewallPolicy, direction: "inc
  * there to answer.
  */
 export async function setFirewallEnabled(enabled: boolean) {
+  if (enabled) await allowLocalNetworks();
   const args = ["--force", enabled ? "enable" : "disable"];
   await run("ufw", args, { timeoutMs: 30_000, loggableArgs: args });
+}
+
+/**
+ * The home network, Tailscale and Docker's own bridges. "Deny incoming" is
+ * about the internet: without these, turning the firewall on cut ssh, nginx
+ * on :80 and every app off the LAN, and the tunnel with them. ufw skips a
+ * rule it already has, so this is safe on every enable.
+ */
+export const LOCAL_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10"];
+
+async function allowLocalNetworks() {
+  for (const network of LOCAL_NETWORKS) {
+    const args = ["allow", "from", network];
+    await run("ufw", args, { timeoutMs: 30_000, loggableArgs: args });
+  }
 }

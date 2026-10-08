@@ -227,6 +227,8 @@ describe("security-service", () => {
       expect.arrayContaining([
         { command: "ufw", args: ["default", "reject", "incoming"] },
         { command: "ufw", args: ["default", "deny", "outgoing"] },
+        { command: "ufw", args: ["allow", "from", "192.168.0.0/16"] },
+        { command: "ufw", args: ["allow", "from", "100.64.0.0/10"] },
         { command: "ufw", args: ["--force", "enable"] },
         { command: "systemctl", args: ["enable", "--now", "fail2ban"] },
         { command: "systemctl", args: ["restart", "fail2ban"] },
@@ -248,13 +250,11 @@ describe("security-service", () => {
       calls.push({ command, args });
       const callback = resolveExecFileCallback(rest);
       if (command === "ufw" && args[0] === "status") {
-        callback(null, "Status: inactive\n", "");
+        callback(null, "Status: active\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n", "");
         return;
       }
       if (command === "systemctl" && args[0] === "is-enabled") {
-        const error = new Error("disabled") as Error & { stdout?: string };
-        error.stdout = "disabled\n";
-        callback(error, "disabled\n", "");
+        callback(null, "enabled\n", "");
         return;
       }
       callback(null, "", "");
@@ -275,5 +275,53 @@ describe("security-service", () => {
         { command: "systemctl", args: ["disable", "--now", "fail2ban"] },
       ]),
     );
+  });
+
+  it("lets the home network in before turning the firewall on", async () => {
+    const calls: string[] = [];
+    execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+      calls.push(`${command} ${args.join(" ")}`);
+      const callback = resolveExecFileCallback(rest);
+      if (command === "ufw" && args[0] === "status") return callback(null, "Status: inactive\n", "");
+      if (command === "systemctl" && args[0] === "is-enabled") return callback(null, "enabled\n", "");
+      callback(null, "", "");
+    });
+
+    await updateSystemSecuritySettings({
+      firewallEnabled: true,
+      firewallIncomingPolicy: "deny",
+      firewallOutgoingPolicy: "allow",
+      fail2banEnabled: true,
+      fail2banMaxRetries: 5,
+      fail2banBanDurationSeconds: 3600,
+    });
+
+    expect(calls.indexOf("ufw allow from 192.168.0.0/16")).toBeGreaterThan(-1);
+    expect(calls.indexOf("ufw allow from 192.168.0.0/16")).toBeLessThan(calls.indexOf("ufw --force enable"));
+  });
+
+  it("leaves what didn't change alone", async () => {
+    const calls: string[] = [];
+    execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+      calls.push(`${command} ${args.join(" ")}`);
+      const callback = resolveExecFileCallback(rest);
+      if (command === "ufw" && args[0] === "status") {
+        return callback(null, "Status: active\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n", "");
+      }
+      if (command === "systemctl" && args[0] === "is-enabled") return callback(null, "disabled\n", "");
+      callback(null, "", "");
+    });
+
+    await updateSystemSecuritySettings({
+      firewallEnabled: true,
+      firewallIncomingPolicy: "deny",
+      firewallOutgoingPolicy: "allow",
+      fail2banEnabled: true,
+      fail2banMaxRetries: 5,
+      fail2banBanDurationSeconds: 3600,
+    });
+
+    expect(calls.some((call) => call.startsWith("ufw default") || call.includes("--force"))).toBe(false);
+    expect(calls).toContain("systemctl enable --now fail2ban");
   });
 });

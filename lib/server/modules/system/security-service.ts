@@ -281,18 +281,32 @@ export function resetSecuritySettingsCacheForTests() {
 
 export async function updateSystemSecuritySettings(input: SystemSecuritySettings) {
   const next = normalizeSecuritySettings(input);
+  // Each dialog saves the whole form; only touch what changed (restarting fail2ban alone takes seconds).
+  const current = await getSystemSecuritySettings();
 
   try {
-    await applyFirewallSettings({
-      enabled: next.firewallEnabled,
-      incomingPolicy: next.firewallIncomingPolicy,
-      outgoingPolicy: next.firewallOutgoingPolicy,
-    });
-    await applyFail2BanSettings({
-      enabled: next.fail2banEnabled,
-      maxRetries: next.fail2banMaxRetries,
-      banDurationSeconds: next.fail2banBanDurationSeconds,
-    });
+    if (
+      next.firewallEnabled !== current.firewallEnabled ||
+      next.firewallIncomingPolicy !== current.firewallIncomingPolicy ||
+      next.firewallOutgoingPolicy !== current.firewallOutgoingPolicy
+    ) {
+      await applyFirewallSettings({
+        enabled: next.firewallEnabled,
+        incomingPolicy: next.firewallIncomingPolicy,
+        outgoingPolicy: next.firewallOutgoingPolicy,
+      });
+    }
+    if (
+      next.fail2banEnabled !== current.fail2banEnabled ||
+      next.fail2banMaxRetries !== current.fail2banMaxRetries ||
+      next.fail2banBanDurationSeconds !== current.fail2banBanDurationSeconds
+    ) {
+      await applyFail2BanSettings({
+        enabled: next.fail2banEnabled,
+        maxRetries: next.fail2banMaxRetries,
+        banDurationSeconds: next.fail2banBanDurationSeconds,
+      });
+    }
   } catch (error) {
     throw new Error(toErrorMessage(error));
   } finally {

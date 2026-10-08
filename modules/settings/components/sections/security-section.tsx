@@ -84,7 +84,7 @@ function SecurityDialog({ editing, backend, onOpenChange }: { editing: Editing; 
           <DialogTitle>{editing === "firewall" ? "Firewall" : "Intrusion prevention"}</DialogTitle>
           <DialogDescription>
             {editing === "firewall"
-              ? "UFW decides what may reach this server. Apps you install open their own ports."
+              ? "UFW decides what may reach this server from the internet. Your home network, Tailscale and apps always get in."
               : "Fail2ban bans an address that keeps failing to sign in."}
           </DialogDescription>
         </DialogHeader>
