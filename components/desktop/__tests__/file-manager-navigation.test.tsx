@@ -118,10 +118,10 @@ describe("FileManager navigation", () => {
     });
   });
 
-  it("opens Network storage with the form from the sidebar's Add a share", async () => {
+  it("opens Network storage, without the form, from the sidebar's Add a share", async () => {
     await renderFileManager();
     fireEvent.click(screen.getByRole("button", { name: "Add a share" }));
     expect(await screen.findByRole("heading", { name: "Network storage" })).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Add a network share" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Add a network share" })).toBeNull();
   });
 });

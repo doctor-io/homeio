@@ -397,14 +397,19 @@ function DesktopShellInner() {
   // other key in between, so ⌘C and friends never trigger it. Ctrl/⌘ K is
   // kept as a second way in, Ctrl/⌘ L locks, Escape closes a panel.
   useEffect(() => {
-    let superAlone = false;
+    // When ⌘ went down: 0 when it doesn't count. ⌘ Tab back into the browser
+    // ends with a ⌘ press and release the page sees as soon as it has focus,
+    // so a press right after focus, or a long hold, is not the Super key.
+    let superDownAt = 0;
+    let focusedAt = 0;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Meta" || event.key === "OS") {
-        superAlone = !event.repeat;
+        const now = performance.now();
+        superDownAt = !event.repeat && now - focusedAt > 300 ? now : 0;
         return;
       }
-      superAlone = false;
+      superDownAt = 0;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "l") {
         event.preventDefault();
         setLockState(true);
@@ -421,25 +426,35 @@ function DesktopShellInner() {
     }
 
     function handleKeyUp(event: KeyboardEvent) {
-      if ((event.key === "Meta" || event.key === "OS") && superAlone) {
-        superAlone = false;
-        setPanel((current) => (current === "launcher" ? null : "launcher"));
+      if ((event.key === "Meta" || event.key === "OS") && superDownAt) {
+        const held = performance.now() - superDownAt;
+        superDownAt = 0;
+        if (held < 700) setPanel((current) => (current === "launcher" ? null : "launcher"));
       }
     }
 
     function cancelSuper() {
-      superAlone = false;
+      superDownAt = 0;
+    }
+
+    function handleFocus() {
+      superDownAt = 0;
+      focusedAt = performance.now();
     }
 
     window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("keyup", handleKeyUp, true);
     window.addEventListener("pointerdown", cancelSuper, true);
     window.addEventListener("blur", cancelSuper);
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleFocus);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("keyup", handleKeyUp, true);
       window.removeEventListener("pointerdown", cancelSuper, true);
       window.removeEventListener("blur", cancelSuper);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleFocus);
     };
   }, [setLockState]);
 

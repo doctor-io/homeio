@@ -481,6 +481,17 @@ describe("DesktopShell reboot handling", () => {
     expect(screen.queryByTestId("launcher")).toBeNull();
   });
 
+  it("does not open the launcher for the ⌘ release that ends ⌘ Tab back into the page", () => {
+    signedIn();
+    renderDesktopShell();
+
+    fireEvent.focus(window);
+    fireEvent.keyDown(window, { key: "Meta", metaKey: true });
+    fireEvent.keyUp(window, { key: "Meta" });
+
+    expect(screen.queryByTestId("launcher")).toBeNull();
+  });
+
   it("remembers windows opened from the taskbar for the launcher", () => {
     signedIn();
     renderDesktopShell();

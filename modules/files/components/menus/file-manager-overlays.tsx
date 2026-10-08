@@ -25,6 +25,14 @@ import type { ReactNode } from "react";
 // board). The item menu is built from what it acts on: one item, several, or
 // items in the Trash.
 
+/** The click point is a guess at where the menu fits; once it is drawn, lift it so its real height stays inside the window. */
+function fitInParent(menu: HTMLDivElement | null) {
+  const parent = menu?.offsetParent as HTMLElement | null;
+  if (!menu || !parent) return;
+  const overflow = menu.offsetTop + menu.offsetHeight - (parent.clientHeight - 8);
+  if (overflow > 0) menu.style.top = `${Math.max(8, menu.offsetTop - overflow)}px`;
+}
+
 const MENU =
   "homeio-anim-pop absolute z-[200] min-w-56 rounded-[22px] border border-glass-edge bg-glass-strong p-2 font-sans text-fg shadow-[0_20px_50px_rgba(40,24,8,0.2)] backdrop-blur-[30px] dark:shadow-[0_20px_50px_rgba(0,0,0,0.45)]";
 
@@ -96,7 +104,7 @@ export function FileManagerContextMenu({
 
   if (isTrashView) {
     return (
-      <div role="menu" aria-label="Trash item actions" data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+      <div role="menu" aria-label="Trash item actions" data-state="open" ref={fitInParent} className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
         <MenuLabel>{single ? single.name : `${count} items in Trash`}</MenuLabel>
         <MenuItem icon={<ArrowUp />} label={count === 1 ? "Restore" : `Restore ${count} items`} onClick={run(onRestore)} />
         {single ? <MenuItem icon={<Info />} label="Get info" onClick={run(onGetInfo)} /> : null}
@@ -107,7 +115,7 @@ export function FileManagerContextMenu({
   }
 
   return (
-    <div role="menu" aria-label={single ? `Actions for ${single.name}` : `Actions for ${count} items`} data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+    <div role="menu" aria-label={single ? `Actions for ${single.name}` : `Actions for ${count} items`} data-state="open" ref={fitInParent} className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
       {single ? (
         <>
           <MenuItem icon={<FolderOpen />} label="Open" shortcut="Enter" onClick={run(onOpen)} />
@@ -186,7 +194,7 @@ export function FileManagerBackgroundContextMenu({
 
   if (isTrashView) {
     return (
-      <div role="menu" aria-label="Trash" data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+      <div role="menu" aria-label="Trash" data-state="open" ref={fitInParent} className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
         <MenuItem icon={<CheckCircle2 />} label="Select all" shortcut={mod("A")} disabled={!canSelectAll} onClick={run(onSelectAll)} />
         <Divider />
         <MenuItem icon={<Trash2 />} label="Empty Trash" danger disabled={trashIsEmpty} onClick={run(onEmptyTrash)} />
@@ -195,7 +203,7 @@ export function FileManagerBackgroundContextMenu({
   }
 
   return (
-    <div role="menu" aria-label="Folder actions" data-state="open" className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+    <div role="menu" aria-label="Folder actions" data-state="open" ref={fitInParent} className={MENU} style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
       <MenuItem icon={<FolderOpen />} label="New folder" onClick={run(onNewFolder)} />
       <MenuItem icon={<FileText />} label="New file" onClick={run(onNewFile)} />
       <Divider />

@@ -231,19 +231,16 @@ function AddShareDialog({
 }
 
 export function NetworkStoragePage({
-  openAddForm,
   onOpenSidebar,
   onOpenShare,
 }: {
-  /** The sidebar's "Add a share" opens the page with the form up (remounted per request). */
-  openAddForm: boolean;
   onOpenSidebar: () => void;
   onOpenShare: (share: NetworkShareStatus) => void;
 }) {
   const sharesQuery = useNetworkShares();
   const discover = useDiscoverNetworkServers();
   const [found, setFound] = useState<string[] | null>(null);
-  const [adding, setAdding] = useState<string | null>(openAddForm ? "" : null);
+  const [adding, setAdding] = useState<string | null>(null);
   const ran = useRef(false);
   const shares = sharesQuery.data ?? [];
   const knownHosts = new Set(shares.map((share) => share.host.toLowerCase()));

@@ -240,7 +240,6 @@ export function FileManagerView({
   // user opened the list while it was hidden.
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Bumped by the sidebar's "Add a share": the Network page opens with the form.
-  const [addShareRequest, setAddShareRequest] = useState(0);
   const isNetworkPage = currentPath.length === 1 && currentPath[0] === "Network";
 
   const title = isTrashView
@@ -306,7 +305,6 @@ export function FileManagerView({
         }}
         onOpenNetworkDialog={() => {
           navigateToPath(["Network"]);
-          setAddShareRequest((count) => count + 1);
           setSidebarOpen(false);
         }}
         onOpenGoogleDriveDialog={() => dispatch({ type: "SHOW_GOOGLE_DRIVE_DIALOG" })}
@@ -329,8 +327,6 @@ export function FileManagerView({
           )}
         >
           <NetworkStoragePage
-            key={addShareRequest}
-            openAddForm={addShareRequest > 0}
             onOpenSidebar={() => setSidebarOpen(true)}
             onOpenShare={(share) => navigateToPath(share.mountPath.split("/").filter(Boolean))}
           />
@@ -459,7 +455,8 @@ export function FileManagerView({
             ) : null}
           </div>
         ) : null}
-        {selectedEntries.length > 0 && !openFile ? (
+        {/* A right-click selects its item, Finder-style; the menu is the toolbar then, not both. */}
+        {selectedEntries.length > 0 && !openFile && !showContextMenu ? (
           <SelectionBar
             entries={selectedEntries}
             isTrashView={isTrashView}

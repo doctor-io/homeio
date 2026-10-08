@@ -37,7 +37,7 @@ describe("Network storage page", () => {
   });
 
   it("shows the shares and only the machines not added yet", () => {
-    render(<NetworkStoragePage openAddForm={false} onOpenSidebar={vi.fn()} onOpenShare={vi.fn()} />);
+    render(<NetworkStoragePage onOpenSidebar={vi.fn()} onOpenShare={vi.fn()} />);
     expect(screen.getByRole("heading", { name: "Network storage" })).toBeTruthy();
     expect(screen.getByText("Connected")).toBeTruthy();
     expect(discoverServers).toHaveBeenCalledTimes(1);
@@ -47,13 +47,13 @@ describe("Network storage page", () => {
 
   it("opens a share from its card", () => {
     const onOpenShare = vi.fn();
-    render(<NetworkStoragePage openAddForm={false} onOpenSidebar={vi.fn()} onOpenShare={onOpenShare} />);
+    render(<NetworkStoragePage onOpenSidebar={vi.fn()} onOpenShare={onOpenShare} />);
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(onOpenShare).toHaveBeenCalledWith(expect.objectContaining({ mountPath: "Network/nas.local/Media" }));
   });
 
   it("adds a share found on the network", async () => {
-    render(<NetworkStoragePage openAddForm={false} onOpenSidebar={vi.fn()} onOpenShare={vi.fn()} />);
+    render(<NetworkStoragePage onOpenSidebar={vi.fn()} onOpenShare={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /backup-nas/ }));
     const form = screen.getByRole("dialog", { name: "Add a network share" });
     expect((within(form).getByPlaceholderText(/nas\.local or/) as HTMLInputElement).value).toBe("backup-nas");
@@ -67,7 +67,8 @@ describe("Network storage page", () => {
   });
 
   it("asks for every field before connecting", () => {
-    render(<NetworkStoragePage openAddForm onOpenSidebar={vi.fn()} onOpenShare={vi.fn()} />);
+    render(<NetworkStoragePage onOpenSidebar={vi.fn()} onOpenShare={vi.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add a share" })[0]);
     fireEvent.click(within(screen.getByRole("dialog", { name: "Add a network share" })).getByRole("button", { name: "Connect" }));
     expect(screen.getByText(/Fill in the server/)).toBeTruthy();
     expect(createShare).not.toHaveBeenCalled();
