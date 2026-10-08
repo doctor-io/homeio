@@ -36,7 +36,7 @@ export function UpdatesSection({ backend, preferences }: { backend: SettingsBack
   useEffect(() => {
     if (checked.current || !preferences.isHydrated || !autoCheck) return;
     checked.current = true;
-    void checkForUpdates().catch(() => undefined);
+    void checkForUpdates({ quiet: true }).catch(() => undefined);
   }, [autoCheck, checkForUpdates, preferences.isHydrated]);
 
   const apps = (catalog.data?.apps ?? []).filter((app) => app.status === "installed" && app.updateAvailable);

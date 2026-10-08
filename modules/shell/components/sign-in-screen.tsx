@@ -330,7 +330,10 @@ export function SignInScreen(props: SignInScreenProps) {
                 type={isPasswordVisible ? "text" : "password"}
                 autoComplete="current-password"
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setError(null);
+                }}
                 placeholder="Password"
                 aria-invalid={error ? true : undefined}
                 className="min-w-0 flex-1 bg-transparent text-base font-semibold text-[var(--lock-text)] outline-none placeholder:text-[var(--lock-text)]/55"
@@ -468,10 +471,13 @@ export function SignInScreen(props: SignInScreenProps) {
           role="alert"
           className={cn(
             "min-h-5 max-w-full text-center text-sm font-bold [text-shadow:0_1px_8px_rgba(0,0,0,0.45)]",
-            error ? "text-[#ffd0d0]" : "text-transparent",
+            error || retryCountdown > 0 ? "text-[#ffd0d0]" : "text-transparent",
           )}
         >
-          {error ?? ""}
+          {/* During the pause after a miss, say so: a try now is refused, not wrong. */}
+          {retryCountdown > 0 && step.kind === "password"
+            ? `${error ? error.replace(/\.?$/, ". ") : ""}Try again in ${retryCountdown}s.`
+            : (error ?? "")}
         </p>
       </div>
 

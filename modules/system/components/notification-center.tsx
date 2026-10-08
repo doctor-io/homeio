@@ -1,9 +1,10 @@
 "use client";
 
-import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { Bell, Power } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
+import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import type { useStatusBarData } from "@/modules/system/components/status-bar/use-status-bar-data";
 import {
   nextBackupAt,
@@ -104,6 +105,9 @@ function useTiles(): Tile[] {
 export function NotificationCenter({ className, feed, onOpenSettings, state = "open" }: NotificationCenterProps) {
   const { notifications, unreadCount, markAllRead, clearNotifications } = feed;
   const tiles = useTiles();
+  const { data: apps } = useInstalledApps();
+  // Notifications don't carry an app id; the server writes the app's name first ("2FAuth installed successfully").
+  const logoFor = (message: string) => apps?.find((app) => message.startsWith(`${app.name} `))?.logoUrl ?? null;
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -200,7 +204,7 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
               key={item.id}
               className="flex gap-3 rounded-[22px] bg-surface p-3.5 shadow-[var(--shadow-hairline)]"
             >
-              <HomeioIcon name="system" size={42} />
+              {logoFor(item.message) ? <AppTile src={logoFor(item.message)} size={42} /> : <HomeioIcon name="system" size={42} />}
               <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
                 <div className="flex justify-between gap-2">
                   <span className="truncate text-[15px] font-extrabold">{item.title}</span>

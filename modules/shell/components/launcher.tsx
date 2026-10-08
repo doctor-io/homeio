@@ -544,9 +544,16 @@ function SearchResults({
   const recentMatches = recentActions
     .filter((action) => matches(`${action.title} ${action.subtitle}`, query))
     .slice(0, 3);
-  const fileMatches = (files.data?.entries ?? []).slice(0, 3);
+  // Apps/ and AppData/ hold the apps' own files (compose stacks, databases), not the user's.
+  const fileMatches = (files.data?.entries ?? [])
+    .filter((entry) => !/^\/?(Apps|AppData)(\/|$)/.test(entry.path))
+    .slice(0, 3);
   const installedIds = new Set(apps.map(({ app }) => app.id));
-  const storeMatches = (store.data?.apps ?? []).filter((app) => !installedIds.has(app.id)).slice(0, 5);
+  // The Store also matches descriptions; apps named like the query come first.
+  const storeMatches = (store.data?.apps ?? [])
+    .filter((app) => !installedIds.has(app.id))
+    .sort((a, b) => Number(matches(b.name, query)) - Number(matches(a.name, query)))
+    .slice(0, 5);
 
   const actionIcon = (name: HomeioIconName) => <HomeioIcon name={name} size={40} />;
   const address = (app: AppItem) =>

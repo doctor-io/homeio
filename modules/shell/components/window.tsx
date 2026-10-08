@@ -258,7 +258,8 @@ export function Window({
         isFocused ? "shadow-[var(--shadow-window)]" : "shadow-[var(--shadow-float)]",
         !isInteracting && !snap.resizing && "transition-[left,top,width,height,box-shadow] duration-200 ease-[var(--ease-open)]",
       )}
-      style={{ ...placement, zIndex }}
+      // Dragged, it rides above the snap preview (200) and under the snap bar (210), as on the canvas.
+      style={{ ...placement, zIndex: snap.drag?.id === id ? 205 : zIndex }}
       onPointerDownCapture={onFocus}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && state === "closing") onClosed();

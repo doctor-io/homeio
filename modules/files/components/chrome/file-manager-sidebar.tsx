@@ -168,7 +168,8 @@ export function FileManagerSidebar({
         "@2xl/files:flex @2xl/files:w-[220px] @2xl/files:shrink-0",
       )}
     >
-      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1">
+      {/* The fade over the bottom padding shows a cut-off list scrolls, instead of a row sliced by the disk card. */}
+      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
       <GroupTitle>This server</GroupTitle>
       {places.map((item) => (
         <PlaceRow

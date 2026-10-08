@@ -264,11 +264,13 @@ export function useSettingsBackend() {
     },
   });
 
-  async function checkForUpdates() {
+  /** `quiet`: the check Updates runs by itself on opening only speaks up for news. */
+  async function checkForUpdates({ quiet = false }: { quiet?: boolean } = {}) {
     if (checkUpdatesMutation.isPending || isUpdateRecoveryActive) return;
 
     const lastChecked = lastCheckedAtRef.current;
     if (lastChecked !== null && Date.now() - lastChecked < CHECK_UPDATES_COOLDOWN_MS) {
+      if (quiet) return;
       const currentStatus = queryClient.getQueryData<SystemUpdateStatus>(queryKeys.systemUpdates);
       if (currentStatus?.updateAvailable && currentStatus.latestVersion) {
         toast.success(`Homeio ${currentStatus.latestVersion} is available.`);
@@ -284,7 +286,7 @@ export function useSettingsBackend() {
       const data = await checkUpdatesMutation.mutateAsync(undefined);
       if (data.updateAvailable && data.latestVersion) {
         toast.success(`Homeio ${data.latestVersion} is available.`);
-      } else {
+      } else if (!quiet) {
         toast.success("Homeio is already up to date.");
       }
       return data;

@@ -148,6 +148,10 @@ export function MonacoEditorPane({
           model,
           theme: getMonacoTheme(),
           minimap: { enabled: false },
+          // No overview ruler: with the minimap off it only drew a stray cursor tick and a border line.
+          overviewRulerLanes: 0,
+          hideCursorInOverviewRuler: true,
+          overviewRulerBorder: false,
           automaticLayout: true,
           fontSize: 13.5,
           lineHeight: 24,

@@ -63,7 +63,7 @@ describe("SignInScreen", () => {
     });
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ username: "ahmed", password: "wrong" });
-    expect(screen.getByText("Invalid username or password")).toBeTruthy();
+    expect(screen.getByText("Invalid username or password. Try again in 3s.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Try again in 3s" }) as HTMLButtonElement).disabled).toBe(true);
 
     for (let second = 0; second < 3; second += 1) {

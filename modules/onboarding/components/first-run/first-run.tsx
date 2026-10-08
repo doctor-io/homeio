@@ -100,6 +100,8 @@ function Intro({ onContinue }: { onContinue: () => void }) {
 /** A neighbour on the track: what was done, or what comes next. */
 function Peek({ step, side, answers }: { step: TrackStep; side: "prev" | "next"; answers: FirstRunAnswers }) {
   const peek = PEEKS[step];
+  const summary = side === "prev" ? summaryFor(step, answers) : peek.upcoming;
+  const skipped = summary === "Skipped";
   return (
     <div
       aria-hidden
@@ -110,7 +112,9 @@ function Peek({ step, side, answers }: { step: TrackStep; side: "prev" | "next";
       )}
     >
       <HomeioIcon name={peek.icon} size={72} />
-      {side === "prev" ? (
+      {side === "prev" && skipped ? (
+        <span className="flex h-7 items-center rounded-full bg-surface-2 px-3 text-[13px] font-extrabold text-fg-2">Skipped</span>
+      ) : side === "prev" ? (
         <span className="flex h-7 items-center gap-1.5 rounded-full bg-ok-soft px-3 text-[13px] font-extrabold text-ok-ink">
           <Check className="size-3" strokeWidth={3.6} />
           {step === "welcome" ? "Read" : "Done"}
@@ -119,7 +123,7 @@ function Peek({ step, side, answers }: { step: TrackStep; side: "prev" | "next";
         <span className="flex h-7 items-center rounded-full bg-info-soft px-3 text-[13px] font-extrabold text-info-ink">Next</span>
       )}
       <span className="max-w-[230px] text-[26px] leading-[1.1] font-extrabold tracking-[-0.02em]">{peek.title}</span>
-      <span className="max-w-[230px] text-[15px] font-semibold text-fg-2">{side === "prev" ? summaryFor(step, answers) : peek.upcoming}</span>
+      <span className="max-w-[230px] text-[15px] font-semibold text-fg-2">{skipped ? "You can do this later in Settings" : summary}</span>
     </div>
   );
 }
