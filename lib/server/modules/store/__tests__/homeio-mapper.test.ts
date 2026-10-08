@@ -21,6 +21,9 @@ env:
   TOKEN:
     label: { en: Token, fr: Jeton }
     description: { en: Your token, fr: Votre jeton }
+  REGION: {}
+  PLAIN: {}
+  NOT_IN_COMPOSE: {}
 `;
 
 const COMPOSE = `name: demo
@@ -28,7 +31,9 @@ services:
   web:
     image: example/demo:1.2.3
     environment:
-      TOKEN: ""
+      TOKEN: \${TOKEN:-}
+      REGION: \${REGION:-eu-west}
+      PLAIN: \${PLAIN}
       MODE: prod
     ports:
       - target: 8080
@@ -91,9 +96,11 @@ describe("homeio mapper", () => {
     });
   });
 
-  it("asks for the variables of the main service, with their labels", () => {
+  it("asks only for the variables homeio.yml declares, with the default the compose gives", () => {
+    // MODE is an internal setting and NOT_IN_COMPOSE has nothing to change.
     expect(parseHomeioApp(appDir).env).toEqual([
-      { name: "MODE", label: undefined, description: undefined, default: "prod" },
+      { name: "PLAIN", label: undefined, description: undefined, default: "" },
+      { name: "REGION", label: undefined, description: undefined, default: "eu-west" },
       { name: "TOKEN", label: "Token", description: "Your token", default: "" },
     ]);
   });

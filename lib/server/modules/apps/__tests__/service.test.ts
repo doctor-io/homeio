@@ -8,6 +8,12 @@ vi.mock("@/lib/server/modules/apps/repository", () => ({
   findActiveStoreOperationsByAppIds: vi.fn(),
 }));
 
+vi.mock("@/lib/server/modules/store/catalog", () => ({
+  listStoreCatalogTemplates: vi.fn(async () => [
+    { appId: "bentopdf", name: "BentoPDF", logoUrl: "https://cdn.example/bentopdf.svg" },
+  ]),
+}));
+
 vi.mock("@/lib/server/modules/docker/compose-runner", () => ({
   getComposeRuntimeInfo: vi.fn(),
 }));
@@ -99,6 +105,26 @@ describe("apps service", () => {
     expect(first[0]?.containerName).toBe("nextcloud-app-1");
     expect(first).toEqual(second);
     expect(repositoryMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the store's logo and name for an app saved without them", async () => {
+    repositoryMock.mockResolvedValue([
+      {
+        id: "bentopdf",
+        name: "bentopdf",
+        stackName: "bentopdf",
+        composePath: "/DATA/AppData/bentopdf/docker-compose.yml",
+        logoUrl: null,
+        status: "unknown",
+        activeOperation: null,
+        updatedAt: "2026-02-22T11:00:00.000Z",
+      },
+    ]);
+
+    const [app] = await listInstalledApps({ bypassCache: true });
+
+    expect(app?.name).toBe("BentoPDF");
+    expect(app?.logoUrl).toBe("https://cdn.example/bentopdf.svg");
   });
 
   it("bypasses cache when requested", async () => {

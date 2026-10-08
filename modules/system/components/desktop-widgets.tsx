@@ -318,6 +318,7 @@ function NetworkWidget({ onOpen }: { onOpen: () => void }) {
 function Sparkline({ points }: { points: { down: number; up: number }[] }) {
   const width = 300;
   const height = 96;
+  const [hover, setHover] = useState<number | null>(null);
   if (points.length < 2) {
     return <span className="block h-24 rounded-xl bg-hover" aria-hidden />;
   }
@@ -329,12 +330,46 @@ function Sparkline({ points }: { points: { down: number; up: number }[] }) {
       .map((p, i) => `${i === 0 ? "M" : "L"}${(offset + i * step).toFixed(1)},${(height - 6 - (p[key] / max) * (height - 16)).toFixed(1)}`)
       .join(" ");
   const down = line("down");
+  const shown = hover === null ? null : points[hover];
+  const left = hover === null ? 0 : ((offset + hover * step) / width) * 100;
+  const peak = (key: "down" | "up") => Math.max(...points.map((p) => p[key]));
   return (
-    <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden>
-      <path d={`${down} L${width},${height} L${offset},${height} Z`} fill="rgba(34, 197, 94, 0.18)" />
-      <path d={down} fill="none" stroke="#22A05A" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      <path d={line("up")} fill="none" stroke="var(--accent-fill)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-    </svg>
+    // Hovering reads the sample under the pointer and the peaks, as in Monitor.
+    <div
+      className="relative"
+      onPointerMove={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        const index = Math.round((((event.clientX - box.left) / box.width) * width - offset) / step);
+        setHover(Math.min(points.length - 1, Math.max(0, index)));
+      }}
+      onPointerLeave={() => setHover(null)}
+    >
+      <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden className="block">
+        <path d={`${down} L${width},${height} L${offset},${height} Z`} fill="rgba(34, 197, 94, 0.18)" />
+        <path d={down} fill="none" stroke="#22A05A" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        <path d={line("up")} fill="none" stroke="var(--accent-fill)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+      {shown ? (
+        <>
+          <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px bg-current opacity-25" style={{ left: `${left}%` }} />
+          <span
+            role="status"
+            className={cn(
+              "pointer-events-none absolute top-0 flex flex-col rounded-xl bg-surface px-2.5 py-1.5 text-xs font-bold whitespace-nowrap shadow-[var(--shadow-float)]",
+              left > 55 ? "-translate-x-[calc(100%+8px)]" : "translate-x-2",
+            )}
+            style={{ left: `${left}%` }}
+          >
+            <span>
+              <span className="text-ok-ink">↓</span> {formatRate(shown.down)} · <span className="text-accent-ink">↑</span> {formatRate(shown.up)} Mbps
+            </span>
+            <span className="font-semibold text-fg-3">
+              max ↓ {formatRate(peak("down"))} · ↑ {formatRate(peak("up"))}
+            </span>
+          </span>
+        </>
+      ) : null}
+    </div>
   );
 }
 

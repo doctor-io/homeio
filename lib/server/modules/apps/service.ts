@@ -13,6 +13,7 @@ import {
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
 import { getComposeRuntimeInfo } from "@/lib/server/modules/docker/compose-runner";
+import { listStoreCatalogTemplates } from "@/lib/server/modules/store/catalog";
 import type { InstalledApp } from "@/lib/shared/contracts/apps";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -233,6 +234,26 @@ function mergeInstalledRuntimeState(input: {
   } satisfies InstalledApp;
 }
 
+/**
+ * The logo (and name) saved at install, else the store's: an app installed before icons
+ * were saved (or from a template without one) still gets its picture in the
+ * widgets, the taskbar and notifications, not just in the store-fed launcher.
+ */
+async function withStoreLogos(apps: InstalledApp[]) {
+  if (apps.every((app) => app.logoUrl && app.name !== app.id)) return apps;
+  const templates = await listStoreCatalogTemplates().catch(() => []);
+  const byId = new Map(templates.map((template) => [template.appId, template]));
+  return apps.map((app) => {
+    const template = byId.get(app.id);
+    return {
+      ...app,
+      // A stack saved without a display name is named by its id ("bentopdf"); the store knows better ("BentoPDF").
+      name: app.name === app.id && template?.name ? template.name : app.name,
+      logoUrl: app.logoUrl || template?.logoUrl || null,
+    };
+  });
+}
+
 export async function listInstalledApps(options?: { bypassCache?: boolean }) {
   if (serverEnv.DEMO_MODE) return DEMO_APPS;
 
@@ -259,7 +280,7 @@ export async function listInstalledApps(options?: { bypassCache?: boolean }) {
       let apps: InstalledApp[];
 
       try {
-        apps = await listInstalledAppsFromDb();
+        apps = await withStoreLogos(await listInstalledAppsFromDb());
         dbUnavailableUntil = 0;
         const activeOperationsByAppId = await findActiveStoreOperationsByAppIds(
           apps.map((app) => app.id),

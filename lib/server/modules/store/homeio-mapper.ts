@@ -42,6 +42,12 @@ function localized(value: unknown, locale: string): string | null {
   return null;
 }
 
+/** `${KEY:-fallback}` -> fallback, `${KEY}` -> "", anything else is already the value. */
+function interpolationDefault(value: string) {
+  const match = value.match(/^\$\{[^}:-]+(?::?-([^}]*))?\}$/);
+  return match ? (match[1] ?? "") : value;
+}
+
 /** The host port the main service publishes for the web UI's container port. */
 function resolvePublishedPort(service: Raw, containerPort: number): number | null {
   const ports = Array.isArray(service.ports) ? service.ports : [];
@@ -92,9 +98,12 @@ export function parseHomeioApp(appDir: string, options: HomeioMapOptions = {}): 
     throw new Error(`${appId}: main service does not publish port ${containerPort}`);
   }
 
+  // Only what homeio.yml declares is asked. The answers go to the stack's .env,
+  // so a variable only has an effect if the compose reads it as ${KEY:-default}.
   const envMeta = asRecord(meta.env);
   const environment = parseEnvironment(mainService);
-  const env = Object.keys(environment)
+  const env = Object.keys(envMeta)
+    .filter((key) => key in environment)
     .sort((left, right) => left.localeCompare(right))
     .map((key): StoreAppEnvDefinition => {
       const item = asRecord(envMeta[key]);
@@ -102,7 +111,7 @@ export function parseHomeioApp(appDir: string, options: HomeioMapOptions = {}): 
         name: key,
         label: localized(item.label, locale) ?? undefined,
         description: localized(item.description, locale) ?? undefined,
-        default: environment[key],
+        default: interpolationDefault(environment[key]),
       };
     });
 
