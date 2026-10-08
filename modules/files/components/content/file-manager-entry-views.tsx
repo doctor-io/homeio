@@ -248,7 +248,13 @@ function ImageTile({
         onEntryContextMenu={onEntryContextMenu}
         className="absolute top-2 right-2 bg-surface/85 backdrop-blur"
       />
-      <figcaption className="flex min-w-0 flex-col gap-px px-1">
+      {/* The name belongs to the photo: same clicks and menu, not the folder's. */}
+      <figcaption
+        className="flex min-w-0 cursor-pointer flex-col gap-px px-1"
+        onClick={(event) => onEntryClick(event, entry)}
+        onDoubleClick={() => onOpenEntry(entry)}
+        onContextMenu={(event) => onEntryContextMenu(event, entry)}
+      >
         <span className="flex min-w-0 items-center gap-1 text-sm font-bold text-fg">
           <span className="truncate">{entry.name}</span>
           {entry.starred ? <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" /> : null}

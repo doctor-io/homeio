@@ -61,6 +61,8 @@ export type AppItem = {
   updateAvailable: boolean;
   /** Finer state from the server; the desktop falls back to status without it. */
   condition?: AppConditionSummary | null;
+  /** What a busy app is doing, so it reads "Removing…" rather than "Updating…". */
+  busyAction?: StoreOperationAction | null;
 };
 
 export type AppActionTarget = {
@@ -403,13 +405,16 @@ export function buildAppItems(params: {
       }
 
       const operationState = operationsByApp[appId];
+      let busyAction: StoreOperationAction | null = null;
       if (operationState && isStoreOperationActiveStatus(operationState.status)) {
         derivedStatus = "updating";
+        busyAction = operationState.action;
       } else if (
         installed?.activeOperation &&
         isStoreOperationActiveStatus(installed.activeOperation.status)
       ) {
         derivedStatus = "updating";
+        busyAction = installed.activeOperation.action;
       }
 
       const optimisticStatus = statusByAppId[appId];
@@ -431,6 +436,7 @@ export function buildAppItems(params: {
         webUiUrl: installed?.webUiUrl ?? null,
         containerName: installed?.containerName ?? null,
         updateAvailable: catalog?.updateAvailable ?? false,
+        busyAction,
       } satisfies AppItem;
     })
     .sort((left, right) => left.name.localeCompare(right.name));

@@ -32,7 +32,6 @@ import {
   findInstalledStackByAppId,
   findStackByWebUiPort,
   findStoreOperationById,
-  markStaleOperationsAsError,
   pruneFinishedOperations,
   updateStackUpdateStatus,
   updateStoreOperation,
@@ -117,12 +116,6 @@ export function _resetActiveOperationsForTesting() {
   activeOperationsByApp.clear();
 }
 
-// On startup, mark any DB operations that were left in "queued"/"running" state
-// (from a previous crash or hard restart) as errors so the UI doesn't show them
-// as stuck forever.
-if (!IS_TEST_ENV) {
-  void markStaleOperationsAsError().catch(() => undefined);
-}
 const DEPLOYMENT_HEALTH_TIMEOUT_MS = IS_TEST_ENV ? 25 : 25_000;
 const DEPLOYMENT_HEALTH_POLL_MS = IS_TEST_ENV ? 1 : 2_000;
 const WEB_UI_PROBE_TIMEOUT_MS = IS_TEST_ENV ? 25 : 2_000;

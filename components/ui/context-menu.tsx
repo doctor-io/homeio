@@ -33,12 +33,16 @@ function ContextMenuTrigger({
 
 function ContextMenuContent({
   className,
+  // The floating taskbar covers the bottom 84px: a menu that only avoids the
+  // screen edge opened underneath it.
+  collisionPadding = { top: 12, right: 12, bottom: 92, left: 12 },
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        collisionPadding={collisionPadding}
         className={cn(
           'homeio-anim-pop z-[720] overflow-x-hidden overflow-y-auto rounded-[22px] border border-glass-edge bg-glass-strong p-2 text-fg shadow-[0_20px_50px_rgba(40,24,8,0.2)] backdrop-blur-[30px] dark:shadow-[0_20px_50px_rgba(0,0,0,0.45)] min-w-[13rem] max-h-(--radix-context-menu-content-available-height)',
           className,

@@ -480,16 +480,22 @@ function DesktopShellInner() {
   const taskbarEntry = useCallback(
     (id: DesktopWindowId) => {
       const spec = DESKTOP_WINDOWS_BY_ID.get(id)!;
+      // The app window stands for one app: its name and logo, not "App".
+      const app =
+        id === "app" && appWindowTarget
+          ? installedApps.data?.find((entry) => entry.id === appWindowTarget.target.appId)
+          : undefined;
       return {
         id,
-        title: spec.title,
+        title: id === "app" && appWindowTarget ? appWindowTarget.target.appName : spec.title,
         icon: spec.icon,
+        logoUrl: app?.logoUrl ?? null,
         running: windows.order.includes(id) && !windows.closing.includes(id),
         active: focusedWindow === id,
         minimized: windows.minimized.includes(id),
       };
     },
-    [focusedWindow, windows.closing, windows.minimized, windows.order],
+    [appWindowTarget, focusedWindow, installedApps.data, windows.closing, windows.minimized, windows.order],
   );
   const pinnedEntries = useMemo(() => TASKBAR_PINNED.map(taskbarEntry), [taskbarEntry]);
   const otherEntries = useMemo(

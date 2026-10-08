@@ -80,9 +80,10 @@ function itemView(app: AppItem) {
   const view = appStatusView({
     status: app.status === "updating" || app.status === "unmanaged" ? "unknown" : app.status,
     condition: app.condition ?? null,
-    activeOperation: null,
+    // The operation it is in names it: "Removing…", "Installing…", "Restarting…".
+    activeOperation: app.busyAction ? { action: app.busyAction, status: "running" } : null,
   });
-  if (app.status === "updating") return { ...view, tone: "info" as const, label: "Updating…" };
+  if (app.status === "updating" && !app.busyAction) return { ...view, tone: "info" as const, label: "Updating…" };
   return view;
 }
 

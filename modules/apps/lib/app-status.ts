@@ -27,7 +27,11 @@ const OPERATION_LABELS: Record<StoreOperationAction, string> = {
  * Kit's chip colours: green running, grey stopped on purpose, blue busy,
  * amber restarting, red crashed or unhealthy.
  */
-export function appStatusView(app: Pick<InstalledApp, "status" | "condition" | "activeOperation">): AppStatusView {
+export function appStatusView(
+  app: Pick<InstalledApp, "status" | "condition"> & {
+    activeOperation?: Pick<NonNullable<InstalledApp["activeOperation"]>, "action" | "status"> | null;
+  },
+): AppStatusView {
   const operation = app.activeOperation;
   if (operation && (operation.status === "queued" || operation.status === "running")) {
     return { tone: "info", label: OPERATION_LABELS[operation.action] ?? "Working…", running: false, attention: false };

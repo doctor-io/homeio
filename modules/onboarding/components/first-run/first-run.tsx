@@ -224,7 +224,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   if (step === "done") body = <DoneStep answers={answers} onOpen={open} />;
 
   return (
-    <main className="relative h-dvh min-h-[560px] overflow-hidden bg-bg font-sans text-fg tabular-nums" data-testid="first-run">
+    <main className="relative h-dvh min-h-[560px] overflow-clip bg-bg font-sans text-fg tabular-nums" data-testid="first-run">
       {/* Homeio's own wallpaper has a dark version, picked by the theme. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={wallpaper} alt="" className={cn("absolute inset-0 size-full object-cover", wallpaper === HOMEIO_WALLPAPER && "dark:hidden")} />

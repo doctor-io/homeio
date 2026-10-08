@@ -65,4 +65,12 @@ describe("parseDockerLogLine", () => {
     const parsed = parseDockerLogLine(COLOURED_WARNING, "stdout");
     expect(parsed.message).not.toContain(ESC);
   });
+
+  it("reads a blank line as its timestamp alone, with nothing to say", () => {
+    expect(parseDockerLogLine("2026-10-07T23:50:47.556710101Z", "stdout")).toEqual({
+      timestamp: "2026-10-07T23:50:47.556710101Z",
+      stream: "stdout",
+      message: "",
+    });
+  });
 });

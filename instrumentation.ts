@@ -7,6 +7,15 @@ export async function register() {
     );
     await loadExtensions();
 
+    // Operations left "running" by the last process can never finish. Once per
+    // start, here: from a module's top level it also ran whenever that module
+    // was loaded again (each route compiled in dev, a second bundle layer) and
+    // failed installs that were still going.
+    const { markStaleOperationsAsError } = await import(
+      "@/lib/server/modules/apps/stacks-repository"
+    );
+    await markStaleOperationsAsError().catch(() => undefined);
+
     const { startScheduledTaskRunner } = await import(
       "@/lib/server/modules/scheduled-tasks/runner"
     );

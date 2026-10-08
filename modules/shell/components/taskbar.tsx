@@ -1,6 +1,6 @@
 "use client";
 
-import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,8 @@ export type TaskbarWindow = {
   id: string;
   title: string;
   icon: HomeioIconName;
+  /** An app's own logo, shown on a white tile like in the launcher. */
+  logoUrl?: string | null;
   /** Open (minimized or not). */
   running: boolean;
   /** The top visible window. */
@@ -69,7 +71,11 @@ function TaskButton({ entry, onClick }: { entry: TaskbarWindow; onClick: () => v
         entry.active ? "bg-pressed" : "hover:bg-hover",
       )}
     >
-      <HomeioIcon name={entry.icon} size={36} lift />
+      {entry.logoUrl ? (
+        <AppTile src={entry.logoUrl} size={36} lift fallback={<HomeioIcon name={entry.icon} size={24} />} />
+      ) : (
+        <HomeioIcon name={entry.icon} size={36} lift />
+      )}
       <span
         aria-hidden
         className={cn(
