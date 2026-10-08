@@ -53,7 +53,7 @@ export function FeaturedCard({
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         <span className="text-sm font-extrabold text-ok-ink">Featured this week</span>
         <h2 className="text-[30px] leading-tight font-extrabold tracking-[-0.02em]">{app.name}</h2>
-        <p className="line-clamp-3 max-w-[460px] text-base font-medium text-fg-2">{app.description}</p>
+        <p className="line-clamp-3 max-w-[460px] text-base font-medium text-fg-2">{app.tagline ?? app.description}</p>
         <div className="mt-1.5 flex flex-wrap gap-2.5">
           {action}
           <button

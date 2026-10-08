@@ -87,6 +87,7 @@ export function matchesSearch(app: StoreAppSummary, query: string) {
   return (
     app.name.toLowerCase().includes(needle) ||
     app.description.toLowerCase().includes(needle) ||
+    app.tagline?.toLowerCase().includes(needle) ||
     app.categories.some((category) => category.toLowerCase().includes(needle))
   );
 }

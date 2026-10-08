@@ -111,7 +111,7 @@ export function StoreAppCard({
         <StoreLogo app={app} size={56} lift />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-base font-extrabold">{app.name}</span>
-          <span className="truncate text-[13px] font-medium text-fg-2">{app.description}</span>
+          <span className="truncate text-[13px] font-medium text-fg-2">{app.tagline ?? app.description}</span>
         </span>
       </button>
       {action}
