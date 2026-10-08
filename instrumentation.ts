@@ -33,6 +33,11 @@ export async function register() {
     );
     startAppHealthService();
 
+    const { startStoreCatalogSync } = await import(
+      "@/lib/server/modules/store/catalog-sync"
+    );
+    startStoreCatalogSync();
+
     const { startTelemetry } = await import(
       "@/lib/server/modules/telemetry/service"
     );
