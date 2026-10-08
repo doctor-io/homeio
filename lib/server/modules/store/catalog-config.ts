@@ -9,7 +9,18 @@ import { resolveDataRootDirectory } from "@/lib/server/storage/data-root";
 const STORE_CONFIG_DIRNAME = "AppStore";
 const STORE_CONFIG_FILENAME = "catalog-source.json";
 
-export const OFFICIAL_STORE_SOURCE_ID = "official-casaos";
+export const OFFICIAL_STORE_SOURCE_ID = "official-homeio";
+export const HOMEIO_STORE_REPO_URL = "https://github.com/doctor-io/homeio-store";
+export const HOMEIO_STORE_DIRNAME = "homeio-store";
+
+/**
+ * The CasaOS store was the official one before Homeio had its own. Installs
+ * keep it as an ordinary source, because an installed app remembers no source
+ * and gets its updates from whichever one still lists it.
+ */
+const CASAOS_SOURCE_ID = "official-casaos";
+const CASAOS_STORE_ZIP_URL =
+  "https://github.com/IceWhaleTech/CasaOS-AppStore/archive/refs/heads/main.zip";
 
 export type StoreCatalogConfig = {
   defaultCatalogPath: string;
@@ -77,14 +88,14 @@ function normalizeSource(source: StoreCatalogSource): StoreCatalogSource {
 
 function toOfficialConfigSource(input?: StoreCatalogConfig | null): StoreCatalogSource {
   const defaultCatalogPath = path.resolve(
-    input?.defaultCatalogPath ?? path.join(resolveStoreConfigDirectory(), "CasaOS-AppStore"),
+    input?.defaultCatalogPath ?? path.join(resolveStoreConfigDirectory(), HOMEIO_STORE_DIRNAME),
   );
   const updatedAt = input?.updatedAt ?? new Date(0).toISOString();
 
   return {
     id: OFFICIAL_STORE_SOURCE_ID,
-    name: "Official CasaOS",
-    url: input?.repoUrl ?? "https://github.com/IceWhaleTech/CasaOS-AppStore",
+    name: "Homeio Store",
+    url: input?.repoUrl ?? HOMEIO_STORE_REPO_URL,
     kind: "official",
     enabled: true,
     status: "ready",
@@ -93,6 +104,29 @@ function toOfficialConfigSource(input?: StoreCatalogConfig | null): StoreCatalog
     addedAt: updatedAt,
     updatedAt,
     lastSyncedAt: updatedAt,
+    lastError: null,
+  };
+}
+
+/** Turns the CasaOS source of an older registry from the official one into a remote one. */
+function demoteCasaosSource(source: StoreCatalogSource): StoreCatalogSource {
+  if (source.id !== CASAOS_SOURCE_ID || source.kind !== "official") return source;
+  return { ...source, name: "CasaOS", url: CASAOS_STORE_ZIP_URL, kind: "remote" };
+}
+
+function toCasaosSource(legacy: StoreCatalogConfig): StoreCatalogSource {
+  return {
+    id: CASAOS_SOURCE_ID,
+    name: "CasaOS",
+    url: CASAOS_STORE_ZIP_URL,
+    kind: "remote",
+    enabled: true,
+    status: "ready",
+    sourcePath: path.resolve(legacy.defaultCatalogPath),
+    suppressedAppIds: [],
+    addedAt: legacy.updatedAt,
+    updatedAt: legacy.updatedAt,
+    lastSyncedAt: legacy.updatedAt,
     lastError: null,
   };
 }
@@ -135,7 +169,10 @@ function parseRegistry(raw: string): ParsedRegistry | null {
       return null;
     }
 
-    const sources = parsed.sources.filter(isStoreCatalogSource).map(normalizeSource);
+    const sources = parsed.sources
+      .filter(isStoreCatalogSource)
+      .map(demoteCasaosSource)
+      .map(normalizeSource);
     return {
       version: 2,
       sources,
@@ -154,8 +191,8 @@ function ensureOfficialSource(sources: StoreCatalogSource[]) {
     normalizeSource(
       existingOfficial ??
         toOfficialConfigSource({
-          defaultCatalogPath: path.join(resolveStoreConfigDirectory(), "CasaOS-AppStore"),
-          repoUrl: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+          defaultCatalogPath: path.join(resolveStoreConfigDirectory(), HOMEIO_STORE_DIRNAME),
+          repoUrl: HOMEIO_STORE_REPO_URL,
           updatedAt: new Date(0).toISOString(),
         }),
     ),
@@ -209,7 +246,7 @@ async function loadRegistry(): Promise<StoreCatalogSource[]> {
 
   const legacy = parseLegacyConfig(raw);
   if (legacy) {
-    return ensureOfficialSource([toOfficialConfigSource(legacy)]);
+    return ensureOfficialSource([toCasaosSource(legacy)]);
   }
 
   await quarantineRegistry();

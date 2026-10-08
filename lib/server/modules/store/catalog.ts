@@ -17,6 +17,8 @@ import {
 } from "@/lib/server/modules/store/casaos-compose-mapper";
 import { parseHomeioApp, parseHomeioStore } from "@/lib/server/modules/store/homeio-mapper";
 import {
+  HOMEIO_STORE_DIRNAME,
+  HOMEIO_STORE_REPO_URL,
   OFFICIAL_STORE_SOURCE_ID,
   mutateStoreCatalogSources,
   readStoreCatalogConfig,
@@ -30,8 +32,6 @@ import type {
 } from "@/lib/shared/contracts/apps";
 
 
-export const CASAOS_APPSTORE_REPO_URL = "https://github.com/IceWhaleTech/CasaOS-AppStore";
-const CASAOS_REPO_DIRNAME = "CasaOS-AppStore";
 const APPS_DIRECTORY_CANDIDATES = ["Apps", "Store"] as const;
 const REMOTE_SOURCE_DIRNAME = "sources";
 const STORE_ASSET_URL_PREFIX = "/api/v1/store/assets";
@@ -115,7 +115,7 @@ function normalizeCategoryId(value: string) {
 }
 
 function defaultCatalogPath() {
-  return path.join(resolveStoreCatalogsRoot(), CASAOS_REPO_DIRNAME);
+  return path.join(resolveStoreCatalogsRoot(), HOMEIO_STORE_DIRNAME);
 }
 
 function isStoreSourceClientError(message: string) {
@@ -162,7 +162,7 @@ async function resolveAppsDirectory(repoPath: string) {
     }
   }
 
-  throw new Error(`CasaOS catalog apps directory not found in ${repoPath}`);
+  throw new Error(`Catalog apps directory not found in ${repoPath}`);
 }
 
 async function ensureCatalogRoot(directoryPath: string) {
@@ -192,7 +192,7 @@ async function ensureCatalogRoot(directoryPath: string) {
  * config, and every git command there fails with "not a git repository".
  */
 async function cloneOfficialCatalogRepo(absoluteTarget: string) {
-  await git.shallowClone(CASAOS_APPSTORE_REPO_URL, absoluteTarget);
+  await git.shallowClone(HOMEIO_STORE_REPO_URL, absoluteTarget);
 }
 
 async function ensureOfficialCatalogRepo(targetPath: string, options?: { forceSync?: boolean }) {
@@ -220,11 +220,11 @@ async function ensureOfficialCatalogRepo(targetPath: string, options?: { forceSy
   // record the catalog only after a sync or when its location changed.
   const recorded = await readStoreCatalogConfig();
   const moved =
-    recorded?.defaultCatalogPath !== absoluteTarget || recorded.repoUrl !== CASAOS_APPSTORE_REPO_URL;
+    recorded?.defaultCatalogPath !== absoluteTarget || recorded.repoUrl !== HOMEIO_STORE_REPO_URL;
   if (moved || options?.forceSync) {
     await writeStoreCatalogConfig({
       defaultCatalogPath: absoluteTarget,
-      repoUrl: CASAOS_APPSTORE_REPO_URL,
+      repoUrl: HOMEIO_STORE_REPO_URL,
     });
   }
 
@@ -647,7 +647,7 @@ function mergeSourceSnapshots(input: {
   };
 }
 
-export async function bootstrapDefaultCasaosCatalog(options?: { forceRefresh?: boolean }) {
+export async function bootstrapDefaultCatalog(options?: { forceRefresh?: boolean }) {
   return withServerTiming(
     {
       layer: "service",
@@ -666,8 +666,8 @@ export async function bootstrapDefaultCasaosCatalog(options?: { forceRefresh?: b
       const official =
         sources.find((source) => source.id === OFFICIAL_STORE_SOURCE_ID) ?? {
           id: OFFICIAL_STORE_SOURCE_ID,
-          name: "Official CasaOS",
-          url: CASAOS_APPSTORE_REPO_URL,
+          name: "Homeio Store",
+          url: HOMEIO_STORE_REPO_URL,
           kind: "official" as const,
           enabled: true,
           status: "ready" as const,
@@ -844,6 +844,11 @@ export async function removeStoreCatalogSource(sourceId: string) {
 
       catalogCache.delete(sourceId);
       await rm(resolveRemoteSourceDirectory(sourceId), { recursive: true, force: true });
+      // A source migrated from the old official one still points at its git
+      // checkout, which lives outside sources/. Only ever inside our own folder.
+      if (source.sourcePath.startsWith(resolveStoreCatalogsRoot() + path.sep)) {
+        await rm(source.sourcePath, { recursive: true, force: true });
+      }
 
       return source;
     },

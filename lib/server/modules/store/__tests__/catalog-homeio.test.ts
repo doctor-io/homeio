@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +17,11 @@ vi.mock("@/lib/server/storage/data-root", () => ({
   ensureDataRootDirectories: vi.fn(),
 }));
 
-import { readStoreCatalogSources } from "@/lib/server/modules/store/catalog-config";
+import {
+  mutateStoreCatalogSources,
+  readStoreCatalogSources,
+  resolveStoreCatalogsRoot,
+} from "@/lib/server/modules/store/catalog-config";
 import type { StoreCatalogSource } from "@/lib/shared/contracts/apps";
 
 function source(id: string, sourcePath: string, enabled = true): StoreCatalogSource {
@@ -153,6 +158,21 @@ x-casaos:
     const snapshot = await getStoreCatalogSnapshot({ bypassCache: true });
 
     expect(snapshot.featuredAppIds).toEqual([]);
+  });
+
+  it("removing a source also removes its checkout, and nothing else", async () => {
+    const sources = [source("homeio", homeioRoot), source("casaos", casaosRoot)];
+    vi.mocked(readStoreCatalogSources).mockResolvedValue(sources);
+    vi.mocked(resolveStoreCatalogsRoot).mockReturnValue(path.dirname(casaosRoot));
+    vi.mocked(mutateStoreCatalogSources).mockImplementation(async (mutator) =>
+      mutator(sources).result,
+    );
+    const { removeStoreCatalogSource } = await import("@/lib/server/modules/store/catalog");
+
+    await removeStoreCatalogSource("casaos");
+
+    expect(existsSync(casaosRoot)).toBe(false);
+    expect(existsSync(homeioRoot)).toBe(true);
   });
 
   describe("readStoreAsset", () => {

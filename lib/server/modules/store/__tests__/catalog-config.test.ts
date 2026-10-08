@@ -40,7 +40,7 @@ describe("store catalog config", () => {
     vi.clearAllMocks();
   });
 
-  it("migrates the legacy single-source config into an official registry source", async () => {
+  it("turns the legacy single-source config into the CasaOS source next to the Homeio one", async () => {
     await writeFile(
       path.join(tempRoot, "AppStore", "catalog-source.json"),
       JSON.stringify({
@@ -60,11 +60,81 @@ describe("store catalog config", () => {
     expect(sources).toEqual([
       expect.objectContaining({
         id: OFFICIAL_STORE_SOURCE_ID,
+        name: "Homeio Store",
         kind: "official",
-        enabled: true,
-        sourcePath: "/DATA/AppStore/CasaOS-AppStore",
-        url: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+        url: "https://github.com/doctor-io/homeio-store",
       }),
+      expect.objectContaining({
+        id: "official-casaos",
+        name: "CasaOS",
+        kind: "remote",
+        enabled: true,
+        status: "ready",
+        sourcePath: "/DATA/AppStore/CasaOS-AppStore",
+        url: "https://github.com/IceWhaleTech/CasaOS-AppStore/archive/refs/heads/main.zip",
+      }),
+    ]);
+  });
+
+  it("keeps the CasaOS source of an existing registry as a plain source, with its state", async () => {
+    const casaos = {
+      ...buildRemoteSource("official-casaos"),
+      name: "Official CasaOS",
+      url: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+      kind: "official",
+      enabled: false,
+      sourcePath: "/DATA/AppStore/CasaOS-AppStore",
+    };
+    await writeFile(
+      path.join(tempRoot, "AppStore", "catalog-source.json"),
+      JSON.stringify({ version: 2, sources: [casaos, buildRemoteSource("community")] }),
+      "utf8",
+    );
+
+    const { OFFICIAL_STORE_SOURCE_ID, readStoreCatalogSources } = await import(
+      "@/lib/server/modules/store/catalog-config"
+    );
+    const sources = await readStoreCatalogSources();
+
+    expect(sources.map((source) => source.id)).toEqual([
+      OFFICIAL_STORE_SOURCE_ID,
+      "official-casaos",
+      "community",
+    ]);
+    expect(sources[1]).toMatchObject({
+      kind: "remote",
+      enabled: false,
+      sourcePath: "/DATA/AppStore/CasaOS-AppStore",
+      url: "https://github.com/IceWhaleTech/CasaOS-AppStore/archive/refs/heads/main.zip",
+    });
+    expect(sources[2]?.url).toBe("https://example.com/community.zip");
+  });
+
+  it("gives a fresh install the Homeio store alone", async () => {
+    const { readStoreCatalogSources } = await import("@/lib/server/modules/store/catalog-config");
+
+    expect((await readStoreCatalogSources()).map((source) => source.id)).toEqual(["official-homeio"]);
+  });
+
+  it("writes the migrated registry back only when something else changes it", async () => {
+    const registryPath = path.join(tempRoot, "AppStore", "catalog-source.json");
+    const casaos = { ...buildRemoteSource("official-casaos"), kind: "official" };
+    await writeFile(registryPath, JSON.stringify({ version: 2, sources: [casaos] }), "utf8");
+    const before = await readFile(registryPath, "utf8");
+
+    const { mutateStoreCatalogSources, readStoreCatalogSources } = await import(
+      "@/lib/server/modules/store/catalog-config"
+    );
+    await readStoreCatalogSources();
+    expect(await readFile(registryPath, "utf8")).toBe(before);
+
+    await mutateStoreCatalogSources((sources) => ({ sources, result: undefined }));
+    const persisted = JSON.parse(await readFile(registryPath, "utf8")) as {
+      sources: Array<{ id: string; kind: string }>;
+    };
+    expect(persisted.sources.map((source) => [source.id, source.kind])).toEqual([
+      ["official-homeio", "official"],
+      ["official-casaos", "remote"],
     ]);
   });
 
@@ -118,7 +188,7 @@ describe("store catalog config", () => {
 
     const persisted = await readStoreCatalogSources();
     expect(persisted.map((source) => source.id).sort()).toEqual([
-      "official-casaos",
+      "official-homeio",
       "remote-0",
       "remote-1",
       "remote-2",
@@ -147,7 +217,7 @@ describe("store catalog config", () => {
     // now, not to the list it captured before the add.
     await mutateStoreCatalogSources((sources) => ({
       sources: sources.map((source) =>
-        source.id === "official-casaos"
+        source.id === "official-homeio"
           ? { ...source, updatedAt: "2026-03-13T11:00:00.000Z" }
           : source,
       ),

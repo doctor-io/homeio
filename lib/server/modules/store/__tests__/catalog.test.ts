@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/server/modules/store/catalog-config", () => ({
   OFFICIAL_STORE_SOURCE_ID: "official-casaos",
+  HOMEIO_STORE_DIRNAME: "homeio-store",
+  HOMEIO_STORE_REPO_URL: "https://github.com/doctor-io/homeio-store",
   readStoreCatalogConfig: vi.fn(),
   readStoreCatalogSources: vi.fn(),
   resolveStoreCatalogsRoot: vi.fn(() => "/tmp"),
@@ -80,7 +82,7 @@ x-casaos:
     );
     vi.mocked(readStoreCatalogConfig).mockResolvedValue({
       defaultCatalogPath: repoRoot,
-      repoUrl: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+      repoUrl: "https://github.com/doctor-io/homeio-store",
       updatedAt: new Date().toISOString(),
     });
     vi.mocked(readStoreCatalogSources).mockResolvedValue([
@@ -167,7 +169,7 @@ x-casaos:
   it("records the catalog when its location changed", async () => {
     vi.mocked(readStoreCatalogConfig).mockResolvedValue({
       defaultCatalogPath: "/somewhere/else",
-      repoUrl: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+      repoUrl: "https://github.com/doctor-io/homeio-store",
       updatedAt: new Date().toISOString(),
     });
     const { getStoreCatalogSnapshot } = await import("@/lib/server/modules/store/catalog");
@@ -176,7 +178,7 @@ x-casaos:
 
     expect(writeStoreCatalogConfig).toHaveBeenCalledWith({
       defaultCatalogPath: repoRoot,
-      repoUrl: "https://github.com/IceWhaleTech/CasaOS-AppStore",
+      repoUrl: "https://github.com/doctor-io/homeio-store",
     });
   });
 

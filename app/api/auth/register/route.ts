@@ -12,7 +12,7 @@ import {
   getSessionCookieOptions,
 } from "@/lib/server/modules/auth/cookies";
 import { startOnboarding } from "@/lib/server/modules/onboarding/service";
-import { bootstrapDefaultCasaosCatalog } from "@/lib/server/modules/store/catalog";
+import { bootstrapDefaultCatalog } from "@/lib/server/modules/store/catalog";
 import {
   ensureDataRootDirectories,
   resolveDataRootDirectory,
@@ -83,7 +83,7 @@ export async function POST(request: Request) {
           action: "store.catalog.bootstrap",
           requestId,
         },
-        async () => bootstrapDefaultCasaosCatalog(),
+        async () => bootstrapDefaultCatalog(),
       );
     } catch (error) {
       logServerAction({

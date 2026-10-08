@@ -27,7 +27,7 @@ vi.mock("@/lib/server/modules/auth/service", () => {
 });
 
 vi.mock("@/lib/server/modules/store/catalog", () => ({
-  bootstrapDefaultCasaosCatalog: vi.fn(),
+  bootstrapDefaultCatalog: vi.fn(),
 }));
 
 vi.mock("@/lib/server/modules/onboarding/service", () => ({
@@ -43,7 +43,7 @@ import { POST } from "@/app/api/auth/register/route";
 import { hasAnyUsers } from "@/lib/server/modules/auth/repository";
 import { registerUser } from "@/lib/server/modules/auth/service";
 import { startOnboarding } from "@/lib/server/modules/onboarding/service";
-import { bootstrapDefaultCasaosCatalog } from "@/lib/server/modules/store/catalog";
+import { bootstrapDefaultCatalog } from "@/lib/server/modules/store/catalog";
 import { ensureDataRootDirectories } from "@/lib/server/storage/data-root";
 import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
 
@@ -75,12 +75,12 @@ describe("POST /api/auth/register", () => {
     expect(json.error).toContain("already has an account");
     expect(registerUser).not.toHaveBeenCalled();
     expect(ensureDataRootDirectories).not.toHaveBeenCalled();
-    expect(bootstrapDefaultCasaosCatalog).not.toHaveBeenCalled();
+    expect(bootstrapDefaultCatalog).not.toHaveBeenCalled();
   });
 
   it("allows first registration when no users exist and bootstraps the catalog", async () => {
     vi.mocked(hasAnyUsers).mockResolvedValueOnce(false);
-    vi.mocked(bootstrapDefaultCasaosCatalog).mockResolvedValueOnce({
+    vi.mocked(bootstrapDefaultCatalog).mockResolvedValueOnce({
       path: "/DATA/AppStore/CasaOS-AppStore",
       indexedApps: 10,
     });
@@ -106,7 +106,7 @@ describe("POST /api/auth/register", () => {
     expect(response.status).toBe(201);
     expect(json.data.username).toBe("admin");
     expect(ensureDataRootDirectories).toHaveBeenCalledTimes(1);
-    expect(bootstrapDefaultCasaosCatalog).toHaveBeenCalledTimes(1);
+    expect(bootstrapDefaultCatalog).toHaveBeenCalledTimes(1);
     expect(startOnboarding).toHaveBeenCalledTimes(1);
   });
 
@@ -135,7 +135,7 @@ describe("POST /api/auth/register", () => {
 
   it("still registers the account when opening the wizard fails", async () => {
     vi.mocked(hasAnyUsers).mockResolvedValueOnce(false);
-    vi.mocked(bootstrapDefaultCasaosCatalog).mockResolvedValueOnce({
+    vi.mocked(bootstrapDefaultCatalog).mockResolvedValueOnce({
       path: "/DATA/AppStore/CasaOS-AppStore",
       indexedApps: 10,
     });
