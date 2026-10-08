@@ -164,13 +164,11 @@ export function StoreSourcesPage({
   apps,
   isLoading,
   error,
-  onOpenSidebar,
 }: {
   sources: StoreCatalogSource[];
   apps: StoreAppSummary[];
   isLoading: boolean;
   error: string | null;
-  onOpenSidebar: () => void;
 }) {
   const { updateSource, refreshSource, removeSource } = useStoreSourceActions();
   const [adding, setAdding] = useState(false);
@@ -197,7 +195,6 @@ export function StoreSourcesPage({
         <StorePageHeader
           title="App sources"
           subtitle="Homeio reads app stores in its own format and in CasaOS format"
-          onOpenSidebar={onOpenSidebar}
         >
           <button
             type="button"

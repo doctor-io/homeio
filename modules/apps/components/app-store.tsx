@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft } from "@/components/icons/platform-icons";
+import { ChevronLeft, Plus, Search, X } from "@/components/icons/platform-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import type { StoreAppDetail, StoreAppSummary } from "@/lib/shared/contracts/apps";
 import { queryKeys } from "@/lib/shared/query-keys";
@@ -9,14 +9,22 @@ import { AppConfiguratorPanel } from "@/modules/apps/components/configurator/app
 import { StoreAppAction, StoreAppCard, StoreAppGrid } from "@/modules/apps/components/store/store-app-card";
 import { CustomAppPage } from "@/modules/apps/components/store/custom-app-page";
 import { StoreAppPage } from "@/modules/apps/components/store/store-app-page";
-import { FeaturedCard, StorePageHeader } from "@/modules/apps/components/store/store-discover";
+import {
+  CategoryChips,
+  CollectionBanner,
+  FeaturedCarousel,
+  ListPanel,
+  SectionTitle,
+  StorePageHeader,
+  TallCards,
+} from "@/modules/apps/components/store/store-discover";
 import {
   appWebUrl,
+  isSameView,
   matchesSearch,
   weekNumber,
   type StoreView,
 } from "@/modules/apps/components/store/store-model";
-import { StoreSidebar } from "@/modules/apps/components/store/store-sidebar";
 import { StoreSourcesPage } from "@/modules/apps/components/store/store-sources-page";
 import { CatalogOffline, StoreSkeleton, isCatalogOffline } from "@/modules/apps/components/store/store-states";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
@@ -27,11 +35,20 @@ import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
 import { useStoreOperation } from "@/modules/apps/hooks/useStoreOperation";
 import { useStoreSourceActions, useStoreSources } from "@/modules/apps/hooks/useStoreSources";
 import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
-import { useWindowLeadingSlot } from "@/components/ui/window-leading-slot";
+import { useWindowHeaderSlots } from "@/components/ui/window-leading-slot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-const POPULAR_COUNT = 6;
+const BANNER_COUNT = 5;
+const POPULAR_COUNT = 7;
+const LIST_COUNT = 9;
+// The collection under the list, from the "further down Discover" board: one
+// theme a category can fill, shown when the catalogue has enough apps for it.
+const COLLECTION = {
+  category: "Media",
+  title: "Your films, music and books, at home.",
+  text: "Stream what you own to every screen in the house, and away from it, without a subscription.",
+};
 const LIST_PAGE_SIZE = 40;
 
 function viewTitle(view: StoreView) {
@@ -64,7 +81,6 @@ export function AppStore({
   const [view, setView] = useState<StoreView>({ kind: "discover" });
   const [search, setSearch] = useState("");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(LIST_PAGE_SIZE);
   const [actionError, setActionError] = useState<string | null>(null);
   const [configureTemplate, setConfigureTemplate] = useState<StoreAppDetail | null>(null);
@@ -74,7 +90,8 @@ export function AppStore({
   const [removingCustom, setRemovingCustom] = useState(false);
 
   const queryClient = useQueryClient();
-  const leadingSlot = useWindowLeadingSlot();
+  const slots = useWindowHeaderSlots();
+  const leadingSlot = slots.leading;
   const checkedUpdatesRef = useRef(false);
 
   const { operationsByApp, installApp, updateApp, uninstallApp } = useSharedStoreActions();
@@ -103,13 +120,27 @@ export function AppStore({
     () => (catalog?.featuredAppIds ?? []).map((id) => appById.get(id)).filter((app): app is StoreAppSummary => Boolean(app)),
     [appById, catalog?.featuredAppIds],
   );
-  // One featured app a week, picked among those not installed yet.
-  const hero = useMemo(() => {
-    const candidates = featured.filter((app) => app.status === "not_installed");
-    const pool = candidates.length > 0 ? candidates : featured;
-    return pool.length > 0 ? pool[weekNumber(new Date()) % pool.length] : null;
+  // The banners: featured apps not installed yet first, the order turning
+  // each week so the first banner changes on its own.
+  const banners = useMemo(() => {
+    const fresh = featured.filter((app) => app.status === "not_installed");
+    const pool = [...fresh, ...featured.filter((app) => !fresh.includes(app))];
+    const start = pool.length > 0 ? weekNumber(new Date()) % Math.max(1, fresh.length) : 0;
+    return [...pool.slice(start), ...pool.slice(0, start)].slice(0, BANNER_COUNT);
   }, [featured]);
-  const popular = useMemo(() => featured.filter((app) => app.id !== hero?.id).slice(0, POPULAR_COUNT), [featured, hero]);
+  const recommended = useMemo(
+    () => (catalog?.recommendedAppIds ?? []).map((id) => appById.get(id)).filter((app): app is StoreAppSummary => Boolean(app)),
+    [appById, catalog?.recommendedAppIds],
+  );
+  const popular = useMemo(() => {
+    const rest = [...featured, ...recommended].filter((app) => !banners.includes(app));
+    return [...new Set([...rest, ...banners])].slice(0, POPULAR_COUNT);
+  }, [banners, featured, recommended]);
+  const listed = useMemo(() => {
+    const pool = [...recommended, ...apps].filter((app) => !popular.includes(app));
+    return [...new Set(pool)].slice(0, LIST_COUNT);
+  }, [apps, popular, recommended]);
+  const collection = useMemo(() => apps.filter((app) => app.categories.includes(COLLECTION.category)), [apps]);
 
   const searching = search.trim().length > 0;
   const listApps = useMemo(() => {
@@ -180,7 +211,6 @@ export function AppStore({
     setView(next);
     setSearch("");
     setSelectedAppId(null);
-    setSidebarOpen(false);
     setVisibleCount(LIST_PAGE_SIZE);
     setActionError(null);
   }
@@ -273,7 +303,6 @@ export function AppStore({
     <StoreAppCard key={app.id} app={app} action={actionFor(app)} onShow={() => showApp(app.id)} />
   );
 
-  const openSidebar = () => setSidebarOpen(true);
 
   function renderPage() {
     if (selectedAppId) {
@@ -321,13 +350,12 @@ export function AppStore({
           apps={apps}
           isLoading={sourcesQuery.isLoading}
           error={sourcesQuery.error instanceof Error ? sourcesQuery.error.message : null}
-          onOpenSidebar={openSidebar}
         />
       );
     }
 
     if (!searching && view.kind === "custom") {
-      return <CustomAppPage onOpenSidebar={openSidebar} onStarted={showApp} />;
+      return <CustomAppPage onStarted={showApp} />;
     }
 
     if ((catalogQuery.isError && !catalog) || isCatalogOffline(sources, apps.length)) {
@@ -343,40 +371,56 @@ export function AppStore({
       );
     }
 
+    const chips = (
+      <CategoryChips
+        categories={categories}
+        active={view.kind === "category" ? view.name : null}
+        onPick={(name) => navigate(name ? { kind: "category", name } : { kind: "all" })}
+      />
+    );
+
     if (!searching && view.kind === "discover") {
+      const show = (app: StoreAppSummary) => showApp(app.id);
       return (
-        <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto p-[22px]">
-          <StorePageHeader title="Discover" onOpenSidebar={openSidebar} />
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-[22px] pt-[18px] pb-[22px]">
+          {chips}
           {actionError ? <ErrorLine message={actionError} /> : null}
-          {hero ? (
-            <FeaturedCard
-              app={hero}
-              onDetails={() => showApp(hero.id)}
-              action={
-                hero.status === "not_installed" && !operationsByApp[hero.id] ? (
-                  <button
-                    type="button"
-                    onClick={() => getApp(hero)}
-                    className="h-11 rounded-full bg-accent-fill px-6 text-[15px] font-extrabold text-white hover:brightness-110"
-                  >
-                    Install
-                  </button>
-                ) : (
-                  actionFor(hero)
-                )
-              }
-            />
-          ) : null}
-          {popular.length > 0 ? (
-            <>
-              <div className="flex items-baseline justify-between gap-3">
-                <h2 className="text-lg font-extrabold">Popular with Homeio users</h2>
-                <button type="button" onClick={() => navigate({ kind: "all" })} className="text-sm font-bold text-link hover:underline">
-                  See all
+          <FeaturedCarousel
+            apps={banners}
+            onShow={show}
+            renderAction={(app) =>
+              app.status === "not_installed" && !operationsByApp[app.id] ? (
+                <button
+                  type="button"
+                  onClick={() => getApp(app)}
+                  className="h-11 rounded-full bg-white px-6 text-[15px] font-extrabold text-[#111318] transition-colors hover:bg-white/90"
+                >
+                  Get
                 </button>
-              </div>
-              <StoreAppGrid label="Popular with Homeio users">{popular.map(card)}</StoreAppGrid>
-            </>
+              ) : (
+                actionFor(app)
+              )
+            }
+          />
+          {popular.length > 0 ? (
+            <section aria-label="Popular on Homeio servers" className="flex shrink-0 flex-col gap-3">
+              <SectionTitle title="Popular on Homeio servers" onSeeAll={() => navigate({ kind: "all" })} />
+              <TallCards apps={popular} onShow={show} />
+            </section>
+          ) : null}
+          {listed.length > 0 ? (
+            <ListPanel title="Recommended" apps={listed} renderAction={actionFor} onShow={show} onSeeAll={() => navigate({ kind: "all" })} />
+          ) : null}
+          {collection.length >= 3 ? (
+            <CollectionBanner
+              label="Collection"
+              title={COLLECTION.title}
+              text={COLLECTION.text}
+              apps={collection.slice(0, 6)}
+              total={collection.length}
+              onBrowse={() => navigate({ kind: "category", name: COLLECTION.category })}
+              onShow={show}
+            />
           ) : null}
         </div>
       );
@@ -385,10 +429,10 @@ export function AppStore({
     const shownApps = listApps.slice(0, visibleCount);
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto p-[22px]">
+        {!searching && (view.kind === "all" || view.kind === "category") ? chips : null}
         <StorePageHeader
           title={searching ? `Results for “${search.trim()}”` : viewTitle(view)}
           subtitle={listApps.length === 1 ? "1 app" : `${listApps.length} apps`}
-          onOpenSidebar={openSidebar}
         />
         {actionError ? <ErrorLine message={actionError} /> : null}
         {listApps.length === 0 ? (
@@ -417,38 +461,95 @@ export function AppStore({
     );
   }
 
-  return (
-    <div className="@container/storewin flex h-full gap-3.5 px-3.5 pb-3.5 font-sans text-fg">
-      {/* Hidden rather than unmounted on an app page, so its icons don't reload. */}
-      <div
-        className={cn(
-          "min-h-0",
-          selectedAppId ? "hidden" : sidebarOpen ? "flex w-full @2xl/storewin:w-auto" : "hidden @2xl/storewin:flex",
-        )}
-      >
-          <StoreSidebar
-            className={sidebarOpen ? "w-full @2xl/storewin:w-[220px]" : undefined}
-            view={view}
-            search={search}
-            appCount={apps.length}
-            installedCount={installedQuery.data?.length ?? 0}
-            updateCount={updates.length}
-            sourceCount={sources.length}
-            categories={categories}
-            onSearch={(value) => {
-              setSearch(value);
+  const tabs: { view: StoreView; label: string; count?: number; news?: boolean }[] = [
+    { view: { kind: "discover" }, label: "Discover" },
+    { view: { kind: "installed" }, label: "Installed", count: installedQuery.data?.length ?? 0 },
+    { view: { kind: "updates" }, label: "Updates", count: updates.length, news: true },
+    { view: { kind: "sources" }, label: "Sources" },
+  ];
+  // From the refreshed boards: the places as tabs in the title bar, as in
+  // Monitor, with search and Custom app on their right. No side column.
+  const toolbar = (
+    <div className={cn("@container/storebar w-full min-w-0", selectedAppId && "invisible")}>
+    <div className="flex w-full min-w-0 items-center gap-2">
+      <span className="hidden flex-1 @4xl/storebar:block" />
+      <nav aria-label="App Store sections" className="flex shrink-0 gap-0.5 rounded-[22px] bg-window-control p-1">
+        {tabs.map((tab) => {
+          const active = !searching && isSameView(view, tab.view);
+          return (
+            <button
+              key={tab.label}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => navigate(tab.view)}
+              className={cn(
+                "flex h-[34px] items-center gap-1.5 rounded-[17px] px-4 text-sm",
+                active ? "bg-surface font-extrabold shadow-[0_1px_3px_rgba(17,19,24,0.12)]" : "font-semibold hover:bg-hover",
+              )}
+            >
+              {tab.label}
+              {tab.count ? (
+                <span
+                  className={cn(
+                    "flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-extrabold tabular-nums",
+                    tab.news ? "bg-accent-fill text-white" : "bg-window-control text-fg-2",
+                  )}
+                >
+                  {tab.count}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+        <label className="flex h-[38px] w-[230px] min-w-[38px] shrink items-center gap-2 overflow-hidden rounded-full bg-window-control px-3 text-fg-2 focus-within:ring-[3px] focus-within:ring-ring/40">
+          <Search className="size-[15px] shrink-0" strokeWidth={2.4} />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
               setVisibleCount(LIST_PAGE_SIZE);
-              if (value.trim()) setSidebarOpen(false);
             }}
-            onNavigate={navigate}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && search) {
+                event.stopPropagation();
+                setSearch("");
+              }
+            }}
+            placeholder={apps.length > 0 ? `Search ${apps.length} apps` : "Search apps"}
+            aria-label="Search apps"
+            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
           />
+          {search ? (
+            <button type="button" aria-label="Clear the search" onClick={() => setSearch("")} className="text-fg-3 hover:text-fg">
+              <X className="size-4" />
+            </button>
+          ) : null}
+        </label>
+        <button
+          type="button"
+          aria-current={!searching && view.kind === "custom" ? "page" : undefined}
+          onClick={() => navigate({ kind: "custom" })}
+          className={cn(
+            "flex h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-bold transition-colors",
+            !searching && view.kind === "custom" ? "bg-accent-soft text-accent-ink" : "bg-window-control hover:bg-pressed",
+          )}
+        >
+          <Plus className="size-3.5" strokeWidth={2.6} />
+          <span className="hidden @2xl/storebar:inline">Custom app</span>
+        </button>
+        <span className="mx-0.5 h-[22px] w-px bg-line" />
       </div>
-      <main
-        className={cn(
-          "@container/store relative min-w-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-bg",
-          sidebarOpen && !selectedAppId ? "hidden @2xl/storewin:flex" : "flex",
-        )}
-      >
+    </div>
+    </div>
+  );
+
+  return (
+    <div className="@container/storewin flex h-full flex-col px-3.5 pb-3.5 font-sans text-fg">
+      {slots.center ? createPortal(toolbar, slots.center) : <div className="flex shrink-0 pb-3">{toolbar}</div>}
+      <main className="@container/store relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-bg">
         {renderPage()}
         {configureTemplate ? (
           <div className="homeio-anim-overlay absolute inset-0 z-20 flex items-center justify-center bg-scrim p-4 backdrop-blur-[4px]" data-state="open">

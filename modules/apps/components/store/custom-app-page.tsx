@@ -61,10 +61,8 @@ function ReadOnlyField({ label, value, mono }: { label: string; value: string; m
 
 /** "Add a custom app" from the canvas: Docker Compose, docker run, or a form. */
 export function CustomAppPage({
-  onOpenSidebar,
   onStarted,
 }: {
-  onOpenSidebar: () => void;
   /** The install started; the store shows its steps on the app page. */
   onStarted: (appId: string) => void;
 }) {
@@ -158,7 +156,6 @@ export function CustomAppPage({
       <StorePageHeader
         title="Add a custom app"
         subtitle="Any Docker image, even if it is not in a store"
-        onOpenSidebar={onOpenSidebar}
       >
         <div role="tablist" aria-label="Start from" className="flex shrink-0 gap-0.5 rounded-[22px] bg-surface-2 p-1">
           {MODES.map((item) => {

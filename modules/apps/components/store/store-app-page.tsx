@@ -22,6 +22,7 @@ const PILL = "flex h-11 shrink-0 items-center justify-center gap-2 rounded-full 
 const PRIMARY = cn(PILL, "bg-accent-fill px-6 font-extrabold text-white hover:brightness-110");
 const SECONDARY = cn(PILL, "bg-surface-2 text-fg hover:bg-surface-3");
 const QUIET_DANGER = cn(PILL, "bg-transparent text-danger-ink hover:bg-danger-soft");
+const BIG = "flex h-[52px] items-center justify-center rounded-full bg-accent-fill px-[34px] text-[17px] font-extrabold text-white shadow-[0_8px_22px_rgba(26,102,224,0.35)] transition hover:brightness-110 disabled:opacity-60";
 
 const CARD = "flex flex-col gap-4 rounded-[22px] bg-surface px-[22px] py-5 shadow-[var(--shadow-hairline)]";
 
@@ -232,111 +233,139 @@ export function StoreAppPage({
   const installed = shown.status === "installed";
   const version = imageTag(shown.installedImage ?? shown.image);
   const newVersion = shown.updateAvailable ? imageTag(shown.image) : null;
-  const screenshot = detail?.screenshots[0] ?? shown.heroImageUrl;
+  const screenshots = detail?.screenshots.length ? detail.screenshots : shown.heroImageUrl ? [shown.heroImageUrl] : [];
   const facts = [
     { k: "Version", v: version },
-    { k: "Web address", v: webAddressLabel(openUrl) ?? (shown.webUiPort ? `Port ${shown.webUiPort}` : null) },
-    { k: "Source", v: shown.sourceName },
+    { k: "Category", v: shown.categories[0] ?? null },
+    { k: "Source", v: shown.sourceKind === "custom" ? "Added by you" : shown.sourceName },
+    { k: installed ? "Web address" : "Opens on", v: installed ? webAddressLabel(openUrl) : shown.webUiPort ? `Port ${shown.webUiPort}` : null },
   ].filter((fact): fact is { k: string; v: string } => Boolean(fact.v));
 
+  // The one big action beside the name, as on the app's page board.
+  const mainAction = busy ? null : installed ? (
+    openUrl ? (
+      <a href={openUrl} target="_blank" rel="noreferrer" className={BIG}>
+        Open
+      </a>
+    ) : null
+  ) : installFailed ? null : (
+    <button type="button" onClick={onInstall} disabled={!detail} className={BIG}>
+      {failed ? "Try again" : "Install"}
+    </button>
+  );
+
   return (
-    <div className="flex min-h-0 flex-1 gap-6 overflow-y-auto px-7 py-[26px]">
-      <div className="flex min-w-0 flex-1 flex-col gap-5">
-        <div className="flex items-center gap-5">
-          <span className="rounded-[30px] shadow-[0_6px_18px_rgba(0,0,0,0.12)]">
-            <StoreLogo app={shown} size={104} />
-          </span>
-          <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="truncate text-[32px] leading-tight font-extrabold tracking-[-0.02em]">{shown.name}</h1>
-            <span className="truncate text-[15px] font-semibold text-fg-2">{sourceLine(shown)}</span>
+    <div className="flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-7 py-[26px]">
+      <div className="flex flex-wrap items-center gap-[22px]">
+        <span className="rounded-[34px] shadow-[0_10px_26px_rgba(0,0,0,0.16)]">
+          <StoreLogo app={shown} size={112} />
+        </span>
+        <div className="flex min-w-[min(100%,260px)] flex-1 flex-col gap-1.5">
+          <h1 className="truncate text-[40px] leading-none font-extrabold tracking-[-0.025em]">{shown.name}</h1>
+          {shown.tagline ? <span className="line-clamp-2 text-[17px] font-medium text-fg-2">{shown.tagline}</span> : null}
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {shown.categories.slice(0, 2).map((category) => (
+              <span key={category} className="flex h-[26px] items-center rounded-full bg-window-control px-2.5 text-[12.5px] font-bold">
+                {category}
+              </span>
+            ))}
+            {installed ? (
+              <span className="flex h-[26px] items-center rounded-full bg-ok-soft px-2.5 text-[12.5px] font-bold text-ok-ink">Installed</span>
+            ) : null}
           </div>
         </div>
-
-        {operation && busy ? (
-          <OperationCard app={shown} operation={operation} onBackground={onBack} />
-        ) : installFailed && operation ? (
-          <FailedCard
-            app={shown}
-            operation={operation}
-            ownerName={ownerName}
-            takenPorts={takenPorts}
-            onRetry={onInstall}
-            onRetryOnPort={onRetryOnPort}
-            onConfigure={onConfigure}
-          />
-        ) : (
-          <section aria-label={`About ${shown.name}`} className={CARD}>
-            {failed ? (
-              <p role="alert" className="rounded-[16px] bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">
-                {getStoreOperationActionLabel(operation!.action)} didn’t finish
-                {operation!.message ? `: ${operation!.message}` : "."}
-              </p>
-            ) : null}
-            {actionError ? (
-              <p role="alert" className="rounded-[16px] bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">
-                {actionError}
-              </p>
-            ) : null}
-            {/* The catalogue's note is the full description; the summary one is cut short. */}
-            <p className="text-[15px] font-medium whitespace-pre-line text-fg-2">{detail?.note || shown.description}</p>
-            <div className="flex flex-wrap gap-2.5">
-              {installed ? (
-                <>
-                  {openUrl ? (
-                    <a href={openUrl} target="_blank" rel="noreferrer" className={PRIMARY}>
-                      Open
-                    </a>
-                  ) : null}
-                  {shown.updateAvailable ? (
-                    <button type="button" onClick={onUpdate} className={cn(PILL, "bg-accent-soft font-extrabold text-accent-ink hover:brightness-95")}>
-                      {newVersion ? `Update to ${newVersion}` : "Update"}
-                    </button>
-                  ) : null}
-                  <button type="button" onClick={onUninstall} className={QUIET_DANGER}>
-                    Uninstall
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" onClick={onInstall} disabled={!detail} className={PRIMARY}>
-                    {failed ? "Try again" : "Install"}
-                  </button>
-                  <button type="button" onClick={onConfigure} disabled={!detail} className={SECONDARY}>
-                    Change settings first
-                  </button>
-                  {shown.sourceKind === "custom" ? (
-                    <button type="button" onClick={onRemoveCustom} disabled={removingCustom} className={QUIET_DANGER}>
-                      {removingCustom ? "Removing…" : "Remove from the store"}
-                    </button>
-                  ) : null}
-                </>
-              )}
-            </div>
-            {shown.sourceKind === "custom" ? <CustomAppSourceActions appId={shown.id} /> : null}
-          </section>
-        )}
+        {mainAction ? (
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            {mainAction}
+            <span className="text-[13px] font-semibold text-fg-2">{sourceLine(shown)}</span>
+          </div>
+        ) : null}
       </div>
 
-      <aside className={cn("hidden w-[300px] shrink-0 flex-col gap-3.5", installFailed ? null : "@3xl/store:flex")}>
-        {screenshot ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={screenshot}
-            alt={`${shown.name} preview`}
-            className="h-[180px] w-full rounded-[20px] bg-surface-2 object-cover"
-          />
-        ) : null}
-        {facts.length > 0 ? (
-          <dl className="flex flex-col gap-2.5 rounded-[20px] bg-surface px-[18px] py-4 shadow-[var(--shadow-hairline)]">
-            {facts.map((fact) => (
-              <div key={fact.k} className="flex justify-between gap-3 text-sm">
-                <dt className="font-semibold text-fg-2">{fact.k}</dt>
-                <dd className="min-w-0 truncate text-right font-bold">{fact.v}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-      </aside>
+      {facts.length > 0 ? (
+        <dl className="grid shrink-0 grid-cols-2 gap-y-3 border-y border-line py-3.5 @3xl/store:grid-cols-4">
+          {facts.map((fact, at) => (
+            <div key={fact.k} className={cn("flex min-w-0 flex-col gap-1 px-4", at > 0 && "@3xl/store:border-l @3xl/store:border-line")}>
+              <dt className="text-[12.5px] font-bold text-fg-2">{fact.k}</dt>
+              <dd className="truncate text-[15px] font-extrabold">{fact.v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
+      {operation && busy ? (
+        <OperationCard app={shown} operation={operation} onBackground={onBack} />
+      ) : installFailed && operation ? (
+        <FailedCard
+          app={shown}
+          operation={operation}
+          ownerName={ownerName}
+          takenPorts={takenPorts}
+          onRetry={onInstall}
+          onRetryOnPort={onRetryOnPort}
+          onConfigure={onConfigure}
+        />
+      ) : null}
+
+      {screenshots.length > 0 ? (
+        <div aria-label="Screenshots" className="-mx-7 flex shrink-0 snap-x snap-mandatory gap-3.5 overflow-x-auto scroll-px-7 px-7 [scrollbar-width:none]">
+          {screenshots.map((src, at) => (
+            <figure key={src} className="flex h-[262px] w-[min(640px,85%)] shrink-0 snap-start items-end justify-center overflow-hidden rounded-[26px] bg-accent-soft px-10 pt-7">
+              {/* eslint-disable-next-line @next/next/no-img-element -- the catalogue's screenshot */}
+              <img
+                src={src}
+                alt={`${shown.name} screenshot ${at + 1}`}
+                className="h-full w-full rounded-t-[14px] bg-surface object-cover object-left-top shadow-[0_10px_30px_rgba(0,0,0,0.18)]"
+              />
+            </figure>
+          ))}
+        </div>
+      ) : null}
+
+      {busy || installFailed ? null : (
+        <section aria-label={`About ${shown.name}`} className="flex flex-col gap-3">
+          <h2 className="text-lg font-extrabold">About</h2>
+          {failed ? (
+            <p role="alert" className="rounded-[16px] bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">
+              {getStoreOperationActionLabel(operation!.action)} didn’t finish
+              {operation!.message ? `: ${operation!.message}` : "."}
+            </p>
+          ) : null}
+          {actionError ? (
+            <p role="alert" className="rounded-[16px] bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">
+              {actionError}
+            </p>
+          ) : null}
+          {/* The catalogue's note is the full description; the summary one is cut short. */}
+          <p className="max-w-[760px] text-[15px] leading-[1.55] font-medium whitespace-pre-line text-fg-2">{detail?.note || shown.description}</p>
+          <div className="flex flex-wrap gap-2.5">
+            {installed ? (
+              <>
+                {shown.updateAvailable ? (
+                  <button type="button" onClick={onUpdate} className={cn(PILL, "bg-accent-soft font-extrabold text-accent-ink hover:brightness-95")}>
+                    {newVersion ? `Update to ${newVersion}` : "Update"}
+                  </button>
+                ) : null}
+                <button type="button" onClick={onUninstall} className={QUIET_DANGER}>
+                  Uninstall
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={onConfigure} disabled={!detail} className={SECONDARY}>
+                  Change settings first
+                </button>
+                {shown.sourceKind === "custom" ? (
+                  <button type="button" onClick={onRemoveCustom} disabled={removingCustom} className={QUIET_DANGER}>
+                    {removingCustom ? "Removing…" : "Remove from the store"}
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
+          {shown.sourceKind === "custom" ? <CustomAppSourceActions appId={shown.id} /> : null}
+        </section>
+      )}
     </div>
   );
 }

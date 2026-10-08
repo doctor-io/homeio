@@ -283,51 +283,57 @@ describe("AppStore", () => {
     });
   });
 
-  it("opens on Discover with the canvas's sidebar", () => {
+  it("opens on Discover, its places as tabs and its categories as chips", () => {
     setup();
 
-    const nav = screen.getByRole("navigation", { name: "App Store" });
-    expect(within(nav).getByPlaceholderText("Search 1 apps")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "App Store sections" });
     expect(
       within(nav)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Discover", "Installed", "Updates", "Sources", "Custom app", "Media1"]);
+    ).toEqual(["Discover", "Installed", "Updates", "Sources"]);
     expect(within(nav).getByRole("button", { name: "Discover" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("heading", { level: 1, name: "Discover" })).toBeTruthy();
+    expect(screen.getByPlaceholderText("Search 1 apps")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Custom app" })).toBeTruthy();
+    const chips = screen.getByRole("group", { name: "Categories" });
+    expect(within(chips).getAllByRole("button").map((button) => button.textContent)).toEqual(["All apps", "Media"]);
   });
 
-  it("features one app this week with Install and Details", () => {
+  it("features apps in large banners with Get and See the app", () => {
     const { installApp } = setup({ detail: installableAppDetail });
 
-    const featured = screen.getByRole("article", { name: "Featured: Plex" });
-    expect(within(featured).getByText("Featured this week")).toBeTruthy();
-    fireEvent.click(within(featured).getByRole("button", { name: "Install" }));
+    const featured = within(screen.getByRole("region", { name: "Featured" })).getByRole("article", { name: "Plex" });
+    expect(within(featured).getByRole("img", { name: "Plex screenshot" })).toBeTruthy();
+    expect(within(featured).getByRole("button", { name: "See the app" })).toBeTruthy();
+    fireEvent.click(within(featured).getByRole("button", { name: "Get" }));
 
     expect(installApp).toHaveBeenCalledWith({ appId: "plex" });
     // Installing shows the app page, where the steps appear.
     expect(screen.getByRole("heading", { level: 1, name: "Plex" })).toBeTruthy();
   });
 
-  it("lists popular apps with Get and Open, without the featured one", () => {
+  it("leads the banners with apps not installed yet, then shows popular apps and a list with Get and Open", () => {
     const apps = [
+      { ...installedSummaryApp, id: "navidrome", name: "Navidrome" },
       summaryApp,
       { ...summaryApp, id: "jellyfin", name: "Jellyfin" },
-      { ...installedSummaryApp, id: "navidrome", name: "Navidrome" },
+      { ...summaryApp, id: "gitea", name: "Gitea" },
+      { ...installedSummaryApp, id: "kuma", name: "Uptime Kuma" },
+      { ...installedSummaryApp, id: "syncthing", name: "Syncthing" },
+      { ...summaryApp, id: "ghost", name: "Ghost" },
     ];
-    setup({ apps, featuredAppIds: apps.map((app) => app.id) });
+    setup({ apps, featuredAppIds: ["navidrome", "plex", "jellyfin"], recommendedAppIds: ["gitea", "kuma"] });
 
-    // The featured app changes every week, among those not installed yet.
-    const hero = screen.getByRole("article", { name: /^Featured: / }).getAttribute("aria-label")!.replace("Featured: ", "");
-    expect(["Plex", "Jellyfin"]).toContain(hero);
-    const popular = screen.getByRole("group", { name: "Popular with Homeio users" });
-    const names = within(popular)
-      .getAllByRole("button", { name: /view details for/i })
-      .map((button) => button.getAttribute("aria-label"));
-    expect(names).toHaveLength(2);
-    expect(names).not.toContain(`View details for ${hero}`);
-    expect(within(popular).getByRole("button", { name: "Get" })).toBeTruthy();
-    expect(within(popular).getByRole("link", { name: "Open" }).getAttribute("href")).toMatch(/:32400$/);
+    const banners = within(screen.getByRole("region", { name: "Featured" }))
+      .getAllByRole("article")
+      .map((article) => article.getAttribute("aria-label"));
+    expect(banners).toHaveLength(3);
+    expect(banners.at(-1)).toBe("Navidrome");
+    const popular = screen.getByRole("group", { name: "Popular apps" });
+    expect(within(popular).getAllByRole("button")).toHaveLength(5);
+    const list = screen.getByRole("region", { name: "Recommended" });
+    expect(within(list).getByRole("button", { name: "Get" })).toBeTruthy();
+    expect(within(list).getByRole("link", { name: "Open" }).getAttribute("href")).toMatch(/:32400$/);
   });
 
   it("keeps a card to logo, name, one line and its action", () => {
@@ -342,7 +348,7 @@ describe("AppStore", () => {
     expect(within(card).queryByText(/32400/)).toBeNull();
   });
 
-  it("filters by category from the sidebar", () => {
+  it("filters by category from the chips", () => {
     const apps = [summaryApp, { ...summaryApp, id: "gitea", name: "Gitea", categories: ["Developer"] }];
     setup({
       apps,
@@ -352,7 +358,7 @@ describe("AppStore", () => {
       ],
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Developer1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Developer" }));
 
     expect(screen.getByRole("heading", { level: 1, name: "Developer" })).toBeTruthy();
     const list = screen.getByRole("group", { name: "Developer" });
@@ -360,7 +366,7 @@ describe("AppStore", () => {
     expect(within(list).queryByText("Plex")).toBeNull();
   });
 
-  it("searches the whole catalog from the sidebar field", () => {
+  it("searches the whole catalog from the title bar field", () => {
     setup({ apps: [summaryApp, { ...summaryApp, id: "gitea", name: "Gitea", description: "Git hosting" }] });
 
     fireEvent.change(screen.getByLabelText("Search apps"), { target: { value: "git" } });
@@ -393,13 +399,13 @@ describe("AppStore", () => {
 
   it("opens an app page with its facts, and comes back", () => {
     setup({ detail: installableAppDetail, featuredAppIds: [] });
-    fireEvent.click(screen.getByRole("button", { name: "Media1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Media" }));
     fireEvent.click(screen.getByRole("button", { name: /view details for plex/i }));
 
     expect(screen.getByRole("heading", { level: 1, name: "Plex" })).toBeTruthy();
     expect(screen.getByText("Media · from the Official CasaOS catalogue")).toBeTruthy();
     expect(screen.getByText("Install Plex from CasaOS.")).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Plex preview" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Plex screenshot 1" })).toBeTruthy();
     expect(screen.getByText("Official CasaOS")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Back to Media" }));
@@ -422,7 +428,7 @@ describe("AppStore", () => {
       },
     });
 
-    const popularOrFeatured = screen.getByRole("article", { name: "Featured: Plex" });
+    const popularOrFeatured = within(screen.getByRole("region", { name: "Featured" })).getByRole("article", { name: "Plex" });
     fireEvent.click(within(popularOrFeatured).getByRole("button", { name: "47%" }));
 
     const installing = screen.getByRole("region", { name: "Installing Plex" });
@@ -434,7 +440,7 @@ describe("AppStore", () => {
     expect(steps[3]).toContain("Starting Plex");
 
     fireEvent.click(within(installing).getByRole("button", { name: "Keep going in the background" }));
-    expect(screen.getByRole("heading", { level: 1, name: "Discover" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Featured" })).toBeTruthy();
   });
 
   it("says why an install failed and offers to try again", () => {
@@ -453,7 +459,7 @@ describe("AppStore", () => {
       },
     });
 
-    fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Failed" }));
+    fireEvent.click(within(within(screen.getByRole("region", { name: "Featured" })).getByRole("article", { name: "Plex" })).getByRole("button", { name: "Failed" }));
     const alert = screen.getByRole("alert");
     expect(within(alert).getByRole("heading", { name: "Plex didn’t start" })).toBeTruthy();
     expect(within(alert).getAllByText("Port 32400 is taken").length).toBeGreaterThan(0);
@@ -479,7 +485,7 @@ describe("AppStore", () => {
       },
     });
 
-    fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Failed" }));
+    fireEvent.click(within(within(screen.getByRole("region", { name: "Featured" })).getByRole("article", { name: "Plex" })).getByRole("button", { name: "Failed" }));
     expect(screen.getByText("Starting the containers")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Use 32401 and retry" }));
 
@@ -523,7 +529,7 @@ describe("AppStore", () => {
   it("opens the install settings from the app page", () => {
     setup({ detail: installableAppDetail });
 
-    fireEvent.click(within(screen.getByRole("article", { name: "Featured: Plex" })).getByRole("button", { name: "Details" }));
+    fireEvent.click(within(within(screen.getByRole("region", { name: "Featured" })).getByRole("article", { name: "Plex" })).getByRole("button", { name: "See the app" }));
     fireEvent.click(screen.getByRole("button", { name: "Change settings first" }));
     expect(screen.getByText("Install Plex")).toBeTruthy();
 
@@ -534,7 +540,7 @@ describe("AppStore", () => {
   it("falls back to the Apps glyph when a logo fails", () => {
     setup();
 
-    const featured = screen.getByRole("article", { name: "Featured: Plex" });
+    const featured = within(screen.getByRole("region", { name: "Featured" })).getByRole("article", { name: "Plex" });
     const logo = featured.querySelector('img[src="https://cdn.example.com/plex.png"]')!;
     fireEvent.error(logo);
 
