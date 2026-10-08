@@ -122,6 +122,7 @@ export function parseHomeioApp(appDir: string, options: HomeioMapOptions = {}): 
     appId,
     templateName: appId,
     name,
+    tagline: localized(meta.tagline, locale),
     description,
     platform: "Docker Compose",
     note: description,

@@ -9,6 +9,8 @@ export type AppDefinition = {
   appId: string;
   templateName: string;
   name: string;
+  /** One line for the store card. */
+  tagline?: string | null;
   description: string;
   platform: string;
   note: string;
@@ -36,6 +38,7 @@ type ComposeDocument = {
 
 type CasaosSection = {
   title?: unknown;
+  tagline?: unknown;
   description?: unknown;
   icon?: unknown;
   screenshot_link?: unknown;
@@ -344,6 +347,7 @@ function parseComposeContentToAppDefinition(composePath: string, content: string
     appId,
     templateName: composeName,
     name: resolveLocalizedValue(casaos.title) ?? composeName,
+    tagline: resolveLocalizedValue(casaos.tagline),
     description,
     platform: "Docker Compose",
     note,

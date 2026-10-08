@@ -64,6 +64,7 @@ function toSummary(
   return {
     id: template.appId,
     name: installed?.displayName ?? template.name,
+    tagline: template.tagline ?? null,
     description: toSummaryDescription(template.description),
     platform: template.platform,
     categories: template.categories,

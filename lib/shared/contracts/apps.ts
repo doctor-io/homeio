@@ -93,6 +93,7 @@ export type StoreCatalogSourceUpdateRequest = {
 export type StoreAppSummary = {
   id: string;
   name: string;
+  tagline?: string | null;
   description: string;
   platform: string;
   categories: string[];

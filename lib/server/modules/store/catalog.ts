@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { LruCache } from "@/lib/server/cache/lru";
@@ -15,6 +15,7 @@ import {
   type AppDefinition,
   parseComposeToApp,
 } from "@/lib/server/modules/store/casaos-compose-mapper";
+import { parseHomeioApp, parseHomeioStore } from "@/lib/server/modules/store/homeio-mapper";
 import {
   OFFICIAL_STORE_SOURCE_ID,
   mutateStoreCatalogSources,
@@ -33,6 +34,15 @@ export const CASAOS_APPSTORE_REPO_URL = "https://github.com/IceWhaleTech/CasaOS-
 const CASAOS_REPO_DIRNAME = "CasaOS-AppStore";
 const APPS_DIRECTORY_CANDIDATES = ["Apps", "Store"] as const;
 const REMOTE_SOURCE_DIRNAME = "sources";
+const STORE_ASSET_URL_PREFIX = "/api/v1/store/assets";
+/** The only files a store hands to the browser: an app's icon and screenshots. */
+const STORE_ASSET_PATTERN =
+  /^(?:Apps|Store)\/[a-z0-9][a-z0-9-]*\/(?:icon\.(?:svg|png|webp)|screenshots\/[A-Za-z0-9._-]+\.webp)$/;
+const STORE_ASSET_TYPES: Record<string, string> = {
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+};
 
 type CasaosCategoryEntry = {
   name?: unknown;
@@ -239,12 +249,24 @@ async function collectComposePaths(appsDirectory: string) {
     .sort((left, right) => left.localeCompare(right));
 }
 
-async function buildSignature(repoPath: string, composePaths: string[]) {
+async function buildSignature(repoPath: string, composePaths: string[], homeioFormat: boolean) {
   const watchedFiles = [
     path.join(repoPath, "category-list.json"),
     path.join(repoPath, "featured-apps.json"),
     path.join(repoPath, "recommend-list.json"),
     ...composePaths,
+    // Only for the Homeio format: the CasaOS store has ~1000 apps and these
+    // would triple the stats a revalidation costs. The app folder and its
+    // screenshots folder change when an icon or a screenshot is added.
+    ...(homeioFormat
+      ? [
+          path.join(repoPath, "store.yml"),
+          ...composePaths.flatMap((composePath) => {
+            const appDir = path.dirname(composePath);
+            return [path.join(appDir, "homeio.yml"), appDir, path.join(appDir, "screenshots")];
+          }),
+        ]
+      : []),
   ];
 
   const parts = await Promise.all(
@@ -367,7 +389,8 @@ async function revalidateSourceSnapshot(
 ): Promise<SourceSnapshot> {
   const appsDirectory = await resolveAppsDirectory(repoPath);
   const composePaths = await collectComposePaths(appsDirectory);
-  const signature = await buildSignature(repoPath, composePaths);
+  const homeioFormat = existsSync(path.join(repoPath, "store.yml"));
+  const signature = await buildSignature(repoPath, composePaths, homeioFormat);
   if (cached && cached.signature === signature) {
     catalogCache.set(
       source.id,
@@ -377,16 +400,30 @@ async function revalidateSourceSnapshot(
     return cached.snapshot;
   }
 
-  const [categoryEntries, featuredEntries, recommendedEntries] = await Promise.all([
-    readJsonFile<CasaosCategoryEntry[]>(path.join(repoPath, "category-list.json"), []),
-    readJsonFile<CasaosAppReference[]>(path.join(repoPath, "featured-apps.json"), []),
-    readJsonFile<CasaosAppReference[]>(path.join(repoPath, "recommend-list.json"), []),
-  ]);
+  // A store.yml marks the Homeio format; anything else is read as a CasaOS store.
+  const homeioStore = homeioFormat ? parseHomeioStore(repoPath) : null;
+  const [categoryEntries, featuredEntries, recommendedEntries] = homeioStore
+    ? [
+        homeioStore.categoryEntries,
+        homeioStore.featuredAppIds.map((appid) => ({ appid })),
+        [],
+      ]
+    : await Promise.all([
+        readJsonFile<CasaosCategoryEntry[]>(path.join(repoPath, "category-list.json"), []),
+        readJsonFile<CasaosAppReference[]>(path.join(repoPath, "featured-apps.json"), []),
+        readJsonFile<CasaosAppReference[]>(path.join(repoPath, "recommend-list.json"), []),
+      ]);
 
   const apps = composePaths
     .map((composePath) => {
       try {
-        return mapCatalogApp(parseComposeToApp(composePath), repoPath, source);
+        const definition = homeioStore
+          ? parseHomeioApp(path.dirname(composePath), {
+              categoryNames: homeioStore.categoryNames,
+              assetUrl: (storePath) => `${STORE_ASSET_URL_PREFIX}/${source.id}/${storePath}`,
+            })
+          : parseComposeToApp(composePath);
+        return mapCatalogApp(definition, repoPath, source);
       } catch (error) {
         // A single broken upstream YAML (duplicate keys, malformed indentation,
         // etc.) used to crash the whole catalog bootstrap and take down
@@ -836,4 +873,29 @@ export async function listStoreCatalogTemplates(options?: { bypassCache?: boolea
 export async function findStoreCatalogTemplateByAppId(appId: string) {
   const apps = await listStoreCatalogTemplates();
   return apps.find((app) => app.appId === appId) ?? null;
+}
+
+/**
+ * An icon or screenshot of a store source, or null when there is none. The path
+ * comes from the URL, so it must match the fixed layout and still resolve inside
+ * the source once symlinks are followed: a third-party archive may contain them.
+ */
+export async function readStoreAsset(sourceId: string, storePath: string) {
+  if (!STORE_ASSET_PATTERN.test(storePath)) return null;
+
+  const source = (await readStoreCatalogSources()).find((entry) => entry.id === sourceId);
+  if (!source?.enabled) return null;
+
+  try {
+    const root = await realpath(source.sourcePath);
+    const file = await realpath(path.join(root, storePath));
+    if (!file.startsWith(root + path.sep)) return null;
+
+    return {
+      bytes: await readFile(file),
+      contentType: STORE_ASSET_TYPES[path.extname(file)] ?? "application/octet-stream",
+    };
+  } catch {
+    return null;
+  }
 }
