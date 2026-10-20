@@ -23,8 +23,9 @@ export type DockerLogLine = {
 export function streamDockerContainerLogs(
   containerName: string,
   tail = 200,
+  follow = true,
 ): Promise<IncomingMessage> {
-  const path = `/containers/${encodeURIComponent(containerName)}/logs?follow=1&stdout=1&stderr=1&timestamps=1&tail=${tail}`;
+  const path = `/containers/${encodeURIComponent(containerName)}/logs?follow=${follow ? 1 : 0}&stdout=1&stderr=1&timestamps=1&tail=${tail}`;
 
   return new Promise((resolve, reject) => {
     const req = request(
@@ -154,4 +155,17 @@ export function createDockerLogParser(
       }
     }
   };
+}
+
+/** The last `tail` lines of a container, read once (no follow). */
+export async function readDockerContainerLogs(containerName: string, tail: number): Promise<DockerLogLine[]> {
+  const res = await streamDockerContainerLogs(containerName, tail, false);
+  const lines: DockerLogLine[] = [];
+  const parse = createDockerLogParser((line) => lines.push(line));
+  await new Promise<void>((resolve, reject) => {
+    res.on("data", (chunk: Buffer) => parse(chunk));
+    res.on("end", () => resolve());
+    res.on("error", reject);
+  });
+  return lines;
 }

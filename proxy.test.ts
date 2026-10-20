@@ -103,7 +103,7 @@ describe("middleware auth guard", () => {
 
   it("redirects stale authenticated users to register when no users exist", async () => {
     process.env.AUTH_SESSION_SECRET = secret;
-    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+    vi.spyOn(global, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ data: { hasUsers: false } }), {
         status: 200,
         headers: {

@@ -47,6 +47,8 @@ function isPublicApiRoute(pathname: string) {
     // unspent and unexpired; the proxy has no database and cannot.
     pathname === "/api/v1/auth/pairing/claim" ||
     pathname === "/api/v1/logs" ||
+    // AI assistants (MCP) present their own key, checked by the route.
+    pathname === "/api/mcp" ||
     // Routes for people without a session, each checking its own permission:
     // share links hold a token, the wizard's restore refuses once an account exists.
     pathname.startsWith("/api/public/")

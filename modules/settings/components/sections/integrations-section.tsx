@@ -10,6 +10,7 @@ import {
   GoogleDriveConfig,
   TailscaleConfig,
 } from "@/modules/settings/components/sections/integration-forms";
+import { AiAssistantsDialog, useMcpOverview } from "@/modules/settings/components/sections/ai-assistants-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
@@ -38,11 +39,15 @@ export function IntegrationsSection() {
   const tunnel = useTunnelState();
   const drive = useQuery({ queryKey: queryKeys.googleOAuthConfig, queryFn: fetchGoogleOAuthConfig });
   const [open, setOpen] = useState<Service | null>(null);
+  const mcp = useMcpOverview();
+  const [aiOpen, setAiOpen] = useState(false);
+  const aiCount = mcp.data?.keys.length ?? 0;
+  const aiOn = aiCount > 0 && mcp.data?.enabled !== false;
 
   const tailscaleOn = Boolean(tailscale.data?.connected);
   const tunnelOn = tunnel.enabled && tunnel.running;
   const driveOn = Boolean(drive.data?.clientId && drive.data?.hasSecret);
-  const connected = [tailscaleOn && "Tailscale", tunnelOn && "Cloudflare Tunnel", driveOn && "Google Drive"].filter(Boolean) as string[];
+  const connected = [tailscaleOn && "Tailscale", tunnelOn && "Cloudflare Tunnel", aiOn && "AI assistants", driveOn && "Google Drive"].filter(Boolean) as string[];
 
   return (
     <>
@@ -73,6 +78,14 @@ export function IntegrationsSection() {
               action={{ label: tunnel.enabled ? "Manage" : "Set up", onClick: () => setOpen("tunnel") }}
             />
             <GalleryItem
+              icon="category-ai"
+              title="AI assistants"
+              sub={aiCount > 0 ? `${aiCount} ${aiCount === 1 ? "assistant can" : "assistants can"} read this server` : "Let Claude or another assistant read this server"}
+              chip={aiOn ? "Connected" : aiCount > 0 ? "Turned off" : "Not set up"}
+              tone={aiOn ? "ok" : aiCount > 0 ? "warn" : "off"}
+              action={{ label: aiCount > 0 ? "Manage" : "Connect", onClick: () => setAiOpen(true) }}
+            />
+            <GalleryItem
               icon="google-drive"
               title="Google Drive"
               sub="Browse Drive inside Files"
@@ -97,6 +110,7 @@ export function IntegrationsSection() {
           </DialogContent>
         ) : null}
       </Dialog>
+      <AiAssistantsDialog open={aiOpen} startOn={aiCount > 0 ? "manage" : "connect"} onOpenChange={setAiOpen} />
     </>
   );
 }

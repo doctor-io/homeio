@@ -1,4 +1,5 @@
 import {
+  bigserial,
   boolean,
   index,
   integer,
@@ -291,6 +292,8 @@ export const settings = pgTable("settings", {
   telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   telemetryInstanceId: text("telemetry_instance_id"),
   doNotDisturb: boolean("do_not_disturb").notNull().default(false),
+  /** AI assistants (MCP): off stops every key at once without deleting them. */
+  mcpEnabled: boolean("mcp_enabled").notNull().default(true),
 });
 
 export const filesGoogleDriveTokens = pgTable(
@@ -356,4 +359,35 @@ export const pairingCodes = pgTable(
     uniqueIndex("pairing_codes_code_hash_idx").on(table.codeHash),
     index("pairing_codes_user_id_idx").on(table.userId),
   ],
+);
+
+/** Keys an AI assistant presents to /api/mcp. Only a SHA-256 of the key is kept. */
+export const mcpKeys = pgTable(
+  "mcp_keys",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    keyHash: text("key_hash").notNull(),
+    /** The last four characters, so the owner can tell keys apart. */
+    keyHint: text("key_hint").notNull(),
+    scope: text("scope").notNull().default("read"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (table) => [uniqueIndex("mcp_keys_hash_idx").on(table.keyHash)],
+);
+
+/** What each assistant looked at: one row per tool call, kept a week. */
+export const mcpActivity = pgTable(
+  "mcp_activity",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    keyId: text("key_id")
+      .notNull()
+      .references(() => mcpKeys.id, { onDelete: "cascade" }),
+    tool: text("tool").notNull(),
+    detail: text("detail"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("mcp_activity_at_idx").on(table.at)],
 );
