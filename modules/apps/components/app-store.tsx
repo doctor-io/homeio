@@ -109,6 +109,34 @@ export function AppStore({
     () => new Map((installedQuery.data ?? []).map((app) => [app.id, app])),
     [installedQuery.data],
   );
+  // Installed apps the catalogue no longer has (their source was removed or
+  // changed): still listed under Installed, from what the server kept of them.
+  const orphans = useMemo(
+    () =>
+      (installedQuery.data ?? [])
+        .filter((installed) => !appById.has(installed.id))
+        .map(
+          (installed): StoreAppSummary => ({
+            id: installed.id,
+            name: installed.name,
+            tagline: "Installed from a source you no longer use",
+            description: "",
+            platform: "",
+            categories: [],
+            logoUrl: installed.logoUrl ?? null,
+            heroImageUrl: null,
+            repositoryUrl: "",
+            stackFile: "",
+            status: "installed",
+            webUiPort: installed.webUiPort ?? null,
+            updateAvailable: false,
+            sourceId: "",
+            sourceName: "No longer in your sources",
+            sourceKind: "remote",
+          }),
+        ),
+    [appById, installedQuery.data],
+  );
   const sources = sourcesQuery.data ?? catalog?.sources ?? [];
   const updates = useMemo(() => apps.filter((app) => app.status === "installed" && app.updateAvailable), [apps]);
   const categories = useMemo(
@@ -124,9 +152,9 @@ export function AppStore({
   // each week so the first banner changes on its own.
   const banners = useMemo(() => {
     const fresh = featured.filter((app) => app.status === "not_installed");
-    const pool = [...fresh, ...featured.filter((app) => !fresh.includes(app))];
-    const start = pool.length > 0 ? weekNumber(new Date()) % Math.max(1, fresh.length) : 0;
-    return [...pool.slice(start), ...pool.slice(0, start)].slice(0, BANNER_COUNT);
+    const start = fresh.length > 0 ? weekNumber(new Date()) % fresh.length : 0;
+    const turned = [...fresh.slice(start), ...fresh.slice(0, start)];
+    return [...turned, ...featured.filter((app) => !fresh.includes(app))].slice(0, BANNER_COUNT);
   }, [featured]);
   const recommended = useMemo(
     () => (catalog?.recommendedAppIds ?? []).map((id) => appById.get(id)).filter((app): app is StoreAppSummary => Boolean(app)),
@@ -147,7 +175,7 @@ export function AppStore({
     if (searching) return apps.filter((app) => matchesSearch(app, search));
     switch (view.kind) {
       case "installed":
-        return apps.filter((app) => app.status !== "not_installed");
+        return [...apps.filter((app) => app.status !== "not_installed"), ...orphans];
       case "updates":
         return updates;
       case "category":
@@ -155,9 +183,11 @@ export function AppStore({
       default:
         return apps;
     }
-  }, [apps, search, searching, updates, view]);
+  }, [apps, orphans, search, searching, updates, view]);
 
-  const selectedSummary = selectedAppId ? appById.get(selectedAppId) ?? null : null;
+  const selectedSummary = selectedAppId
+    ? appById.get(selectedAppId) ?? orphans.find((app) => app.id === selectedAppId) ?? null
+    : null;
   const detailQuery = useStoreApp(selectedAppId);
   const selectedOperationId = selectedAppId ? operationsByApp[selectedAppId]?.operationId ?? null : null;
   const operationQuery = useStoreOperation(selectedOperationId);

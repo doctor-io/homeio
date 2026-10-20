@@ -132,6 +132,7 @@ function setup({
   featuredAppIds = [apps[0]?.id].filter(Boolean) as string[],
   recommendedAppIds = [apps[0]?.id].filter(Boolean) as string[],
   sources = [],
+  installed,
 }: {
   apps?: StoreAppSummary[];
   detail?: StoreAppDetail | null;
@@ -140,6 +141,7 @@ function setup({
   featuredAppIds?: string[];
   recommendedAppIds?: string[];
   sources?: StoreCatalogSource[];
+  installed?: unknown[];
 } = {}) {
   const client = createTestQueryClient();
   const invalidateSpy = vi.spyOn(client, "invalidateQueries");
@@ -196,7 +198,7 @@ function setup({
     error: null,
   });
   useInstalledAppsMock.mockReturnValue({
-    data: apps.filter((app) => app.status !== "not_installed").map((app) => ({
+    data: installed ?? apps.filter((app) => app.status !== "not_installed").map((app) => ({
       id: app.id,
       name: app.name,
       stackName: `${app.id}-stack`,
@@ -389,6 +391,19 @@ describe("AppStore", () => {
     fireEvent.click(within(list).getByRole("button", { name: "Update" }));
 
     expect(updateApp).toHaveBeenCalledWith({ appId: "plex" });
+  });
+
+  it("lists an installed app its sources no longer have, and opens its page", () => {
+    setup({
+      apps: [summaryApp],
+      installed: [{ id: "bentopdf", name: "bentopdf", stackName: "bentopdf", composePath: "/x", webUiPort: 8080, status: "running", activeOperation: null, updatedAt: "2026-02-23T10:00:00.000Z" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Installed1" }));
+
+    const list = screen.getByRole("group", { name: "Installed" });
+    fireEvent.click(within(list).getByRole("button", { name: /view details for bentopdf/i }));
+    expect(screen.getByRole("heading", { level: 1, name: "bentopdf" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Uninstall" })).toBeTruthy();
   });
 
   it("counts installed apps from the installed apps query", () => {

@@ -200,6 +200,9 @@ export async function upsertInstalledStack(input: {
   markInstalledAt?: boolean;
   /** Only on a fresh install: a recorded root is never moved. */
   appDataRoot?: string;
+  /** The store's name and logo, kept so the app is still named and drawn if it leaves the catalogue. */
+  displayName?: string | null;
+  iconUrl?: string | null;
 }) {
   if (!(await hasTable("app_stacks"))) return;
 
@@ -214,6 +217,8 @@ export async function upsertInstalledStack(input: {
       webUiPort: input.webUiPort,
       envJson: input.env,
       appDataRoot: input.appDataRoot ?? null,
+      displayName: input.displayName ?? null,
+      iconUrl: input.iconUrl ?? null,
       installedAt: input.markInstalledAt ? sql`NOW()` : null,
       updatedAt: sql`NOW()`,
     })
@@ -227,6 +232,9 @@ export async function upsertInstalledStack(input: {
         webUiPort: input.webUiPort,
         envJson: input.env,
         appDataRoot: sql`COALESCE(${appStacks.appDataRoot}, ${input.appDataRoot ?? null})`,
+        // A name or icon the user set wins over the store's.
+        displayName: sql`COALESCE(${appStacks.displayName}, ${input.displayName ?? null})`,
+        iconUrl: sql`COALESCE(${appStacks.iconUrl}, ${input.iconUrl ?? null})`,
         installedAt: input.markInstalledAt
           ? sql`CASE WHEN ${appStacks.installedAt} IS NULL THEN NOW() ELSE ${appStacks.installedAt} END`
           : sql`${appStacks.installedAt}`,

@@ -59,7 +59,8 @@ export function AppTile({ src, size = 46, className, lift = false, fallback, onE
           onError={onError}
         />
       ) : (
-        fallback
+        // An app without a known logo still gets a tile, not a blank square.
+        (fallback ?? <HomeioIcon name="apps" size={logo} />)
       )}
     </span>
   );

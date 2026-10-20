@@ -727,6 +727,8 @@ async function runInstallOrRedeployOperation(
     env: effectiveEnv,
     markInstalledAt: true,
     ...(isFreshInstall ? { appDataRoot } : {}),
+    displayName: params.displayName ?? template.name,
+    iconUrl: template.logoUrl,
   });
 }
 
