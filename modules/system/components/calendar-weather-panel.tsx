@@ -12,6 +12,8 @@ import {
   CloudSun,
   Sun,
 } from "@/components/icons/platform-icons";
+import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import { formatShortTime } from "@/lib/desktop/clock-format";
 import { cn } from "@/lib/utils";
 import { useCurrentWeather } from "@/modules/system/hooks/useCurrentWeather";
 import { useEffect, useMemo, useState } from "react";
@@ -60,6 +62,7 @@ export function CalendarWeatherPanel({
 }) {
   const { data: weather } = useCurrentWeather();
   const [now, setNow] = useState(() => new Date());
+  const { timeFormat } = useDesktopPreferences().preferences;
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
 
   useEffect(() => {
@@ -86,7 +89,7 @@ export function CalendarWeatherPanel({
       <div className="flex items-end justify-between">
         <span className="flex flex-col">
           <span className="text-[44px] leading-none font-extrabold tracking-[-0.03em] tabular-nums">
-            {now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+            {formatShortTime(now, timeFormat)}
           </span>
           <span className="mt-1.5 text-[15px] font-semibold text-fg-2">
             {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}

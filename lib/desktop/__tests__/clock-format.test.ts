@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatClockTime } from "@/lib/desktop/clock-format";
+import { formatClockTime, formatShortTime } from "@/lib/desktop/clock-format";
 
 describe("clock format", () => {
   const sample = new Date("2026-10-26T15:30:00.000Z");
@@ -21,5 +21,10 @@ describe("clock format", () => {
     });
 
     expect(formatted).toMatch(/AM|PM/i);
+  });
+
+  it("formats the desktop clocks from the preference", () => {
+    expect(formatShortTime(sample, "24h")).not.toMatch(/AM|PM/i);
+    expect(formatShortTime(sample, "12h")).toMatch(/AM|PM/i);
   });
 });

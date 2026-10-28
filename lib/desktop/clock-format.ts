@@ -15,6 +15,15 @@ export function formatClockTime(
   });
 }
 
+/** "14:32" or "02:32 PM" in the browser's own locale: the desktop's clocks. */
+export function formatShortTime(date: Date, timeFormat: DesktopTimeFormat) {
+  return date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: hour12FromTimeFormat(timeFormat),
+  });
+}
+
 export function formatClockDate(date: Date, locale: DesktopLanguageCode) {
   return date.toLocaleDateString(locale, {
     weekday: "short",

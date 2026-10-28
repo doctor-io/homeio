@@ -1,6 +1,7 @@
 "use client";
 
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { formatShortTime } from "@/lib/desktop/clock-format";
 import { useDiskMonitor } from "@/modules/system/hooks/useDiskMonitor";
 import { useServerInfo } from "@/modules/system/hooks/useServerInfo";
 import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
@@ -14,6 +15,7 @@ import {
   PRIMARY_BUTTON,
   Row,
   RowButton,
+  RowSwitch,
   RowValue,
   SECONDARY_BUTTON,
   Tile,
@@ -25,6 +27,7 @@ import {
   formatUptimeShort,
   isValidHostname,
   normalizeHostnameDraft,
+  type DesktopPreferencesApi,
   type SettingsBackend,
   type SettingsSectionId,
 } from "@/modules/settings/components/settings-model";
@@ -173,9 +176,11 @@ function TimezoneDialog({
 
 export function GeneralSection({
   backend,
+  preferences,
   onOpenSection,
 }: {
   backend: SettingsBackend;
+  preferences: DesktopPreferencesApi;
   onOpenSection: (id: SettingsSectionId) => void;
 }) {
   const { data: metrics } = useSystemMetrics();
@@ -259,6 +264,15 @@ export function GeneralSection({
           </Row>
           <Row icon="advanced" label="System" hint={[info?.os.platform === "linux" ? distro || null : kernel, info?.os.arch ?? metrics?.architecture].filter(Boolean).join(" · ") || undefined}>
             <RowValue>{info?.os.platform === "linux" && kernel ? `Linux ${kernel}` : (distro || metrics?.platform || "—")}</RowValue>
+          </Row>
+        </Card>
+        <Card title="Clock and weather">
+          <Row icon="clock" label="24-hour clock" hint={`${formatShortTime(new Date(), preferences.preferences.timeFormat)} on the taskbar, lock screen and widgets`}>
+            <RowSwitch
+              label="24-hour clock"
+              checked={preferences.preferences.timeFormat === "24h"}
+              onChange={(on) => preferences.setTimeFormat(on ? "24h" : "12h")}
+            />
           </Row>
         </Card>
         <Card title="Homeio" wide>

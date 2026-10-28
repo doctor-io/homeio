@@ -2,6 +2,8 @@
 
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import { formatShortTime } from "@/lib/desktop/clock-format";
 import { cn } from "@/lib/utils";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { appStatusView } from "@/modules/apps/lib/app-status";
@@ -224,6 +226,7 @@ function AppsWidget({ onOpen }: { onOpen: () => void }) {
 function BackupWidget({ onOpen }: { onOpen: () => void }) {
   const { data } = useBackupsState();
   const next = nextBackupAt(data?.settings);
+  const { timeFormat } = useDesktopPreferences().preferences;
   const last = data?.backups
     .filter((backup) => backup.status === "completed")
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
@@ -238,7 +241,7 @@ function BackupWidget({ onOpen }: { onOpen: () => void }) {
     <Card label="Next backup" icon="backup" onOpen={onOpen} className="justify-between">
       <span className="flex flex-col gap-0.5">
         <span className="text-[26px] leading-none font-extrabold tracking-[-0.02em]">
-          {next ? next.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "Off"}
+          {next ? formatShortTime(next, timeFormat) : "Off"}
         </span>
         <span className="text-[13px] font-semibold">{dayLabel ?? "Not scheduled"}</span>
       </span>

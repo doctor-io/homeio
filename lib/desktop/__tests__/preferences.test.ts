@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES,
   DESKTOP_PREFERENCES_STORAGE_KEY,
+  browserTimeFormat,
   defaultTimeFormatForLanguage,
   readDesktopPreferences,
   writeDesktopPreferences,
@@ -40,6 +41,11 @@ describe("desktop preferences", () => {
     expect(readDesktopPreferences(storage).timeFormat).toBe(
       defaultTimeFormatForLanguage("de-DE"),
     );
+  });
+
+  it("follows the browser's clock on a first visit", () => {
+    const storage = { getItem: () => null } as unknown as Storage;
+    expect(readDesktopPreferences(storage).timeFormat).toBe(browserTimeFormat());
   });
 
   it("writes notification preferences", () => {

@@ -58,6 +58,16 @@ export function defaultTimeFormatForLanguage(language: DesktopLanguageCode): Des
   return language === "en-US" ? "12h" : "24h";
 }
 
+/** What the browser's locale uses, so a first visit keeps the clock people expect. */
+export function browserTimeFormat(): DesktopTimeFormat {
+  try {
+    const cycle = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle;
+    return cycle === "h11" || cycle === "h12" ? "12h" : "24h";
+  } catch {
+    return DEFAULT_DESKTOP_PREFERENCES.timeFormat;
+  }
+}
+
 export function isDesktopTimeFormat(value: string): value is DesktopTimeFormat {
   return DESKTOP_TIME_FORMAT_OPTIONS.some((option) => option.value === value);
 }
@@ -136,7 +146,7 @@ export function readDesktopPreferences(storage: Storage | undefined) {
 
   try {
     const raw = storage.getItem(DESKTOP_PREFERENCES_STORAGE_KEY);
-    if (!raw) return DEFAULT_DESKTOP_PREFERENCES;
+    if (!raw) return { ...DEFAULT_DESKTOP_PREFERENCES, timeFormat: browserTimeFormat() };
 
     const parsed = JSON.parse(raw) as Partial<DesktopPreferences>;
     if (!parsed.language || !isDesktopLanguageCode(parsed.language)) {

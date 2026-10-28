@@ -3,6 +3,8 @@
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import { formatShortTime } from "@/lib/desktop/clock-format";
 import { cn } from "@/lib/utils";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { useEffect, useRef, useState } from "react";
@@ -171,6 +173,7 @@ export function Taskbar({
   onWindowClick,
 }: TaskbarProps) {
   const now = useClock();
+  const { timeFormat } = useDesktopPreferences().preferences;
   const rightIsland = useRef<HTMLDivElement>(null);
   const [rightWidth, setRightWidth] = useState(0);
 
@@ -248,7 +251,7 @@ export function Taskbar({
           className={cn(panelButton(panel === "calendar"), "h-12 flex-col items-start px-2.5 leading-[1.1]")}
         >
           <span className="text-[19px] font-extrabold tracking-[-0.01em]">
-            {now ? now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "--:--"}
+            {now ? formatShortTime(now, timeFormat) : "--:--"}
           </span>
           <span className={cn("text-xs font-semibold", panel === "calendar" ? "text-white/85" : "text-fg-2")}>
             {now ? now.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : ""}

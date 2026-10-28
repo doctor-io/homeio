@@ -5,6 +5,8 @@ import { Eye, EyeOff, Power } from "@/components/icons/platform-icons";
 import { useDomTheme } from "@/hooks/useDomTheme";
 import { resolveWallpaperSrc } from "@/lib/desktop/appearance";
 import type { LoginResponseData, TwoFactorErrorCode } from "@/lib/shared/contracts/auth";
+import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import { formatShortTime } from "@/lib/desktop/clock-format";
 import { cn } from "@/lib/utils";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -85,6 +87,7 @@ export function SignInScreen(props: SignInScreenProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const now = useNow();
+  const { timeFormat } = useDesktopPreferences().preferences;
   const nextPath = useMemo(() => {
     const requested = searchParams.get("next") ?? "/";
     return requested.startsWith("/") && !requested.startsWith("//") ? requested : "/";
@@ -284,7 +287,7 @@ export function SignInScreen(props: SignInScreenProps) {
           {now ? now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) : " "}
         </span>
         <span className="mt-0.5 text-[clamp(96px,14vw,196px)] leading-[0.95] font-bold tracking-[-0.055em]">
-          {now ? now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : " "}
+          {now ? formatShortTime(now, timeFormat) : " "}
         </span>
       </div>
 

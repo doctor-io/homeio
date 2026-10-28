@@ -161,7 +161,7 @@ export function SettingsPanel({
   }
 
   const bodies: Record<SettingsSectionId, () => ReactNode> = {
-    general: () => <GeneralSection backend={backend} onOpenSection={select} />,
+    general: () => <GeneralSection backend={backend} preferences={preferences} onOpenSection={select} />,
     appearance: () => (
       <AppearanceSection
         appearance={appearance}
