@@ -43,6 +43,9 @@
     },
     "dbus-next": {
       "xml2js": "^0.6.2"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.4"
     }
   },
   "dependencies": {
@@ -83,7 +86,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "1.1.1",
-    "compression": "^1.8.1",
+    "compression": "^1.8.2",
     "date-fns": "4.1.0",
     "dbus-next": "^0.10.2",
     "drizzle-orm": "^0.45.3",
@@ -91,7 +94,7 @@
     "input-otp": "1.4.2",
     "js-yaml": "^4.3.2",
     "lucide-react": "^1.49.0",
-    "next": "^16.3.6",
+    "next": "^16.4.3",
     "openmeteo": "^1.2.3",
     "pg": "^8.20.0",
     "qrcode": "^1.5.4",
@@ -127,11 +130,11 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@types/ws": "^8.18.1",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "drizzle-kit": "^0.31.10",
     "drizzle-seed": "^0.3.1",
     "eslint": "^9.39.4",
-    "eslint-config-next": "^16.3.6",
+    "eslint-config-next": "^16.4.3",
     "husky": "^9.1.7",
     "jsdom": "^28.1.0",
     "postcss": "^8.5.28",
@@ -140,6 +143,6 @@
     "tsx": "^4.23.15",
     "tw-animate-css": "1.3.3",
     "typescript": "5.7.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

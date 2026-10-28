@@ -64,7 +64,7 @@ import { Launcher } from "./launcher";
 import { SignInScreen } from "./sign-in-screen";
 import { RebootOverlay } from "./reboot-overlay";
 import { SessionLoadingScreen } from "./session-loading-screen";
-import { Terminal } from "./terminal";
+import { Terminal, type TerminalAttachRequest } from "./terminal";
 import { UpdateRecoveryScreen } from "./update-recovery-screen";
 import { Taskbar, type TaskbarPanel } from "./taskbar";
 import { Window } from "./window";
@@ -74,9 +74,7 @@ type DesktopWindowBody = {
   enabled?: boolean;
   /** Overrides the catalog title when it depends on runtime state. */
   title?: string;
-  /** Overrides the default close handler when extra state must be cleared. */
-  onClose?: () => void;
-  render: () => React.ReactNode;
+  content: React.ReactNode;
 };
 
 /** Fallback for a close animation whose animationend never fires. */
@@ -123,19 +121,14 @@ function DesktopShellInner() {
   } | null>(null);
   const [recentActions, setRecentActions] = useState<RecentCommandAction[]>([]);
   const [filesOpenRequest, setFilesOpenRequest] = useState<{ nonce: number; path: string[] } | null>(null);
-  const [terminalCommandRequest, setTerminalCommandRequest] = useState<{
-    id: number;
-    command: string;
-  } | null>(null);
-  const [terminalMode, setTerminalMode] = useState<"interactive" | "logs">(
-    "interactive",
-  );
+  const [terminalAttachRequest, setTerminalAttachRequest] =
+    useState<TerminalAttachRequest>(null);
   // The installed app shown in the app window, and which of its tabs.
   const [appWindowTarget, setAppWindowTarget] = useState<{
     target: AppActionTarget;
     tab: AppWindowTab;
   } | null>(null);
-  const terminalCommandIdRef = useRef(0);
+  const terminalAttachIdRef = useRef(0);
   const closeTimersRef = useRef<Partial<Record<DesktopWindowId, number>>>({});
   const appStoreLaunchNonceRef = useRef(0);
   const {
@@ -262,6 +255,10 @@ function DesktopShellInner() {
       delete closeTimersRef.current[id];
     }
     dispatchWindows({ type: "closed", id });
+    // Cleared once the close animation is over, so the window doesn't empty
+    // itself while it is still fading out.
+    if (id === "app") setAppWindowTarget(null);
+    if (id === "terminal") setTerminalAttachRequest(null);
     // A closed window gives its zone back; it opens floating next time.
     snapStore.release(id);
   }, []);
@@ -332,13 +329,12 @@ function DesktopShellInner() {
     [openWindow, rememberAction],
   );
 
-  const requestTerminalCommand = useCallback(
-    (command: string, mode: "interactive" | "logs") => {
-      terminalCommandIdRef.current += 1;
-      setTerminalMode(mode);
-      setTerminalCommandRequest({
-        id: terminalCommandIdRef.current,
-        command,
+  const openContainerTerminal = useCallback(
+    (container: string) => {
+      terminalAttachIdRef.current += 1;
+      setTerminalAttachRequest({
+        id: terminalAttachIdRef.current,
+        container,
       });
       openWindow("terminal");
     },
@@ -553,10 +549,10 @@ function DesktopShellInner() {
   // contents here.
   const windowBodies: Record<DesktopWindowId, DesktopWindowBody> = {
     files: {
-      render: () => <FileManager openRequest={filesOpenRequest} />,
+      content: <FileManager openRequest={filesOpenRequest} />,
     },
     settings: {
-      render: () => (
+      content: (
         <SettingsPanel
           appearance={appearance}
           wallpaperOptions={wallpapers}
@@ -564,16 +560,13 @@ function DesktopShellInner() {
           onAppearanceChange={updateAppearance}
           selectedSection={settingsSectionRequest}
           onOpenDiskManager={() => openWindow("disk-manager")}
-          onOpenTerminal={() => {
-            setTerminalMode("interactive");
-            openWindow("terminal");
-          }}
+          onOpenTerminal={() => openWindow("terminal")}
           onOpenFiles={() => openWindow("files")}
         />
       ),
     },
     monitor: {
-      render: () => (
+      content: (
         <Monitor
           onOpenDiskManager={() => openWindow("disk-manager")}
           onOpenApp={(target, tab) => {
@@ -581,16 +574,16 @@ function DesktopShellInner() {
             openWindow("app");
           }}
           onOpenTerminal={(containerName) =>
-            requestTerminalCommand(`docker exec ${containerName} /bin/sh -c "pwd && ls"`, "interactive")
+            openContainerTerminal(containerName)
           }
         />
       ),
     },
     notifications: {
-      render: () => <NotificationsPanel />,
+      content: <NotificationsPanel />,
     },
     "app-store": {
-      render: () => (
+      content: (
         <AppStore
           launchRequest={appStoreLaunchRequest}
           onOpenNetworkSettings={() => openSettingsSection("network")}
@@ -600,11 +593,7 @@ function DesktopShellInner() {
     app: {
       enabled: appWindowTarget !== null,
       title: appWindowTarget?.target.appName,
-      onClose: () => {
-        closeWindow("app");
-        setAppWindowTarget(null);
-      },
-      render: () =>
+      content:
         appWindowTarget ? (
           <AppWindow
             key={appWindowTarget.target.appId}
@@ -613,22 +602,16 @@ function DesktopShellInner() {
             tab={appWindowTarget.tab}
             onTabChange={(tab) => setAppWindowTarget((current) => (current ? { ...current, tab } : current))}
             onOpenTerminal={(containerName) =>
-              requestTerminalCommand(`docker exec ${containerName} /bin/sh -c "pwd && ls"`, "interactive")
+              openContainerTerminal(containerName)
             }
           />
         ) : null,
     },
     terminal: {
-      title: terminalMode === "logs" ? "Container logs" : "Terminal",
-      render: () => (
-        <Terminal
-          commandRequest={terminalCommandRequest}
-          readOnly={terminalMode === "logs"}
-        />
-      ),
+      content: <Terminal attachRequest={terminalAttachRequest} />,
     },
     "disk-manager": {
-      render: () => <DiskManager />,
+      content: <DiskManager />,
     },
   };
 
@@ -696,14 +679,14 @@ function DesktopShellInner() {
             isFocused={focusedWindow === spec.id}
             zIndex={WINDOW_Z_BASE + index}
             onFocus={() => dispatchWindows({ type: "focus", id: spec.id })}
-            onClose={body.onClose ?? (() => closeWindow(spec.id))}
+            onClose={() => closeWindow(spec.id)}
             onMinimize={() => dispatchWindows({ type: "minimize", id: spec.id })}
             onClosed={() => finishClose(spec.id)}
             defaultWidth={spec.defaultWidth}
             defaultHeight={spec.defaultHeight}
             bare={spec.bare}
           >
-            {body.render()}
+            {body.content}
           </Window>
         );
       })}
@@ -764,10 +747,7 @@ function DesktopShellInner() {
               openWindow("files");
             }}
             onOpenTerminal={({ containerName }) =>
-              requestTerminalCommand(
-                `docker exec ${containerName} /bin/sh -c "pwd && ls"`,
-                "interactive",
-              )
+              openContainerTerminal(containerName)
             }
           />
         </div>

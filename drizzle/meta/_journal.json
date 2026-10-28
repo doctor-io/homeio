@@ -176,6 +176,13 @@
       "when": 1792500000000,
       "tag": "0025_mcp_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1792600000000,
+      "tag": "0026_container_customizations",
+      "breakpoints": true
     }
   ]
 }

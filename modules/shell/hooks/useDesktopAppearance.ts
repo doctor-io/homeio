@@ -1,6 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { queryKeys } from "@/lib/shared/query-keys"
 import {
   type AppearanceSettings,
   ACCENT_COLORS,
@@ -62,6 +64,7 @@ export function useDesktopAppearance() {
   const extractingRef = useRef<string | null>(null)
   const lastSavedRef = useRef<string | null>(null)
   const { data: savedAppearance } = useAppearanceSettings()
+  const queryClient = useQueryClient()
 
   useEffect(() => {
     if (!savedAppearance) return
@@ -95,8 +98,9 @@ export function useDesktopAppearance() {
     // been read, so every desktop load wrote unchanged settings to the server.
     if (serialized === lastSavedRef.current) return
     lastSavedRef.current = serialized
+    queryClient.setQueryData(queryKeys.weatherLocation, appearance.weatherLocation)
     saveAppearance(appearance);
-  }, [appearance, loaded])
+  }, [appearance, loaded, queryClient])
 
   useEffect(() => {
     if (appearance.theme !== "system") return

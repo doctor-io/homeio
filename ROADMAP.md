@@ -2,11 +2,11 @@
 
 This document outlines what's shipping now and what's planned for future releases. It's a living document — priorities shift based on community feedback. If something here matters to you, open an issue or leave a 👍 on the relevant discussion.
 
-**Current stable release:** [v1.7.24](https://github.com/doctor-io/homeio/releases)  
+**Current stable release:** [v1.11.1](https://github.com/doctor-io/homeio/releases)  
 **In active development:** v2.0 — setup wizard, custom compose, auto-heal, Home Assistant, Tailscale exposure, mobile v2  
 **Next:** v2.1 (reverse proxy, SSL, disk health) · v2.2 (multi-user)
 
-> **Versioning note:** there is no v1.8 or v1.9. v2.0 bundles six feature tracks that ship together, so the next release after v1.7.24 is v2.0.
+> **Versioning note:** there is no v1.8 or v1.9. v2.0 bundles six feature tracks that ship together, so v2.0 follows the 1.x line (last: v1.11.1).
 
 ---
 

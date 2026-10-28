@@ -18,6 +18,13 @@ export type RadiusPreset = {
   description: string
 }
 
+export type WeatherLocation = {
+  latitude: number
+  longitude: number
+  city?: string
+  country?: string
+}
+
 export type AppearanceSettings = {
   theme: DesktopTheme
   accentColor: string
@@ -27,6 +34,8 @@ export type AppearanceSettings = {
   animationsEnabled: boolean
   /** Storage, system, apps, backup and network cards beside the windows. */
   widgetsEnabled: boolean
+  /** Server-wide weather location; null falls back to the browser's geolocation. */
+  weatherLocation: WeatherLocation | null
 }
 
 export const APPEARANCE_CHANGED_EVENT = "desktop.appearance.changed"
@@ -79,6 +88,7 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   fontSize: "default",
   animationsEnabled: true,
   widgetsEnabled: true,
+  weatherLocation: null,
 }
 
 const desktopThemes: DesktopTheme[] = ["dark", "light", "system"]
@@ -105,6 +115,26 @@ function sanitizeRadius(value: unknown) {
     APPEARANCE_RADIUS_MAX,
     Math.max(APPEARANCE_RADIUS_MIN, Math.round(value)),
   )
+}
+
+function sanitizePlaceName(value: unknown) {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim().slice(0, 100)
+  return trimmed || undefined
+}
+
+export function sanitizeWeatherLocation(input: unknown): WeatherLocation | null {
+  if (!input || typeof input !== "object") return null
+  const value = input as Record<string, unknown>
+  const { latitude, longitude } = value
+  if (typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) return null
+  if (typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) return null
+  return {
+    latitude,
+    longitude,
+    city: sanitizePlaceName(value.city),
+    country: sanitizePlaceName(value.country),
+  }
 }
 
 export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
@@ -136,6 +166,7 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
       typeof value.widgetsEnabled === "boolean"
         ? value.widgetsEnabled
         : DEFAULT_APPEARANCE_SETTINGS.widgetsEnabled,
+    weatherLocation: sanitizeWeatherLocation(value.weatherLocation),
   }
 }
 
