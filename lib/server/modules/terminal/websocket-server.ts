@@ -33,7 +33,25 @@ interface PingMessage {
   type: "ping";
 }
 
-type TerminalMessage = ResizeMessage | AttachMessage | InputMessage | PingMessage;
+/** Leave the container shell and go back to the server's own. */
+interface DetachMessage {
+  type: "detach";
+}
+
+type TerminalMessage = ResizeMessage | AttachMessage | InputMessage | PingMessage | DetachMessage;
+
+/**
+ * Sent whenever the shell behind the socket changes, so the window can say
+ * where you are: the client cannot tell from the output alone.
+ */
+export type TerminalSessionNotice = {
+  type: "session";
+  /** The container the shell runs in; null for the server's own shell. */
+  container: string | null;
+  user: string;
+  host: string;
+  shell: string;
+};
 
 type AuthenticatedSession = {
   userId: string;
@@ -222,7 +240,8 @@ function isControlMessage(value: unknown): value is TerminalMessage {
   return record.type === "resize" ||
     record.type === "attach" ||
     record.type === "input" ||
-    record.type === "ping";
+    record.type === "ping" ||
+    record.type === "detach";
 }
 
 /**
@@ -312,6 +331,18 @@ export function initializeWebSocketServer(server: Server): void {
     lifetimeTimer.unref?.();
     resetIdleTimer();
 
+    const sendSession = (container: string | null) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const notice: TerminalSessionNotice = {
+        type: "session",
+        container,
+        user: ptyEnv.USER,
+        host: os.hostname().replace(/\.local$/, ""),
+        shell: shell.split("/").pop() ?? shell,
+      };
+      ws.send(JSON.stringify(notice));
+    };
+
     const attachPty = (
       nextPty: pty.IPty,
       onExit: (exitCode: { exitCode: number; signal?: number }) => void,
@@ -347,6 +378,7 @@ export function initializeWebSocketServer(server: Server): void {
           if (closed) return;
           ws.close();
         });
+        sendSession(null);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("Failed to create PTY:", error);
@@ -378,6 +410,7 @@ export function initializeWebSocketServer(server: Server): void {
           targetContainer = null;
           createHostPty();
         });
+        sendSession(container);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("Failed to create Docker PTY:", error);
@@ -423,6 +456,14 @@ export function initializeWebSocketServer(server: Server): void {
           if (ptyProcess) {
             ptyProcess.write(parsed.data ?? "");
           }
+          return;
+        }
+
+        if (parsed.type === "detach") {
+          if (!targetContainer) return;
+          killPty();
+          targetContainer = null;
+          createHostPty();
           return;
         }
 

@@ -34,6 +34,8 @@ vi.mock("xterm", () => ({
     open() {}
     focus() {}
     reset() {}
+    clear() {}
+    options = {};
     dispose() {}
     getSelection() {
       return "";
@@ -48,6 +50,12 @@ vi.mock("xterm", () => ({
     }
   },
 }));
+vi.mock("@/modules/apps/hooks/useInstalledApps", () => ({
+  useInstalledApps: () => ({
+    data: [{ id: "jellyfin", name: "Jellyfin", containerName: "jellyfin", status: "running", logoUrl: null }],
+  }),
+}));
+vi.mock("@/modules/apps/hooks/useUnmanagedContainers", () => ({ useUnmanagedContainers: () => ({ data: [] }) }));
 vi.mock("xterm-addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("xterm-addon-web-links", () => ({ WebLinksAddon: class {} }));
 
@@ -124,6 +132,20 @@ describe("Terminal", () => {
     expect(FakeSocket.instances[0].sent).toContain(
       JSON.stringify({ type: "attach", target: "jellyfin" }),
     );
+  });
+
+  it("says where the shell runs, and goes back to the server on request", async () => {
+    render(<Terminal />);
+    await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    const socket = FakeSocket.instances[0];
+    act(() => socket.open());
+
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: "session", container: null, user: "root", host: "homeio", shell: "bash" }) }));
+    expect(screen.getByText("Login shell · bash · root on homeio")).toBeTruthy();
+
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: "session", container: "jellyfin", user: "root", host: "homeio", shell: "bash" }) }));
+    expect(screen.getByText("You are inside Jellyfin’s container")).toBeTruthy();
+    expect(terms[0].written.join("")).not.toContain("session");
   });
 
   it("offers a new session after the shell exits", async () => {

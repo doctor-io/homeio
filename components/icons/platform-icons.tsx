@@ -49,6 +49,7 @@ export {
   Database,
   Download,
   Droplets,
+  Eraser,
   EjectIcon,
   ExternalLink,
   Eye,
