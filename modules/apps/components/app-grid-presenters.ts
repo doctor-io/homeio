@@ -63,6 +63,8 @@ export type AppItem = {
   condition?: AppConditionSummary | null;
   /** What a busy app is doing, so it reads "Removing…" rather than "Updating…". */
   busyAction?: StoreOperationAction | null;
+  /** Homeio's own container or database: shown, but never stopped from the menu. */
+  isHomeio?: boolean;
 };
 
 export type AppActionTarget = {
@@ -374,6 +376,7 @@ export function buildUnmanagedAppItems(
       webUiUrl: container.dashboardUrl,
       containerName: container.name,
       updateAvailable: false,
+      isHomeio: container.isHomeio,
     } satisfies AppItem;
   });
 }

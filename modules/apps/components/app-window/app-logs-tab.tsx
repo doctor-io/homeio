@@ -72,7 +72,8 @@ function download(name: string, lines: AppLogLine[]) {
   URL.revokeObjectURL(url);
 }
 
-export function AppLogsTab({ data }: { data: AppWindowData }) {
+/** Also shown alone for a container Homeio did not deploy, which has no other tabs. */
+export function AppLogsTab({ data }: { data: Pick<AppWindowData, "appId" | "containerName" | "logoUrl" | "name"> }) {
   const logs = useAppLogs(data.appId, data.containerName, true);
   const [filter, setFilter] = useState<LogLevel | "all">("all");
   const [query, setQuery] = useState("");

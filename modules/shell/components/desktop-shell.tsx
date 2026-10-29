@@ -15,6 +15,7 @@ import {
 import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import { AppStore } from "@/modules/apps/components/app-store";
 import { AppWindow } from "@/modules/apps/components/app-window/app-window";
+import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { EmptyDesktop } from "@/modules/apps/components/empty-desktop";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
@@ -595,7 +596,19 @@ function DesktopShellInner() {
       enabled: appWindowTarget !== null,
       title: appWindowTarget?.target.appName,
       content:
-        appWindowTarget ? (
+        appWindowTarget?.target.unmanaged ? (
+          <div className="flex h-full min-h-0 flex-col font-sans text-fg">
+            <AppLogsTab
+              key={appWindowTarget.target.appId}
+              data={{
+                appId: appWindowTarget.target.appId,
+                containerName: appWindowTarget.target.containerName,
+                logoUrl: null,
+                name: appWindowTarget.target.appName,
+              }}
+            />
+          </div>
+        ) : appWindowTarget ? (
           <AppWindow
             key={appWindowTarget.target.appId}
             appId={appWindowTarget.target.appId}

@@ -65,6 +65,8 @@ export type UnmanagedContainer = {
   iconUrl: string | null;
   /** Link "Open Dashboard" goes to; disabled when null. */
   dashboardUrl: string | null;
+  /** Homeio's own container or its database (Docker install): never stopped from here. */
+  isHomeio: boolean;
 };
 
 /** What an operator can change about a container Homeio did not deploy. */

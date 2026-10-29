@@ -120,6 +120,11 @@ function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
           body += chunk;
         });
         res.on("end", () => {
+          // start/stop/restart answer 204 (or 304 when already there) with no body.
+          if (body.length === 0) {
+            resolve(undefined as T);
+            return;
+          }
           try {
             const parsed = JSON.parse(body);
             resolve(parsed as T);
@@ -234,6 +239,16 @@ export async function listContainers(): Promise<DockerContainer[]> {
     });
     return [];
   }
+}
+
+export type ContainerAction = "start" | "stop" | "restart";
+
+/** Start, stop or restart a container by name or id. */
+export async function runContainerAction(nameOrId: string, action: ContainerAction) {
+  await dockerRequest<void>(
+    `/containers/${encodeURIComponent(nameOrId)}/${action}`,
+    "POST",
+  );
 }
 
 /**

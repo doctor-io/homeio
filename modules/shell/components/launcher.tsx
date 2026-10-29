@@ -38,11 +38,13 @@ import { ContainerCustomizeDialog } from "@/modules/apps/components/container-cu
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { appStatusView } from "@/modules/apps/lib/app-status";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
+import { useContainerAction } from "@/modules/apps/hooks/useUnmanagedContainers";
 import { formatFileSize, normalizePathForDisplay } from "@/modules/files/components/file-manager-presenters";
 import { useSearchFiles } from "@/modules/files/hooks/useFiles";
 import { DESKTOP_WINDOWS, type DesktopWindowId } from "@/modules/shell/app-catalog";
 import { Command } from "cmdk";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 
 // The app launcher from the canvas ("App launcher" and "Launcher search").
 // Opened by the Super key or the taskbar's grid button. Empty, it shows the
@@ -116,6 +118,7 @@ export function Launcher({
   // A container Homeio did not deploy, whose name, icon and link are being changed.
   const [customizing, setCustomizing] = useState<AppItem | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const containerAction = useContainerAction();
   const controller = useAppGridController({
     onOpenTerminal: (target) => {
       onClose();
@@ -160,6 +163,13 @@ export function Launcher({
     if (tab) {
       onClose();
       onOpenApp(resolveAppActionTarget(app), tab);
+      return;
+    }
+    if (app.status === "unmanaged" && app.containerName && (action === "start" || action === "stop" || action === "restart")) {
+      containerAction.mutate(
+        { containerName: app.containerName, action },
+        { onError: (error) => toast.error(`${app.name}: ${error.message}`) },
+      );
       return;
     }
     void controller.handleMenuAction(action as AppGridMenuAction, app);
@@ -345,7 +355,10 @@ export function Launcher({
                       label={app.updateAvailable && view.tone === "ok" ? "Update ready" : view.label}
                       labelClass={app.updateAvailable && view.tone === "ok" ? STATE_COLOURS.info : STATE_COLOURS[view.tone]}
                       tone={view.tone}
-                      busy={app.status === "updating"}
+                      busy={
+                        app.status === "updating" ||
+                        (containerAction.isPending && containerAction.variables?.containerName === app.containerName)
+                      }
                       onOpen={() => {
                         void controller.openDashboardForApp(app);
                         onClose();
@@ -402,9 +415,27 @@ function AppLauncherTile({
   onOpen: () => void;
   onAction: (action: LauncherAppAction) => void;
 }) {
-  const running = app.status === "running" || app.status === "partial";
-  const hasUrl = Boolean(app.webUiUrl || app.webUiPort);
   const managed = app.status !== "unmanaged";
+  const running = managed
+    ? app.status === "running" || app.status === "partial"
+    : !["stopped", "crashed", "created", "unknown"].includes(app.condition?.condition ?? "unknown");
+  const hasUrl = Boolean(app.webUiUrl || app.webUiPort);
+  const lifecycle = (
+    <>
+      <ContextMenuItem disabled={busy} onSelect={() => onAction("restart")}>
+        <RotateCcw /> Restart
+      </ContextMenuItem>
+      {running ? (
+        <ContextMenuItem disabled={busy} onSelect={() => onAction("stop")}>
+          <Square /> Stop
+        </ContextMenuItem>
+      ) : (
+        <ContextMenuItem disabled={busy} onSelect={() => onAction("start")}>
+          <Play /> Start
+        </ContextMenuItem>
+      )}
+    </>
+  );
   const address = app.webUiUrl
     ? app.webUiUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")
     : app.webUiPort && typeof window !== "undefined"
@@ -448,36 +479,16 @@ function AppLauncherTile({
         {managed ? (
           <>
             <ContextMenuSeparator />
-            <ContextMenuItem disabled={busy} onSelect={() => onAction("restart")}>
-              <RotateCcw /> Restart
-            </ContextMenuItem>
-            {running ? (
-              <ContextMenuItem disabled={busy} onSelect={() => onAction("stop")}>
-                <Square /> Stop
+            {lifecycle}
+            {app.updateAvailable ? (
+              <ContextMenuItem disabled={busy} onSelect={() => onAction("update-now")}>
+                <Download /> Update
+                <span className="ml-auto flex h-[22px] items-center rounded-full bg-accent-soft px-2 text-[11.5px] font-extrabold text-accent-ink">
+                  New
+                </span>
               </ContextMenuItem>
-            ) : (
-              <ContextMenuItem disabled={busy} onSelect={() => onAction("start")}>
-                <Play /> Start
-              </ContextMenuItem>
-            )}
-          </>
-        ) : (
-          // Restart and stop go through Homeio's own stacks, which this one is not.
-          <ContextMenuItem onSelect={() => onAction("customize")}>
-            <Pencil /> Name, icon and link…
-          </ContextMenuItem>
-        )}
-        {managed && app.updateAvailable ? (
-          <ContextMenuItem disabled={busy} onSelect={() => onAction("update-now")}>
-            <Download /> Update
-            <span className="ml-auto flex h-[22px] items-center rounded-full bg-accent-soft px-2 text-[11.5px] font-extrabold text-accent-ink">
-              New
-            </span>
-          </ContextMenuItem>
-        ) : null}
-        <ContextMenuSeparator />
-        {managed ? (
-          <>
+            ) : null}
+            <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => onAction("settings")}>
               <Settings2 /> Settings…
             </ContextMenuItem>
@@ -487,20 +498,29 @@ function AppLauncherTile({
             <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("logs")}>
               <ScrollText /> Logs
             </ContextMenuItem>
-          </>
-        ) : null}
-        <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("terminal")}>
-          <TerminalSquare /> {managed ? "Terminal" : "Open a terminal inside"}
-        </ContextMenuItem>
-        {managed ? (
-          <>
+            <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("terminal")}>
+              <TerminalSquare /> Terminal
+            </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => onAction("remove")}>
               <Trash2 /> Uninstall…
             </ContextMenuItem>
           </>
         ) : (
+          // "Right-click a container Homeio did not deploy" on the canvas.
           <>
+            <ContextMenuItem onSelect={() => onAction("customize")}>
+              <Pencil /> Name, icon and link…
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("logs")}>
+              <ScrollText /> Live logs
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("terminal")}>
+              <TerminalSquare /> Open a terminal inside
+            </ContextMenuItem>
+            {/* Homeio's own container and database stay up: stopping them would stop this page. */}
+            {app.isHomeio ? null : lifecycle}
             <ContextMenuSeparator />
             <p className="px-2.5 pt-1 pb-2 text-[12.5px] leading-snug font-semibold text-fg-2">
               Started outside Homeio, so its settings, updates and uninstall stay with whoever runs it.
