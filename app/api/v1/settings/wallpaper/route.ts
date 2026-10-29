@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import {
   listCustomWallpapers,
@@ -31,7 +32,18 @@ export async function POST(request: Request) {
   try {
     const src = await saveCustomWallpaper(Buffer.from(await file.arrayBuffer()));
     return NextResponse.json({ data: { src } });
-  } catch {
+  } catch (error) {
+    // sharp refuses a file that is not an image; anything else (a full disk,
+    // a missing native module) must be visible in the logs, not just "unreadable".
+    logServerAction({
+      level: "warn",
+      layer: "api",
+      action: "settings.wallpaper.upload",
+      status: "error",
+      requestId: createRequestId(),
+      message: "Wallpaper upload failed",
+      error,
+    });
     return NextResponse.json({ error: "That file is not a readable image" }, { status: 400 });
   }
 }

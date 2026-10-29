@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promi
 import path from "node:path";
 import sharp from "sharp";
 import { CUSTOM_WALLPAPER_PATH_PREFIX } from "@/lib/desktop/appearance";
-import { serverEnv } from "@/lib/server/env";
+import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 
 export const WALLPAPER_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const WALLPAPER_MAX_WIDTH = 2560;
@@ -13,11 +13,9 @@ const WALLPAPER_WEBP_QUALITY = 80;
 const WALLPAPER_NAME = /^[0-9a-f-]{36}\.webp$/;
 
 function wallpaperDirectory() {
-  // Next to the stacks, so it lives on the same persisted volume.
-  const stacksRoot = path.isAbsolute(serverEnv.STORE_STACKS_ROOT)
-    ? serverEnv.STORE_STACKS_ROOT
-    : path.resolve(process.cwd(), serverEnv.STORE_STACKS_ROOT);
-  return path.join(path.dirname(stacksRoot), "wallpapers");
+  // Inside the stacks root, not beside it: in Docker that root is the /stacks
+  // volume and its parent is "/", which no volume keeps. Backups take it too.
+  return path.join(resolveStoreStacksRoot(), ".wallpapers");
 }
 
 // Decodes with sharp (so a non-image fails here), caps the size and re-encodes

@@ -2,12 +2,13 @@ import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-// A fresh folder per run; the service keeps its wallpapers beside the stacks root.
-vi.mock("@/lib/server/env", async () => {
+// A fresh folder per run; the service keeps its wallpapers inside the stacks root.
+vi.mock("@/lib/server/storage/data-root", async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const path = await import("node:path");
-  return { serverEnv: { STORE_STACKS_ROOT: path.join(mkdtempSync(path.join(tmpdir(), "homeio-wallpapers-")), "stacks") } };
+  const root = mkdtempSync(path.join(tmpdir(), "homeio-wallpapers-"));
+  return { resolveStoreStacksRoot: () => root };
 });
 
 import { isCustomWallpaper } from "@/lib/desktop/appearance";
