@@ -3,7 +3,7 @@
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import type { McpKey, McpKeyCreated, McpOverview } from "@/lib/shared/contracts/mcp";
+import type { McpKey, McpKeyCreated, McpOverview, McpScope } from "@/lib/shared/contracts/mcp";
 import { cn } from "@/lib/utils";
 import { throwIfElevationRequired } from "@/modules/auth/elevation/elevation-error";
 import { useElevation } from "@/modules/auth/elevation/elevation-provider";
@@ -11,7 +11,7 @@ import { FIELD, Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/mo
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-// "AI assistants" from the Settings boards: connect one (name, read only),
+// "AI assistants" from the Settings boards: connect one (name, read only or read and act),
 // copy its key once with the config for the assistant, then manage access
 // and see what they looked at.
 
@@ -44,12 +44,15 @@ function endpoint() {
   return typeof window === "undefined" ? "https://homeio.local/api/mcp" : `${window.location.origin}/api/mcp`;
 }
 
+/** Pinned: npx would otherwise run whatever was published last. 0.15.1 is the version tested with Homeio. */
+const MCP_REMOTE = "mcp-remote@0.15.1";
+
 export function mcpConfig(assistant: Assistant, key: string, url = endpoint()) {
   if (assistant === "code") return `claude mcp add --transport http homeio ${url} --header "Authorization: Bearer ${key}"`;
   if (assistant === "other") return `URL:     ${url}\nHeader:  Authorization: Bearer ${key}\nTransport: Streamable HTTP`;
   // Claude Desktop's config only starts local servers: mcp-remote bridges it to this
   // HTTP endpoint and carries the key. Plain http (homeio.local) needs --allow-http.
-  const args = ["-y", "mcp-remote", url, "--header", `Authorization: Bearer ${key}`, ...(url.startsWith("http:") ? ["--allow-http"] : [])];
+  const args = ["-y", MCP_REMOTE, url, "--header", `Authorization: Bearer ${key}`, ...(url.startsWith("http:") ? ["--allow-http"] : [])];
   return JSON.stringify({ mcpServers: { homeio: { command: "npx", args } } }, null, 2);
 }
 
@@ -70,7 +73,27 @@ function ago(iso: string | null) {
   return days === 1 ? "used yesterday" : `used ${days} days ago`;
 }
 
-const TINTS = ["#D97757", "#1A66E0", "#16A34A", "#8B5CF6", "#E08A00"];
+export const SCOPES: { id: McpScope; label: string; sub: string }[] = [
+  { id: "read", label: "Read only", sub: "Server health, apps and their logs, disks, network, security and backups." },
+  {
+    id: "act",
+    label: "Read and act",
+    sub: "Start, stop, restart, install, update and remove apps, run a backup. Each one waits for your OK on this screen.",
+  },
+];
+
+/** "2 assistants can read this server. None can change it." / "… Claude on my Mac can also act, after asking you each time." */
+export function manageSubtitle(keys: McpKey[]) {
+  if (keys.length === 0) return "No assistant can read this server yet.";
+  const actors = keys.filter((key) => key.scope === "act").map((key) => key.name);
+  if (actors.length === 0) {
+    return `${keys.length} ${keys.length === 1 ? "assistant can" : "assistants can"} read this server. None can change it.`;
+  }
+  const names = actors.length === 1 ? actors[0] : `${actors.slice(0, -1).join(", ")} and ${actors.at(-1)}`;
+  return `${keys.length} ${keys.length === 1 ? "assistant" : "assistants"}. ${names} can also act, after asking you each time.`;
+}
+
+export const TINTS = ["#D97757", "#1A66E0", "#16A34A", "#8B5CF6", "#E08A00"];
 
 function Header({ title, sub }: { title: string; sub: string }) {
   return (
@@ -114,6 +137,7 @@ export function AiAssistantsDialog({
   const [chosen, setStep] = useState<"connect" | "key" | "manage" | null>(null);
   const step = chosen ?? startOn;
   const [name, setName] = useState("Claude on my Mac");
+  const [scope, setScope] = useState<McpScope>("read");
   const [created, setCreated] = useState<McpKeyCreated | null>(null);
   const [assistant, setAssistant] = useState<Assistant>("desktop");
 
@@ -125,7 +149,7 @@ export function AiAssistantsDialog({
           await fetch("/api/v1/mcp/keys", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name }),
+            body: JSON.stringify({ name, scope }),
           }),
         ),
       ),
@@ -176,21 +200,27 @@ export function AiAssistantsDialog({
             <div role="radiogroup" aria-label="What it can do" className="flex flex-col gap-2">
               <span className="text-sm font-extrabold">What it can do</span>
               <div className="flex flex-col gap-2.5 sm:flex-row">
-                <label className="flex flex-1 flex-col gap-1.5 rounded-[18px] border-2 border-accent-fill bg-accent-soft px-4 py-3.5">
-                  <span className="flex items-center gap-2 text-[15px] font-extrabold">
-                    <input type="radio" name="scope" defaultChecked className="m-0 accent-[#1A66E0]" />
-                    Read only
-                  </span>
-                  <span className="text-[13px] font-semibold text-fg-2">Server health, apps and their logs, disks, network, security and backups.</span>
-                </label>
-                <label className="flex flex-1 flex-col gap-1.5 rounded-[18px] border-2 border-line px-4 py-3.5 opacity-60">
-                  <span className="flex items-center gap-2 text-[15px] font-extrabold">
-                    <input type="radio" name="scope" disabled className="m-0" />
-                    Read and act
-                    <span className="flex h-[22px] items-center rounded-full bg-surface-2 px-2 text-xs font-extrabold">Later</span>
-                  </span>
-                  <span className="text-[13px] font-semibold text-fg-2">Start, stop and install apps. You confirm each one here first.</span>
-                </label>
+                {SCOPES.map((option) => (
+                  <label
+                    key={option.id}
+                    className={cn(
+                      "flex flex-1 cursor-pointer flex-col gap-1.5 rounded-[18px] border-2 px-4 py-3.5",
+                      scope === option.id ? "border-accent-fill bg-accent-soft" : "border-line",
+                    )}
+                  >
+                    <span className="flex items-center gap-2 text-[15px] font-extrabold">
+                      <input
+                        type="radio"
+                        name="scope"
+                        checked={scope === option.id}
+                        onChange={() => setScope(option.id)}
+                        className="m-0 accent-[#1A66E0]"
+                      />
+                      {option.label}
+                    </span>
+                    <span className="text-[13px] font-semibold text-fg-2">{option.sub}</span>
+                  </label>
+                ))}
               </div>
             </div>
             <div className="flex items-start gap-3 rounded-[18px] bg-bg px-4 py-3.5">
@@ -265,11 +295,7 @@ export function AiAssistantsDialog({
           <>
             <Header
               title="AI assistants"
-              sub={
-                count === 0
-                  ? "No assistant can read this server yet."
-                  : `${count} ${count === 1 ? "assistant can" : "assistants can"} read this server. None can change it.`
-              }
+              sub={manageSubtitle(keys)}
             />
             <div className="flex items-center gap-3">
               <span className="flex flex-1 flex-col">
@@ -296,7 +322,7 @@ export function AiAssistantsDialog({
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-[15px] font-extrabold">{key.name}</span>
                       <span className="truncate text-[13px] font-semibold text-fg-2">
-                        {["Read only", ago(key.lastUsedAt), key.requestsToday ? `${key.requestsToday} requests today` : null, `key …${key.keyHint}`]
+                        {[key.scope === "act" ? "Read and act" : "Read only", ago(key.lastUsedAt), key.requestsToday ? `${key.requestsToday} requests today` : null, `key …${key.keyHint}`]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
@@ -332,6 +358,7 @@ export function AiAssistantsDialog({
                 className={SECONDARY_BUTTON}
                 onClick={() => {
                   setName("Claude on my Mac");
+                  setScope("read");
                   setStep("connect");
                 }}
               >

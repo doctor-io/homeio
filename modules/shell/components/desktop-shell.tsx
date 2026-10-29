@@ -69,6 +69,7 @@ import { SessionLoadingScreen } from "./session-loading-screen";
 import { Terminal, type TerminalAttachRequest } from "./terminal";
 import { UpdateRecoveryScreen } from "./update-recovery-screen";
 import { Taskbar, type TaskbarPanel } from "./taskbar";
+import { AiApprovalDialog } from "./ai-approval-dialog";
 import { Window } from "./window";
 
 type DesktopWindowBody = {
@@ -776,6 +777,8 @@ function DesktopShellInner() {
         </div>
       ) : null}
 
+      {/* Not over the lock screen: whoever is at a locked screen may not be the owner. */}
+      {isLocked ? null : <AiApprovalDialog />}
       <Taskbar
         pinned={pinnedEntries}
         others={otherEntries}

@@ -4,11 +4,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { desc, eq, gt, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { mcpActivity, mcpKeys, settings } from "@/lib/server/db/schema";
-import type { McpActivityEntry, McpKey } from "@/lib/shared/contracts/mcp";
+import type { McpActivityEntry, McpKey, McpScope } from "@/lib/shared/contracts/mcp";
+
+const scopeOf = (value: string): McpScope => (value === "act" ? "act" : "read");
 
 // Keys for AI assistants (Settings › Integrations › AI assistants). The key is
 // shown once when it is made; only its SHA-256 is stored, so a leaked database
-// does not leak working keys. Read-only is the only scope for now.
+// does not leak working keys. The scope (read, or read and act) is set when the
+// key is made and never changes: acting needs a new key.
 
 const PREFIX = "hio_mcp_";
 const ACTIVITY_DAYS = 7;
@@ -42,7 +45,7 @@ export async function listMcpKeys(): Promise<McpKey[]> {
     id: row.id,
     name: row.name,
     keyHint: row.keyHint,
-    scope: "read",
+    scope: scopeOf(row.scope),
     createdAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     requestsToday: today.get(row.id) ?? 0,
@@ -50,12 +53,12 @@ export async function listMcpKeys(): Promise<McpKey[]> {
 }
 
 /** Makes a key; the returned `key` is the only time it exists in clear. */
-export async function createMcpKey(name: string): Promise<{ key: string; record: McpKey }> {
+export async function createMcpKey(name: string, scope: McpScope = "read"): Promise<{ key: string; record: McpKey }> {
   const key = PREFIX + randomBytes(24).toString("hex");
   const id = randomBytes(9).toString("base64url");
   const [row] = await db
     .insert(mcpKeys)
-    .values({ id, name: name.trim().slice(0, 80) || "AI assistant", keyHash: hash(key), keyHint: key.slice(-4) })
+    .values({ id, name: name.trim().slice(0, 80) || "AI assistant", keyHash: hash(key), keyHint: key.slice(-4), scope })
     .returning();
   return {
     key,
@@ -63,7 +66,7 @@ export async function createMcpKey(name: string): Promise<{ key: string; record:
       id: row.id,
       name: row.name,
       keyHint: row.keyHint,
-      scope: "read",
+      scope: scopeOf(row.scope),
       createdAt: row.createdAt.toISOString(),
       lastUsedAt: null,
       requestsToday: 0,

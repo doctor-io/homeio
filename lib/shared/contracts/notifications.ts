@@ -1,3 +1,5 @@
+import type { McpApproval } from "@/lib/shared/contracts/mcp";
+
 /**
  * Security notifications are recognised by title, because the server writes
  * them without knowing the viewer's preferences — a failed sign-in has no
@@ -24,4 +26,6 @@ export type NotificationsListResponse = {
 export type NotificationSseEvent =
   | { type: "notification.created"; notification: NotificationRecord }
   | { type: "notification.read-all" }
-  | { type: "notification.cleared" };
+  | { type: "notification.cleared" }
+  /** The AI assistants' requests still waiting for an answer, sent whole on every change. */
+  | { type: "mcp.approvals"; pending: McpApproval[] };

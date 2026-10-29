@@ -1,6 +1,7 @@
 "use client";
 
 import type { NotificationRecord, NotificationSseEvent } from "@/lib/shared/contracts/notifications";
+import { MCP_APPROVALS_QUERY_KEY } from "@/modules/system/hooks/useMcpApprovals";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -57,12 +58,23 @@ export function useNotifications() {
       queryClient.setQueryData<NotificationRecord[]>(queryKeys.notifications, []);
     };
 
+    const handleApprovals = (event: MessageEvent) => {
+      try {
+        const payload = JSON.parse(event.data) as NotificationSseEvent;
+        if (payload.type === "mcp.approvals") queryClient.setQueryData(MCP_APPROVALS_QUERY_KEY, payload.pending);
+      } catch {
+        // ignore parse errors
+      }
+    };
+
     source.addEventListener("notification.created", handleCreated);
+    source.addEventListener("mcp.approvals", handleApprovals);
     source.addEventListener("notification.read-all", handleReadAll);
     source.addEventListener("notification.cleared", handleCleared);
 
     return () => {
       source.removeEventListener("notification.created", handleCreated);
+      source.removeEventListener("mcp.approvals", handleApprovals);
       source.removeEventListener("notification.read-all", handleReadAll);
       source.removeEventListener("notification.cleared", handleCleared);
       source.close();

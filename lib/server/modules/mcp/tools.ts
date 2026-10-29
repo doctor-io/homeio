@@ -58,7 +58,7 @@ function describeStatus(app: InstalledApp) {
   return app.status;
 }
 
-async function findApp(query: unknown) {
+export async function findApp(query: unknown) {
   const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
   if (!needle) throw new McpToolError("Say which app: its id or name, as apps_list shows them.");
   const apps = await listInstalledApps();

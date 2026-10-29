@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 });
   }
-  const reply = await handleMcpMessage(body, key.id);
+  const reply = await handleMcpMessage(body, { id: key.id, name: key.name, scope: key.scope === "act" ? "act" : "read" });
   return reply === null ? new Response(null, { status: 202 }) : Response.json(reply, { headers: { "Cache-Control": "no-store" } });
 }
 
