@@ -59,6 +59,7 @@ import { SnapLayer } from "@/modules/shell/components/snap-layer";
 import { snapStore } from "@/modules/shell/window-manager/snap";
 import { toast } from "sonner";
 import { ConnectionLostScreen } from "./connection-lost-screen";
+import { DesktopMenu } from "./desktop-menu";
 import { DesktopWallpaper } from "./desktop-wallpaper";
 import { Launcher } from "./launcher";
 import { SignInScreen } from "./sign-in-screen";
@@ -624,11 +625,20 @@ function DesktopShellInner() {
       // that drop the dvh declaration.
       style={{ height: "100dvh" }}
     >
-      <DesktopWallpaper
-        src={resolveWallpaperSrc(appearance.wallpaper, resolvedTheme)}
-        ready={isAppearanceLoaded}
-        animate={appearance.animationsEnabled}
-      />
+      <DesktopMenu
+        wallpapers={wallpapers}
+        current={appearance.wallpaper}
+        widgetsEnabled={appearance.widgetsEnabled}
+        onSelectWallpaper={(wallpaper) => updateAppearance({ wallpaper })}
+        onToggleWidgets={(widgetsEnabled) => updateAppearance({ widgetsEnabled })}
+        onOpenSettings={openSettingsSection}
+      >
+        <DesktopWallpaper
+          src={resolveWallpaperSrc(appearance.wallpaper, resolvedTheme)}
+          ready={isAppearanceLoaded}
+          animate={appearance.animationsEnabled}
+        />
+      </DesktopMenu>
 
       {currentUser?.isDemoMode && (
         <div className="absolute top-6 left-6 z-50 flex items-center gap-2 rounded-full bg-glass-strong px-3.5 py-2 text-sm font-bold shadow-[var(--shadow-card)] backdrop-blur-xl">

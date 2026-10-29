@@ -72,6 +72,7 @@ export {
   GripVerticalIcon,
   HardDrive,
   Home,
+  Image,
   Info,
   LayoutGrid,
   Menu,

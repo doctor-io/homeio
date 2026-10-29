@@ -96,6 +96,14 @@ const fontSizes: DesktopFontSize[] = ["compact", "default", "large", "extra-larg
 const accentValues = new Set(ACCENT_COLORS.map((c) => c.value))
 const wallpaperValues = new Set(WALLPAPER_OPTIONS.map((w) => w.src))
 
+/** Where an uploaded wallpaper is served; the name is a random UUID per upload. */
+export const CUSTOM_WALLPAPER_PATH_PREFIX = "/api/v1/settings/wallpaper/"
+const customWallpaperPattern = /^\/api\/v1\/settings\/wallpaper\/[0-9a-f-]{36}\.webp$/
+
+export function isCustomWallpaper(value: string) {
+  return customWallpaperPattern.test(value)
+}
+
 export const AUTO_ACCENT_VALUE = "auto"
 
 function isDesktopTheme(value: unknown): value is DesktopTheme {
@@ -153,7 +161,7 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
         ? value.accentColor
         : DEFAULT_APPEARANCE_SETTINGS.accentColor,
     wallpaper:
-      typeof value.wallpaper === "string" && wallpaperValues.has(value.wallpaper)
+      typeof value.wallpaper === "string" && (wallpaperValues.has(value.wallpaper) || isCustomWallpaper(value.wallpaper))
         ? value.wallpaper
         : DEFAULT_APPEARANCE_SETTINGS.wallpaper,
     radius: sanitizeRadius(value.radius),

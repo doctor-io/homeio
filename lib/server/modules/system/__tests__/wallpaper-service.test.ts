@@ -1,0 +1,45 @@
+import sharp from "sharp";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+// A fresh folder per run; the service keeps its wallpapers beside the stacks root.
+vi.mock("@/lib/server/env", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  return { serverEnv: { STORE_STACKS_ROOT: path.join(mkdtempSync(path.join(tmpdir(), "homeio-wallpapers-")), "stacks") } };
+});
+
+import { isCustomWallpaper } from "@/lib/desktop/appearance";
+import {
+  deleteCustomWallpaper,
+  listCustomWallpapers,
+  readCustomWallpaper,
+  saveCustomWallpaper,
+} from "@/lib/server/modules/system/wallpaper-service";
+
+describe("wallpaper service", () => {
+  it("re-encodes an upload, lists it, serves it and deletes it", async () => {
+    const png = await sharp({ create: { width: 64, height: 40, channels: 3, background: "#1A66E0" } }).png().toBuffer();
+    const src = await saveCustomWallpaper(png);
+
+    expect(isCustomWallpaper(src)).toBe(true);
+    expect(await listCustomWallpapers()).toEqual([src]);
+
+    const name = src.split("/").pop() as string;
+    const served = await readCustomWallpaper(name);
+    expect((await sharp(served as Buffer).metadata()).format).toBe("webp");
+
+    expect(await deleteCustomWallpaper(name)).toBe(true);
+    expect(await listCustomWallpapers()).toEqual([]);
+  });
+
+  it("refuses a file that is not an image", async () => {
+    await expect(saveCustomWallpaper(Buffer.from("not an image"))).rejects.toThrow();
+  });
+
+  it("never reads or deletes outside its own names", async () => {
+    expect(await readCustomWallpaper("../../etc/passwd")).toBeNull();
+    expect(await deleteCustomWallpaper("../stacks")).toBe(false);
+  });
+});

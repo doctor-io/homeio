@@ -1,6 +1,7 @@
 "use client";
 
 import type { AccentColorOption, AppearanceSettings, DesktopTheme, WallpaperOption } from "@/lib/desktop/appearance";
+import { useCustomWallpapers } from "@/hooks/useCustomWallpapers";
 import { cn } from "@/lib/utils";
 import { Card, CardGrid, Row, RowSwitch } from "@/modules/settings/components/settings-parts";
 
@@ -37,6 +38,12 @@ export function AppearanceSection({
   accentOptions: AccentColorOption[];
   onAppearanceChange: (patch: Partial<AppearanceSettings>) => void;
 }) {
+  // Photos uploaded from the desktop's right-click menu, newest first.
+  const uploaded: WallpaperOption[] = useCustomWallpapers().wallpapers.map((src, index, all) => ({
+    id: src,
+    name: `Your photo ${all.length - index}`,
+    src,
+  }));
   return (
     <CardGrid>
       <Card title="Theme" wide>
@@ -67,7 +74,7 @@ export function AppearanceSection({
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
             <span className="text-[13px] font-bold text-fg-2">Wallpaper</span>
             <div className="-m-1 flex gap-2.5 overflow-x-auto p-1">
-              {wallpaperOptions.map((wallpaper) => {
+              {[...uploaded, ...wallpaperOptions].map((wallpaper) => {
                 const pressed = appearance.wallpaper === wallpaper.src;
                 return (
                   <button
