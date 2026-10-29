@@ -1,7 +1,9 @@
 "use client";
 
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { WeatherLocation } from "@/lib/desktop/appearance";
 import { formatShortTime } from "@/lib/desktop/clock-format";
+import { describeWeatherLocation, WeatherLocationDialog } from "@/modules/settings/components/sections/weather-location-dialog";
 import { useDiskMonitor } from "@/modules/system/hooks/useDiskMonitor";
 import { useServerInfo } from "@/modules/system/hooks/useServerInfo";
 import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
@@ -177,16 +179,20 @@ function TimezoneDialog({
 export function GeneralSection({
   backend,
   preferences,
+  weatherLocation,
+  onWeatherLocationChange,
   onOpenSection,
 }: {
   backend: SettingsBackend;
   preferences: DesktopPreferencesApi;
+  weatherLocation: WeatherLocation | null;
+  onWeatherLocationChange: (value: WeatherLocation | null) => void;
   onOpenSection: (id: SettingsSectionId) => void;
 }) {
   const { data: metrics } = useSystemMetrics();
   const { data: info } = useServerInfo();
   const disks = useDiskMonitor(true);
-  const [dialog, setDialog] = useState<"name" | "timezone" | null>(null);
+  const [dialog, setDialog] = useState<"name" | "timezone" | "weather" | null>(null);
 
   const hostname = backend.generalPreferences.hostname || backend.general.hostname;
   // macOS hostnames already end in .local; the mDNS name doesn't repeat it.
@@ -274,6 +280,13 @@ export function GeneralSection({
               onChange={(on) => preferences.setTimeFormat(on ? "24h" : "12h")}
             />
           </Row>
+          <Row
+            icon="cloud-on-demand"
+            label="Weather location"
+            hint={weatherLocation ? `${describeWeatherLocation(weatherLocation)} · the same for every browser` : "Not set · each browser asks for its own"}
+          >
+            <RowButton onClick={() => setDialog("weather")}>{weatherLocation ? "Change" : "Set"}</RowButton>
+          </Row>
         </Card>
         <Card title="Homeio" wide>
           <Tiles>
@@ -291,6 +304,9 @@ export function GeneralSection({
       </CardGrid>
       {dialog === "name" ? (
         <HostnameDialog current={hostname} open onOpenChange={(open) => !open && setDialog(null)} backend={backend} />
+      ) : null}
+      {dialog === "weather" ? (
+        <WeatherLocationDialog value={weatherLocation} open onOpenChange={(open) => !open && setDialog(null)} onSave={onWeatherLocationChange} />
       ) : null}
       {dialog === "timezone" ? <TimezoneDialog open onOpenChange={(open) => !open && setDialog(null)} backend={backend} /> : null}
     </>

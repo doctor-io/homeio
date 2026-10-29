@@ -54,13 +54,18 @@ const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 export function CalendarWeatherPanel({
   className,
   state = "open",
+  onSetLocation,
 }: {
   className?: string;
+  /** Opens Settings › General, where the server-wide location is chosen. */
+  onSetLocation?: () => void;
   /** For the open and close animation, which has to live on this element:
    *  an animated parent would cut the panel's backdrop blur. */
   state?: "open" | "closed";
 }) {
-  const { data: weather } = useCurrentWeather();
+  const { data: weather, isError, hasLocation, locationPending } = useCurrentWeather();
+  // Why there is no weather; nothing while it is still on its way.
+  const problem = weather ? null : isError ? "failed" : !hasLocation && !locationPending ? "no-location" : null;
   const [now, setNow] = useState(() => new Date());
   const { timeFormat } = useDesktopPreferences().preferences;
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
@@ -98,41 +103,65 @@ export function CalendarWeatherPanel({
         <span className="text-[13px] font-bold text-fg-2">{timeZone.replace(/_/g, " ")}</span>
       </div>
 
-      <div className="flex flex-col gap-3.5 rounded-[22px] bg-surface p-4 shadow-[var(--shadow-hairline)]">
-        <div className="flex items-center gap-3.5">
-          <WeatherGlyph code={weather?.current.weatherCode ?? null} className="size-11 text-warn" />
-          <span className="flex flex-1 flex-col">
-            <span className="text-[40px] leading-none font-extrabold tracking-[-0.03em]">
-              {degrees(weather?.current.temperatureC)}
-            </span>
-            <span className="text-sm font-bold text-fg-2">
-              {weather
-                ? `${weather.current.condition} · feels like ${degrees(weather.current.feelsLikeC)}`
-                : "Weather needs your location"}
-            </span>
-          </span>
-          <span className="flex flex-col items-end gap-0.5 text-[13px] font-bold text-fg-2">
-            <span>High {degrees(weather?.dailyForecast[0]?.tempMaxC)}</span>
-            <span>Low {degrees(weather?.dailyForecast[0]?.tempMinC)}</span>
-            {typeof weather?.current.windSpeedKph === "number" ? (
-              <span>Wind {Math.round(weather.current.windSpeedKph)} km/h</span>
-            ) : null}
-          </span>
-        </div>
-        {forecast.length > 0 ? (
-          <div className="flex justify-between border-t border-line pt-3">
-            {forecast.map((day) => (
-              <span key={day.date} className="flex flex-col items-center gap-1.5 text-xs font-bold">
-                <span className="text-fg-2">
-                  {new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
-                </span>
-                <WeatherGlyph code={day.weatherCode} className="size-5 text-fg-2" />
-                <span className="text-sm font-extrabold">{degrees(day.tempMaxC)}</span>
+      {problem ? (
+        <>
+          <div className="flex items-center gap-3.5 rounded-[22px] bg-surface p-4 shadow-[var(--shadow-hairline)]">
+            <svg viewBox="0 0 48 48" className="size-14 shrink-0 text-fg-3" aria-hidden="true">
+              <path d="M14 38h22a8 8 0 0 0 1-15.9A11 11 0 0 0 14.4 26 6 6 0 0 0 14 38z" fill="none" stroke="currentColor" strokeWidth="2.4" strokeDasharray="4 3" />
+              <path d="M10 10l28 28" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+            </svg>
+            <span className="flex flex-col gap-0.5">
+              <span className="text-base font-extrabold">{problem === "failed" ? "Weather unavailable" : "No weather yet"}</span>
+              <span className="text-[13px] leading-snug font-semibold text-fg-2">
+                {problem === "failed"
+                  ? "This browser couldn’t reach the weather service. Check its internet connection, or pick another place."
+                  : "This browser didn’t share where it is. Set one place for the whole server and every browser shows its weather."}
               </span>
-            ))}
+            </span>
           </div>
-        ) : null}
-      </div>
+          {onSetLocation ? (
+            <button type="button" onClick={onSetLocation} className="-mt-1 h-[38px] self-start rounded-full bg-accent-fill px-4 text-sm font-extrabold text-white">
+              Set a location
+            </button>
+          ) : null}
+        </>
+      ) : (
+        <div className="flex flex-col gap-3.5 rounded-[22px] bg-surface p-4 shadow-[var(--shadow-hairline)]">
+          <div className="flex items-center gap-3.5">
+            <WeatherGlyph code={weather?.current.weatherCode ?? null} className="size-11 text-warn" />
+            <span className="flex flex-1 flex-col">
+              <span className="text-[40px] leading-none font-extrabold tracking-[-0.03em]">
+                {degrees(weather?.current.temperatureC)}
+              </span>
+              <span className="text-sm font-bold text-fg-2">
+                {weather
+                  ? `${weather.current.condition} · feels like ${degrees(weather.current.feelsLikeC)}`
+                  : "Weather needs your location"}
+              </span>
+            </span>
+            <span className="flex flex-col items-end gap-0.5 text-[13px] font-bold text-fg-2">
+              <span>High {degrees(weather?.dailyForecast[0]?.tempMaxC)}</span>
+              <span>Low {degrees(weather?.dailyForecast[0]?.tempMinC)}</span>
+              {typeof weather?.current.windSpeedKph === "number" ? (
+                <span>Wind {Math.round(weather.current.windSpeedKph)} km/h</span>
+              ) : null}
+            </span>
+          </div>
+          {forecast.length > 0 ? (
+            <div className="flex justify-between border-t border-line pt-3">
+              {forecast.map((day) => (
+                <span key={day.date} className="flex flex-col items-center gap-1.5 text-xs font-bold">
+                  <span className="text-fg-2">
+                    {new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
+                  </span>
+                  <WeatherGlyph code={day.weatherCode} className="size-5 text-fg-2" />
+                  <span className="text-sm font-extrabold">{degrees(day.tempMaxC)}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">

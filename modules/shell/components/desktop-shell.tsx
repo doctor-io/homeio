@@ -709,7 +709,7 @@ function DesktopShellInner() {
 
       {calendar.mounted ? (
         <div className="absolute right-3 bottom-[92px] z-[250]">
-          <CalendarWeatherPanel state={calendar.state} className="origin-[85%_100%]" />
+          <CalendarWeatherPanel state={calendar.state} className="origin-[85%_100%]" onSetLocation={() => openSettingsSection("general")} />
         </div>
       ) : null}
 
