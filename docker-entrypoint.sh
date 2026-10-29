@@ -57,6 +57,13 @@ if [ -z "${AUTH_SESSION_SECRET:-}" ] || [ "${AUTH_SESSION_SECRET}" = "${PLACEHOL
 fi
 export AUTH_SESSION_SECRET
 
+# Uploaded wallpapers live in the stacks volume, which Docker creates owned by
+# root; the app runs as $APP_USER and could not make the folder itself.
+if [ "$(id -u)" = "0" ]; then
+  WALLPAPER_DIR="${STORE_STACKS_ROOT:-/stacks}/.wallpapers"
+  mkdir -p "$WALLPAPER_DIR" 2>/dev/null && chown "$APP_USER" "$WALLPAPER_DIR" 2>/dev/null || true
+fi
+
 # Default V8 heap cap is generous for amd64 (1.5 GB) but exceeds the
 # total RAM of a Pi 3 (1 GB). Apply a Pi-friendly default unless the
 # operator overrides via NODE_OPTIONS.
