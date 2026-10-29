@@ -270,30 +270,36 @@ export function RowButton({
   children,
   tone = "default",
   onClick,
+  href,
   disabled,
   title,
 }: {
   children: ReactNode;
   tone?: "default" | "primary" | "danger";
   onClick?: () => void;
+  /** Opens in a new tab, for rows that lead out of Homeio. */
+  href?: string;
   disabled?: boolean;
   title?: string;
 }) {
+  const className = cn(
+    "h-[34px] shrink-0 rounded-full px-3.5 text-[13px] font-extrabold whitespace-nowrap disabled:opacity-50",
+    href && "inline-flex items-center",
+    tone === "primary"
+      ? "bg-accent-fill text-white hover:brightness-110"
+      : tone === "danger"
+        ? "bg-danger-soft text-danger-ink hover:brightness-95"
+        : "bg-surface-2 text-fg hover:bg-surface-3",
+  );
+  if (href) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" title={title} className={className}>
+        {children}
+      </a>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className={cn(
-        "h-[34px] shrink-0 rounded-full px-3.5 text-[13px] font-extrabold whitespace-nowrap disabled:opacity-50",
-        tone === "primary"
-          ? "bg-accent-fill text-white hover:brightness-110"
-          : tone === "danger"
-            ? "bg-danger-soft text-danger-ink hover:brightness-95"
-            : "bg-surface-2 text-fg hover:bg-surface-3",
-      )}
-    >
+    <button type="button" onClick={onClick} disabled={disabled} title={title} className={className}>
       {children}
     </button>
   );

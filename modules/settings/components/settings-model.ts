@@ -30,7 +30,8 @@ export type SettingsSectionId =
   | "security"
   | "notifications"
   | "power"
-  | "advanced";
+  | "advanced"
+  | "about";
 
 export type SettingsSection = {
   id: SettingsSectionId;
@@ -56,6 +57,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "notifications", label: "Notifications", group: "Access", icon: "do-not-disturb" },
   { id: "power", label: "Power", group: "Danger zone", icon: "power-off" },
   { id: "advanced", label: "Advanced", group: "Danger zone", icon: "advanced" },
+  { id: "about", label: "About Homeio", group: "Homeio", icon: "homeio-box" },
 ];
 
 /** Stable identity, so consumers can pass it to hook dependency arrays. */
@@ -67,7 +69,7 @@ export function isSettingsSectionId(value: string | null | undefined): value is 
 
 /** Words that find a section from the sidebar search besides its name. */
 export const SETTINGS_SEARCH_WORDS: Record<SettingsSectionId, string> = {
-  general: "name hostname time zone timezone language hardware processor memory about version",
+  general: "name hostname time zone timezone language hardware processor memory clock weather",
   appearance: "theme dark light wallpaper accent colour color taskbar widgets motion transparency",
   updates: "update upgrade version release apps channel",
   network: "ip address dns router gateway tailscale cloudflare tunnel domain wifi ethernet",
@@ -81,6 +83,7 @@ export const SETTINGS_SEARCH_WORDS: Record<SettingsSectionId, string> = {
   notifications: "alerts push ntfy phone thresholds",
   power: "restart reboot shut down shutdown reset erase factory",
   advanced: "logs terminal telemetry usage stats ssh",
+  about: "about version release notes github discord community sponsor support coffee source code licence license",
 };
 
 export function matchesSettingsSearch(section: SettingsSection, query: string) {

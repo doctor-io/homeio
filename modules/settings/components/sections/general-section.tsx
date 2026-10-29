@@ -296,8 +296,7 @@ export function GeneralSection({
               sub={upToDate ? `${version} · up to date` : `${updates.latestVersion} is ready`}
               onClick={() => onOpenSection("updates")}
             />
-            <Tile icon="category-developer" title="Source code" sub="GitHub · AGPL-3.0" href={REPO} />
-            <Tile icon="heart" title="Support Homeio" sub="Sponsor the project" href="https://github.com/sponsors/doctor-io" />
+            <Tile icon="homeio-box" title="About Homeio" sub="Community, source code and support" onClick={() => onOpenSection("about")} />
             <Tile icon="bug" title="Report a problem" sub="Opens an issue on GitHub" href={`${REPO}/issues/new`} />
           </Tiles>
         </Card>

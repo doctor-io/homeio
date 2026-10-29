@@ -6,6 +6,7 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
 import type { AccentColorOption, AppearanceSettings, WallpaperOption } from "@/lib/desktop/appearance";
 import { cn } from "@/lib/utils";
+import { AboutSection } from "@/modules/settings/components/sections/about-section";
 import { AdvancedSection } from "@/modules/settings/components/sections/advanced-section";
 import { AppearanceSection } from "@/modules/settings/components/sections/appearance-section";
 import { BackupAction, BackupSection } from "@/modules/settings/components/sections/backup-section";
@@ -196,6 +197,7 @@ export function SettingsPanel({
     notifications: () => <NotificationsSection preferences={preferences} isDemoMode={isDemoMode} />,
     power: () => <PowerSection backend={backend} isDemoMode={isDemoMode} />,
     advanced: () => <AdvancedSection onOpenTerminal={onOpenTerminal} />,
+    about: () => <AboutSection backend={backend} />,
   };
 
   return (
