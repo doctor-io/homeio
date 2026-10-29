@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   Globe,
+  Pencil,
   Play,
   RotateCcw,
   ScrollText,
@@ -33,6 +34,7 @@ import {
 } from "@/modules/apps/components/app-grid-controller";
 import { resolveAppActionTarget, type AppActionTarget, type AppItem } from "@/modules/apps/components/app-grid-presenters";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
+import { ContainerCustomizeDialog } from "@/modules/apps/components/container-customize-dialog";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { appStatusView } from "@/modules/apps/lib/app-status";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
@@ -91,6 +93,9 @@ function matches(text: string, query: string) {
   return text.toLowerCase().includes(query.toLowerCase());
 }
 
+/** The menu's own actions on top of the app grid's: tabs of the app window, and the rename dialog. */
+type LauncherAppAction = AppGridMenuAction | "network" | "customize";
+
 export function Launcher({
   state,
   settingsSections,
@@ -108,6 +113,8 @@ export function Launcher({
   // The highlighted result, so Tab can jump to the best match's actions.
   const [highlighted, setHighlighted] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  // A container Homeio did not deploy, whose name, icon and link are being changed.
+  const [customizing, setCustomizing] = useState<AppItem | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const controller = useAppGridController({
     onOpenTerminal: (target) => {
@@ -142,7 +149,11 @@ export function Launcher({
   const tools = DESKTOP_WINDOWS.filter((spec) => spec.inLauncher);
   const trimmed = query.trim();
 
-  function runAppAction(app: AppItem, action: AppGridMenuAction | "network") {
+  function runAppAction(app: AppItem, action: LauncherAppAction) {
+    if (action === "customize") {
+      setCustomizing(app);
+      return;
+    }
     // Settings, network and logs are tabs of the app window now.
     const tab: AppWindowTab | null =
       action === "settings" ? "settings" : action === "network" ? "network" : action === "logs" ? "logs" : null;
@@ -349,6 +360,18 @@ export function Launcher({
         )}
       </Command>
 
+      {customizing?.containerName ? (
+        <ContainerCustomizeDialog
+          containerName={customizing.containerName}
+          current={{
+            displayName: customizing.name !== customizing.containerName ? customizing.name : null,
+            iconUrl: customizing.logoUrl,
+            dashboardUrl: customizing.webUiUrl,
+          }}
+          open
+          onOpenChange={(open) => !open && setCustomizing(null)}
+        />
+      ) : null}
       <UninstallAppDialog
         open={controller.uninstallDialogOpen}
         appName={controller.uninstallDialogAppName}
@@ -377,7 +400,7 @@ function AppLauncherTile({
   tone: "ok" | "neutral" | "info" | "warn" | "danger";
   busy: boolean;
   onOpen: () => void;
-  onAction: (action: AppGridMenuAction | "network") => void;
+  onAction: (action: LauncherAppAction) => void;
 }) {
   const running = app.status === "running" || app.status === "partial";
   const hasUrl = Boolean(app.webUiUrl || app.webUiPort);
@@ -413,7 +436,7 @@ function AppLauncherTile({
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[15px] font-extrabold">{app.name}</span>
             <span className="truncate text-[12.5px] font-semibold text-fg-2">
-              {address ? `${label} · ${address}` : label}
+              {managed ? (address ? `${label} · ${address}` : label) : `${label} · not deployed by Homeio`}
             </span>
           </span>
           <StatusDot tone={tone} pulse={tone === "ok"} />
@@ -422,17 +445,26 @@ function AppLauncherTile({
           <ExternalLink /> Open
           <ContextMenuShortcut>Enter</ContextMenuShortcut>
         </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem disabled={busy} onSelect={() => onAction("restart")}>
-          <RotateCcw /> Restart
-        </ContextMenuItem>
-        {running ? (
-          <ContextMenuItem disabled={busy} onSelect={() => onAction("stop")}>
-            <Square /> Stop
-          </ContextMenuItem>
+        {managed ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem disabled={busy} onSelect={() => onAction("restart")}>
+              <RotateCcw /> Restart
+            </ContextMenuItem>
+            {running ? (
+              <ContextMenuItem disabled={busy} onSelect={() => onAction("stop")}>
+                <Square /> Stop
+              </ContextMenuItem>
+            ) : (
+              <ContextMenuItem disabled={busy} onSelect={() => onAction("start")}>
+                <Play /> Start
+              </ContextMenuItem>
+            )}
+          </>
         ) : (
-          <ContextMenuItem disabled={busy} onSelect={() => onAction("start")}>
-            <Play /> Start
+          // Restart and stop go through Homeio's own stacks, which this one is not.
+          <ContextMenuItem onSelect={() => onAction("customize")}>
+            <Pencil /> Name, icon and link…
           </ContextMenuItem>
         )}
         {managed && app.updateAvailable ? (
@@ -458,7 +490,7 @@ function AppLauncherTile({
           </>
         ) : null}
         <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("terminal")}>
-          <TerminalSquare /> Terminal
+          <TerminalSquare /> {managed ? "Terminal" : "Open a terminal inside"}
         </ContextMenuItem>
         {managed ? (
           <>
@@ -467,7 +499,14 @@ function AppLauncherTile({
               <Trash2 /> Uninstall…
             </ContextMenuItem>
           </>
-        ) : null}
+        ) : (
+          <>
+            <ContextMenuSeparator />
+            <p className="px-2.5 pt-1 pb-2 text-[12.5px] leading-snug font-semibold text-fg-2">
+              Started outside Homeio, so its settings, updates and uninstall stay with whoever runs it.
+            </p>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -529,7 +568,7 @@ function SearchResults({
   onOpenAppStoreSearch: (input: { search: string; appId?: string }) => void;
   onSelectRecentAction: (action: RecentCommandAction) => void;
   onOpenApp: (app: AppItem) => void;
-  onAppAction: (app: AppItem, action: AppGridMenuAction | "network") => void;
+  onAppAction: (app: AppItem, action: LauncherAppAction) => void;
   onOpenFilesAt: (path: string[]) => void;
 }) {
   const debounced = useDebouncedValue(query, 180);
