@@ -316,6 +316,45 @@ describe("middleware auth guard", () => {
 
     expect(response.status).toBe(200);
   });
+
+  it("shows the login page and drops the cookie when its session is gone", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    vi.spyOn(global, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/api/auth/me")
+        ? new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 })
+        : new Response(JSON.stringify({ data: { hasUsers: true } }), { status: 200 }),
+    );
+    const token = createToken("deleted-session", Math.floor(Date.now() / 1000) + 3600, secret);
+
+    const response = await proxy(
+      new NextRequest("http://localhost/login?next=%2F", {
+        headers: { cookie: `homeio_session=${token}` },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.cookies.get("homeio_session")?.value).toBe("");
+  });
+
+  it("still sends a live session from the login page to the desktop", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    vi.spyOn(global, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/api/auth/me")
+        ? new Response(JSON.stringify({ data: { id: "u1" } }), { status: 200 })
+        : new Response(JSON.stringify({ data: { hasUsers: true } }), { status: 200 }),
+    );
+    const token = createToken("session-1", Math.floor(Date.now() / 1000) + 3600, secret);
+
+    const response = await proxy(
+      new NextRequest("http://localhost/login", {
+        headers: { cookie: `homeio_session=${token}` },
+      }),
+    );
+
+    expect(response.status).toBe(307);
+    expect(new URL(response.headers.get("location") ?? "").pathname).toBe("/");
+  });
 });
 
 describe("shared caching", () => {

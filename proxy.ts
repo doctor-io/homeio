@@ -112,6 +112,19 @@ export async function verifySessionTokenInMiddleware(
   return safeEqual(expected, parsed.signature);
 }
 
+async function isSessionLive(request: NextRequest) {
+  try {
+    const response = await fetch(new URL("/api/auth/me", request.url), {
+      headers: { cookie: request.headers.get("cookie") ?? "" },
+      cache: "no-store",
+    });
+    return response.status !== 401;
+  } catch {
+    // Can't tell: keep the old behaviour and trust the signature.
+    return true;
+  }
+}
+
 async function hasUsersInDb(request: NextRequest, { fresh = false } = {}) {
   if (!fresh && authStatusCache && authStatusCache.expiresAt > Date.now()) {
     return authStatusCache.hasUsers;
@@ -266,6 +279,17 @@ async function route(request: NextRequest) {
 
         return clearSessionCookie(
           NextResponse.redirect(new URL("/register", request.url)),
+        );
+      }
+
+      // The signature alone can't tell that the session was deleted (signed out
+      // elsewhere, database reset). Sending such a cookie to / would bounce
+      // / -> /login -> / forever, so on the login pages ask the database.
+      if (!(await isSessionLive(request))) {
+        return clearSessionCookie(
+          pathname === expectedPublicPath
+            ? NextResponse.next()
+            : NextResponse.redirect(new URL(expectedPublicPath, request.url)),
         );
       }
 
