@@ -6,6 +6,7 @@ import type { SystemSecurityPolicy, SystemSecuritySettings } from "@/lib/shared/
 import {
   Card,
   CardGrid,
+  Chip,
   Field,
   FIELD,
   Gallery,
@@ -24,6 +25,9 @@ import {
   isMaxRetriesValid,
   type SettingsBackend,
 } from "@/modules/settings/components/settings-model";
+import type { SignInEvent } from "@/lib/shared/contracts/auth";
+import { deviceName, isHomeioApp, networkOf, seenLabel } from "@/modules/settings/components/sections/users-section";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 type Editing = "firewall" | "fail2ban";
@@ -191,11 +195,44 @@ export function SecuritySection({ backend, isDemoMode }: { backend: SettingsBack
             <GalleryItem icon="backup-code" title="Passkey" sub="Sign in without a password" chip="Roadmap" tone="info" />
           </Gallery>
         </Card>
-        <Card title="Recent sign-ins" wide roadmap>
-          <Row icon="settings-general" label="Who signed in, and from where" hint="With the addresses the intrusion prevention blocked" disabled />
+        <Card title="Recent sign-ins" wide>
+          <RecentSignIns />
         </Card>
       </CardGrid>
       {editing ? <SecurityDialog key={editing} editing={editing} backend={backend} onOpenChange={(open) => !open && setEditing(null)} /> : null}
+    </>
+  );
+}
+
+const OUTCOME: Record<SignInEvent["outcome"], "ok" | "warn" | "bad"> = { success: "ok", failed: "warn", blocked: "bad" };
+
+function RecentSignIns() {
+  const signIns = useQuery({
+    queryKey: ["settings", "sign-ins"],
+    queryFn: async () => {
+      const response = await fetch("/api/v1/auth/sign-ins", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return ((await response.json()) as { data: SignInEvent[] }).data;
+    },
+  });
+  const events = signIns.data ?? [];
+  if (signIns.isSuccess && events.length === 0) {
+    return <Row icon="settings-general" label="No sign-ins yet" hint="Each one appears here, with the attempts that failed" />;
+  }
+  return (
+    <>
+      {events.map((event) => (
+        <Row
+          key={`${event.at}-${event.ip}`}
+          icon={isHomeioApp(event.userAgent) ? "phone" : "settings-general"}
+          label={event.outcome === "success" ? deviceName(event.userAgent) : `“${event.username}” · ${deviceName(event.userAgent)}`}
+          hint={event.ip ? networkOf(event.ip) : "Unknown address"}
+        >
+          <Chip tone={OUTCOME[event.outcome]}>
+            {event.outcome === "blocked" ? "Blocked" : event.outcome === "failed" ? "Wrong password" : seenLabel(event.at).replace("Active", "Now")}
+          </Chip>
+        </Row>
+      ))}
     </>
   );
 }

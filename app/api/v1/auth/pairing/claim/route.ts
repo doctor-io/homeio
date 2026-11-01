@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordSignIn } from "@/lib/server/modules/auth/devices";
 import { z } from "zod";
 import { getAuthCookieName, getSessionCookieOptions } from "@/lib/server/modules/auth/cookies";
 import { PairingError, claimPairingCode } from "@/lib/server/modules/auth/pairing-service";
@@ -60,6 +61,7 @@ export async function POST(request: Request) {
 
         try {
           const claim = await claimPairingCode(parsed.data.code, clientIpOf(request));
+          void recordSignIn(request, "phone pairing", "success").catch(() => undefined);
 
           const response = NextResponse.json({
             data: { expiresAt: claim.expiresAt.toISOString() },

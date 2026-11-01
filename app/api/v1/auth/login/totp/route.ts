@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordSignIn } from "@/lib/server/modules/auth/devices";
 import { z } from "zod";
 
 import {
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
       async () => completeTotpLogin(parsed.data),
     );
 
+    void recordSignIn(request, data.user.username, "success").catch(() => undefined);
     const response = NextResponse.json({
       data: {
         id: data.user.id,

@@ -1,7 +1,8 @@
 "use client";
 
-import type { TwoFactorStatus } from "@/lib/shared/contracts/auth";
+import type { AccountOverview, SignedInDevice, TwoFactorStatus } from "@/lib/shared/contracts/auth";
 import { cn } from "@/lib/utils";
+import { PasswordDialog } from "@/modules/settings/components/sections/password-dialog";
 import { TwoFactorDialog } from "@/modules/settings/components/sections/two-factor-dialog";
 import {
   Card,
@@ -15,7 +16,10 @@ import {
   Row,
   RowButton,
 } from "@/modules/settings/components/settings-parts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
+
+const ACCOUNT_QUERY_KEY = ["settings", "account"] as const;
 
 type Pairing = {
   url: string;
@@ -139,8 +143,25 @@ export function UsersSection({
   isDemoMode: boolean;
 }) {
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const since = formatDay(twoFactor.enrolledAt);
-  const browser = typeof navigator === "undefined" ? "This browser" : browserName(navigator.userAgent);
+  const queryClient = useQueryClient();
+  const account = useQuery({
+    queryKey: ACCOUNT_QUERY_KEY,
+    queryFn: async () => {
+      const response = await fetch("/api/v1/auth/account", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return ((await response.json()) as { data: AccountOverview }).data;
+    },
+  });
+  const signOut = useMutation({
+    mutationFn: async (device: SignedInDevice) => {
+      const response = await fetch(`/api/v1/auth/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY }),
+  });
+  const changedOn = formatDay(account.data?.passwordChangedAt ?? null);
 
   return (
     <>
@@ -157,7 +178,11 @@ export function UsersSection({
       />
       <CardGrid>
         <Card title="Signing in">
-          <Row icon="backup-code" label="Password" hint="Chosen when this server was set up" />
+          <Row icon="backup-code" label="Password" hint={changedOn ? `Changed ${changedOn}` : "Chosen when this server was set up"}>
+            <RowButton disabled={isDemoMode} onClick={() => setPasswordOpen(true)}>
+              Change
+            </RowButton>
+          </Row>
           <Row icon="secret-key" label="Two-factor" hint={twoFactor.enabled ? (since ? `On since ${since}` : "On") : "A code from your phone after the password"}>
             {twoFactor.enabled ? <Chip tone="ok">Authenticator app</Chip> : null}
             <RowButton tone={twoFactor.enabled ? "default" : "primary"} disabled={isDemoMode} onClick={() => setTwoFactorOpen(true)}>
@@ -170,9 +195,27 @@ export function UsersSection({
             </RowButton>
           </Row>
         </Card>
-        <Card title="Signed-in devices" roadmap>
+        <Card title="Signed-in devices">
           <Gallery cols={2}>
-            <GalleryItem icon="settings-general" title={browser} sub="This browser" chip="Now" tone="info" />
+            {(account.data?.devices ?? []).map((device) => (
+              <GalleryItem
+                key={device.id}
+                icon={isHomeioApp(device.userAgent) ? "phone" : "settings-general"}
+                title={deviceName(device.userAgent)}
+                sub={
+                  device.current
+                    ? `This browser${device.ip ? ` · ${networkOf(device.ip)}` : ""}`
+                    : [device.ip ? networkOf(device.ip) : null, `since ${formatDay(device.signedInAt)}`].filter(Boolean).join(" · ")
+                }
+                chip={device.current ? "Now" : seenLabel(device.lastSeenAt)}
+                tone={device.current ? "info" : Date.now() - new Date(device.lastSeenAt).getTime() < 10 * 60_000 ? "ok" : "off"}
+                action={
+                  device.current
+                    ? undefined
+                    : { label: "Remove", onClick: () => signOut.mutate(device), disabled: isDemoMode || signOut.isPending }
+                }
+              />
+            ))}
           </Gallery>
         </Card>
         <Card title="Pair another phone">
@@ -180,6 +223,9 @@ export function UsersSection({
         </Card>
       </CardGrid>
       {twoFactorOpen ? <TwoFactorDialog status={twoFactor} onOpenChange={setTwoFactorOpen} /> : null}
+      {passwordOpen ? (
+        <PasswordDialog onOpenChange={setPasswordOpen} onChanged={() => void queryClient.invalidateQueries({ queryKey: ACCOUNT_QUERY_KEY })} />
+      ) : null}
     </>
   );
 }
@@ -207,4 +253,38 @@ export function browserName(userAgent: string) {
             ? "Linux"
             : null;
   return os ? `${browser} on ${os}` : browser;
+}
+
+/** The phone app is a WebView: Android marks it "wv". */
+export function isHomeioApp(userAgent: string | null) {
+  return Boolean(userAgent && /; wv\)/.test(userAgent));
+}
+
+/** "Chrome on macOS", or "Homeio app, Android". */
+export function deviceName(userAgent: string | null) {
+  if (!userAgent) return "Unknown device";
+  return isHomeioApp(userAgent) ? "Homeio app, Android" : browserName(userAgent);
+}
+
+/** Where an address is, as the owner would say it. */
+export function networkOf(ip: string) {
+  const v4 = ip.replace(/^::ffff:/, "");
+  const [a, b] = v4.split(".").map(Number);
+  if (a === 100 && b >= 64 && b <= 127) return "Tailscale";
+  if (a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || ip === "::1" || /^f[cd]/i.test(ip)) {
+    return `${v4} · home`;
+  }
+  return `${v4} · internet`;
+}
+
+/** "Active" within 10 minutes, then "Today 08:12", "Yesterday" or the day. */
+export function seenLabel(iso: string, now = Date.now()) {
+  const date = new Date(iso);
+  if (now - date.getTime() < 10 * 60_000) return "Active";
+  const today = new Date(now);
+  if (date.toDateString() === today.toDateString()) {
+    return `Today ${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  }
+  if (date.toDateString() === new Date(now - 86_400_000).toDateString()) return "Yesterday";
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }

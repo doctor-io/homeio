@@ -30,7 +30,7 @@ function sanitizeIp(raw: string | undefined | null): string {
   return "unknown";
 }
 
-function getClientIp(request: Request) {
+export function getClientIp(request: Request) {
   const forwardedFor = request.headers.get("x-forwarded-for");
   if (forwardedFor) {
     const candidate = forwardedFor.split(",")[0]?.trim();

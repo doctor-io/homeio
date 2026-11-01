@@ -3,6 +3,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
 import { authenticateSession } from "@/lib/server/modules/auth/service";
+import { touchSession } from "@/lib/server/modules/auth/devices";
 import { isElevated } from "@/lib/server/modules/auth/elevation";
 
 export type ApiSession = NonNullable<Awaited<ReturnType<typeof authenticateSession>>>;
@@ -52,6 +53,7 @@ function unauthorized() {
 export async function requireApiSession(request: Request): Promise<ApiSessionResult> {
   const session = await authenticateSession(getSessionTokenFromRequest(request));
   if (session) {
+    touchSession(session.sessionId, request);
     return { session, response: null };
   }
   return { session: null, response: unauthorized() };

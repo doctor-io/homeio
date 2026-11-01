@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recordSignIn } from "@/lib/server/modules/auth/devices";
 import { NextResponse } from "next/server";
 import {
   createRequestId,
@@ -47,6 +48,7 @@ export async function POST(request: Request) {
 
     rateLimitKey = getLoginRateLimitKey(request, parsed.data.username);
     if (isLoginRateLimited(rateLimitKey)) {
+      void recordSignIn(request, parsed.data.username, "blocked").catch(() => undefined);
       return NextResponse.json(
         {
           error: "Too many login attempts",
@@ -78,6 +80,7 @@ export async function POST(request: Request) {
       });
     }
 
+    void recordSignIn(request, loginResult.user.username, "success").catch(() => undefined);
     const response = NextResponse.json({
       data: {
         id: loginResult.user.id,
@@ -95,6 +98,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const statusCode = error instanceof AuthError ? error.statusCode : 500;
     if (statusCode === 401 && rateLimitKey) {
+      void recordSignIn(request, rateLimitKey.identity, "failed").catch(() => undefined);
       const failures = recordLoginFailure(rateLimitKey);
 
       // Once, when the lockout threshold is reached — not once per attempt.

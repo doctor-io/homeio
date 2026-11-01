@@ -61,7 +61,7 @@ function validateUsername(username: string) {
   return normalized;
 }
 
-function validatePassword(password: string) {
+export function validatePassword(password: string) {
   if (password.length < 8) {
     throw new AuthError("Password must be at least 8 characters", 400);
   }

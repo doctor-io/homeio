@@ -34,6 +34,7 @@ export const users = pgTable(
     totpEnrolledAt: timestamp("totp_enrolled_at", { withTimezone: true }),
     /** Per user, not per browser: the tour should greet someone once. */
     tourSeenAt: timestamp("tour_seen_at", { withTimezone: true }),
+    passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }),
   },
   (table) => [index("users_username_idx").on(table.username)],
 );
@@ -47,11 +48,30 @@ export const sessions = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The device as last seen, for Settings › Signed-in devices. */
+    userAgent: text("user_agent"),
+    ip: text("ip"),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   },
   (table) => [
     index("sessions_user_id_idx").on(table.userId),
     index("sessions_expires_at_idx").on(table.expiresAt),
   ],
+);
+
+/** Settings › Security › Recent sign-ins: who tried, from where, and how it went. */
+export const signInEvents = pgTable(
+  "sign_in_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    username: text("username").notNull(),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    /** "success", "failed" or "blocked" (rate limited). */
+    outcome: text("outcome").notNull(),
+  },
+  (table) => [index("sign_in_events_at_idx").on(table.at)],
 );
 
 export const appStacks = pgTable(

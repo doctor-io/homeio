@@ -183,6 +183,13 @@
       "when": 1792600000000,
       "tag": "0026_container_customizations",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1792700000000,
+      "tag": "0027_sign_ins",
+      "breakpoints": true
     }
   ]
 }
