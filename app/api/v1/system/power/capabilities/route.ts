@@ -5,7 +5,7 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { isSystemdAvailable } from "@/lib/server/modules/system/power-service";
+import { homeioRestartMethod, isSystemdAvailable } from "@/lib/server/modules/system/power-service";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
         requestId,
       },
       async () => {
-        const systemd = await isSystemdAvailable();
+        const [systemd, restartMethod] = await Promise.all([isSystemdAvailable(), homeioRestartMethod()]);
 
         logServerAction({
           layer: "api",
@@ -36,6 +36,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({
           data: {
             reboot: systemd,
+            restartHomeio: restartMethod !== null,
             shutdown: systemd,
             factoryReset: systemd,
             scheduledReboot: systemd,

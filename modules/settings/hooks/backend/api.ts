@@ -145,6 +145,16 @@ export function rebootNowRequest(): Promise<unknown> {
   });
 }
 
+export function restartHomeioRequest(): Promise<unknown> {
+  return requestSettingsData<unknown>({
+    endpoint: "/api/v1/system/power/restart-homeio",
+    errorMessage: "Failed to restart Homeio",
+    init: {
+      method: "POST",
+    },
+  });
+}
+
 export function shutdownNowRequest(): Promise<unknown> {
   return requestSettingsData<unknown>({
     endpoint: "/api/v1/system/power/shutdown",
@@ -167,6 +177,7 @@ export function factoryResetRequest(): Promise<unknown> {
 
 export type PowerCapabilities = {
   reboot: boolean;
+  restartHomeio: boolean;
   shutdown: boolean;
   factoryReset: boolean;
   scheduledReboot: boolean;
@@ -174,6 +185,7 @@ export type PowerCapabilities = {
 
 const DEFAULT_POWER_CAPABILITIES: PowerCapabilities = {
   reboot: false,
+  restartHomeio: false,
   shutdown: false,
   factoryReset: false,
   scheduledReboot: false,

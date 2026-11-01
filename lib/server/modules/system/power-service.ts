@@ -1,5 +1,8 @@
 import "server-only";
 
+import { existsSync } from "node:fs";
+import { hostname } from "node:os";
+import { getContainerRestartPolicy } from "@/lib/server/modules/docker/stats";
 import { rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
@@ -59,6 +62,33 @@ async function scheduleSystemScript(
 
 export async function isSystemdAvailable(): Promise<boolean> {
   return systemd.isAvailable();
+}
+
+const SERVICE_NAME = process.env.HOMEIO_SERVICE_NAME || "home-server";
+
+/**
+ * How Homeio can restart itself: its systemd unit on a script install, or by
+ * exiting in a Docker container that Docker starts again. Null when neither.
+ */
+export async function homeioRestartMethod(): Promise<"systemd" | "docker" | null> {
+  if (existsSync("/.dockerenv")) {
+    const policy = await getContainerRestartPolicy(hostname());
+    return policy === "always" || policy === "unless-stopped" ? "docker" : null;
+  }
+  return (await isSystemdAvailable()) ? "systemd" : null;
+}
+
+/** Restarts Homeio only: apps keep running, the page reconnects in about 30 s. */
+export async function restartHomeio() {
+  const method = await homeioRestartMethod();
+  if (method === "systemd") {
+    await scheduleSystemCommand(`sleep 2; systemctl restart ${SERVICE_NAME}`, `homeio-restart-${Date.now()}`);
+  } else if (method === "docker") {
+    // The usual graceful shutdown; Docker's restart policy brings the container back.
+    setTimeout(() => process.kill(process.pid, "SIGTERM"), 1500).unref();
+  } else {
+    throw new Error("Homeio can't restart itself here: no systemd, and its container is not set to restart");
+  }
 }
 
 export function scheduleSystemReboot() {

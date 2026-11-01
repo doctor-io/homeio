@@ -3,7 +3,7 @@ export const POWER_ACTION_COMPLETION_STORAGE_KEY = "system.power.action.complete
 export const POWER_ACTION_STATE_CHANGED_EVENT = "homeio:power-action-state-changed";
 
 export type PersistedPowerActionState = {
-  action: "reboot" | "shutdown" | "factory-reset" | "restore" | "update";
+  action: "reboot" | "restart" | "shutdown" | "factory-reset" | "restore" | "update";
   startedAt: string;
   requestDispatchedAt?: string;
   /** For a restore: the id the server gave it, to match its outcome against. */
@@ -27,6 +27,7 @@ function parsePersistedPowerActionState(rawValue: string | null) {
       parsed.action !== "reboot" &&
       parsed.action !== "shutdown" &&
       parsed.action !== "factory-reset" &&
+      parsed.action !== "restart" &&
       parsed.action !== "restore" &&
       parsed.action !== "update"
     ) {
@@ -62,6 +63,7 @@ function parsePersistedPowerActionCompletion(rawValue: string | null) {
       parsed.action !== "reboot" &&
       parsed.action !== "shutdown" &&
       parsed.action !== "factory-reset" &&
+      parsed.action !== "restart" &&
       parsed.action !== "restore" &&
       parsed.action !== "update"
     ) {

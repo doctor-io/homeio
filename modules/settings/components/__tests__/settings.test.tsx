@@ -215,6 +215,11 @@ function createBackendMock() {
       applyError: null,
     },
     power: {
+      restart: {
+        available: true,
+        isPending: false,
+        error: null,
+      },
       reboot: {
         available: true,
         isPending: false,
@@ -312,6 +317,7 @@ function createBackendMock() {
       runBackupNow: vi.fn().mockResolvedValue(undefined),
       restoreBackup: vi.fn().mockResolvedValue(undefined),
       rebootNow: vi.fn().mockResolvedValue(undefined),
+      restartHomeio: vi.fn().mockResolvedValue(undefined),
       shutdownNow: vi.fn().mockResolvedValue(undefined),
       saveScheduledReboot: vi.fn().mockResolvedValue(undefined),
       pruneDockerImages: vi.fn().mockResolvedValue(undefined),

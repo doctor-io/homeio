@@ -42,9 +42,14 @@ import {
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
-type Confirm = "reboot" | "shutdown" | "reset";
+type Confirm = "restart" | "reboot" | "shutdown" | "reset";
 
 const CONFIRMS: Record<Confirm, { title: string; text: string; action: string }> = {
+  restart: {
+    title: "Restart Homeio?",
+    text: "Homeio is back in about 30 seconds. Your apps keep running.",
+    action: "Restart",
+  },
   reboot: {
     title: "Reboot the server?",
     text: "Every app stops and starts again. The server is offline for about 2 minutes.",
@@ -146,8 +151,8 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
   const uptime = formatUptimeShort(metrics?.uptimeSeconds);
   const bootedAt = metrics ? new Date(Date.now() - metrics.uptimeSeconds * 1000) : null;
   const schedule = power.scheduledReboot;
-  const pending = power.reboot.isPending || power.shutdown.isPending || power.factoryReset.isPending;
-  const error = power.reboot.error ?? power.shutdown.error ?? power.factoryReset.error;
+  const pending = power.restart.isPending || power.reboot.isPending || power.shutdown.isPending || power.factoryReset.isPending;
+  const error = power.restart.error ?? power.reboot.error ?? power.shutdown.error ?? power.factoryReset.error;
 
   async function turnScheduleOff() {
     setScheduleError(null);
@@ -160,7 +165,13 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
 
   function run(kind: Confirm) {
     const action =
-      kind === "reboot" ? backend.actions.rebootNow : kind === "shutdown" ? backend.actions.shutdownNow : backend.actions.factoryReset;
+      kind === "restart"
+        ? backend.actions.restartHomeio
+        : kind === "reboot"
+          ? backend.actions.rebootNow
+          : kind === "shutdown"
+            ? backend.actions.shutdownNow
+            : backend.actions.factoryReset;
     void action().catch(() => undefined);
   }
 
@@ -185,6 +196,7 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
       <CardGrid>
         <Card title="Now" wide>
           <Tiles>
+            <Tile icon="homeio-box" title="Restart Homeio" sub="Apps keep running" disabled={!power.restart.available || pending || isDemoMode} onClick={() => setConfirm("restart")} />
             <Tile icon="auto-heal" title="Reboot the server" sub="About 2 minutes offline" disabled={!power.reboot.available || pending || isDemoMode} onClick={() => setConfirm("reboot")} />
             <Tile icon="power-off" title="Shut down" sub="Someone must switch it on" disabled={!power.shutdown.available || pending || isDemoMode} onClick={() => setConfirm("shutdown")} />
           </Tiles>
@@ -235,7 +247,7 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                className={cn(confirm !== "reboot" && "bg-danger-fill text-white hover:brightness-110")}
+                className={cn(confirm !== "reboot" && confirm !== "restart" && "bg-danger-fill text-white hover:brightness-110")}
                 disabled={confirm === "reset" && typed.trim().toLowerCase() !== RESET_WORD}
                 onClick={() => run(confirm)}
               >

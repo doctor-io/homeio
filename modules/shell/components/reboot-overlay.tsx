@@ -4,7 +4,7 @@ import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { StatusScreen } from "./status-screen";
 
 type RebootOverlayProps = {
-  action: "reboot" | "shutdown" | "factory-reset" | "restore" | "update";
+  action: "reboot" | "restart" | "shutdown" | "factory-reset" | "restore" | "update";
   phase: "starting" | "waiting" | "reconnecting";
 };
 
@@ -27,6 +27,20 @@ const PHASE_COPY: Record<
       title: "Reconnecting to Homeio…",
       description:
         "Homeio is back online. Restoring your session and refreshing live system data.",
+    },
+  },
+  restart: {
+    starting: {
+      title: "Restarting Homeio…",
+      description: "Homeio is saving its settings and restarting. Your apps keep running.",
+    },
+    waiting: {
+      title: "Restarting Homeio…",
+      description: "Back in about 30 seconds. This page reconnects by itself, and your apps keep running.",
+    },
+    reconnecting: {
+      title: "Reconnecting to Homeio…",
+      description: "Homeio is back. Restoring your session and refreshing live system data.",
     },
   },
   shutdown: {
@@ -101,6 +115,7 @@ const PHASE_COPY: Record<
 
 const ILLUSTRATION: Record<RebootOverlayProps["action"], HomeioIconName> = {
   reboot: "homeio-box",
+  restart: "homeio-box",
   shutdown: "homeio-box",
   "factory-reset": "homeio-box",
   restore: "backup",
@@ -112,6 +127,7 @@ const ORDER: RebootOverlayProps["phase"][] = ["starting", "waiting", "reconnecti
 /** Three steps, one per phase, so the screen shows how far along it is. */
 const STEP_LABELS: Record<RebootOverlayProps["action"], [string, string, string]> = {
   reboot: ["Stopping apps and saving settings", "Restarting the server", "Starting apps"],
+  restart: ["Saving settings", "Restarting Homeio", "Reconnecting"],
   shutdown: ["Stopping apps and saving settings", "Switched off, waiting for it to start", "Starting apps"],
   "factory-reset": ["Stopping apps", "Erasing data and settings", "Starting fresh"],
   restore: ["Stopping apps", "Restoring your backup", "Starting apps"],

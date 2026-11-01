@@ -33,6 +33,7 @@ import {
   pruneDockerImagesRequest,
   pruneDockerVolumesRequest,
   rebootNowRequest,
+  restartHomeioRequest,
   restoreBackupRequest,
   runBackupNowRequest,
   saveBackupSettingsRequest,
@@ -163,6 +164,13 @@ export function useSettingsBackend() {
     mutationFn: rebootNowRequest,
     onSuccess: () => {
       persistPowerActionState("reboot");
+    },
+  });
+
+  const restartMutation = useMutation({
+    mutationFn: restartHomeioRequest,
+    onSuccess: () => {
+      persistPowerActionState("restart");
     },
   });
 
@@ -714,6 +722,11 @@ export function useSettingsBackend() {
             ? rebootMutation.error.message
             : null,
       },
+      restart: {
+        available: caps?.restartHomeio ?? false,
+        isPending: restartMutation.isPending,
+        error: restartMutation.error instanceof Error ? restartMutation.error.message : null,
+      },
       shutdown: {
         available: caps?.shutdown ?? false,
         isPending: shutdownMutation.isPending,
@@ -806,6 +819,9 @@ export function useSettingsBackend() {
       },
       rebootNow: async () => {
         await rebootMutation.mutateAsync(undefined);
+      },
+      restartHomeio: async () => {
+        await restartMutation.mutateAsync(undefined);
       },
       shutdownNow: async () => {
         await shutdownMutation.mutateAsync(undefined);

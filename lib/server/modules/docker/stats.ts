@@ -251,6 +251,18 @@ export async function runContainerAction(nameOrId: string, action: ContainerActi
   );
 }
 
+/** The restart policy of a container ("unless-stopped", "always", "no"…), or null when it can't be read. */
+export async function getContainerRestartPolicy(nameOrId: string): Promise<string | null> {
+  try {
+    const info = await dockerRequest<{ HostConfig?: { RestartPolicy?: { Name?: string } } }>(
+      `/containers/${encodeURIComponent(nameOrId)}/json`,
+    );
+    return info.HostConfig?.RestartPolicy?.Name ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Get stats for a specific container
  */
