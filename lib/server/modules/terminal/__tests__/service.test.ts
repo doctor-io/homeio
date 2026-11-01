@@ -35,6 +35,17 @@ describe("terminal service", () => {
     expect(result.lines[0]?.content).toContain("Supported commands");
   });
 
+  it("says what to run instead of a program that needs a live screen", async () => {
+    spawnMock.mockClear();
+    const result = await executeTerminalCommand({ command: "htop" });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.lines).toEqual([
+      { type: "warn", content: "htop needs a live screen, which this install does not have. Try top -b -n 1 instead." },
+    ]);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
   it("rejects forbidden commands", async () => {
     await expect(
       executeTerminalCommand({

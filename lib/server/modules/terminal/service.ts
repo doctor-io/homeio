@@ -14,6 +14,18 @@ import type {
 } from "@/lib/shared/contracts/terminal";
 
 const COMMAND_TIMEOUT_MS = 12_000;
+
+/** Full-screen programs need a live terminal; what to run here instead. */
+const SCREEN_PROGRAMS: Record<string, string> = {
+  htop: "top -b -n 1",
+  top: "top -b -n 1",
+  watch: "the command on its own",
+  nano: "cat <file>",
+  vi: "cat <file>",
+  vim: "cat <file>",
+  less: "cat <file>",
+  more: "cat <file>",
+};
 const MAX_OUTPUT_BYTES = 128_000;
 
 const executeSchema = z.object({
@@ -331,6 +343,21 @@ export async function executeTerminalCommand(
         });
       }
 
+      const screenAlternative = SCREEN_PROGRAMS[command];
+      if (screenAlternative && !(command === "top" && args.includes("-b"))) {
+        return {
+          cwd,
+          lines: [
+            toOutputLine(
+              "warn",
+              `${command} needs a live screen, which this install does not have. Try ${screenAlternative} instead.`,
+            ),
+          ],
+          exitCode: 1,
+          durationMs: Number((performance.now() - startedAt).toFixed(2)),
+        };
+      }
+
       if (!ALLOWED_COMMANDS.has(command)) {
         throw new TerminalServiceError(
           `Command '${command}' is not allowed in this terminal`,
@@ -401,15 +428,6 @@ export async function executeTerminalCommand(
             code: "timeout",
             statusCode: 408,
           });
-        }
-
-        if (result.exitCode !== 0 && !result.stderr) {
-          lines.push(
-            toOutputLine(
-              "error",
-              `Command exited with code ${result.exitCode}`,
-            ),
-          );
         }
 
         return {

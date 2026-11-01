@@ -471,12 +471,22 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
 /** The Docker image has no node-pty: commands run one at a time, said plainly. */
 function BasicTerminal({ commandRequest }: { commandRequest: { id: number; command: string } | null }) {
   const slots = useWindowHeaderSlots();
+  const [clearSignal, setClearSignal] = useState(0);
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5 px-3.5 pb-3.5 font-sans text-fg">
       {slots.center
         ? createPortal(
-            <div className="flex w-full items-center">
+            <div className="flex w-full items-center gap-2">
               <SessionChip tone="warn">One command at a time</SessionChip>
+              <span className="flex-1" />
+              <button
+                type="button"
+                aria-label="Clear the screen"
+                className={ICON_BUTTON}
+                onClick={() => setClearSignal((value) => value + 1)}
+              >
+                <Eraser className="size-4" strokeWidth={2.2} />
+              </button>
             </div>,
             slots.center,
           )
@@ -491,9 +501,8 @@ function BasicTerminal({ commandRequest }: { commandRequest: { id: number; comma
       >
         Commands run one by one and show their output. Programs that need a screen, like htop or nano, need Homeio installed on the server itself.
       </TerminalBanner>
-      {/* The command terminal is drawn with the theme tokens; `dark` keeps it on the dark pane in both themes. */}
-      <div className="dark min-h-0 flex-1 overflow-hidden rounded-[20px]">
-        <CommandTerminal commandRequest={commandRequest} />
+      <div className="min-h-0 flex-1">
+        <CommandTerminal commandRequest={commandRequest} clearSignal={clearSignal} />
       </div>
       <div className="flex shrink-0 items-center gap-4 px-1.5 text-[12.5px] font-bold text-fg-2">
         <span>Runs in the Homeio container · each command stops after 12 s</span>

@@ -1,5 +1,5 @@
 export type TerminalOutputLine = {
-  type: "output" | "error" | "info";
+  type: "output" | "error" | "info" | "warn";
   content: string;
 };
 
