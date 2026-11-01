@@ -21,6 +21,9 @@ export async function register() {
     );
     startScheduledTaskRunner();
 
+    const { startAppAutoUpdater } = await import("@/lib/server/modules/apps/auto-update");
+    startAppAutoUpdater();
+
     const { startUsbPoller } = await import(
       "@/lib/server/modules/files/usb-storage"
     );
