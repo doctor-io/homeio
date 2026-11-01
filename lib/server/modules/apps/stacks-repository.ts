@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, eq, lt, ne, not, or, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { appOperations, appStacks } from "@/lib/server/db/schema";
+import { legacyDockerAppDataRoot } from "@/lib/server/storage/data-root";
 import type {
   InstalledStackConfig,
   InstalledStackStatus,
@@ -105,7 +106,8 @@ function mapStackRow(row: {
     webUiPort: row.webUiPort,
     webUiUrl: row.webUiUrl ?? null,
     tunnelSubdomain: row.tunnelSubdomain ?? null,
-    appDataRoot: row.appDataRoot ?? null,
+    // Installs since 2.0 record their folder; older ones may sit where a Docker install used to put them.
+    appDataRoot: row.appDataRoot ?? legacyDockerAppDataRoot(),
     env: parseEnvJson(row.envJson),
     displayName: row.displayName ?? null,
     iconUrl: row.iconUrl ?? null,

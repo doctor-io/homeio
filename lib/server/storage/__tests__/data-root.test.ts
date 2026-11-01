@@ -56,4 +56,31 @@ describe("data-root storage resolution", () => {
     expect(resolveAppDataRootFor(null)).toBe("/DATA/AppData");
     expect(resolveAppDataRootFor("relative/path")).toBe("/DATA/AppData");
   });
+
+  it("uses the mounted /DATA in the Docker layout, where stacks sit at /stacks", async () => {
+    vi.resetModules();
+    const mkdir = vi.fn().mockResolvedValue(undefined);
+    vi.doMock("node:fs/promises", () => ({ mkdir }));
+    serverEnvMock.STORE_STACKS_ROOT = "/stacks";
+    try {
+      const dataRootModule = await import("@/lib/server/storage/data-root");
+      await dataRootModule.ensureDataRootDirectories();
+
+      expect(dataRootModule.resolveDataRootDirectory()).toBe("/DATA");
+      expect(dataRootModule.resolveStoreStacksRoot()).toBe("/stacks");
+      expect(dataRootModule.resolveStoreAppDataRoot()).toBe("/DATA/AppData");
+      expect(mkdir).toHaveBeenCalledWith("/DATA/AppData", { recursive: true });
+      expect(mkdir).not.toHaveBeenCalledWith("/AppData", expect.anything());
+      // Apps a 1.11 Docker install put under /app/DATA keep their data there.
+      expect(dataRootModule.legacyDockerAppDataRoot()).toBe(path.resolve(process.cwd(), "DATA", "AppData"));
+    } finally {
+      serverEnvMock.STORE_STACKS_ROOT = "/var/lib/home-server/stacks";
+    }
+  });
+
+  it("has no legacy Docker folder on a bare-metal install", async () => {
+    vi.resetModules();
+    const dataRootModule = await import("@/lib/server/storage/data-root");
+    expect(dataRootModule.legacyDockerAppDataRoot()).toBeNull();
+  });
 });
