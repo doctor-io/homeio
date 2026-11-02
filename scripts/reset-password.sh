@@ -17,16 +17,18 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "${SCRIPT_DIR}")"
-ENV_FILE="${PROJECT_ROOT}/.env.local"
+# Script installs keep it in .env, dev checkouts in .env.local.
+# ── Load DATABASE_URL from .env.local or .env if not already set ─────────────
+for ENV_FILE in "${PROJECT_ROOT}/.env.local" "${PROJECT_ROOT}/.env"; do
+  if [ -z "${DATABASE_URL:-}" ] && [ -f "${ENV_FILE}" ]; then
+    # Values may be quoted (DATABASE_URL="postgresql://…").
+    DATABASE_URL="$(grep -E '^DATABASE_URL=' "${ENV_FILE}" | head -1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")"
+  fi
+done
+export DATABASE_URL="${DATABASE_URL:-}"
 
-# ── Load DATABASE_URL from .env.local if not already set ──────────────────────
-if [ -z "${DATABASE_URL:-}" ] && [ -f "${ENV_FILE}" ]; then
-  DATABASE_URL="$(grep -E '^DATABASE_URL=' "${ENV_FILE}" | head -1 | cut -d= -f2-)"
-  export DATABASE_URL
-fi
-
-if [ -z "${DATABASE_URL:-}" ]; then
-  echo "Error: DATABASE_URL is not set and could not be loaded from ${ENV_FILE}" >&2
+if [ -z "${DATABASE_URL}" ]; then
+  echo "Error: DATABASE_URL is not set and could not be loaded from ${PROJECT_ROOT}/.env.local or .env" >&2
   exit 1
 fi
 
