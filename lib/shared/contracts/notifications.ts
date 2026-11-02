@@ -10,11 +10,16 @@ export const SECURITY_NOTIFICATION_TITLE = "Failed sign-in attempts";
 
 export type NotificationKind = "info" | "success" | "error";
 
+/** What it is about; the phone app lets people choose which of these to push. */
+export const NOTIFICATION_CATEGORIES = ["apps", "security", "maintenance", "other"] as const;
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+
 export type NotificationRecord = {
   id: string;
   title: string;
   body: string;
   kind: NotificationKind;
+  category: NotificationCategory;
   read: boolean;
   createdAt: string;
 };

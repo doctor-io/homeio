@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/server/db/drizzle";
 import { notifications } from "@/lib/server/db/schema";
-import type { NotificationKind, NotificationRecord } from "@/lib/shared/contracts/notifications";
+import type { NotificationCategory, NotificationKind, NotificationRecord } from "@/lib/shared/contracts/notifications";
 import { desc, eq } from "drizzle-orm";
 import { emitNotification, emitNotificationCleared, emitNotificationReadAll } from "./emitter";
 import { dispatchPush } from "./push-service";
@@ -16,6 +16,7 @@ function toRecord(row: typeof notifications.$inferSelect): NotificationRecord {
     title: row.title,
     body: row.body,
     kind: row.kind as NotificationKind,
+    category: row.category as NotificationCategory,
     read: row.read,
     createdAt: row.createdAt.toISOString(),
   };
@@ -34,6 +35,7 @@ export async function createNotification(input: {
   title: string;
   body: string;
   kind?: NotificationKind;
+  category?: NotificationCategory;
 }): Promise<NotificationRecord> {
   const id = randomUUID();
   const [row] = await db
@@ -43,6 +45,7 @@ export async function createNotification(input: {
       title: input.title,
       body: input.body,
       kind: input.kind ?? "info",
+      category: input.category ?? "other",
       read: false,
     })
     .returning();

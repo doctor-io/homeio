@@ -40,6 +40,7 @@ export async function POST(request: Request) {
         title: "Homeio test notification",
         body: "Push is wired up. Real alerts will arrive here.",
         kind: "success",
+        category: "other",
         read: false,
         createdAt: new Date().toISOString(),
       },

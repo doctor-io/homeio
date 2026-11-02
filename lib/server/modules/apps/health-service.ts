@@ -62,7 +62,7 @@ export function startAppHealthService() {
     recordState: recordAppHealthState,
     restartApp: (appId) => startAppLifecycleAction({ appId, action: "restart" }),
     stopApp: (appId) => startAppLifecycleAction({ appId, action: "stop" }),
-    notify: (input) => createNotification(input),
+    notify: (input) => createNotification({ ...input, category: "apps" }),
     hasActiveOperation,
     // Read per event rather than captured at startup, so flipping the flag off
     // takes effect on the next restart of the process without a rebuild.

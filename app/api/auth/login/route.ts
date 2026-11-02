@@ -111,6 +111,7 @@ export async function POST(request: Request) {
           title: SECURITY_NOTIFICATION_TITLE,
           body: `${failures} failed attempts for "${rateLimitKey.identity}" from ${rateLimitKey.ip}. Sign-in is now blocked for 15 minutes.`,
           kind: "error",
+          category: "security",
         }).catch(() => undefined);
       }
     }

@@ -79,6 +79,7 @@ export async function runAppAutoUpdate() {
       .filter(Boolean)
       .join(" "),
     kind: failed.length ? "error" : "success",
+    category: "maintenance",
   }).catch(() => undefined);
   return { updated, failed };
 }

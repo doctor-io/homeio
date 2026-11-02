@@ -221,6 +221,7 @@ export async function runScheduledTask(id: string): Promise<void> {
       title: `Scheduled task failed: ${task.label}`,
       body: output.slice(0, 300),
       kind: "error",
+      category: "maintenance",
     }).catch(() => undefined);
   }
 
