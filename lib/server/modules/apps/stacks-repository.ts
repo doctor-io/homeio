@@ -335,10 +335,12 @@ export async function patchInstalledStackMeta(
     iconUrl?: string | null;
     webUiUrl?: string | null;
     tunnelSubdomain?: string | null;
+    composePath?: string;
   },
 ) {
   if (!(await hasTable("app_stacks"))) return;
   if (
+    input.composePath === undefined &&
     input.displayName === undefined &&
     input.iconUrl === undefined &&
     input.webUiUrl === undefined &&
@@ -350,6 +352,7 @@ export async function patchInstalledStackMeta(
   type SetValues = Record<string, unknown>;
   const set: SetValues = { updatedAt: sql`NOW()` };
 
+  if (input.composePath !== undefined) set.composePath = input.composePath;
   if (input.displayName !== undefined) set.displayName = input.displayName;
   if (input.iconUrl !== undefined) set.iconUrl = input.iconUrl ?? null;
   if (input.webUiUrl !== undefined) set.webUiUrl = input.webUiUrl ?? null;

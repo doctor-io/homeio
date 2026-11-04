@@ -90,7 +90,7 @@ type DockerStatsResponse = {
 /**
  * Make HTTP request to Docker socket
  */
-function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
+export function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
   return new Promise((resolve, reject) => {
     const req = request(
       {

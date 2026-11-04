@@ -16,6 +16,10 @@ export async function register() {
     );
     await markStaleOperationsAsError().catch(() => undefined);
 
+    // Not awaited: Docker may answer slowly, and the server should still start.
+    const { repairMissingComposeFiles } = await import("@/lib/server/modules/apps/compose-repair");
+    void repairMissingComposeFiles().catch((error) => console.error("[apps] Compose repair failed:", error));
+
     const { startScheduledTaskRunner } = await import(
       "@/lib/server/modules/scheduled-tasks/runner"
     );
