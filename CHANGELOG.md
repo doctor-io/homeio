@@ -6,7 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [1.11.1] - 2026-10-28
+## [2.0.0] - Unreleased
+
+A new interface, the Homeio Store, assistants that act when you allow it, and a first-run wizard. 1.11 was never published, so its changes (below) reach users in this release.
+
+### Added
+
+- **New interface.** Desktop shell, one lock and sign-in screen, light and dark; Files, App Store, app windows, Monitor, Terminal, Settings and the system tools redrawn; windows snap and split.
+- **First-run wizard.** Time zone, storage, remote access, two-factor sign-in, a first app, or a restore from a backup.
+- **Homeio Store.** The official catalogue (53 apps, refreshed every six hours). CasaOS stores remain a source you can add.
+- **Custom apps** from Compose, a URL, `docker run` or a form, validated before they reach disk, with conflict checks.
+- **Containers Homeio did not deploy:** name, icon, link, start, stop, restart and live logs.
+- **Per-app restart policy** that Homeio acts on, off until set.
+- **Automatic app updates**, off by default.
+- **AI assistants over MCP.** Read-only keys see the server; keys that can act need your approval for each request.
+- **Files:** live folders and Trash count, share links, a warning when the data disk is almost full.
+- **Security:** password change, signed-in devices, recent sign-ins, password asked again before anything irreversible, notification on repeated failed sign-ins.
+- **Restart Homeio** from Settings, and do not disturb for notifications.
+
+### Changed
+
+- **App updates keep the installed database image.** A new major version of Postgres or Redis can refuse existing data, and a rollback cannot always read what the new one wrote.
+- **The Docker image runs as root**, like a script install, and app data goes to the mounted `/DATA`.
+- **On Docker installs from 1.10**, compose files lost with the old image are rebuilt from the running containers at first start.
+
+### Fixed
+
+- **Sign-in loop** when a session expired.
+
+### Security
+
+- **Dependency updates:** `systeminformation` 5.33.19.
+
+### Known limits
+
+- Apps installed from the old CasaOS catalogue and missing from the Homeio Store cannot update until the CasaOS source is added back.
+- Immich installed from the old catalogue cannot update through the store: its services have different names.
+
+---
+
+## [1.11.1] - Not published, shipped in 2.0.0
 
 ### Added
 

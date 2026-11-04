@@ -1,6 +1,6 @@
 {
   "name": "homeio",
-  "version": "2.0.79",
+  "version": "2.0.80",
   "engines": {
     "node": ">=22 <23"
   },
@@ -107,7 +107,7 @@
     "server-only": "file:packages/server-only",
     "sharp": "^0.35.5",
     "sonner": "^1.7.1",
-    "systeminformation": "^5.33.13",
+    "systeminformation": "^5.33.19",
     "tailwind-merge": "^3.3.1",
     "vaul": "^1.1.2",
     "ws": "^8.22.0",

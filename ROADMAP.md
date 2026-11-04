@@ -2,11 +2,10 @@
 
 This document outlines what's shipping now and what's planned for future releases. It's a living document — priorities shift based on community feedback. If something here matters to you, open an issue or leave a 👍 on the relevant discussion.
 
-**Current stable release:** [v1.11.1](https://github.com/doctor-io/homeio/releases)  
-**In active development:** v2.0 — setup wizard, custom compose, auto-heal, Home Assistant, Tailscale exposure, mobile v2  
+**Current stable release:** [v2.0.0](https://github.com/doctor-io/homeio/releases)  
 **Next:** v2.1 (reverse proxy, SSL, disk health) · v2.2 (multi-user)
 
-> **Versioning note:** there is no v1.8 or v1.9. v2.0 bundles six feature tracks that ship together, so v2.0 follows the 1.x line (last: v1.11.1).
+> **Versioning note:** there is no v1.8 or v1.9. v2.0 bundles six feature tracks that ship together, so v2.0 follows the 1.x line (last published: v1.10.3; 1.11 shipped inside 2.0).
 
 ---
 
@@ -127,10 +126,11 @@ A second factor matters as soon as Homeio is reachable beyond the LAN — over T
 
 > *Make Homeio easy to start, easy to fill with apps, hard to knock over, and reachable from anywhere.*
 
-**Status: active development.** Tracks 1, 2 and 3 are complete on the `v2.0` branch.
-Track 4 (Home Assistant) is paused and its API tokens were removed before release. Track 5
-(expose over Tailscale) and Track 7 (the phone web UI) were dropped from this release. Active
-work is Track 6 (mobile v2) and the desktop redesign. Status is marked per track below.
+**Status: shipped.** Tracks 1, 2 and 3 and the desktop redesign are in v2.0.0, with the Homeio
+Store and AI assistants over MCP. Track 4 (Home Assistant) is paused and its API tokens were
+removed before release. Track 5 (expose over Tailscale) and Track 7 (the phone web UI) were
+dropped from this release. Track 6 (the phone app) ships on its own schedule. Status is marked
+per track below.
 
 **There is no v1.8 or v1.9.** The six tracks below land together as one release, so the version jumps from v1.7.24 straight to v2.0. Everything previously scoped for v1.8 — reverse proxy, SSL, DDNS, SMART, sensors, metrics history — moves to [v2.1](#v21--exposure-observability--docker-power-tools). Multi-user and RBAC move to [v2.2](#v22--multi-user--access-control).
 
@@ -357,49 +357,17 @@ The full nginx-plus-ACME reverse proxy is a large project with a lot of 3 a.m. f
 
 ---
 
-### Track 6 — Mobile App v2
+### Track 6 — Phone App
 
-v1.7.24 shipped the preview: a Connect screen that probes `/api/health` and hands the WebView to the server's own origin. That architecture is correct and does not change — this track makes it feel like a real app.
-
-**UI design**
-
-- A **server list** replacing the single-server Connect screen: nickname, address, a live status dot, swipe to delete, reorder. Most people have one server today and two within a year.
-- Native splash screen and app icon; the launcher chrome follows the system light/dark setting and matches Homeio's palette.
-- Purposeful error states instead of a blank WebView: tailnet not connected, server unreachable, wrong port, certificate error — each with the actual next step, not a stack trace.
-- QR pairing: scan the code produced by the setup wizard (Track 1) to add a server without typing a tailnet address on a phone keyboard.
-- Optional biometric lock on the launcher itself. This gates the app, not the Homeio session — the server's own login remains the only authentication.
-
-**Feature scope**
-
-- Android hardware back button maps to WebView history, then to the server list.
-- Correct handling of downloads and file uploads from inside the WebView, including the camera picker.
-- Home-screen shortcuts that deep-link straight to Terminal or Files on the last-used server.
-- Proper safe-area and notch handling; keyboard avoidance in the terminal.
-
-**Stability**
-
-- No credentials are stored by the app — unchanged, and worth restating in the store listing because it is the first question every self-hoster asks.
-- The WebView origin allowlist is restricted to configured servers; navigation elsewhere opens the system browser instead.
-- TLS errors are never silently accepted, on any build.
-- The app must keep working against a v1.7 server: it is a shell, and it may not assume v2.0 endpoints exist.
-
-**Performance**
-
-- Cold start to the server list under 1.5 s on mid-range Android; the list renders from local storage before any health probe returns.
-- Health probes run in parallel with a short timeout so one dead server does not block the list.
-- Pull-to-refresh is disabled inside the desktop shell to stop it fighting the app's own scroll gestures.
-
-**Release**
-
-- Signed APK attached to GitHub Releases; iOS via TestFlight or a local Xcode build, since App Store review for a self-hosted client needs its own conversation.
-
-**Done when** — two servers can be added, one by QR; the app opens the desktop shell on both; killing the tailnet produces a real error screen rather than a white page; the app still works unchanged against a v1.7.24 server.
+The Homeio phone app is developed separately, is closed source, and is not part of the v2.0.0 release. It draws its own screens and talks to your server, over your LAN or Tailscale; it does not store your password. Availability will be announced when it is ready.
 
 ---
 
 ## v2.1 — Exposure, Observability & Docker Power Tools
 
 > *The work originally scoped for v1.8. It follows v2.0 rather than preceding it.*
+
+Settings that show as planned in v2.0 are also aimed here: export settings, SSH, Wake-on-LAN, static IP, domains, email and webhook alerts, quiet hours, off-site backup and the Docker build cache.
 
 ### Reverse Proxy & SSL Certificate Management
 
@@ -536,7 +504,6 @@ Every action recorded with user, timestamp, and result:
 
 These are not scheduled yet. Community interest will determine if and when they move to a release.
 
-- **Mobile-optimised layout** — the current UI is desktop-first. A native shell for Android and iOS shipped in preview in v1.7.24 ([doctor-io/homeio-mobile](https://github.com/doctor-io/homeio-mobile), reaches the server over Tailscale), but it renders the same desktop-first web app; a responsive layout for the most common actions is still open.
 - **ARMv7 (32-bit Pi 2/3)** — blocked on `@lydell/node-pty` publishing an `armv7` prebuilt; building from source on 1 GB hardware that already strains under Postgres + Node + Docker is a poor trade. Parked unless there is real demand.
 - **WebSocket / SSE multiplexing** — consolidate multiple SSE streams into a single connection to reduce per-client overhead on low-memory devices
 - **Portainer-style container control** — create containers from images directly, not just from Compose templates; inspect and exec into running containers

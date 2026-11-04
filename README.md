@@ -51,25 +51,29 @@ Open `http://localhost:12026`, create your account, and you're done. Other insta
 ## Features
 
 **Desktop**
-- Desktop shell with dock, windows, command palette (`⌘K`), widgets and lock screen
+- Desktop shell with taskbar, launcher, snapping windows, command palette (`⌘K`), widgets and lock screen, in light and dark
+- First-run wizard: time zone, storage, remote access, two-factor sign-in, a first app, or a restore from a backup
 - Real-time system metrics (CPU, memory, disk, network) over SSE
-- Notifications for app events, container crashes, disk warnings and task failures
+- Notifications for app events, container crashes, disk warnings and task failures, with do not disturb
 - Weather widget with location-based conditions
 
 **Apps and Docker**
-- App Store: install, update and uninstall Docker Compose apps; compatible with CasaOS store archives, and you can add your own catalog sources
-- Live stats for every container, including the ones Homeio did not deploy
+- Homeio Store: install, update and uninstall Docker Compose apps from a reviewed catalogue; CasaOS store archives and your own sources can be added
+- Custom apps from Compose, a URL, `docker run` or a form
+- Live stats, logs, start, stop and restart for every container, including the ones Homeio did not deploy
+- Per-app restart policy and optional automatic app updates
+- AI assistants over MCP: read-only keys, or keys that act after you allow each request
 - Container log viewer with real-time streaming, log-level badges, keyword filter and download
 - Cloudflare Tunnel: publish an app on a public hostname from the UI; Homeio creates the DNS record and the ingress rule for you
 
 **Files and storage**
-- File manager: upload with progress, download, multi-select copy/move, conflict resolution, audio/video/image/PDF preview and a Monaco code editor
+- File manager: live folders, share links, upload with progress, download, multi-select copy/move, conflict resolution, audio/video/image/PDF preview and a Monaco code editor
 - USB drives: auto-detect, mount, browse and eject from the file manager
 - Local folder sharing over Samba, and SMB network mounts
 - Backup and restore: scheduled archives of the database, your files and your compose stacks, restorable from the UI
 
 **System**
-- Full terminal: a real login shell on the server (root on a direct install), or inside any app's container
+- Terminal: a real login shell on a script install, a one-command terminal on the Docker image, or a shell inside any app's container
 - Scheduled tasks: built-in cron for shell commands, app restarts, backups and image pulls, no SSH needed
 - Network manager for WiFi and Ethernet via NetworkManager
 - PostgreSQL-backed persistence
@@ -207,7 +211,7 @@ To opt out, turn off **Settings → Advanced → Usage Stats**, or set `HOMEIO_T
 
 ## Roadmap
 
-See [ROADMAP.md](./ROADMAP.md); the current release line is 1.10. Recent releases are in [CHANGELOG.md](./CHANGELOG.md).
+See [ROADMAP.md](./ROADMAP.md); the current release line is 2.0. Recent releases are in [CHANGELOG.md](./CHANGELOG.md).
 
 **Planned next:**
 - Metrics history: persist and graph system and container metrics over 1 h / 24 h / 7 d / 30 d
