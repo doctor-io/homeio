@@ -983,7 +983,7 @@ describe("store operations", () => {
     );
   });
 
-  it("updates only service images and preserves other compose fields", async () => {
+  it("updates only the app's images, keeps its database and other compose fields", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "store-update-"));
     const composePath = path.join(tempDir, "docker-compose.yml");
     const storeComposePath = path.join(tempDir, "store-compose.yml");
@@ -1075,7 +1075,8 @@ describe("store operations", () => {
     };
 
     expect(parsed.services.app.image).toBe("ghcr.io/example/app:v2");
-    expect(parsed.services.redis.image).toBe("redis:7");
+    // Redis 7 and Postgres 17 cannot be undone: their data files change for good.
+    expect(parsed.services.redis.image).toBe("redis:6");
     expect(parsed.services.app.environment).toEqual({
       TZ: "UTC",
       APP_URL: "http://localhost:3100",

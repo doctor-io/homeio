@@ -255,6 +255,16 @@ function resolveComposeServices(
   return normalized;
 }
 
+// ponytail: a database's files only open with its own major version or newer
+// (Redis 8 rewrites them for good, Postgres 17 refuses 16's), so an app update
+// never touches these. They stay on the installed version until a real data
+// migration exists.
+const DATABASE_IMAGE = /^(postgres(ql)?|pgvector|pgvecto-rs|mariadb|mysql|mongo(db)?|redis|valkey|influxdb|clickhouse-server)([:@]|$)/i;
+
+function isDatabaseImage(image: string) {
+  return DATABASE_IMAGE.test(image.trim().split("/").pop() ?? "");
+}
+
 function haveEqualServiceSet(
   left: Record<string, Record<string, unknown>>,
   right: Record<string, Record<string, unknown>>,
@@ -823,6 +833,10 @@ async function runUpdateOperation(
     }
 
     const normalizedStoreImage = storeImage.trim();
+    if (isDatabaseImage(normalizedStoreImage)) {
+      continue;
+    }
+
     if (installedService.image !== normalizedStoreImage) {
       installedService.image = normalizedStoreImage;
       updatedImageCount += 1;

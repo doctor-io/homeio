@@ -84,8 +84,12 @@ function serviceOf(project: string, { Config, HostConfig, Mounts, Name, NetworkS
     );
     if (ports.length) service.ports = [...new Set(ports)];
 
-    const networks = Object.keys(NetworkSettings?.Networks ?? {}).map((name) => (name.startsWith(`${project}_`) ? name.slice(project.length + 1) : name));
-    if (networks.some((name) => name !== "default")) service.networks = networks;
+    if (mode === "bridge") {
+      service.network_mode = "bridge";
+    } else {
+      const networks = Object.keys(NetworkSettings?.Networks ?? {}).map((name) => (name.startsWith(`${project}_`) ? name.slice(project.length + 1) : name));
+      if (networks.some((name) => name !== "default")) service.networks = networks;
+    }
   }
 
   const volumes = (Mounts ?? []).flatMap((mount) => {

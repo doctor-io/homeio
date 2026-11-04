@@ -50,6 +50,16 @@ describe("composeFromContainers", () => {
     expect(host.services.web.network_mode).toBe("host");
     expect(host.services.web.ports).toBeUndefined();
 
+    // Docker's own bridge is a mode, not a network the file could declare.
+    const bridge = load(composeFromContainers("p", [{ container: { ...container, HostConfig: { ...container.HostConfig, NetworkMode: "bridge" }, NetworkSettings: { Networks: { bridge: {} } } }, image: {} }])) as {
+      services: { web: Record<string, unknown> };
+      networks?: unknown;
+    };
+    expect(bridge.services.web.network_mode).toBe("bridge");
+    expect(bridge.services.web.networks).toBeUndefined();
+    expect(bridge.services.web.ports).toContain("12052:5006");
+    expect(bridge.networks).toBeUndefined();
+
     const shared = load(composeFromContainers("p", [{ container: { ...container, NetworkSettings: { Networks: { p_default: {}, proxy: {} } } }, image: {} }])) as {
       services: { web: { networks: string[] } };
       networks: unknown;
