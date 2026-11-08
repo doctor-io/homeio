@@ -7,6 +7,8 @@ import {
   ExternalLink,
   Globe,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   RotateCcw,
   ScrollText,
@@ -28,6 +30,7 @@ import { StatusDot } from "@/components/ui/status-chip";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { RecentCommandAction } from "@/lib/desktop/recent-actions";
 import { cn } from "@/lib/utils";
+import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
 import {
   type AppGridMenuAction,
   useAppGridController,
@@ -96,7 +99,7 @@ function matches(text: string, query: string) {
 }
 
 /** The menu's own actions on top of the app grid's: tabs of the app window, and the rename dialog. */
-type LauncherAppAction = AppGridMenuAction | "network" | "customize";
+type LauncherAppAction = AppGridMenuAction | "network" | "customize" | "pin";
 
 export function Launcher({
   state,
@@ -150,9 +153,17 @@ export function Launcher({
   });
 
   const tools = DESKTOP_WINDOWS.filter((spec) => spec.inLauncher);
+  const {
+    preferences: { pinnedApps },
+    togglePinnedApp,
+  } = useDesktopPreferences();
   const trimmed = query.trim();
 
   function runAppAction(app: AppItem, action: LauncherAppAction) {
+    if (action === "pin") {
+      togglePinnedApp(app.id);
+      return;
+    }
     if (action === "customize") {
       setCustomizing(app);
       return;
@@ -363,6 +374,7 @@ export function Launcher({
                         void controller.openDashboardForApp(app);
                         onClose();
                       }}
+                      pinned={pinnedApps.includes(app.id)}
                       onAction={(action) => runAppAction(app, action)}
                     />
                   ))}
@@ -404,10 +416,12 @@ function AppLauncherTile({
   labelClass,
   tone,
   busy,
+  pinned,
   onOpen,
   onAction,
 }: {
   app: AppItem;
+  pinned: boolean;
   label: string;
   labelClass: string;
   tone: "ok" | "neutral" | "info" | "warn" | "danger";
@@ -500,6 +514,10 @@ function AppLauncherTile({
             </ContextMenuItem>
             <ContextMenuItem disabled={!app.containerName} onSelect={() => onAction("terminal")}>
               <TerminalSquare /> Terminal
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => onAction("pin")}>
+              {pinned ? <PinOff /> : <Pin />} {pinned ? "Unpin from taskbar" : "Pin to taskbar"}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" disabled={busy} onSelect={() => onAction("remove")}>

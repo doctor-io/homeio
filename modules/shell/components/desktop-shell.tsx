@@ -1,6 +1,7 @@
 "use client";
 
 import { CurrentUserError, useCurrentUser } from "@/hooks/useCurrentUser";
+import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
 import { readLockState, writeLockState } from "@/lib/desktop/lock-state";
 import { dispatchDesktopNotificationEvent } from "@/lib/desktop/notification-events";
 import {
@@ -512,6 +513,26 @@ function DesktopShellInner() {
     [appWindowTarget, focusedWindow, installedApps.data, windows.closing, windows.minimized, windows.order],
   );
   const pinnedEntries = useMemo(() => TASKBAR_PINNED.map(taskbarEntry), [taskbarEntry]);
+  const { pinnedApps } = useDesktopPreferences().preferences;
+  const pinnedAppEntries = useMemo(
+    () =>
+      pinnedApps.flatMap((appId) => {
+        const app = installedApps.data?.find((entry) => entry.id === appId);
+        if (!app) return [];
+        return [
+          {
+            id: app.id,
+            title: app.name,
+            icon: "apps" as const,
+            logoUrl: app.logoUrl ?? null,
+            running: app.status === "running" || app.status === "partial",
+            active: false,
+            minimized: false,
+          },
+        ];
+      }),
+    [installedApps.data, pinnedApps],
+  );
   const otherEntries = useMemo(
     () =>
       windows.order
@@ -781,11 +802,30 @@ function DesktopShellInner() {
       {isLocked ? null : <AiApprovalDialog />}
       <Taskbar
         pinned={pinnedEntries}
+        apps={pinnedAppEntries}
         others={otherEntries}
         panel={panel}
         unreadCount={doNotDisturb ? 0 : statusBar.unreadCount}
         serverName={currentUser?.isDemoMode ? "homeio" : statusBar.serverName}
         onTogglePanel={togglePanel}
+        onAppClick={(appId) => {
+          setPanel(null);
+          const app = installedApps.data?.find((entry) => entry.id === appId);
+          if (!app) return;
+          // Same link as the launcher's Open: the operator's own, else this host on the app's port.
+          const url =
+            app.webUiUrl?.trim() ||
+            (app.webUiPort ? `${window.location.protocol}//${window.location.hostname}:${app.webUiPort}` : "");
+          if (url) {
+            window.open(url, "_blank", "noopener,noreferrer");
+            return;
+          }
+          setAppWindowTarget({
+            target: { appId: app.id, appName: app.name, dashboardUrl: "", containerName: app.containerName ?? "" },
+            tab: "overview",
+          });
+          openWindow("app");
+        }}
         onWindowClick={(id) => {
           setPanel(null);
           const windowId = id as DesktopWindowId;

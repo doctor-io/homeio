@@ -83,6 +83,14 @@ export function useDesktopPreferences() {
         timeFormat,
       }));
     },
+    togglePinnedApp(appId: string) {
+      setPreferences((current) => ({
+        ...current,
+        pinnedApps: current.pinnedApps.includes(appId)
+          ? current.pinnedApps.filter((id) => id !== appId)
+          : [...current.pinnedApps, appId],
+      }));
+    },
     setAutoCheckUpdates(autoCheckUpdates: boolean) {
       setPreferences((current) => ({
         ...current,

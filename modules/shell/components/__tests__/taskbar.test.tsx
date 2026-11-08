@@ -46,4 +46,23 @@ describe("Taskbar", () => {
     renderTaskbar([entry("Monitor", { minimized: true })]);
     expect(screen.getByRole("button", { name: "Monitor, minimized" })).toBeTruthy();
   });
+
+  it("shows pinned apps after the separator and opens them on click", () => {
+    const onAppClick = vi.fn();
+    render(
+      <Taskbar
+        pinned={[entry("files")]}
+        apps={[entry("jellyfin", { title: "Jellyfin", logoUrl: "/logo.svg" })]}
+        others={[]}
+        panel={null}
+        unreadCount={0}
+        serverName="homeio"
+        onTogglePanel={vi.fn()}
+        onWindowClick={vi.fn()}
+        onAppClick={onAppClick}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Jellyfin" }));
+    expect(onAppClick).toHaveBeenCalledWith("jellyfin");
+  });
 });

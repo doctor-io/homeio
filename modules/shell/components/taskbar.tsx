@@ -30,6 +30,8 @@ export type TaskbarWindow = {
 
 type TaskbarProps = {
   pinned: TaskbarWindow[];
+  /** Installed apps pinned from the launcher; a click opens the app. */
+  apps?: TaskbarWindow[];
   /** Open windows that are not pinned, shown after a separator. */
   others: TaskbarWindow[];
   panel: TaskbarPanel | null;
@@ -37,6 +39,7 @@ type TaskbarProps = {
   serverName: string;
   onTogglePanel: (panel: TaskbarPanel) => void;
   onWindowClick: (id: string) => void;
+  onAppClick?: (appId: string) => void;
 };
 
 /** Beyond this many entries the centre island folds the rest into "+N". */
@@ -152,7 +155,15 @@ function WindowPreview({ id }: { id: string }) {
 }
 
 /** "Taskbar overflow, long names": the windows that don't fit, by name. */
-function OverflowMenu({ hidden, onWindowClick }: { hidden: TaskbarWindow[]; onWindowClick: (id: string) => void }) {
+function OverflowMenu({
+  hidden,
+  onWindowClick,
+  onEdit,
+}: {
+  hidden: TaskbarWindow[];
+  onWindowClick: (id: string) => void;
+  onEdit: () => void;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -175,8 +186,19 @@ function OverflowMenu({ hidden, onWindowClick }: { hidden: TaskbarWindow[]; onWi
         aria-label={`${hidden.length} more windows`}
         className="flex w-[300px] flex-col gap-0.5 border-0 bg-surface p-2.5 font-sans shadow-[0_16px_40px_rgba(0,0,0,0.22)] backdrop-blur-none"
       >
-        <span className="px-2.5 pt-1 pb-2 text-[13px] font-extrabold text-fg-2">
+        <span className="flex justify-between px-2.5 pt-1 pb-2 text-[13px] font-extrabold text-fg-2">
           {hidden.length} more {hidden.length === 1 ? "window" : "windows"}
+          {/* Pinning lives on each app's right-click in the launcher, so that is where this leads. */}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onEdit();
+            }}
+            className="font-extrabold text-link hover:text-[var(--link-hover)]"
+          >
+            Edit taskbar
+          </button>
         </span>
         {hidden.map((entry) => (
           <button
@@ -204,12 +226,14 @@ function OverflowMenu({ hidden, onWindowClick }: { hidden: TaskbarWindow[]; onWi
 
 export function Taskbar({
   pinned,
+  apps = [],
   others,
   panel,
   unreadCount,
   serverName,
   onTogglePanel,
   onWindowClick,
+  onAppClick,
 }: TaskbarProps) {
   const now = useClock();
   const { timeFormat } = useDesktopPreferences().preferences;
@@ -225,7 +249,7 @@ export function Taskbar({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const overflow = Math.max(0, pinned.length + others.length - MAX_VISIBLE);
+  const overflow = Math.max(0, pinned.length + apps.length + others.length - MAX_VISIBLE);
   const visibleOthers = overflow > 0 ? others.slice(0, Math.max(0, others.length - overflow)) : others;
   const hidden = overflow > 0 ? others.slice(visibleOthers.length) : [];
 
@@ -267,11 +291,14 @@ export function Taskbar({
         {pinned.map((entry) => (
           <TaskButton key={entry.id} entry={entry} onClick={() => onWindowClick(entry.id)} />
         ))}
-        {visibleOthers.length > 0 || hidden.length > 0 ? <Separator /> : null}
+        {apps.length > 0 || visibleOthers.length > 0 || hidden.length > 0 ? <Separator /> : null}
+        {apps.map((entry) => (
+          <TaskButton key={`app:${entry.id}`} entry={entry} onClick={() => onAppClick?.(entry.id)} />
+        ))}
         {visibleOthers.map((entry) => (
           <TaskButton key={entry.id} entry={entry} onClick={() => onWindowClick(entry.id)} />
         ))}
-        {hidden.length > 0 ? <OverflowMenu hidden={hidden} onWindowClick={onWindowClick} /> : null}
+        {hidden.length > 0 ? <OverflowMenu hidden={hidden} onWindowClick={onWindowClick} onEdit={() => onTogglePanel("launcher")} /> : null}
       </nav>
       </div>
 

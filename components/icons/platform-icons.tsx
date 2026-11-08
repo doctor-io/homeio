@@ -100,6 +100,8 @@ export {
   PanelLeftIcon,
   Pause,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Plug,
   PlugZap,
