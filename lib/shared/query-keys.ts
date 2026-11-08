@@ -54,6 +54,7 @@ export const queryKeys = {
     ["google-drive", "browse", connectionId, folderId] as const,
   usbDrives: ["files", "usb"] as const,
   disks: ["system", "disks"] as const,
+  hostProcesses: ["system", "processes"] as const,
   serverInfo: ["system", "info"] as const,
   telemetrySettings: ["settings", "telemetry"] as const,
   githubStars: ["about", "github-stars"] as const,

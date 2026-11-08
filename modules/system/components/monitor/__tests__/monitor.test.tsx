@@ -81,6 +81,20 @@ vi.mock("@/modules/system/hooks/useMetricsHistory", () => ({
     ],
   }),
 }));
+vi.mock("@/modules/system/hooks/useHostProcesses", () => ({
+  useHostProcesses: () => ({
+    isError: false,
+    data: {
+      total: 212,
+      running: 2,
+      containerOnly: false,
+      processes: [
+        { pid: 812, name: "dockerd", command: "/usr/bin/dockerd -H fd://", user: "root", state: "sleeping", cpu: 1.5, memoryBytes: 90e6, startedAt: "2026-11-08 08:00:00" },
+        { pid: 77, name: "sshd", command: "sshd: /usr/sbin/sshd -D", user: "root", state: "sleeping", cpu: 0, memoryBytes: 8e6, startedAt: null },
+      ],
+    },
+  }),
+}));
 vi.mock("@/modules/system/hooks/useDockerStats", () => ({ useDockerStats: () => ({ stats, daemonAvailable: true }) }));
 vi.mock("@/modules/apps/hooks/useInstalledApps", () => ({ useInstalledApps: () => ({ data: [kuma, vault] }) }));
 vi.mock("@/modules/apps/hooks/useStoreCatalog", () => ({ useStoreCatalog: () => ({ data: { apps: [summary] } }) }));
@@ -163,6 +177,19 @@ describe("Monitor", () => {
     const list = screen.getByRole("article", { name: "Containers" });
     expect(within(list).getByText("portainer")).toBeTruthy();
     expect(within(list).queryByText("uptimekuma")).toBeNull();
+  });
+
+  it("lists the server's processes under System", () => {
+    render(<Monitor />);
+    fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "System · 212" }));
+
+    const details = screen.getByRole("complementary", { name: "dockerd" });
+    expect(within(details).getByText("/usr/bin/dockerd -H fd://")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "sshd" } });
+    const list = screen.getByRole("article", { name: "System" });
+    expect(within(list).getByText("sshd")).toBeTruthy();
+    expect(within(list).queryByText("dockerd")).toBeNull();
   });
 
   it("shows interfaces and the ports open to the network", () => {

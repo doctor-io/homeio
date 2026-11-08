@@ -7,6 +7,8 @@ import type { AppWindowTab } from "@/modules/apps/components/app-window/app-wind
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { formatMemory, formatRate, upFor, type MonitorRow } from "@/modules/system/components/monitor/monitor-model";
 import { CARD, RowLogo, RowStatus } from "@/modules/system/components/monitor/monitor-parts";
+import { MonitorProcesses } from "@/modules/system/components/monitor/monitor-processes";
+import { useHostProcesses } from "@/modules/system/hooks/useHostProcesses";
 import { useState } from "react";
 
 const COLUMNS = "grid-cols-[2fr_1.1fr_0.8fr_0.9fr_1fr_0.9fr]";
@@ -117,11 +119,12 @@ export function MonitorApps({
   onOpenApp?: (target: AppActionTarget, tab: AppWindowTab) => void;
   onOpenTerminal?: (containerName: string) => void;
 }) {
-  const [show, setShow] = useState<"apps" | "containers">("apps");
+  const [show, setShow] = useState<"apps" | "containers" | "system">("apps");
+  const processes = useHostProcesses(show === "system");
   const [query, setQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
-  const list = show === "apps" ? rows.apps : rows.containers;
+  const list = show === "apps" ? rows.apps : show === "containers" ? rows.containers : [];
   const needle = query.trim().toLowerCase();
   const filtered = needle
     ? list.filter((row) => row.name.toLowerCase().includes(needle) || row.ports.some((port) => String(port).includes(needle)))
@@ -150,6 +153,7 @@ export function MonitorApps({
             [
               ["apps", `Apps · ${rows.apps.length}`],
               ["containers", `Containers · ${rows.containers.length}`],
+              ["system", processes.data ? `System · ${processes.data.total}` : "System"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -165,52 +169,56 @@ export function MonitorApps({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 @4xl/monitor:flex-row">
-        <article aria-label={show === "apps" ? "Apps" : "Containers"} className={cn(CARD, "flex min-w-0 flex-1 flex-col px-[18px] py-1")}>
-          <div className={cn("grid h-[42px] shrink-0 items-center border-b border-line text-[13px] font-bold text-fg-2", COLUMNS)}>
-            <span>{show === "apps" ? "App" : "Container"}</span>
-            <span>Status</span>
-            <span>CPU</span>
-            <span>Memory</span>
-            <span>Network</span>
-            <span>Port</span>
-          </div>
-          {filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm font-semibold text-fg-2">
-              {daemonDown ? "Docker isn’t answering." : needle ? "Nothing matches that filter." : show === "apps" ? "No apps installed yet." : "No containers."}
-            </p>
-          ) : (
-            <div className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto py-1">
-              {filtered.map((row) => (
-                <button
-                  key={row.key}
-                  type="button"
-                  aria-pressed={selected?.key === row.key}
-                  onClick={() => setSelectedKey(row.key)}
-                  className={cn(
-                    "grid h-[54px] shrink-0 items-center rounded-[14px] px-2.5 text-left text-[15px] transition-colors",
-                    COLUMNS,
-                    selected?.key === row.key ? "bg-accent-soft" : "hover:bg-hover",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-3 font-bold">
-                    <RowLogo row={row} />
-                    <span className="truncate">{row.name}</span>
-                  </span>
-                  <span>
-                    <RowStatus row={row} />
-                  </span>
-                  <span className="font-semibold tabular-nums">{row.containerCount ? `${row.cpu.toFixed(1)}%` : "—"}</span>
-                  <span className="font-semibold tabular-nums">{row.containerCount ? formatMemory(row.memoryUsed) : "—"}</span>
-                  <span className="font-semibold text-fg-2 tabular-nums">{row.containerCount ? formatRate(row.networkRate) : "—"}</span>
-                  <span className="truncate font-semibold text-fg-2 tabular-nums">{row.ports.length ? row.ports.join(", ") : "—"}</span>
-                </button>
-              ))}
+      {show === "system" ? (
+        <MonitorProcesses query={query} data={processes.data} error={processes.isError} />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 @4xl/monitor:flex-row">
+          <article aria-label={show === "apps" ? "Apps" : "Containers"} className={cn(CARD, "flex min-w-0 flex-1 flex-col px-[18px] py-1")}>
+            <div className={cn("grid h-[42px] shrink-0 items-center border-b border-line text-[13px] font-bold text-fg-2", COLUMNS)}>
+              <span>{show === "apps" ? "App" : "Container"}</span>
+              <span>Status</span>
+              <span>CPU</span>
+              <span>Memory</span>
+              <span>Network</span>
+              <span>Port</span>
             </div>
-          )}
-        </article>
-        {selected ? <Details key={selected.key} row={selected} onOpenApp={onOpenApp} onOpenTerminal={onOpenTerminal} /> : null}
-      </div>
+            {filtered.length === 0 ? (
+              <p className="py-8 text-center text-sm font-semibold text-fg-2">
+                {daemonDown ? "Docker isn’t answering." : needle ? "Nothing matches that filter." : show === "apps" ? "No apps installed yet." : "No containers."}
+              </p>
+            ) : (
+              <div className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto py-1">
+                {filtered.map((row) => (
+                  <button
+                    key={row.key}
+                    type="button"
+                    aria-pressed={selected?.key === row.key}
+                    onClick={() => setSelectedKey(row.key)}
+                    className={cn(
+                      "grid h-[54px] shrink-0 items-center rounded-[14px] px-2.5 text-left text-[15px] transition-colors",
+                      COLUMNS,
+                      selected?.key === row.key ? "bg-accent-soft" : "hover:bg-hover",
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-3 font-bold">
+                      <RowLogo row={row} />
+                      <span className="truncate">{row.name}</span>
+                    </span>
+                    <span>
+                      <RowStatus row={row} />
+                    </span>
+                    <span className="font-semibold tabular-nums">{row.containerCount ? `${row.cpu.toFixed(1)}%` : "—"}</span>
+                    <span className="font-semibold tabular-nums">{row.containerCount ? formatMemory(row.memoryUsed) : "—"}</span>
+                    <span className="font-semibold text-fg-2 tabular-nums">{row.containerCount ? formatRate(row.networkRate) : "—"}</span>
+                    <span className="truncate font-semibold text-fg-2 tabular-nums">{row.ports.length ? row.ports.join(", ") : "—"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </article>
+          {selected ? <Details key={selected.key} row={selected} onOpenApp={onOpenApp} onOpenTerminal={onOpenTerminal} /> : null}
+        </div>
+      )}
     </>
   );
 }

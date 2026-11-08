@@ -323,3 +323,24 @@ export type SystemStreamEvent = {
   type: "metrics.updated" | "heartbeat" | "system.power-action";
   data: SystemMetricsSnapshot | { timestamp: string } | SystemPowerActionEvent;
 };
+
+export type HostProcess = {
+  pid: number;
+  name: string;
+  command: string;
+  user: string | null;
+  /** running, sleeping, blocked… as the OS reports it. */
+  state: string | null;
+  /** Percent of one CPU's worth of the whole machine, as `ps` reports it. */
+  cpu: number;
+  memoryBytes: number;
+  startedAt: string | null;
+};
+
+export type HostProcessList = {
+  total: number;
+  running: number;
+  processes: HostProcess[];
+  /** Inside the Docker image only Homeio's own processes are visible. */
+  containerOnly: boolean;
+};
