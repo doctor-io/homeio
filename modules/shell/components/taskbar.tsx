@@ -97,19 +97,58 @@ function TaskButton({ entry, onClick }: { entry: TaskbarWindow; onClick: () => v
           <TooltipPrimitive.Content
             side="top"
             sideOffset={14}
-            className="homeio-anim-pop z-[720] flex w-[260px] items-center gap-2 rounded-[20px] bg-surface p-3 font-sans text-sm font-extrabold text-fg shadow-[0_16px_40px_rgba(0,0,0,0.22)]"
+            className="homeio-anim-pop z-[720] flex w-[260px] flex-col gap-2.5 rounded-[20px] bg-surface p-3 font-sans text-sm font-extrabold text-fg shadow-[0_16px_40px_rgba(0,0,0,0.22)]"
           >
-            <HomeioIcon name={entry.icon} size={22} />
-            <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-            <span className="flex h-[22px] items-center rounded-full bg-surface-2 px-2 text-[11px] font-extrabold text-fg-2">
-              Minimized
+            <span className="flex items-center gap-2">
+              <HomeioIcon name={entry.icon} size={22} />
+              <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+              <span className="flex h-[22px] items-center rounded-full bg-surface-2 px-2 text-[11px] font-extrabold text-fg-2">
+                Minimized
+              </span>
             </span>
+            <WindowPreview id={entry.id} />
             <TooltipPrimitive.Arrow width={16} height={8} className="fill-surface" />
           </TooltipPrimitive.Content>
         </TooltipPrimitive.Portal>
       </TooltipPrimitive.Root>
     </TooltipPrimitive.Provider>
   );
+}
+
+const PREVIEW_WIDTH = 236;
+
+/**
+ * A minimized window stays mounted (only hidden), so its preview is a scaled
+ * copy of what it shows right now, refreshed while the tooltip is open.
+ */
+function WindowPreview({ id }: { id: string }) {
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const copy = () => {
+      const body = document.querySelector<HTMLElement>(`[data-window-id="${CSS.escape(id)}"] [data-window-body]`);
+      if (!body || !frame.current || !body.offsetWidth) return;
+      const clone = body.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+      clone.removeAttribute("data-window-body");
+      clone.setAttribute("inert", "");
+      Object.assign(clone.style, {
+        position: "absolute",
+        left: "0",
+        top: "0",
+        margin: "0",
+        width: `${body.offsetWidth}px`,
+        height: `${body.offsetHeight}px`,
+        transform: `scale(${PREVIEW_WIDTH / body.offsetWidth})`,
+        transformOrigin: "top left",
+        pointerEvents: "none",
+      });
+      frame.current.replaceChildren(clone);
+    };
+    copy();
+    const timer = setInterval(copy, 1_000);
+    return () => clearInterval(timer);
+  }, [id]);
+  return <div ref={frame} aria-hidden className="relative h-24 overflow-hidden rounded-[14px] bg-bg" />;
 }
 
 /** "Taskbar overflow, long names": the windows that don't fit, by name. */

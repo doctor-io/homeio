@@ -250,6 +250,7 @@ export function Window({
       aria-label={title}
       aria-hidden={state === "minimized" || undefined}
       data-state={state}
+      data-window-id={id}
       data-restored={restored || undefined}
       data-focused={isFocused || undefined}
       className={cn(
@@ -324,6 +325,7 @@ export function Window({
       </header>
 
       <div
+        data-window-body
         className={cn(
           "relative min-h-0 flex-1 overflow-hidden",
           bare ? "" : isCompact ? "bg-bg" : "mx-3 mb-3 rounded-[22px] bg-bg",
