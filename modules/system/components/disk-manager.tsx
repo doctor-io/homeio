@@ -217,7 +217,7 @@ function mountPathFor(name: string) {
 }
 
 /** "Format a partition": pick a format and a name, then confirm with the password. */
-function FormatDialog({
+export function FormatDialog({
   partition,
   diskName,
   usedBytes,

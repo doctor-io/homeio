@@ -25,6 +25,11 @@ import {
 } from "@/modules/files/components/dialogs/free-up-space";
 import { buildAssetUrl, toFilePath } from "@/modules/files/hooks/useFiles";
 import { useState } from "react";
+import { toast } from "sonner";
+import type { DiskPartition } from "@/lib/shared/contracts/disks";
+import { FormatDialog } from "@/modules/system/components/disk-manager";
+import { useDisks } from "@/modules/system/hooks/useDisks";
+import { createFolder } from "@/modules/files/hooks/files-api";
 import { cn } from "@/lib/utils";
 import type { MouseEvent, RefObject } from "react";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
@@ -262,6 +267,24 @@ export function FileManagerView({
   });
   const canUpload = !isTrashView && !isStarredView;
   const [freeUpOpen, setFreeUpOpen] = useState(false);
+  const [formatting, setFormatting] = useState<{ partition: DiskPartition; diskName: string } | null>(null);
+  const disks = useDisks();
+  // The same disk the disk manager lists under "Plugged in", for its format dialog.
+  const usbDisk = currentUsbDrive ? disks.data?.disks.find((disk) => disk.device === currentUsbDrive.device) : undefined;
+  const usbPartition = usbDisk?.partitions[0];
+
+  /** "Back up this drive": everything on it into Backups/USB/<label> <date>, as a normal copy. */
+  async function backUpDrive() {
+    if (!currentUsbDrive) return;
+    const name = `${currentUsbDrive.label} ${new Date().toISOString().slice(0, 10)}`;
+    try {
+      await createFolder({ parentPath: "Backups", name: "USB" }).catch(() => undefined);
+      await createFolder({ parentPath: "Backups/USB", name }).catch(() => undefined);
+      await actions.transferEntries(sortedEntries, "copy", `Backups/USB/${name}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The backup didn’t start.");
+    }
+  }
   const [uploadStopped, setUploadStopped] = useState<{ name: string; needsBytes: number } | null>(null);
   const space = { percent: storage.percent, freeBytes: storage.freeBytes, totalBytes: storage.totalBytes };
   const almostFull = storage.text !== null && storage.percent >= ALMOST_FULL_PERCENT;
@@ -371,6 +394,9 @@ export function FileManagerView({
         {currentUsbDrive ? (
           <UsbDriveCard
             drive={currentUsbDrive}
+            drivePath={toFilePath(currentPath)}
+            onBackUp={() => void backUpDrive()}
+            onFormat={usbDisk && usbPartition ? () => setFormatting({ partition: usbPartition, diskName: usbDisk.model ?? currentUsbDrive.label }) : null}
             ejecting={usbEjecting}
             onEject={() => {
               onEjectDrive(currentUsbDrive.id);
@@ -484,6 +510,14 @@ export function FileManagerView({
               setFreeUpOpen(true);
             }}
             onDismiss={() => setUploadStopped(null)}
+          />
+        ) : null}
+        {formatting ? (
+          <FormatDialog
+            partition={formatting.partition}
+            diskName={formatting.diskName}
+            usedBytes={null}
+            onClose={() => setFormatting(null)}
           />
         ) : null}
         {freeUpOpen ? (

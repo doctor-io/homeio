@@ -82,6 +82,12 @@ vi.mock("@/modules/files/hooks/useUsbDrives", () => ({
   useUsbDrives: (...args: unknown[]) => mockUseUsbDrives(...args),
 }));
 
+vi.mock("@/modules/system/hooks/useDisks", () => ({
+  useDisks: () => ({ data: { disks: [], unavailableReason: null } }),
+}));
+vi.mock("@/modules/files/hooks/usePhotoImport", () => ({
+  usePhotoImport: () => ({ status: undefined, error: null, start: vi.fn(), starting: false }),
+}));
 vi.mock("@/modules/files/hooks/useGoogleDrive", () => ({
   useGoogleDriveConnections: (...args: unknown[]) => mockUseGoogleDriveConnections(...args),
 }));
