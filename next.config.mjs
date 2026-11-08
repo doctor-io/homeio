@@ -54,6 +54,16 @@ const nextConfig = {
         ],
       },
       {
+        // The PDF viewer frames a file from this same server; DENY above made
+        // that frame empty. Same origin only: another site still cannot frame
+        // anything here. Later rules override earlier ones for the same key.
+        source: "/api/v1/files/asset",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+        ],
+      },
+      {
         // Wallpapers ship with the release and never change under a given
         // name, but public/ is served with max-age=0, so every switch
         // re-downloaded ~365 KB — twice, since the accent-colour sampler
