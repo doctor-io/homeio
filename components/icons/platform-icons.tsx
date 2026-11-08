@@ -71,6 +71,7 @@ export {
   Globe,
   GripVerticalIcon,
   HardDrive,
+  HardDriveUpload,
   Home,
   Image,
   Info,

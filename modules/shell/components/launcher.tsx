@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   Globe,
+  HardDriveUpload,
   Pencil,
   Pin,
   PinOff,
@@ -31,6 +32,9 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { RecentCommandAction } from "@/lib/desktop/recent-actions";
 import { cn } from "@/lib/utils";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/shared/query-keys";
+import { runBackupNowRequest } from "@/modules/settings/hooks/backend/api";
 import {
   type AppGridMenuAction,
   useAppGridController,
@@ -99,7 +103,7 @@ function matches(text: string, query: string) {
 }
 
 /** The menu's own actions on top of the app grid's: tabs of the app window, and the rename dialog. */
-type LauncherAppAction = AppGridMenuAction | "network" | "customize" | "pin";
+type LauncherAppAction = AppGridMenuAction | "network" | "customize" | "pin" | "backup";
 
 export function Launcher({
   state,
@@ -157,11 +161,24 @@ export function Launcher({
     preferences: { pinnedApps },
     togglePinnedApp,
   } = useDesktopPreferences();
+  const queryClient = useQueryClient();
   const trimmed = query.trim();
 
   function runAppAction(app: AppItem, action: LauncherAppAction) {
     if (action === "pin") {
       togglePinnedApp(app.id);
+      return;
+    }
+    if (action === "backup") {
+      // Backups are of the whole server (its database and data), which includes this app.
+      toast.promise(
+        runBackupNowRequest().then(() => queryClient.invalidateQueries({ queryKey: queryKeys.systemBackups })),
+        {
+          loading: "Backing up the server…",
+          success: `Backed up, ${app.name} included`,
+          error: (error: unknown) => (error instanceof Error ? error.message : "The backup didn’t finish."),
+        },
+      );
       return;
     }
     if (action === "customize") {
@@ -516,6 +533,9 @@ function AppLauncherTile({
               <TerminalSquare /> Terminal
             </ContextMenuItem>
             <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => onAction("backup")}>
+              <HardDriveUpload /> Back up now
+            </ContextMenuItem>
             <ContextMenuItem onSelect={() => onAction("pin")}>
               {pinned ? <PinOff /> : <Pin />} {pinned ? "Unpin from taskbar" : "Pin to taskbar"}
             </ContextMenuItem>
