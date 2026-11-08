@@ -70,4 +70,30 @@ describe("Window", () => {
 
     expect(props.onClosed).toHaveBeenCalledOnce();
   });
+
+  it("keeps a crash inside the window and reloads it", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = true;
+    function Content() {
+      if (broken) throw new TypeError("Cannot read properties of undefined (reading 'size')");
+      return <div>content</div>;
+    }
+    render(
+      <Window id="files" title="Files" subtitle="/DATA/media" icon="files" state="open" isFocused zIndex={1}
+        onFocus={vi.fn()} onClose={vi.fn()} onMinimize={vi.fn()} onClosed={vi.fn()}>
+        <Content />
+      </Window>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Files stopped working" })).toBeTruthy();
+    expect(screen.getByText(/while showing \/DATA\/media/)).toBeTruthy();
+    expect(screen.getByText("TypeError: Cannot read properties of undefined (reading 'size')")).toBeTruthy();
+    // The title bar still works, so the window can be closed.
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "Reload Files" }));
+    expect(screen.getByText("content")).toBeTruthy();
+    error.mockRestore();
+  });
 });

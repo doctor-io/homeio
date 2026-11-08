@@ -4,6 +4,7 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
 import { WindowHeaderSlotsContext } from "@/components/ui/window-leading-slot";
+import { WindowCrashBoundary } from "@/modules/shell/components/window-crash-boundary";
 import {
   TASKBAR_CLEARANCE,
   edgeZone,
@@ -328,7 +329,11 @@ export function Window({
           bare ? "" : isCompact ? "bg-bg" : "mx-3 mb-3 rounded-[22px] bg-bg",
         )}
       >
-        <WindowHeaderSlotsContext.Provider value={headerSlots}>{children}</WindowHeaderSlotsContext.Provider>
+        <WindowHeaderSlotsContext.Provider value={headerSlots}>
+          <WindowCrashBoundary title={title} subtitle={subtitle} icon={icon} bare={bare}>
+            {children}
+          </WindowCrashBoundary>
+        </WindowHeaderSlotsContext.Provider>
       </div>
 
       {!fills && !snapped

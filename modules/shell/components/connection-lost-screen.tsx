@@ -83,7 +83,7 @@ function copyWithSelection(text: string) {
 // navigator.clipboard is missing on plain http (how Homeio is often opened on
 // the LAN) and some browsers refuse it outright, so fall back to the older
 // copy command before giving up.
-async function copyText(text: string) {
+export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
     return true;

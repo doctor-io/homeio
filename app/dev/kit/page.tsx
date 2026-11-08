@@ -33,6 +33,7 @@ import { toast } from "sonner";
 import { ConnectionLostScreen } from "@/modules/shell/components/connection-lost-screen";
 import { RebootOverlay } from "@/modules/shell/components/reboot-overlay";
 import { SessionLoadingScreen } from "@/modules/shell/components/session-loading-screen";
+import { Window } from "@/modules/shell/components/window";
 
 type SystemPreview =
   | null
@@ -41,7 +42,12 @@ type SystemPreview =
   | "off"
   | "update"
   | "offline"
-  | "reconnecting";
+  | "reconnecting"
+  | "crash";
+
+function CrashOnRender(): React.ReactNode {
+  throw new TypeError("Cannot read properties of undefined (reading 'size')");
+}
 
 // The "10 · Building blocks" board rebuilt from the real components, light and
 // dark side by side, to compare against the canvas while the redesign lands.
@@ -53,7 +59,7 @@ export default function KitDevPage() {
       <KitColumn theme="dark" />
       <section className="col-span-full flex flex-wrap items-center gap-2.5 bg-bg p-10 font-sans text-fg">
         <h2 className="mr-2 text-lg font-extrabold">System screens</h2>
-        {(["loading", "reboot", "off", "update", "reconnecting", "offline"] as const).map((id) => (
+        {(["loading", "reboot", "off", "update", "reconnecting", "offline", "crash"] as const).map((id) => (
           <Button key={id} variant="secondary" size="sm" onClick={() => setPreview(id)}>
             {id}
           </Button>
@@ -71,6 +77,25 @@ export default function KitDevPage() {
           {preview === "reboot" ? <RebootOverlay action="reboot" phase="waiting" /> : null}
           {preview === "off" ? <RebootOverlay action="shutdown" phase="waiting" /> : null}
           {preview === "update" ? <RebootOverlay action="update" phase="starting" /> : null}
+          {preview === "crash" ? (
+            <Window
+              id="kit-crash"
+              title="Files"
+              subtitle="/DATA/media"
+              icon="files"
+              state="open"
+              isFocused
+              zIndex={1}
+              onFocus={() => {}}
+              onClose={() => setPreview(null)}
+              onMinimize={() => setPreview(null)}
+              onClosed={() => setPreview(null)}
+              defaultWidth={1024}
+              defaultHeight={782}
+            >
+              <CrashOnRender />
+            </Window>
+          ) : null}
           {preview === "reconnecting" || preview === "offline" ? (
             <ConnectionLostScreen
               phase="lost"
