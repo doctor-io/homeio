@@ -7,8 +7,11 @@ import {
   useGoogleDriveDeleteFile,
   useGoogleDriveCreateFolder,
   useGoogleDriveUpload,
+  useGoogleDriveAbout,
+  useGoogleDriveCopy,
   buildDriveDownloadUrl,
 } from "@/modules/files/hooks/useGoogleDriveFiles";
+import { toast } from "sonner";
 import type { DriveFileEntry } from "@/lib/shared/contracts/google-drive";
 import { formatFileSize, formatShortDate } from "@/modules/files/components/file-manager-presenters";
 
@@ -17,6 +20,7 @@ import { formatFileSize, formatShortDate } from "@/modules/files/components/file
 import {
   Download,
   ExternalLink,
+  HardDriveDownload,
   File,
   FolderPlus,
   Loader2,
@@ -59,6 +63,17 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
   const deleteFile = useGoogleDriveDeleteFile(connectionId, folderId);
   const createFolder = useGoogleDriveCreateFolder(connectionId, folderId);
   const uploadFiles = useGoogleDriveUpload(connectionId, folderId);
+  const about = useGoogleDriveAbout(connectionId);
+  const copy = useGoogleDriveCopy(connectionId);
+  // "Shared with me" and "Recent" are lists, not folders: nothing is created or uploaded there.
+  const inView = folderId === "shared" || folderId === "recent";
+
+  function copyToServer(entry: DriveFileEntry) {
+    copy.mutate(entry.id, {
+      onSuccess: () => toast(`Copying “${entry.name}” to Downloads. A notification says when it’s done.`),
+      onError: (error) => toast.error(error instanceof Error ? error.message : "The copy didn’t start"),
+    });
+  }
 
   function navigateInto(entry: DriveFileEntry) {
     setNavStack((prev) => [...prev, { id: entry.id, name: entry.name }]);
@@ -117,7 +132,13 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
             {navStack.length > 1 ? current.name : "Google Drive"}
           </h1>
           <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg-2">
-            <span className="truncate">{accountEmail}</span>
+            <span className="truncate">
+              {about.data
+                ? `${about.data.name ? `${about.data.name}’s Drive` : accountEmail} · ${formatFileSize(about.data.usedBytes)}${
+                    about.data.limitBytes ? ` of ${formatFileSize(about.data.limitBytes)}` : ""
+                  } used`
+                : accountEmail}
+            </span>
             <span aria-hidden="true">·</span>
             <button type="button" onClick={onManageAccounts} className="shrink-0 text-link hover:underline">
               Manage accounts
@@ -128,6 +149,8 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
           <HomeioIcon name="cloud-on-demand" size={18} />
           Opened on demand, not synced
         </span>
+        {inView ? null : (
+        <>
         <button type="button" onClick={() => setShowNewFolder((value) => !value)} aria-label="New folder" title="New folder" className={round}>
           <FolderPlus className="size-[18px]" />
         </button>
@@ -141,6 +164,8 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
           <span className="hidden @3xl/files:inline">Upload</span>
         </button>
         <input ref={uploadRef} type="file" multiple className="hidden" onChange={(event) => handleUpload(event.target.files)} />
+        </>
+        )}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[22px] pt-4 pb-6">
@@ -192,12 +217,35 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
               Try again
             </button>
           </div>
-        ) : entries.length === 0 ? (
-          <p className="mt-16 self-center text-sm font-semibold text-fg-2">This folder is empty</p>
+        ) : entries.length === 0 && folderId !== "root" ? (
+          <p className="mt-16 self-center text-sm font-semibold text-fg-2">
+            {folderId === "shared" ? "Nothing shared with you yet" : folderId === "recent" ? "Nothing changed in the last 30 days" : "This folder is empty"}
+          </p>
         ) : (
           <>
-            {folders.length > 0 ? (
+            {folders.length > 0 || folderId === "root" ? (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-3">
+                {folderId === "root"
+                  ? (
+                      [
+                        { id: "shared", name: "Shared with me", detail: "From other people", icon: "shared-folder" },
+                        { id: "recent", name: "Recent", detail: "Last 30 days", icon: "clock" },
+                      ] as const
+                    ).map((view) => (
+                      <button
+                        key={view.id}
+                        type="button"
+                        onClick={() => setNavStack((prev) => [...prev, { id: view.id, name: view.name }])}
+                        className="flex w-full flex-col items-start gap-3 rounded-[20px] bg-surface p-4 text-left shadow-[var(--shadow-hairline)] transition-colors hover:bg-surface-2"
+                      >
+                        <HomeioIcon name={view.icon} size={56} lift />
+                        <span className="flex w-full min-w-0 flex-col gap-0.5">
+                          <span className="truncate text-[15px] font-bold">{view.name}</span>
+                          <span className="truncate text-[13px] font-medium text-fg-2">{view.detail}</span>
+                        </span>
+                      </button>
+                    ))
+                  : null}
                 {folders.map((folder) => (
                   <div key={folder.id} className="group relative">
                     <button
@@ -210,6 +258,15 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
                         <span className="truncate text-[15px] font-bold">{folder.name}</span>
                         <span className="truncate text-[13px] font-medium text-fg-2">{formatDate(folder.modifiedAt) || "Folder"}</span>
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyToServer(folder)}
+                      aria-label={`Copy ${folder.name} to this server`}
+                      title="Copy to this server"
+                      className="absolute right-10 bottom-3 flex size-8 items-center justify-center rounded-full text-fg-2 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-fg focus-visible:opacity-100"
+                    >
+                      <HardDriveDownload className="size-4" />
                     </button>
                     <button
                       type="button"
@@ -254,6 +311,16 @@ export function GoogleDrivePanel({ connectionId, accountEmail, onManageAccounts 
                           <Download className="size-3.5" />
                           Download
                         </a>
+                      )}
+                      {native ? null : (
+                        <button
+                          type="button"
+                          onClick={() => copyToServer(file)}
+                          className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-3.5 text-[13px] font-bold hover:bg-surface-3"
+                        >
+                          <HardDriveDownload className="size-3.5" />
+                          Copy to this server
+                        </button>
                       )}
                       <button
                         type="button"

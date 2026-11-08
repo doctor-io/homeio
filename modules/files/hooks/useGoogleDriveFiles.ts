@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/shared/query-keys";
-import type { DriveBrowseResponse, DriveFileEntry, DriveUploadResponse } from "@/lib/shared/contracts/google-drive";
+import type { DriveAbout, DriveBrowseResponse, DriveFileEntry, DriveUploadResponse } from "@/lib/shared/contracts/google-drive";
 
 type ApiResponse<T> = { data: T };
 type ApiError = { error?: string; code?: string };
@@ -166,6 +166,37 @@ export function useGoogleDriveUpload(connectionId: string, folderId: string) {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.googleDriveBrowse(connectionId, folderId),
       });
+    },
+  });
+}
+
+/** Whose Drive it is and how full, for the panel's header. */
+export function useGoogleDriveAbout(connectionId: string) {
+  return useQuery({
+    queryKey: ["files", "google-drive", connectionId, "about"],
+    queryFn: async (): Promise<DriveAbout> => {
+      const response = await fetch(`/api/v1/files/google-drive/${encodeURIComponent(connectionId)}/about`, { cache: "no-store" });
+      const json = (await response.json().catch(() => ({}))) as { data?: DriveAbout; error?: string };
+      if (!response.ok || !json.data) throw new Error(json.error ?? "Drive didn’t answer");
+      return json.data;
+    },
+    staleTime: 60_000,
+    enabled: Boolean(connectionId),
+  });
+}
+
+/** "Copy to this server": starts the copy into Downloads; a notification says when it's done. */
+export function useGoogleDriveCopy(connectionId: string) {
+  return useMutation({
+    mutationFn: async (fileId: string) => {
+      const response = await fetch(`/api/v1/files/google-drive/${encodeURIComponent(connectionId)}/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId }),
+      });
+      const json = (await response.json().catch(() => ({}))) as { data?: { name: string; isFolder: boolean }; error?: string };
+      if (!response.ok || !json.data) throw new Error(json.error ?? "The copy didn’t start");
+      return json.data;
     },
   });
 }
