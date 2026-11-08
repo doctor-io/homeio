@@ -1,10 +1,11 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { FileReadResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import { FileViewer, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
+import { current, nowPlaying } from "@/lib/client/now-playing";
 
 const file = (name: string, ext: string): FileEntry => ({
   name,
@@ -96,6 +97,16 @@ describe("FileViewer", () => {
     expect(screen.getByRole("heading", { name: "one" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(props.onOpen).toHaveBeenCalledWith(songs[1]);
+  });
+
+  it("shows the folder's cover and keeps playing after the window closes", () => {
+    const songs = [file("a.mp3", "mp3"), file("b.mp3", "mp3")];
+    renderViewer({ entry: songs[0]!, viewer: read(songs[0]!, "audio"), siblings: [...songs, file("Cover.jpg", "jpg")] });
+    expect(document.querySelector("img")?.getAttribute("src")).toBe("/asset/Pictures/Cover.jpg");
+    cleanup();
+    expect(current()?.path).toBe("Pictures/a.mp3");
+    nowPlaying.stop();
+    expect(current()).toBeNull();
   });
 
   it("offers a download for files it can't show", () => {

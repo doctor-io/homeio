@@ -3,15 +3,28 @@
 import { Music, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
-import { AUDIO_EXTS, siblingsOfKind, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
+import { AUDIO_EXTS, IMAGE_EXTS, siblingsOfKind, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
+import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
+import { current, nowPlaying, useNowPlaying } from "@/lib/client/now-playing";
 import { formatTime, Scrubber } from "@/modules/files/components/viewers/media-controls";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 // "Music player" from the canvas: the song on the left, the folder as the
-// playlist on the right. There is no cover art to read yet, so the cover is
-// drawn.
+// playlist on the right. The cover is the folder's own image (cover.jpg,
+// folder.jpg…) when it has one. Playback lives in lib/client/now-playing, so
+// closing this window keeps the music going.
 
-type RepeatMode = "off" | "all" | "one";
+/** The album's picture, as music folders usually keep it. */
+export function findCover(entries: FileEntry[]) {
+  const images = siblingsOfKind(entries, IMAGE_EXTS);
+  return (
+    images.find((entry) => /^(cover|folder|front|album(art)?)\.[a-z]+$/i.test(entry.name)) ??
+    images.find((entry) => /cover|folder|front/i.test(entry.name)) ??
+    null
+  );
+}
+
+
 
 function titleOf(name: string) {
   const dot = name.lastIndexOf(".");
@@ -56,52 +69,37 @@ function RoundButton({
 }
 
 export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: FileViewerProps) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [time, setTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [shuffle, setShuffle] = useState(false);
-  const [repeat, setRepeat] = useState<RepeatMode>("off");
-  const [failed, setFailed] = useState<string | null>(null);
+  const player = useNowPlaying();
   const songs = siblingsOfKind(siblings, AUDIO_EXTS);
-  const index = songs.findIndex((song) => song.path === entry.path);
   const folderName = folderLabel.split(" › ").pop() ?? folderLabel;
+  const cover = findCover(siblings);
+  const coverUrl = cover ? assetUrl(cover.path) : null;
+  const playingNow = current(player);
+  const { playing, time, duration, shuffle, repeat } = player;
+  const ours = playingNow?.path === entry.path;
 
-  function step(direction: 1 | -1) {
-    if (songs.length === 0) return null;
-    if (shuffle && songs.length > 1) {
-      let pick = index;
-      while (pick === index) pick = Math.floor(Math.random() * songs.length);
-      return songs[pick]!;
-    }
-    const nextIndex = index + direction;
-    if (nextIndex >= 0 && nextIndex < songs.length) return songs[nextIndex]!;
-    if (repeat === "all") return songs[direction === 1 ? 0 : songs.length - 1]!;
-    return null;
-  }
+  // Opening a song plays it with its folder as the queue.
+  useEffect(() => {
+    const index = songs.findIndex((song) => song.path === entry.path);
+    if (index < 0) return;
+    nowPlaying.play(
+      songs.map((song) => ({ path: song.path, name: song.name, url: assetUrl(song.path) })),
+      index,
+      folderLabel,
+      coverUrl,
+    );
+    // Only when the opened song changes; the folder listing refreshing must not restart it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.path]);
 
-  function toggle() {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused) void audio.play().catch(() => undefined);
-    else audio.pause();
-  }
-
-  function previous() {
-    const audio = audioRef.current;
-    // Like every player: back to the start first, then the previous song.
-    if (audio && audio.currentTime > 3) {
-      audio.currentTime = 0;
-      return;
-    }
-    const song = step(-1);
+  // Next, previous or the end of a song moves the queue; the window follows.
+  useEffect(() => {
+    if (!playingNow || playingNow.path === entry.path) return;
+    const song = songs.find((candidate) => candidate.path === playingNow.path);
     if (song) onOpen(song);
-  }
+  }, [entry.path, onOpen, playingNow, songs]);
 
-  function next() {
-    const song = step(1);
-    if (song) onOpen(song);
-  }
+  const toggle = () => nowPlaying.toggle();
 
   return (
     <div
@@ -115,12 +113,21 @@ export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: 
     >
       <div className="flex min-h-0 w-full max-w-[400px] shrink-0 flex-col gap-[18px]">
         {/* The cover gives way first when the window is short. */}
-        <div
-          aria-hidden="true"
-          className="flex aspect-square min-h-0 max-w-full flex-[0_1_400px] items-center self-start justify-center rounded-[28px] bg-[linear-gradient(140deg,#1A66E0_0%,#6D3FD0_100%)] text-white shadow-[0_24px_50px_rgba(0,0,0,0.25)]"
-        >
-          <Music className={cn("size-24 opacity-90", playing && "animate-homeio-float")} />
-        </div>
+        {coverUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a file on this server, not an optimisable asset.
+          <img
+            src={coverUrl}
+            alt=""
+            className="aspect-square min-h-0 max-w-full flex-[0_1_400px] self-start rounded-[28px] object-cover shadow-[0_24px_50px_rgba(0,0,0,0.25)]"
+          />
+        ) : (
+          <div
+            aria-hidden="true"
+            className="flex aspect-square min-h-0 max-w-full flex-[0_1_400px] items-center self-start justify-center rounded-[28px] bg-[linear-gradient(140deg,#1A66E0_0%,#6D3FD0_100%)] text-white shadow-[0_24px_50px_rgba(0,0,0,0.25)]"
+          >
+            <Music className={cn("size-24 opacity-90", playing && ours && "animate-homeio-float")} />
+          </div>
+        )}
         <div className="flex flex-col gap-1">
           <h1 className="truncate text-[28px] leading-tight font-extrabold tracking-[-0.02em]">{titleOf(entry.name)}</h1>
           <span className="truncate text-[15px] font-semibold text-fg-2">{folderLabel}</span>
@@ -131,10 +138,7 @@ export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: 
             value={time}
             max={duration}
             tone="accent"
-            onSeek={(value) => {
-              if (audioRef.current) audioRef.current.currentTime = value;
-              setTime(value);
-            }}
+            onSeek={(value) => nowPlaying.seek(value)}
           />
           <div className="flex justify-between text-[13px] font-bold text-fg-2 tabular-nums">
             <span>{formatTime(time)}</span>
@@ -142,10 +146,10 @@ export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: 
           </div>
         </div>
         <div className="flex items-center justify-center gap-3.5">
-          <RoundButton label="Shuffle" active={shuffle} onClick={() => setShuffle((value) => !value)}>
+          <RoundButton label="Shuffle" active={shuffle} onClick={() => nowPlaying.setShuffle(!shuffle)}>
             <Shuffle />
           </RoundButton>
-          <RoundButton label="Previous" onClick={previous}>
+          <RoundButton label="Previous" onClick={() => nowPlaying.previous()}>
             <SkipBack className="fill-current" />
           </RoundButton>
           <button
@@ -156,18 +160,18 @@ export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: 
           >
             {playing ? <Pause className="size-6 fill-current" /> : <Play className="ml-1 size-6 fill-current" />}
           </button>
-          <RoundButton label="Next" onClick={next}>
+          <RoundButton label="Next" onClick={() => nowPlaying.next()}>
             <SkipForward className="fill-current" />
           </RoundButton>
           <RoundButton
             label={repeat === "one" ? "Repeat this song" : repeat === "all" ? "Repeat all" : "Repeat"}
             active={repeat !== "off"}
-            onClick={() => setRepeat((mode) => (mode === "off" ? "all" : mode === "all" ? "one" : "off"))}
+            onClick={() => nowPlaying.setRepeat(repeat === "off" ? "all" : repeat === "all" ? "one" : "off")}
           >
             {repeat === "one" ? <Repeat1 /> : <Repeat />}
           </RoundButton>
         </div>
-        {failed === entry.path ? (
+        {player.failed === entry.path ? (
           <p className="text-center text-sm font-bold text-danger-ink">This browser can’t play this file.</p>
         ) : null}
       </div>
@@ -187,7 +191,11 @@ export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: 
                 <button
                   type="button"
                   aria-current={active ? "true" : undefined}
-                  onClick={() => onOpen(song)}
+                  onClick={() => {
+                    const queued = player.queue.findIndex((item) => item.path === song.path);
+                    if (queued >= 0) nowPlaying.playAt(queued);
+                    else onOpen(song);
+                  }}
                   className={cn(
                     "flex h-[50px] w-full items-center gap-3.5 rounded-[14px] px-3.5 text-left text-[15px] transition-colors",
                     active ? "bg-accent-soft font-extrabold text-accent-ink" : "font-semibold hover:bg-hover",
@@ -205,25 +213,11 @@ export function MusicPlayer({ entry, assetUrl, siblings, folderLabel, onOpen }: 
             );
           })}
         </ol>
+        <span className="px-3.5 pt-1 text-[13px] font-semibold text-fg-2">
+          Keeps playing when you close this window. Controls stay in the notification panel.
+        </span>
       </div>
 
-      <audio
-        ref={audioRef}
-        src={assetUrl(entry.path)}
-        autoPlay
-        preload="metadata"
-        loop={repeat === "one"}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-        onLoadedMetadata={(event) => {
-          setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0);
-          setTime(0);
-        }}
-        onError={() => setFailed(entry.path)}
-        onEnded={next}
-        className="hidden"
-      />
     </div>
   );
 }

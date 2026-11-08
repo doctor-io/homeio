@@ -2,7 +2,8 @@
 
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
-import { Bell, Power } from "@/components/icons/platform-icons";
+import { Bell, Music, Pause, Play, Power, SkipBack, SkipForward, X } from "@/components/icons/platform-icons";
+import { current, nowPlaying, useNowPlaying } from "@/lib/client/now-playing";
 import { cn } from "@/lib/utils";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import type { useStatusBarData } from "@/modules/system/components/status-bar/use-status-bar-data";
@@ -102,6 +103,47 @@ function useTiles(): Tile[] {
   ];
 }
 
+/** The music from Files, still playing after its window closed. */
+function NowPlayingCard() {
+  const player = useNowPlaying();
+  const song = current(player);
+  if (!song) return null;
+  const control = "flex size-9 items-center justify-center rounded-full text-fg hover:bg-hover [&_svg]:size-[18px]";
+  return (
+    <article aria-label="Now playing" className="flex items-center gap-3 rounded-[22px] bg-surface p-3 shadow-[var(--shadow-hairline)]">
+      {player.coverUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a file on this server.
+        <img src={player.coverUrl} alt="" className="size-[46px] shrink-0 rounded-[14px] object-cover" />
+      ) : (
+        <span className="flex size-[46px] shrink-0 items-center justify-center rounded-[14px] bg-[linear-gradient(140deg,#1A66E0_0%,#6D3FD0_100%)] text-white">
+          <Music className="size-5" />
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[15px] font-extrabold">{song.name.replace(/\.[^.]+$/, "")}</span>
+        <span className="truncate text-[12.5px] font-semibold text-fg-2">{player.folderLabel}</span>
+      </span>
+      <button type="button" aria-label="Previous" className={control} onClick={() => nowPlaying.previous()}>
+        <SkipBack className="fill-current" />
+      </button>
+      <button
+        type="button"
+        aria-label={player.playing ? "Pause" : "Play"}
+        className="flex size-10 items-center justify-center rounded-full bg-accent-fill text-white"
+        onClick={() => nowPlaying.toggle()}
+      >
+        {player.playing ? <Pause className="size-[18px] fill-current" /> : <Play className="ml-0.5 size-[18px] fill-current" />}
+      </button>
+      <button type="button" aria-label="Next" className={control} onClick={() => nowPlaying.next()}>
+        <SkipForward className="fill-current" />
+      </button>
+      <button type="button" aria-label="Stop the music" className={control} onClick={() => nowPlaying.stop()}>
+        <X />
+      </button>
+    </article>
+  );
+}
+
 export function NotificationCenter({ className, feed, onOpenSettings, state = "open" }: NotificationCenterProps) {
   const { notifications, unreadCount, markAllRead, clearNotifications } = feed;
   const tiles = useTiles();
@@ -179,6 +221,8 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
           </button>
         ))}
       </div>
+
+      <NowPlayingCard />
 
       <div className="mt-0.5 flex items-baseline justify-between">
         <h2 className="text-[17px] font-extrabold">Notifications</h2>
