@@ -6,13 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-11-08
 
 A new interface, the Homeio Store, assistants that act when you allow it, and a first-run wizard. 1.11 was never published, so its changes (below) reach users in this release.
 
 ### Added
 
-- **New interface.** Desktop shell, one lock and sign-in screen, light and dark; Files, App Store, app windows, Monitor, Terminal, Settings and the system tools redrawn; windows snap and split.
+- **New interface.** Desktop shell, one lock and sign-in screen, light and dark; Files, App Store, app windows, Monitor, Terminal, Settings and the system tools redrawn; windows snap and split; a window that crashes offers a reload while the rest of the desktop keeps running.
 - **First-run wizard.** Time zone, storage, remote access, two-factor sign-in, a first app, or a restore from a backup.
 - **Homeio Store.** The official catalogue (53 apps, refreshed every six hours). CasaOS stores remain a source you can add.
 - **Custom apps** from Compose, a URL, `docker run` or a form, validated before they reach disk, with conflict checks.
