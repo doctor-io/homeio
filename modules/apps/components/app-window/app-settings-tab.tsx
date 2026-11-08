@@ -22,8 +22,9 @@ function settingsOf(state: ClassicConfigState) {
   return new Set([
     `image ${state.dockerImage}`,
     `restart ${state.restartPolicy}`,
+    `memory ${state.memoryLimit}`,
     ...state.ports.map((port) => `port ${port.host}:${port.container}/${port.protocol}`),
-    ...state.volumes.map((volume) => `folder ${volume.host}:${volume.container}`),
+    ...state.volumes.map((volume) => `folder ${volume.host}:${volume.container}:${volume.mode ?? ""}`),
     ...state.envVars.map((row) => `env ${row.key}=${row.value}`),
   ]);
 }

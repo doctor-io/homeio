@@ -2,9 +2,11 @@
 
 import { ArrowRight, X } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
-import type {
-  ClassicConfigState,
-  PortProtocol,
+import {
+  isReadOnlyMode,
+  withReadOnly,
+  type ClassicConfigState,
+  type PortProtocol,
 } from "@/modules/apps/components/configurator/configurator-mapper";
 import {
   joinImage,
@@ -19,6 +21,17 @@ const CELL =
   "h-10 w-full min-w-0 rounded-[12px] border border-line-strong bg-surface px-3 font-mono text-[13px] text-fg outline-none focus:border-accent-fill focus:ring-[3px] focus:ring-ring/30";
 const CARD = "flex flex-col gap-3 rounded-[22px] bg-surface px-[18px] py-4 shadow-[var(--shadow-hairline)]";
 const SMALL_BUTTON = "h-8 rounded-full bg-surface-2 px-3 text-[13px] font-extrabold hover:bg-surface-3";
+
+/** Compose's own units, so what the form writes reads the same in the editor. */
+const MEMORY_LIMITS: Record<string, string> = {
+  "": "No limit",
+  "256m": "256 MB",
+  "512m": "512 MB",
+  "1g": "1 GB",
+  "2g": "2 GB",
+  "4g": "4 GB",
+  "8g": "8 GB",
+};
 
 let rowCounter = 0;
 const rowId = (prefix: string) => `${prefix}-new-${(rowCounter += 1)}`;
@@ -80,22 +93,34 @@ export function ComposeForm({
               />
             </Label>
           </div>
-          <Label text="Restart">
-            <select
-              className={FIELD}
-              value={state.restartPolicy}
-              onChange={(event) => set({ restartPolicy: event.target.value })}
-            >
-              {Object.entries(RESTART_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-              {state.restartPolicy in RESTART_LABELS ? null : (
-                <option value={state.restartPolicy}>{state.restartPolicy}</option>
-              )}
-            </select>
-          </Label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Label text="Restart">
+              <select
+                className={FIELD}
+                value={state.restartPolicy}
+                onChange={(event) => set({ restartPolicy: event.target.value })}
+              >
+                {Object.entries(RESTART_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+                {state.restartPolicy in RESTART_LABELS ? null : (
+                  <option value={state.restartPolicy}>{state.restartPolicy}</option>
+                )}
+              </select>
+            </Label>
+            <Label text="Memory limit">
+              <select className={FIELD} value={state.memoryLimit} onChange={(event) => set({ memoryLimit: event.target.value })}>
+                {Object.entries(MEMORY_LIMITS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+                {state.memoryLimit in MEMORY_LIMITS ? null : <option value={state.memoryLimit}>{state.memoryLimit}</option>}
+              </select>
+            </Label>
+          </div>
         </section>
 
         <section aria-label="Ports" className={CARD}>
@@ -171,10 +196,11 @@ export function ComposeForm({
             </button>
           </div>
           {state.volumes.length > 0 ? (
-            <div className="grid grid-cols-[1fr_18px_1fr_32px] items-center gap-2">
+            <div className="grid grid-cols-[1fr_18px_1fr_116px_32px] items-center gap-2">
               <span className="text-xs font-bold text-fg-2">On Homeio</span>
               <span />
               <span className="text-xs font-bold text-fg-2">In the container</span>
+              <span className="text-xs font-bold text-fg-2">Access</span>
               <span />
               {state.volumes.map((volume) => {
                 const update = (patch: Partial<typeof volume>) =>
@@ -194,6 +220,15 @@ export function ComposeForm({
                       value={volume.container}
                       onChange={(event) => update({ container: event.target.value })}
                     />
+                    <select
+                      aria-label="Access"
+                      className={cn(CELL, "font-sans font-bold")}
+                      value={isReadOnlyMode(volume.mode) ? "ro" : "rw"}
+                      onChange={(event) => update({ mode: withReadOnly(volume.mode, event.target.value === "ro") || undefined })}
+                    >
+                      <option value="rw">Read, write</option>
+                      <option value="ro">Read only</option>
+                    </select>
                     <RemoveButton
                       label={`Remove folder ${volume.container}`}
                       onClick={() => set({ volumes: state.volumes.filter((row) => row.id !== volume.id) })}
