@@ -88,6 +88,8 @@ function mapStackRow(row: {
   webUiPort: number | null;
   webUiUrl: string | null;
   tunnelSubdomain: string | null;
+  publicAccess?: string | null;
+  publicRateLimit?: number | null;
   appDataRoot: string | null;
   envJson: unknown;
   displayName: string | null;
@@ -106,6 +108,8 @@ function mapStackRow(row: {
     webUiPort: row.webUiPort,
     webUiUrl: row.webUiUrl ?? null,
     tunnelSubdomain: row.tunnelSubdomain ?? null,
+    publicAccess: row.publicAccess === "signed-in" ? "signed-in" : "anyone",
+    publicRateLimit: row.publicRateLimit ?? null,
     // Installs since 2.0 record their folder; older ones may sit where a Docker install used to put them.
     appDataRoot: row.appDataRoot ?? legacyDockerAppDataRoot(),
     env: parseEnvJson(row.envJson),
@@ -335,6 +339,8 @@ export async function patchInstalledStackMeta(
     iconUrl?: string | null;
     webUiUrl?: string | null;
     tunnelSubdomain?: string | null;
+    publicAccess?: "anyone" | "signed-in";
+    publicRateLimit?: number | null;
     composePath?: string;
   },
 ) {
@@ -344,7 +350,9 @@ export async function patchInstalledStackMeta(
     input.displayName === undefined &&
     input.iconUrl === undefined &&
     input.webUiUrl === undefined &&
-    input.tunnelSubdomain === undefined
+    input.tunnelSubdomain === undefined &&
+    input.publicAccess === undefined &&
+    input.publicRateLimit === undefined
   ) {
     return;
   }
@@ -359,6 +367,8 @@ export async function patchInstalledStackMeta(
   if (input.tunnelSubdomain !== undefined) {
     set.tunnelSubdomain = input.tunnelSubdomain ?? null;
   }
+  if (input.publicAccess !== undefined) set.publicAccess = input.publicAccess;
+  if (input.publicRateLimit !== undefined) set.publicRateLimit = input.publicRateLimit;
 
   await db.update(appStacks).set(set).where(eq(appStacks.appId, appId));
 }

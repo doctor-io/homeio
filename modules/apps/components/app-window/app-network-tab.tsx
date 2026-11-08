@@ -129,6 +129,72 @@ function PublicAddress({
           <span className={cn("text-[13.5px] font-extrabold", row.ok && "text-ok-ink")}>{row.v}</span>
         </div>
       ))}
+      <div className="flex min-h-11 items-center gap-3 border-t border-line pt-2">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-[14.5px] font-bold">Rate limit</span>
+          <span className="text-[12.5px] font-medium text-fg-2">Slows down password guessing</span>
+        </span>
+        <select
+          aria-label="Rate limit"
+          disabled={access.saving}
+          value={exposure.rateLimit ?? ""}
+          onChange={(event) => access.setProtection({ rateLimit: event.target.value ? Number(event.target.value) : null })}
+          className="h-9 rounded-[12px] border border-line-strong bg-surface px-2.5 text-[13.5px] font-extrabold text-fg"
+        >
+          <option value="">No limit</option>
+          {[10, 30, 60, 120, 300].map((value) => (
+            <option key={value} value={value}>
+              {value} a minute
+            </option>
+          ))}
+          {exposure.rateLimit && ![10, 30, 60, 120, 300].includes(exposure.rateLimit) ? (
+            <option value={exposure.rateLimit}>{exposure.rateLimit} a minute</option>
+          ) : null}
+        </select>
+      </div>
+    </section>
+  );
+}
+
+/** "Who can open it from the internet" on the board. Signing in goes through Homeio. */
+function WhoCanOpen({ access, appName }: { access: ReturnType<typeof useAppAccess>; appName: string }) {
+  const exposure = access.exposure;
+  if (!exposure) return null;
+  const options = [
+    { id: "signed-in" as const, k: "People signed in to Homeio", hint: `Homeio asks for a sign-in before ${appName} opens` },
+    { id: "anyone" as const, k: "Anyone with the address", hint: `${appName} still asks for its own password, if it has one` },
+  ];
+  return (
+    <section aria-label="Who can open it from the internet" className={cn(CARD, "flex flex-col gap-2.5 px-[18px] py-4")}>
+      <h2 className="text-base font-extrabold">Who can open it from the internet</h2>
+      <div role="radiogroup" aria-label="Who can open it from the internet" className="flex flex-col gap-2">
+        {options.map((option) => {
+          const checked = exposure.access === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              disabled={access.saving}
+              onClick={() => !checked && access.setProtection({ access: option.id })}
+              className={cn(
+                "flex items-center gap-3 rounded-[16px] border-2 px-3.5 py-3 text-left transition-colors disabled:opacity-60",
+                checked ? "border-accent-fill bg-accent-soft" : "border-transparent bg-bg hover:bg-hover",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn("size-5 shrink-0 rounded-full bg-surface", checked ? "border-[6px] border-accent-fill" : "border-2 border-line-strong")}
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-[14.5px] font-bold">{option.k}</span>
+                <span className="text-[12.5px] font-medium text-fg-2">{option.hint}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -161,6 +227,7 @@ export function AppNetworkTab({ data }: { data: AppWindowData }) {
       {access.tunnelReady ? (
         <div className="grid grid-cols-1 items-start gap-3 @3xl/app:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
           <PublicAddress key={access.exposure?.subdomain ?? "none"} access={access} />
+          <WhoCanOpen access={access} appName={data.name} />
         </div>
       ) : null}
     </div>

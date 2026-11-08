@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CloudflareTunnelAppExposure } from "@/lib/shared/contracts/cloudflare-tunnel";
+import type { CloudflareTunnelAppExposure, CloudflareTunnelExposureSaveRequest } from "@/lib/shared/contracts/cloudflare-tunnel";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useTailscaleStatus, useTunnelState } from "@/modules/system/hooks/useQuickStatus";
 
@@ -13,7 +13,7 @@ async function fetchExposures(): Promise<CloudflareTunnelAppExposure[]> {
   return json.data;
 }
 
-async function saveExposure(payload: { appId: string; exposed: boolean; subdomain?: string }) {
+async function saveExposure(payload: CloudflareTunnelExposureSaveRequest) {
   const response = await fetch("/api/v1/settings/cloudflare-tunnel/exposures", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -117,5 +117,8 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
     saveError: save.error instanceof Error ? save.error.message : null,
     setPublic: (exposed: boolean, subdomain?: string) =>
       save.mutate({ appId: app.appId, exposed, subdomain: subdomain ?? exposure?.subdomain }),
+    /** Who may open it and how fast; kept as is when the address is off. */
+    setProtection: (change: Pick<CloudflareTunnelExposureSaveRequest, "access" | "rateLimit">) =>
+      save.mutate({ appId: app.appId, exposed: Boolean(exposure?.exposed), subdomain: exposure?.subdomain, ...change }),
   };
 }

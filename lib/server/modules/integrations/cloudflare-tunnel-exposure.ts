@@ -13,6 +13,8 @@ import {
   deleteTunnelRoute,
 } from "@/lib/server/modules/integrations/cloudflare-api";
 import type { CloudflareTunnelAppExposure } from "@/lib/shared/contracts/cloudflare-tunnel";
+import { clearAppGateCache, needsGate } from "@/lib/server/modules/integrations/app-gate";
+import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import type { InstalledStackConfig } from "@/lib/shared/contracts/apps";
 
 /**
@@ -35,6 +37,17 @@ export function resolveOriginHost() {
   }
 
   return "localhost";
+}
+
+/**
+ * Where the tunnel reaches Homeio itself, for apps it gates: nginx on 80 for a
+ * script install, the published port of the Docker image otherwise.
+ * HOMEIO_TUNNEL_HOMEIO_PORT overrides it when that port was changed.
+ */
+export function resolveHomeioOriginPort() {
+  const override = Number(process.env.HOMEIO_TUNNEL_HOMEIO_PORT);
+  if (Number.isInteger(override) && override > 0) return override;
+  return isContainerRuntime() ? 12026 : 80;
 }
 
 /** Subdomains are a DNS label: lowercase alphanumerics and dashes. */
@@ -81,6 +94,8 @@ export async function listCloudflareTunnelExposures(): Promise<CloudflareTunnelA
         subdomain,
         exposed,
         publicUrl: exposed ? buildTunnelUrl(subdomain, config.domain) : null,
+        access: stack.publicAccess ?? "anyone",
+        rateLimit: stack.publicRateLimit ?? null,
       };
     })
     .sort((left, right) => left.name.localeCompare(right.name));
@@ -95,6 +110,8 @@ export async function saveCloudflareTunnelExposure(input: {
   appId: string;
   exposed: boolean;
   subdomain?: string;
+  access?: "anyone" | "signed-in";
+  rateLimit?: number | null;
 }): Promise<CloudflareTunnelAppExposure> {
   const config = await getCloudflareTunnelConfig();
   const stacks = await listInstalledStacksFromDb();
@@ -109,6 +126,12 @@ export async function saveCloudflareTunnelExposure(input: {
   }
 
   const subdomain = toSubdomain(input.subdomain ?? "") || suggestSubdomain(stack);
+  const access = input.access ?? stack.publicAccess ?? "anyone";
+  const rateLimit = input.rateLimit === undefined ? (stack.publicRateLimit ?? null) : input.rateLimit;
+  if (rateLimit !== null && (!Number.isInteger(rateLimit) || rateLimit < 1 || rateLimit > 10_000)) {
+    throw new Error("The rate limit is a number of requests a minute, from 1 to 10000");
+  }
+  const gated = needsGate({ publicAccess: access, publicRateLimit: rateLimit });
 
   if (input.exposed && !subdomain) {
     throw new Error("Could not derive a subdomain for this app");
@@ -138,7 +161,8 @@ export async function saveCloudflareTunnelExposure(input: {
     if (input.exposed && stack.webUiPort) {
       await createTunnelRoute({
         ...route,
-        service: `http://${resolveOriginHost()}:${stack.webUiPort}`,
+        // A gated app goes through Homeio, which checks the visitor and passes it on.
+        service: `http://${resolveOriginHost()}:${gated ? resolveHomeioOriginPort() : stack.webUiPort}`,
       });
     } else if (!input.exposed && stack.tunnelSubdomain) {
       await deleteTunnelRoute(route);
@@ -147,12 +171,15 @@ export async function saveCloudflareTunnelExposure(input: {
 
   await patchInstalledStackMeta(input.appId, {
     tunnelSubdomain: input.exposed ? subdomain : null,
+    publicAccess: access,
+    publicRateLimit: rateLimit,
     ...(input.exposed
       ? { webUiUrl: publicUrl }
       : linkIsOurs
         ? { webUiUrl: null }
         : {}),
   });
+  clearAppGateCache();
 
   return {
     appId: stack.appId,
@@ -161,5 +188,7 @@ export async function saveCloudflareTunnelExposure(input: {
     subdomain,
     exposed: input.exposed,
     publicUrl,
+    access,
+    rateLimit,
   };
 }

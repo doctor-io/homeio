@@ -68,9 +68,15 @@ async function main() {
       console.warn("⚠ Files root initialization warning:", message);
     });
 
+  // Apps published with a sign-in or a rate limit reach Homeio first; see app-gate.ts.
+  const gate = await import("./lib/server/modules/integrations/app-gate");
+  const { resolveOriginHost } = await import("./lib/server/modules/integrations/cloudflare-tunnel-exposure");
+
   const shutdownHooks: Array<() => Promise<unknown> | unknown> = [];
   const server = createServer(async (req, res) => {
     try {
+      // Before compression: the app's responses pass through untouched.
+      if (await gate.handleAppGateRequest(req, res, resolveOriginHost())) return;
       await applyCompression(req, res);
       const parsedUrl = parse(req.url || "", true);
       await handle(req, res, parsedUrl);
@@ -81,6 +87,7 @@ async function main() {
     }
   });
   configureUpstreamKeepAlive(server);
+  server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveOriginHost()));
 
   // Initialize WebSocket server for terminal (optional feature).
   // This gracefully fails if node-pty is not available.

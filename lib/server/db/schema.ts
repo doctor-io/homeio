@@ -86,6 +86,10 @@ export const appStacks = pgTable(
     webUiUrl: text("web_ui_url"),
     /** Subdomain this app is published under when the tunnel is enabled. */
     tunnelSubdomain: text("tunnel_subdomain"),
+    /** "anyone", or "signed-in": the tunnel sends it through Homeio, which asks for a sign-in. */
+    publicAccess: text("public_access").notNull().default("anyone"),
+    /** Requests a minute one address may send through the tunnel; null for no limit. */
+    publicRateLimit: integer("public_rate_limit"),
     /** Where this app keeps its data, fixed at install; null means STORE_APP_DATA_ROOT. */
     appDataRoot: text("app_data_root"),
     envJson: jsonb("env_json").notNull().default({}),

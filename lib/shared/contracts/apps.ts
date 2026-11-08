@@ -124,6 +124,8 @@ export type StoreAppDetail = StoreAppSummary & {
   installedConfig: InstalledStackConfig | null;
 };
 
+export type AppPublicAccess = "anyone" | "signed-in";
+
 export type InstalledStackConfig = {
   appId: string;
   templateName: string;
@@ -133,6 +135,10 @@ export type InstalledStackConfig = {
   webUiPort: number | null;
   webUiUrl: string | null;
   tunnelSubdomain: string | null;
+  /** Who can open it through the tunnel. */
+  publicAccess?: AppPublicAccess;
+  /** Requests a minute one address may send through the tunnel; null for no limit. */
+  publicRateLimit?: number | null;
   /** Where the app keeps its data, fixed at install; null for apps from before that was recorded. */
   appDataRoot?: string | null;
   env: Record<string, string>;

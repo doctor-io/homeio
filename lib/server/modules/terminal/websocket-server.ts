@@ -1,3 +1,4 @@
+import { gatedRequests } from "@/lib/server/modules/integrations/app-gate-registry";
 import type { Server } from "http";
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
@@ -500,6 +501,8 @@ export function initializeWebSocketServer(server: Server): void {
 
   // Handle upgrade for WebSocket
   server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    // A gated app's own websocket, not Homeio's terminal, even on the same path.
+    if (gatedRequests.has(request)) return;
     const { pathname } = parse(request.url || "");
 
     if (pathname !== "/api/terminal") return;
