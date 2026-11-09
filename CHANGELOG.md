@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [2.0.0] - 2026-11-08
+## [2.0.0] - 2026-11-09
 
 A new interface, the Homeio Store, assistants that act when you allow it, and a first-run wizard. 1.11 was never published, so its changes (below) reach users in this release.
 
@@ -23,6 +23,16 @@ A new interface, the Homeio Store, assistants that act when you allow it, and a 
 - **Files:** live folders and Trash count, share links, a warning when the data disk is almost full.
 - **Security:** password change, signed-in devices, recent sign-ins, password asked again before anything irreversible, notification on repeated failed sign-ins.
 - **Restart Homeio** from Settings, and do not disturb for notifications.
+- **Desktop:** server processes in Monitor, a live preview of minimized windows, apps pinned to the taskbar, Back up now from the launcher.
+- **App settings:** a memory limit, and folders an app can only read.
+- **Public apps behind a Homeio sign-in**, with a per-address rate limit, for apps published through the Cloudflare Tunnel.
+- **USB drives:** import new photos, back up the drive, format it. **Google Drive:** quota, Shared with me, Recent, copy to this server.
+- **Music keeps playing** after its window closes; **PDF** page thumbnails.
+- **Wake on LAN:** Homeio wakes the computers you save, from Settings or the phone's Wake PC.
+- **Alerts go further:** email by SMTP, webhooks (JSON, Discord, Slack, Home Assistant), and quiet hours.
+- **Backups copied to a network share**, encrypted with your password.
+- **Export and import settings** in one password-protected file.
+- **A fixed address** that undoes itself if the server becomes unreachable, **your own domain with HTTPS** (Let's Encrypt or the Cloudflare Tunnel), SSH limited to the tailnet, and clearing Docker's build cache.
 
 ### Changed
 
