@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DomainDialog, useDomains, useRemoveDomain } from "@/modules/settings/components/sections/domain-dialog";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
@@ -41,6 +42,9 @@ export function NetworkSection({
   const exposures = useTunnelExposures(tunnelReady);
   const { data: metrics } = useSystemMetrics();
   const address = useAddress();
+  const domains = useDomains();
+  const removeDomain = useRemoveDomain();
+  const [domainOpen, setDomainOpen] = useState(false);
   const [addressDialog, setAddressDialog] = useState<"fixed" | "auto" | null>(null);
 
   const data = overview.data;
@@ -133,15 +137,33 @@ export function NetworkSection({
             />
           </Gallery>
         </Card>
-        <Card title="Domains and certificates" wide roadmap>
-          <Row icon="backup-code" label={tunnel.domain || "Your own domain"} hint="HTTPS renewed for you" disabled />
-          <Row icon="language" label="Add a domain" hint="Certificate issued automatically" disabled>
-            <RowButton tone="primary" disabled>
+        <Card title="Domains and certificates" wide>
+          {(domains.data?.domains ?? []).map((entry) => {
+            const days = entry.expiresAt ? Math.max(0, Math.round((Date.parse(entry.expiresAt) - Date.now()) / 86_400_000)) : null;
+            return (
+              <Row
+                key={entry.domain}
+                icon="backup-code"
+                label={entry.domain}
+                hint={entry.status === "failed" ? entry.error ?? "Failed" : entry.status === "working" ? `${entry.step}…` : entry.target === "internet" ? "Through the Cloudflare Tunnel" : "HTTPS renewed for you"}
+              >
+                <Chip tone={entry.status === "ok" ? "ok" : entry.status === "working" ? "info" : "bad"}>
+                  {entry.status === "ok" ? (days === null ? "Public" : `Valid · ${days} days`) : entry.status === "working" ? "Setting up" : "Failed"}
+                </Chip>
+                <RowButton disabled={removeDomain.isPending || entry.status === "working"} onClick={() => removeDomain.mutate(entry.domain)}>
+                  Remove
+                </RowButton>
+              </Row>
+            );
+          })}
+          <Row icon="language" label="Add a domain" hint="Certificate issued automatically">
+            <RowButton tone="primary" disabled={!domains.data} onClick={() => setDomainOpen(true)}>
               Add
             </RowButton>
           </Row>
         </Card>
       </CardGrid>
+      {domainOpen && domains.data ? <DomainDialog state={domains.data} address={main?.ip4?.split("/")[0] ?? null} onOpenChange={setDomainOpen} /> : null}
       {addressDialog && address.data ? <FixedAddressDialog saved={address.data} fixed={addressDialog === "fixed"} onOpenChange={(open) => !open && setAddressDialog(null)} /> : null}
     </>
   );

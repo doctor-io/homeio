@@ -57,6 +57,7 @@ export const ALLOWED_BINARIES = {
   which: "locating a binary before depending on it",
   journalctl: "reading the system and unit journals",
   sshd: "checking the SSH configuration Homeio writes before reloading it",
+  nginx: "checking and reloading the web server after adding a domain's certificate",
   pg_dump: "database backups",
   bash: "restore and factory-reset scripts, which are shell by nature",
   sh: "vendor install scripts",

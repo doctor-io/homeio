@@ -248,3 +248,42 @@ export async function deleteTunnelRoute(input: Omit<CloudflareRouteInput, "servi
     message: `Unpublished ${input.hostname}`,
   });
 }
+
+/** The Cloudflare zone a hostname belongs to: homeio.example.co.uk → example.co.uk. */
+export async function findZone(apiToken: string, hostname: string) {
+  const labels = hostname.toLowerCase().split(".");
+  for (let i = 0; i < labels.length - 1; i += 1) {
+    const name = labels.slice(i).join(".");
+    const zones = await cloudflareRequest<{ id: string; name: string }[]>({ apiToken, path: `/zones?name=${encodeURIComponent(name)}` });
+    if (zones?.[0]) return zones[0];
+  }
+  throw new Error(`${hostname} is not on this Cloudflare account`);
+}
+
+/** Creates or updates the one record of this name and type. */
+export async function upsertDnsRecord(apiToken: string, zoneId: string, record: { type: "A" | "TXT"; name: string; content: string; proxied?: boolean; ttl?: number }) {
+  const existing = await cloudflareRequest<{ id: string; content: string }[]>({
+    apiToken,
+    path: `/zones/${zoneId}/dns_records?name=${encodeURIComponent(record.name)}&type=${record.type}`,
+  });
+  const body = { ttl: 60, proxied: false, ...record };
+  // TXT records stack (one per challenge); A records are replaced.
+  const same = record.type === "TXT" ? existing?.find((r) => r.content.replace(/"/g, "") === record.content) : existing?.[0];
+  if (same) {
+    await cloudflareRequest({ apiToken, path: `/zones/${zoneId}/dns_records/${same.id}`, method: "PATCH", body });
+    return same.id;
+  }
+  const created = await cloudflareRequest<{ id: string }>({ apiToken, path: `/zones/${zoneId}/dns_records`, method: "POST", body });
+  return created.id;
+}
+
+export async function deleteDnsRecords(apiToken: string, zoneId: string, name: string, type: "A" | "TXT", content?: string) {
+  const existing = await cloudflareRequest<{ id: string; content: string }[]>({
+    apiToken,
+    path: `/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}&type=${type}`,
+  });
+  for (const record of existing ?? []) {
+    if (content && record.content.replace(/"/g, "") !== content) continue;
+    await cloudflareRequest({ apiToken, path: `/zones/${zoneId}/dns_records/${record.id}`, method: "DELETE" });
+  }
+}

@@ -337,6 +337,7 @@ export const settings = pgTable("settings", {
   webhooksSecret: text("webhooks_secret"),
   offsiteJson: jsonb("offsite_json").notNull().default({}),
   offsitePasswordSecret: text("offsite_password_secret"),
+  domainsJson: jsonb("domains_json").notNull().default([]),
   /** Install app updates by themselves, at night, one app at a time. */
   appsAutoUpdate: boolean("apps_auto_update").notNull().default(false),
   /** AI assistants (MCP): off stops every key at once without deleting them. */

@@ -40,6 +40,10 @@ export async function register() {
     );
     startAppHealthService();
 
+    // Daily check of the Let's Encrypt certificates for domains on this network.
+    const { startCertificateRenewal } = await import("@/lib/server/modules/network/domains");
+    startCertificateRenewal();
+
     const { startStoreCatalogSync } = await import(
       "@/lib/server/modules/store/catalog-sync"
     );
