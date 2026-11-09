@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { wakeDevice, WakeError } from "@/lib/server/modules/system/wake-on-lan";
 
@@ -13,6 +14,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof WakeError) return NextResponse.json({ error: error.message, code: "not_found" }, { status: 404 });
-    return NextResponse.json({ error: "Could not send the wake-up packet", code: "internal_error" }, { status: 500 });
+    logServerAction({ level: "warn", layer: "api", action: "system.wake.failed", status: "error", message: "Wake-on-LAN packet not sent", error });
+    return NextResponse.json({ error: `Could not send the wake-up packet${error instanceof Error ? `: ${error.message}` : ""}`, code: "internal_error" }, { status: 500 });
   }
 }
