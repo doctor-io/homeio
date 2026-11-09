@@ -37,3 +37,7 @@ export type NotificationSseEvent =
 
 /** Settings › Notifications › Quiet hours. Days: 0 = Sunday … 6 = Saturday. */
 export type QuietHours = { enabled: boolean; from: string; to: string; days: number[]; ringErrors: boolean };
+
+export type WebhookFormat = "json" | "discord" | "slack" | "homeassistant";
+/** Settings › Integrations › Webhooks. `url` is masked when listed: it is often the only secret. */
+export type Webhook = { id: string; url: string; format: WebhookFormat; categories: NotificationCategory[] };

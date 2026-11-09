@@ -7,6 +7,7 @@ import type { NotificationCategory, NotificationKind, NotificationRecord } from 
 import { desc, eq } from "drizzle-orm";
 import { emitNotification, emitNotificationCleared, emitNotificationReadAll } from "./emitter";
 import { dispatchPush } from "./push-service";
+import { dispatchWebhooks } from "./webhooks";
 
 const MAX_NOTIFICATIONS = 50;
 
@@ -57,6 +58,7 @@ export async function createNotification(input: {
   // the only one that involves the network, and a notification that exists must
   // not wait on it — nor be undone by it. dispatchPush swallows its own errors.
   void dispatchPush(record);
+  void dispatchWebhooks(record);
 
   // Prune old rows non-blocking
   void pruneOldNotifications().catch(() => undefined);

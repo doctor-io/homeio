@@ -13,6 +13,7 @@ import {
 import { AiAssistantsDialog, useMcpOverview } from "@/modules/settings/components/sections/ai-assistants-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { WebhooksDialog, useWebhooks } from "@/modules/settings/components/sections/webhooks-dialog";
 
 type Service = "tailscale" | "tunnel" | "drive";
 
@@ -41,13 +42,15 @@ export function IntegrationsSection() {
   const [open, setOpen] = useState<Service | null>(null);
   const mcp = useMcpOverview();
   const [aiOpen, setAiOpen] = useState(false);
+  const [webhooksOpen, setWebhooksOpen] = useState(false);
+  const webhookCount = useWebhooks().data?.length ?? 0;
   const aiCount = mcp.data?.keys.length ?? 0;
   const aiOn = aiCount > 0 && mcp.data?.enabled !== false;
 
   const tailscaleOn = Boolean(tailscale.data?.connected);
   const tunnelOn = tunnel.enabled && tunnel.running;
   const driveOn = Boolean(drive.data?.clientId && drive.data?.hasSecret);
-  const connected = [tailscaleOn && "Tailscale", tunnelOn && "Cloudflare Tunnel", aiOn && "AI assistants", driveOn && "Google Drive"].filter(Boolean) as string[];
+  const connected = [tailscaleOn && "Tailscale", tunnelOn && "Cloudflare Tunnel", aiOn && "AI assistants", driveOn && "Google Drive", webhookCount > 0 && "Webhooks"].filter(Boolean) as string[];
 
   return (
     <>
@@ -94,7 +97,14 @@ export function IntegrationsSection() {
               action={{ label: driveOn ? "Manage" : "Connect", onClick: () => setOpen("drive") }}
             />
             <GalleryItem icon="mail" title="Email" sub="Alerts and invitations by SMTP" chip="Roadmap" tone="info" />
-            <GalleryItem icon="webhook" title="Webhooks" sub="Call a URL when something happens" chip="Roadmap" tone="info" />
+            <GalleryItem
+              icon="webhook"
+              title="Webhooks"
+              sub={webhookCount ? `${webhookCount} ${webhookCount === 1 ? "address is" : "addresses are"} called` : "Call a URL when something happens"}
+              chip={webhookCount ? "On" : "Not set up"}
+              tone={webhookCount ? "ok" : "off"}
+              action={{ label: webhookCount ? "Manage" : "Add", onClick: () => setWebhooksOpen(true) }}
+            />
             <GalleryItem icon="category-home" title="Home Assistant" sub="Server sensors as entities" chip="Roadmap" tone="info" />
           </Gallery>
         </Card>
@@ -110,6 +120,7 @@ export function IntegrationsSection() {
           </DialogContent>
         ) : null}
       </Dialog>
+      {webhooksOpen ? <WebhooksDialog onOpenChange={setWebhooksOpen} /> : null}
       <AiAssistantsDialog open={aiOpen} startOn={aiCount > 0 ? "manage" : "connect"} onOpenChange={setAiOpen} />
     </>
   );
