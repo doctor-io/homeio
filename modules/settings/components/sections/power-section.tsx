@@ -40,6 +40,7 @@ import {
   type SettingsBackend,
 } from "@/modules/settings/components/settings-model";
 import { cn } from "@/lib/utils";
+import { WakeDialog } from "@/modules/settings/components/sections/wake-dialog";
 import { useState } from "react";
 
 type Confirm = "restart" | "reboot" | "shutdown" | "reset";
@@ -147,6 +148,7 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [typed, setTyped] = useState("");
   const [scheduling, setScheduling] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const uptime = formatUptimeShort(metrics?.uptimeSeconds);
   const bootedAt = metrics ? new Date(Date.now() - metrics.uptimeSeconds * 1000) : null;
@@ -199,6 +201,7 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
             <Tile icon="homeio-box" title="Restart Homeio" sub="Apps keep running" disabled={!power.restart.available || pending || isDemoMode} onClick={() => setConfirm("restart")} />
             <Tile icon="auto-heal" title="Reboot the server" sub="About 2 minutes offline" disabled={!power.reboot.available || pending || isDemoMode} onClick={() => setConfirm("reboot")} />
             <Tile icon="power-off" title="Shut down" sub="Someone must switch it on" disabled={!power.shutdown.available || pending || isDemoMode} onClick={() => setConfirm("shutdown")} />
+            <Tile icon="phone" title="Wake on LAN" sub="From the Homeio app" disabled={isDemoMode} onClick={() => setWaking(true)} />
           </Tiles>
         </Card>
         <Card title="Schedule">
@@ -223,6 +226,7 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
           </Row>
         </Card>
       </CardGrid>
+      {waking ? <WakeDialog onOpenChange={setWaking} /> : null}
       {scheduling ? <ScheduleDialog backend={backend} onOpenChange={setScheduling} /> : null}
       <AlertDialog
         open={confirm !== null}
