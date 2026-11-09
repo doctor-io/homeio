@@ -211,6 +211,13 @@
       "when": 1793000000000,
       "tag": "0030_app_public_access",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1793100000000,
+      "tag": "0031_wake_devices",
+      "breakpoints": true
     }
   ]
 }

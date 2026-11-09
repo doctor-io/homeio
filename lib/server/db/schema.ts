@@ -328,6 +328,8 @@ export const settings = pgTable("settings", {
   telemetryEnabled: boolean("telemetry_enabled").notNull().default(true),
   telemetryInstanceId: text("telemetry_instance_id"),
   doNotDisturb: boolean("do_not_disturb").notNull().default(false),
+  /** Computers Homeio can wake: [{ id, name, mac }]. */
+  wakeDevicesJson: jsonb("wake_devices_json").notNull().default([]),
   /** Install app updates by themselves, at night, one app at a time. */
   appsAutoUpdate: boolean("apps_auto_update").notNull().default(false),
   /** AI assistants (MCP): off stops every key at once without deleting them. */

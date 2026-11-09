@@ -344,3 +344,6 @@ export type HostProcessList = {
   /** Inside the Docker image only Homeio's own processes are visible. */
   containerOnly: boolean;
 };
+
+/** A computer "Wake PC" can wake, saved in Settings › Power. */
+export type WakeDevice = { id: string; name: string; mac: string };
