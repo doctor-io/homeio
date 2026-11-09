@@ -3,7 +3,12 @@ const ALLOWED_METHODS = new Set([
   "network.scan",
   "network.connect",
   "network.disconnect",
+  "network.getIpv4",
+  "network.setIpv4",
+  "network.confirmIpv4",
 ]);
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
 class HelperProtocolError extends Error {
   constructor(message, options = {}) {
@@ -64,7 +69,35 @@ function validateDisconnectParams(params) {
   return iface ? { iface } : {};
 }
 
+/** The helper runs as root: a fixed address is checked here again, whatever the server said. */
+function validateSetIpv4Params(params) {
+  if (!isRecord(params)) throw new HelperProtocolError("Invalid address parameters");
+  if (params.fixed === null || params.fixed === undefined) return { fixed: null };
+  const fixed = params.fixed;
+  if (!isRecord(fixed)) throw new HelperProtocolError("Invalid address parameters");
+  const prefix = Number(fixed.prefix);
+  const dns = Array.isArray(fixed.dns) ? fixed.dns : [];
+  if (!IPV4.test(String(fixed.address)) || !IPV4.test(String(fixed.gateway))) throw new HelperProtocolError("Invalid address");
+  if (!Number.isInteger(prefix) || prefix < 8 || prefix > 30) throw new HelperProtocolError("Invalid prefix");
+  if (dns.length > 3 || dns.some((d) => !IPV4.test(String(d)))) throw new HelperProtocolError("Invalid DNS");
+  return { fixed: { address: String(fixed.address), prefix, gateway: String(fixed.gateway), dns: dns.map(String) } };
+}
+
 function validateMethodParams(method, params) {
+  if (method === "network.getIpv4") {
+    return {};
+  }
+
+  if (method === "network.setIpv4") {
+    return validateSetIpv4Params(params);
+  }
+
+  if (method === "network.confirmIpv4") {
+    const checkpoint = isRecord(params) ? asOptionalString(params.checkpoint) : null;
+    if (!checkpoint || !checkpoint.startsWith("/org/freedesktop/NetworkManager/Checkpoint/")) throw new HelperProtocolError("Invalid checkpoint");
+    return { checkpoint };
+  }
+
   if (method === "network.getStatus" || method === "network.scan") {
     return {};
   }
