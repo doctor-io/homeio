@@ -41,3 +41,7 @@ export type QuietHours = { enabled: boolean; from: string; to: string; days: num
 export type WebhookFormat = "json" | "discord" | "slack" | "homeassistant";
 /** Settings › Integrations › Webhooks. `url` is masked when listed: it is often the only secret. */
 export type Webhook = { id: string; url: string; format: WebhookFormat; categories: NotificationCategory[] };
+
+export type SmtpSecurity = "starttls" | "tls" | "none";
+/** Settings › Integrations › Email. Alerts go to the "Send as" address. */
+export type SmtpConfig = { host: string; port: number; security: SmtpSecurity; username: string; from: string; alerts: boolean; hasPassword: boolean };

@@ -13,6 +13,7 @@ import {
 import { AiAssistantsDialog, useMcpOverview } from "@/modules/settings/components/sections/ai-assistants-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { EmailDialog, useEmail } from "@/modules/settings/components/sections/email-dialog";
 import { WebhooksDialog, useWebhooks } from "@/modules/settings/components/sections/webhooks-dialog";
 
 type Service = "tailscale" | "tunnel" | "drive";
@@ -44,13 +45,16 @@ export function IntegrationsSection() {
   const [aiOpen, setAiOpen] = useState(false);
   const [webhooksOpen, setWebhooksOpen] = useState(false);
   const webhookCount = useWebhooks().data?.length ?? 0;
+  const email = useEmail().data ?? null;
+  const emailOn = Boolean(email?.host);
+  const [emailOpen, setEmailOpen] = useState(false);
   const aiCount = mcp.data?.keys.length ?? 0;
   const aiOn = aiCount > 0 && mcp.data?.enabled !== false;
 
   const tailscaleOn = Boolean(tailscale.data?.connected);
   const tunnelOn = tunnel.enabled && tunnel.running;
   const driveOn = Boolean(drive.data?.clientId && drive.data?.hasSecret);
-  const connected = [tailscaleOn && "Tailscale", tunnelOn && "Cloudflare Tunnel", aiOn && "AI assistants", driveOn && "Google Drive", webhookCount > 0 && "Webhooks"].filter(Boolean) as string[];
+  const connected = [tailscaleOn && "Tailscale", tunnelOn && "Cloudflare Tunnel", aiOn && "AI assistants", driveOn && "Google Drive", webhookCount > 0 && "Webhooks", emailOn && "Email"].filter(Boolean) as string[];
 
   return (
     <>
@@ -96,7 +100,14 @@ export function IntegrationsSection() {
               tone={driveOn ? "ok" : "off"}
               action={{ label: driveOn ? "Manage" : "Connect", onClick: () => setOpen("drive") }}
             />
-            <GalleryItem icon="mail" title="Email" sub="Alerts and invitations by SMTP" chip="Roadmap" tone="info" />
+            <GalleryItem
+              icon="mail"
+              title="Email"
+              sub={emailOn ? `${email?.host} · alerts to ${email?.from.replace(/^.*<|>$/g, "")}` : "Alerts and invitations by SMTP"}
+              chip={emailOn ? "Set up" : "Not set up"}
+              tone={emailOn ? "ok" : "off"}
+              action={{ label: emailOn ? "Settings" : "Set up", onClick: () => setEmailOpen(true), disabled: !email }}
+            />
             <GalleryItem
               icon="webhook"
               title="Webhooks"
@@ -120,6 +131,7 @@ export function IntegrationsSection() {
           </DialogContent>
         ) : null}
       </Dialog>
+      {emailOpen && email ? <EmailDialog saved={email} onOpenChange={setEmailOpen} /> : null}
       {webhooksOpen ? <WebhooksDialog onOpenChange={setWebhooksOpen} /> : null}
       <AiAssistantsDialog open={aiOpen} startOn={aiCount > 0 ? "manage" : "connect"} onOpenChange={setAiOpen} />
     </>

@@ -1,6 +1,6 @@
 {
   "name": "homeio",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "engines": {
     "node": ">=22 <23"
   },
@@ -95,6 +95,7 @@
     "js-yaml": "^4.3.2",
     "lucide-react": "^1.49.0",
     "next": "^16.4.3",
+    "nodemailer": "10.2.1",
     "openmeteo": "^1.2.3",
     "pdfjs-dist": "6.4.299",
     "pg": "^8.20.0",

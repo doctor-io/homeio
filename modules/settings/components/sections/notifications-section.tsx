@@ -26,6 +26,7 @@ import { isThresholdValid } from "@/modules/settings/components/settings-model";
 import type { DesktopPreferencesApi } from "@/modules/settings/components/settings-model";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { EmailDialog, useEmail, useSaveEmail } from "@/modules/settings/components/sections/email-dialog";
 import { QuietHoursDialog, describeQuiet, useQuietHours } from "@/modules/settings/components/sections/quiet-hours-dialog";
 
 const DEFAULT_NTFY_URL = "https://ntfy.sh";
@@ -224,7 +225,10 @@ function ThresholdsDialog({ preferences, onOpenChange }: { preferences: DesktopP
 export function NotificationsSection({ preferences, isDemoMode }: { preferences: DesktopPreferencesApi; isDemoMode: boolean }) {
   const { query } = usePush();
   const push = query.data ?? null;
-  const [dialog, setDialog] = useState<"push" | "thresholds" | "quiet" | null>(null);
+  const [dialog, setDialog] = useState<"push" | "thresholds" | "quiet" | "email" | null>(null);
+  const email = useEmail().data ?? null;
+  const saveEmail = useSaveEmail();
+  const emailOn = Boolean(email?.host && email.alerts);
   const quiet = useQuietHours().data ?? null;
   const [test, setTest] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const prefs = preferences.notificationPreferences;
@@ -285,7 +289,18 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
               tone={push?.ntfyTopic ? "ok" : "off"}
               action={{ label: push?.ntfyTopic ? "Settings" : "Set up", onClick: () => setDialog("push"), disabled: isDemoMode || !push }}
             />
-            <GalleryItem icon="mail" title="Email" sub="Needs the SMTP integration" chip="Roadmap" tone="info" />
+            <GalleryItem
+              icon="mail"
+              title="Email"
+              sub={email?.host ? email.from.replace(/^.*<|>$/g, "") : "Needs the SMTP integration"}
+              chip={emailOn ? "On" : "Off"}
+              tone={emailOn ? "ok" : "off"}
+              action={
+                email?.host
+                  ? { label: email.alerts ? "Turn off" : "Turn on", onClick: () => saveEmail.mutate({ ...email, alerts: !email.alerts }), disabled: isDemoMode || saveEmail.isPending }
+                  : { label: "Set up", onClick: () => setDialog("email"), disabled: isDemoMode || !email }
+              }
+            />
           </Gallery>
           {test ? (
             <p role={test.tone === "bad" ? "alert" : undefined} className={test.tone === "ok" ? "pb-2 text-[13px] font-semibold text-ok-ink" : "pb-2 text-[13px] font-semibold text-danger-ink"}>
@@ -327,6 +342,7 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
         </Card>
       </CardGrid>
       {dialog === "push" && push ? <PushDialog saved={push} onOpenChange={(open) => !open && setDialog(null)} /> : null}
+      {dialog === "email" && email ? <EmailDialog saved={email} onOpenChange={(open) => !open && setDialog(null)} /> : null}
       {dialog === "quiet" && quiet ? <QuietHoursDialog saved={quiet} onOpenChange={(open) => !open && setDialog(null)} /> : null}
       {dialog === "thresholds" ? <ThresholdsDialog preferences={preferences} onOpenChange={(open) => !open && setDialog(null)} /> : null}
     </>
