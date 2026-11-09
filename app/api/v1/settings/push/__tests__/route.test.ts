@@ -190,13 +190,15 @@ describe("POST /api/v1/settings/push/test", () => {
     );
   }
 
-  it("sends through the saved config", async () => {
+  it("sends through the saved config, with its text even in ping mode", async () => {
     const response = await post();
 
     expect(response.status).toBe(200);
+    // A ping makes the phone look the alert up on the server, where a test is
+    // never stored: it showed nothing until the text went along.
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({ title: expect.stringContaining("test") }),
-      saved,
+      { ...saved, includeContent: true },
     );
   });
 

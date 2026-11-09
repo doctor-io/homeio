@@ -44,7 +44,10 @@ export async function POST(request: Request) {
         read: false,
         createdAt: new Date().toISOString(),
       },
-      config,
+      // Sent in full even in ping mode: the text says nothing about the house,
+      // and a ping makes the phone look the alert up on this server, where a
+      // test is never stored — so the phone showed nothing at all.
+      { ...config, includeContent: true },
     );
 
     logServerAction({
