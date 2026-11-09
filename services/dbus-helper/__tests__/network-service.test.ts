@@ -187,3 +187,25 @@ describe("dbus helper network status", () => {
     });
   });
 });
+
+describe("fixed address settings", () => {
+  it("converts addresses the way NetworkManager stores them", async () => {
+    const { ipv4ToNmUint, nmUintToIpv4 } = await import("@/services/dbus-helper/network-service.mjs");
+    expect(ipv4ToNmUint("192.168.1.1")).toBe(0x0101a8c0);
+    expect(nmUintToIpv4(0x0101a8c0)).toBe("192.168.1.1");
+  });
+
+  it("swaps only the ipv4 part, and drops the old address keys", async () => {
+    const { withIpv4 } = await import("@/services/dbus-helper/network-service.mjs");
+    const settings = { connection: { id: "eth" }, ipv4: { method: { value: "auto" }, addresses: [[1, 24, 1]], "may-fail": { value: true } } };
+    const fixed = withIpv4(settings, { address: "192.168.1.43", prefix: 24, gateway: "192.168.1.254", dns: ["192.168.1.254"] }) as Record<string, Record<string, { value: unknown }>>;
+    expect(fixed.connection).toEqual({ id: "eth" });
+    expect(fixed.ipv4.method.value).toBe("manual");
+    expect(fixed.ipv4.addresses).toBeUndefined();
+    expect(fixed.ipv4["may-fail"]).toEqual({ value: true });
+    expect(fixed.ipv4.gateway.value).toBe("192.168.1.254");
+    const auto = withIpv4(fixed, null) as Record<string, Record<string, { value: unknown } | undefined>>;
+    expect(auto.ipv4.method?.value).toBe("auto");
+    expect(auto.ipv4["address-data"]).toBeUndefined();
+  });
+});

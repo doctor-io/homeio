@@ -9,6 +9,8 @@ import type {
   NetworkServiceErrorCode,
   NetworkStatus,
   WifiAccessPoint,
+  FixedAddressRequest,
+  Ipv4Config,
 } from "@/lib/shared/contracts/network";
 
 type HelperRequest = {
@@ -316,6 +318,19 @@ export async function disconnectWifiFromHelper(
   options?: HelperCallOptions,
 ) {
   return callHelper<NetworkStatus>("network.disconnect", input, options);
+}
+
+export async function getIpv4FromHelper() {
+  return callHelper<Ipv4Config>("network.getIpv4", {});
+}
+
+/** null goes back to the router's address. Answers with the checkpoint to confirm. */
+export async function setIpv4FromHelper(fixed: FixedAddressRequest | null) {
+  return callHelper<{ checkpoint: string; rollbackSeconds: number }>("network.setIpv4", { fixed }, { timeoutMs: 30_000 });
+}
+
+export async function confirmIpv4FromHelper(checkpoint: string) {
+  return callHelper<Ipv4Config>("network.confirmIpv4", { checkpoint });
 }
 
 export function subscribeToHelperEvents(

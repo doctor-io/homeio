@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
 import { useNetworkOverview } from "@/modules/system/hooks/useNetworkOverview";
@@ -38,6 +40,8 @@ export function NetworkSection({
   const tunnelReady = tunnel.enabled && tunnel.running;
   const exposures = useTunnelExposures(tunnelReady);
   const { data: metrics } = useSystemMetrics();
+  const address = useAddress();
+  const [addressDialog, setAddressDialog] = useState<"fixed" | "auto" | null>(null);
 
   const data = overview.data;
   const main = data?.interfaces.find((iface) => iface.isDefault) ?? data?.interfaces.find((iface) => iface.up && iface.ip4) ?? null;
@@ -91,7 +95,13 @@ export function NetworkSection({
             ) : null}
           </Row>
           <Row icon="router" label="Address" hint={main?.ip4 ? (main.dhcp ? `${main.ip4} · given by the router` : `${main.ip4} · fixed on this server`) : "None yet"}>
-            <RowValue>{main?.dhcp ? "Automatic" : main?.ip4 ? "Fixed" : "—"}</RowValue>
+            {address.data ? (
+              <RowButton onClick={() => setAddressDialog(address.data!.method === "manual" ? "auto" : "fixed")}>
+                {address.data.method === "manual" ? "Let the router choose" : "Make it fixed"}
+              </RowButton>
+            ) : (
+              <RowValue>{main?.dhcp ? "Automatic" : main?.ip4 ? "Fixed" : "—"}</RowValue>
+            )}
           </Row>
           <Row icon="secret-key" label="DNS" hint={dns.length > 1 ? `Then ${dns.slice(1).join(", ")}` : dns.length === 1 ? "One server" : "None found"}>
             <RowValue>{dns[0] ?? "—"}</RowValue>
@@ -132,6 +142,7 @@ export function NetworkSection({
           </Row>
         </Card>
       </CardGrid>
+      {addressDialog && address.data ? <FixedAddressDialog saved={address.data} fixed={addressDialog === "fixed"} onOpenChange={(open) => !open && setAddressDialog(null)} /> : null}
     </>
   );
 }

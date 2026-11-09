@@ -80,3 +80,7 @@ export type NetworkOverview = {
   dnsServers: string[];
   checkedAt: string;
 };
+
+/** Settings › Network › This connection › Address. */
+export type Ipv4Config = { iface: string; method: "auto" | "manual"; address: string | null; prefix: number | null; gateway: string | null; dns: string[] };
+export type FixedAddressRequest = { address: string; prefix: number; gateway: string; dns: string[] };

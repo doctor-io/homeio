@@ -10,6 +10,11 @@ const DBUS_SETTINGS_IFACE = "org.freedesktop.NetworkManager.Settings";
 const DBUS_SETTINGS_CONNECTION_IFACE =
   "org.freedesktop.NetworkManager.Settings.Connection";
 
+const DBUS_ACTIVE_CONNECTION_IFACE = "org.freedesktop.NetworkManager.Connection.Active";
+const DBUS_IP4_CONFIG_IFACE = "org.freedesktop.NetworkManager.IP4Config";
+/** Seconds NetworkManager waits for a confirm before undoing an address change. */
+const ADDRESS_ROLLBACK_SECONDS = 120;
+
 const DEVICE_TYPE_ETHERNET = 1;   // Physical Ethernet
 const DEVICE_TYPE_WIFI = 2;
 const DEVICE_TYPE_VETH = 20;      // Virtual Ethernet (LXC/container environments)
@@ -27,6 +32,9 @@ const CONNECT_RATE_LIMIT_PER_MINUTE = Number(
 );
 
 export {
+  ADDRESS_ROLLBACK_SECONDS,
+  DBUS_ACTIVE_CONNECTION_IFACE,
+  DBUS_IP4_CONFIG_IFACE,
   CONNECT_RATE_LIMIT_PER_MINUTE,
   DBUS_ACCESS_POINT_IFACE,
   DBUS_DEVICE_IFACE,
