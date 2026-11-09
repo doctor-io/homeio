@@ -511,6 +511,10 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
 
     await writeFile(manifestPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
     await pruneStoredBackups(settings.retentionCount);
+    // Off-site copy, if set up. Awaited so the scheduled run's process stays
+    // until it is done; it never throws (a failure is an alert, not a failed backup).
+    const { copyAfterBackup } = await import("@/lib/server/modules/system/offsite-backup");
+    await copyAfterBackup(archivePath);
 
     return summary;
   } finally {

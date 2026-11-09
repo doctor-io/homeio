@@ -347,3 +347,15 @@ export type HostProcessList = {
 
 /** A computer "Wake PC" can wake, saved in Settings › Power. */
 export type WakeDevice = { id: string; name: string; mac: string };
+
+/** Settings › Backup › Copy backups elsewhere: a copy of each backup on a network share. */
+export type OffsiteBackup = {
+  enabled: boolean;
+  shareId: string | null;
+  folder: string;
+  encrypt: boolean;
+  hasPassword: boolean;
+  keep: number;
+  lastCopyAt: string | null;
+  lastError: string | null;
+};

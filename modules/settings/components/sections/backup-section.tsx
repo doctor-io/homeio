@@ -1,5 +1,7 @@
 "use client";
 
+import { OffsiteDialog, useCopyNow, useOffsite } from "@/modules/settings/components/sections/offsite-dialog";
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -153,6 +155,9 @@ function ScheduleDialog({ backend, onOpenChange }: { backend: SettingsBackend; o
 export function BackupSection({ backend }: { backend: SettingsBackend }) {
   const backup = backend.backup;
   const [scheduling, setScheduling] = useState(false);
+  const [offsiteOpen, setOffsiteOpen] = useState(false);
+  const offsite = useOffsite().data ?? null;
+  const copyNow = useCopyNow();
   const [restoreTarget, setRestoreTarget] = useState<SystemBackupSummary | null>(null);
   const backups = [...backup.backups].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const latest = backups.find((entry) => entry.status === "completed") ?? null;
@@ -228,7 +233,30 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
               tone={backup.settings.enabled ? "ok" : "off"}
               action={{ label: "Settings", onClick: () => setScheduling(true) }}
             />
+            <GalleryItem
+              icon="nas"
+              title="Somewhere else"
+              sub={
+                offsite?.enabled
+                  ? `${offsite.encrypt ? "Encrypted copy" : "Copy"} in ${offsite.folder}${offsite.lastCopyAt ? ` · last ${formatWhen(offsite.lastCopyAt)}` : ""}`
+                  : "A copy on another machine, in case this one dies"
+              }
+              chip={offsite?.enabled ? (offsite.lastError ? "Failed" : "Every backup") : "Off"}
+              tone={offsite?.enabled ? (offsite.lastError ? "bad" : "ok") : "off"}
+              action={
+                offsite?.enabled
+                  ? { label: copyNow.isPending ? "Copying…" : "Copy now", onClick: () => copyNow.mutate(), disabled: copyNow.isPending }
+                  : { label: "Set up", onClick: () => setOffsiteOpen(true), disabled: !offsite }
+              }
+            />
           </Gallery>
+          {offsite?.enabled ? (
+            <button type="button" className="self-start pb-2 text-[13px] font-bold text-link hover:underline" onClick={() => setOffsiteOpen(true)}>
+              Change where copies go
+            </button>
+          ) : null}
+          {copyNow.error ?? offsite?.lastError ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{copyNow.error ? (copyNow.error as Error).message : offsite?.lastError}</p> : null}
+          {copyNow.data ? <p className="pb-2 text-[13px] font-semibold text-ok-ink">Copied to {copyNow.data.copiedTo}.</p> : null}
         </Card>
         <Card title="Restore" wide>
           {backups.length === 0 ? (
@@ -252,6 +280,7 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
           {restoreUnavailable ? <p className="pb-2 text-[13px] font-semibold text-fg-2">{restoreUnavailable}</p> : null}
         </Card>
       </CardGrid>
+      {offsiteOpen && offsite ? <OffsiteDialog saved={offsite} onOpenChange={setOffsiteOpen} /> : null}
       {scheduling ? <ScheduleDialog backend={backend} onOpenChange={setScheduling} /> : null}
       <AlertDialog open={restoreTarget !== null} onOpenChange={(open) => !open && setRestoreTarget(null)}>
         <AlertDialogContent>
