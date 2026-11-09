@@ -6,11 +6,24 @@ import { formatLogLine, LogsViewer, useLogs } from "@/modules/settings/component
 import { Card, CardGrid, LogBlock, Row, RowSwitch, Tile, Tiles } from "@/modules/settings/components/settings-parts";
 import { useTelemetrySettings } from "@/modules/settings/hooks/useTelemetrySettings";
 import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExportDialog, ImportDialog } from "@/modules/settings/components/sections/export-dialog";
+import { apiJson } from "@/modules/settings/components/sections/settings-api";
+
+type SshAccess = { available: boolean; reason: string | null; tailnetOnly: boolean };
+const SSH_KEY = ["system", "ssh"] as const;
 
 const RECENT_LINES = 6;
 
 export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => void }) {
   const [logsOpen, setLogsOpen] = useState(false);
+  const [dialog, setDialog] = useState<"export" | "import" | null>(null);
+  const queryClient = useQueryClient();
+  const ssh = useQuery({ queryKey: SSH_KEY, queryFn: () => apiJson<SshAccess>("/api/v1/system/ssh") });
+  const setSsh = useMutation({
+    mutationFn: (tailnetOnly: boolean) => apiJson<SshAccess>("/api/v1/system/ssh", { method: "PUT", body: { tailnetOnly } }),
+    onSuccess: (data) => queryClient.setQueryData(SSH_KEY, data),
+  });
   const recent = useLogs("homeio", false);
   const telemetry = useTelemetrySettings();
   const statsOn = telemetry.settings?.enabled ?? false;
@@ -23,6 +36,8 @@ export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => voi
           <Tiles>
             <Tile icon="logs" title="Logs" sub="Homeio, system and Docker" onClick={() => setLogsOpen(true)} />
             <Tile icon="terminal-tool" title="Terminal" sub="A shell on the server" disabled={!onOpenTerminal} onClick={onOpenTerminal} />
+            <Tile icon="folder-data" title="Export settings" sub="One file, to keep or move" onClick={() => setDialog("export")} />
+            <Tile icon="backup-code" title="Import settings" sub="From a .homeio file" onClick={() => setDialog("import")} />
           </Tiles>
         </Card>
         <Card title="Recent log" wide>
@@ -54,8 +69,22 @@ export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => voi
               onChange={(on) => telemetry.setEnabled(on)}
             />
           </Row>
+          <Row
+            icon="tailscale"
+            label="SSH on the tailnet only"
+            hint={setSsh.error ? (setSsh.error as Error).message : ssh.data?.available === false ? ssh.data.reason : "Refuses SSH from anywhere but your Tailscale devices"}
+          >
+            <RowSwitch
+              label="SSH on the tailnet only"
+              checked={ssh.data?.tailnetOnly ?? false}
+              disabled={!ssh.data?.available || setSsh.isPending}
+              onChange={(on) => setSsh.mutate(on)}
+            />
+          </Row>
         </Card>
       </CardGrid>
+      {dialog === "export" ? <ExportDialog onOpenChange={(open) => !open && setDialog(null)} /> : null}
+      {dialog === "import" ? <ImportDialog onOpenChange={(open) => !open && setDialog(null)} /> : null}
       <Dialog open={logsOpen} onOpenChange={setLogsOpen}>
         <DialogContent className="sm:max-w-[860px]">
           <DialogHeader className="pr-10">

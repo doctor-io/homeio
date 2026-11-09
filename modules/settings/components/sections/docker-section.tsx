@@ -12,13 +12,20 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Card, CardGrid, Hero, Notice, Row, RowValue, Tile, Tiles, errorText } from "@/modules/settings/components/settings-parts";
 import type { SettingsBackend } from "@/modules/settings/components/settings-model";
+import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
-type Prune = "images" | "volumes";
+type Prune = "images" | "volumes" | "cache";
+
+async function clearBuildCache() {
+  const response = await fetch("/api/v1/docker/prune/build-cache", { method: "POST" });
+  if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? "Docker couldn’t clear the build cache.");
+}
 
 export function DockerSection({ backend }: { backend: SettingsBackend }) {
   const docker = backend.docker;
   const [confirm, setConfirm] = useState<Prune | null>(null);
+  const buildCache = useMutation({ mutationFn: clearBuildCache });
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const answering = !docker.unavailable && docker.engineVersion !== "--";
@@ -28,8 +35,9 @@ export function DockerSection({ backend }: { backend: SettingsBackend }) {
     setDone(null);
     try {
       if (kind === "images") await backend.actions.pruneDockerImages();
-      else await backend.actions.pruneDockerVolumes();
-      setDone(kind === "images" ? "Unused images removed." : "Unused volumes removed.");
+      else if (kind === "volumes") await backend.actions.pruneDockerVolumes();
+      else await buildCache.mutateAsync();
+      setDone(kind === "images" ? "Unused images removed." : kind === "volumes" ? "Unused volumes removed." : "Build cache cleared.");
     } catch (reason) {
       setError(errorText(reason, "Docker couldn’t clean up."));
     }
@@ -68,6 +76,13 @@ export function DockerSection({ backend }: { backend: SettingsBackend }) {
               disabled={!answering || docker.pruneVolumes.isPending}
               onClick={() => setConfirm("volumes")}
             />
+            <Tile
+              icon="containers"
+              title="Build cache"
+              sub={buildCache.isPending ? "Clearing…" : "Layers left from building images"}
+              disabled={!answering || buildCache.isPending}
+              onClick={() => setConfirm("cache")}
+            />
           </Tiles>
           {done ? <p className="pb-2 text-[13px] font-semibold text-ok-ink">{done}</p> : null}
           {error ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{error}</p> : null}
@@ -89,11 +104,13 @@ export function DockerSection({ backend }: { backend: SettingsBackend }) {
       <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{confirm === "volumes" ? "Remove unused volumes?" : "Remove unused images?"}</AlertDialogTitle>
+            <AlertDialogTitle>{confirm === "volumes" ? "Remove unused volumes?" : confirm === "cache" ? "Clear the build cache?" : "Remove unused images?"}</AlertDialogTitle>
             <AlertDialogDescription>
               {confirm === "volumes"
                 ? "Unnamed volumes no container uses are deleted with what they hold. Named volumes, where apps keep their data, stay."
-                : "Images no container uses are deleted. Apps download them again when they need them."}
+                : confirm === "cache"
+                  ? "Layers Docker kept from building images are deleted. The next build of an app made from a Dockerfile takes longer."
+                  : "Images no container uses are deleted. Apps download them again when they need them."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

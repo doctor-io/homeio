@@ -5,7 +5,7 @@ import * as dockerPlatform from "@/lib/server/platform/docker";
 
 
 export type DockerPruneResult = {
-  command: "images" | "volumes";
+  command: "images" | "volumes" | "build-cache";
   output: string;
 };
 
@@ -39,4 +39,9 @@ export async function pruneDockerImages() {
 
 export async function pruneDockerVolumes() {
   return runDockerPrune("volumes", ["volume", "prune", "-f"]);
+}
+
+/** Layers kept from building images (Dockerfile apps, `docker build`): safe to drop, rebuilt when needed. */
+export async function pruneDockerBuildCache() {
+  return runDockerPrune("build-cache", ["builder", "prune", "-af"]);
 }

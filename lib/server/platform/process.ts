@@ -56,6 +56,7 @@ export const ALLOWED_BINARIES = {
   hostname: "reading the hostname where hostnamectl is absent",
   which: "locating a binary before depending on it",
   journalctl: "reading the system and unit journals",
+  sshd: "checking the SSH configuration Homeio writes before reloading it",
   pg_dump: "database backups",
   bash: "restore and factory-reset scripts, which are shell by nature",
   sh: "vendor install scripts",
