@@ -42,6 +42,7 @@ A new interface, the Homeio Store, assistants that act when you allow it, and a 
 
 ### Fixed
 
+- **The terminal works in the Docker image.** Its native module only existed for glibc and never loaded on the Alpine image; it is now built for musl.
 - **Sign-in loop** when a session expired.
 
 ### Security

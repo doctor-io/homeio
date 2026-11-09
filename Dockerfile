@@ -18,6 +18,18 @@ COPY package.json package-lock.json ./
 COPY packages/server-only/package.json packages/server-only/
 RUN npm ci --omit=dev --ignore-scripts
 
+# ─── Stage 1c: pty ────────────────────────────────────────────────────────────
+# The terminal's native module. @lydell/node-pty only ships glibc builds, which
+# cannot load on Alpine's musl (and segfault under gcompat), so the built-in
+# terminal never worked in this image. Upstream node-pty, compiled here against
+# musl, is the same N-API module and drops in where the fork looks for it.
+FROM node:22-alpine AS pty
+WORKDIR /pty
+RUN apk add --no-cache python3 make g++ linux-headers && \
+    npm init -y >/dev/null && \
+    npm install --no-audit --no-fund --save-exact node-pty@1.1.0 && \
+    cp node_modules/node-pty/build/Release/pty.node /pty/pty.node
+
 # ─── Stage 2: builder ─────────────────────────────────────────────────────────
 FROM node:22-alpine AS builder
 WORKDIR /app
@@ -77,6 +89,13 @@ COPY --from=builder /app/services/dbus-helper ./services/dbus-helper
 # Runtime dependencies only — the server entry and the migrator resolve
 # drizzle-orm, pg, ws and the rest from here.
 COPY --from=prod-deps /app/node_modules ./node_modules
+
+# The musl build of the terminal module, where @lydell/node-pty-linux-<arch>
+# looks first (build/Release), whichever architecture this image is built for.
+COPY --from=pty /pty/pty.node /tmp/pty.node
+RUN for dir in node_modules/@lydell/node-pty-linux-*; do \
+      mkdir -p "$dir/build/Release" && cp /tmp/pty.node "$dir/build/Release/pty.node"; \
+    done && rm /tmp/pty.node
 
 # Versioned migrations, applied by dist-server/scripts/db-migrate.js at start-up
 COPY --from=builder /app/drizzle ./drizzle
