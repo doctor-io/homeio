@@ -34,3 +34,6 @@ export type NotificationSseEvent =
   | { type: "notification.cleared" }
   /** The AI assistants' requests still waiting for an answer, sent whole on every change. */
   | { type: "mcp.approvals"; pending: McpApproval[] };
+
+/** Settings › Notifications › Quiet hours. Days: 0 = Sunday … 6 = Saturday. */
+export type QuietHours = { enabled: boolean; from: string; to: string; days: number[]; ringErrors: boolean };

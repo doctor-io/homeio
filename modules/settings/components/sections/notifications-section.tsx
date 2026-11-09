@@ -17,6 +17,7 @@ import {
   PRIMARY_BUTTON,
   Row,
   RowBar,
+  RowButton,
   RowSwitch,
   SECONDARY_BUTTON,
   errorText,
@@ -25,6 +26,7 @@ import { isThresholdValid } from "@/modules/settings/components/settings-model";
 import type { DesktopPreferencesApi } from "@/modules/settings/components/settings-model";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { QuietHoursDialog, describeQuiet, useQuietHours } from "@/modules/settings/components/sections/quiet-hours-dialog";
 
 const DEFAULT_NTFY_URL = "https://ntfy.sh";
 
@@ -222,7 +224,8 @@ function ThresholdsDialog({ preferences, onOpenChange }: { preferences: DesktopP
 export function NotificationsSection({ preferences, isDemoMode }: { preferences: DesktopPreferencesApi; isDemoMode: boolean }) {
   const { query } = usePush();
   const push = query.data ?? null;
-  const [dialog, setDialog] = useState<"push" | "thresholds" | null>(null);
+  const [dialog, setDialog] = useState<"push" | "thresholds" | "quiet" | null>(null);
+  const quiet = useQuietHours().data ?? null;
   const [test, setTest] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const prefs = preferences.notificationPreferences;
   const on = Boolean(push?.enabled && push.ntfyTopic);
@@ -258,7 +261,10 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
               : `Sent through ${host}. Only a signal leaves the server, never the text.`
             : "Set up push to get them on your phone, even with the app closed."
         }
-        chips={[on ? { text: "Push on", tone: "ok" } : { text: "Push off", tone: "off" }]}
+        chips={[
+          on ? { text: "Push on", tone: "ok" } : { text: "Push off", tone: "off" },
+          ...(quiet?.enabled ? [{ text: `Quiet ${quiet.from} to ${quiet.to}`, tone: "info" as const }] : []),
+        ]}
       />
       <CardGrid>
         <Card title="Where alerts go" wide>
@@ -298,6 +304,12 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
               />
             </Row>
           ))}
+          {/* Not on the board, which only shows the hero chip: the way in to quiet hours. */}
+          <Row icon="clock" label="Quiet hours" hint={quiet?.enabled ? describeQuiet(quiet) : "Off"}>
+            <RowButton disabled={!quiet || isDemoMode} onClick={() => setDialog("quiet")}>
+              {quiet?.enabled ? "Change" : "Set up"}
+            </RowButton>
+          </Row>
         </Card>
         <Card title="Warn me above" cta={{ label: "Change", onClick: () => setDialog("thresholds") }}>
           <Row label="CPU">
@@ -315,6 +327,7 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
         </Card>
       </CardGrid>
       {dialog === "push" && push ? <PushDialog saved={push} onOpenChange={(open) => !open && setDialog(null)} /> : null}
+      {dialog === "quiet" && quiet ? <QuietHoursDialog saved={quiet} onOpenChange={(open) => !open && setDialog(null)} /> : null}
       {dialog === "thresholds" ? <ThresholdsDialog preferences={preferences} onOpenChange={(open) => !open && setDialog(null)} /> : null}
     </>
   );

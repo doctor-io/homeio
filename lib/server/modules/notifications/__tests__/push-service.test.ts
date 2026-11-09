@@ -9,6 +9,7 @@ vi.mock("@/lib/server/modules/notifications/do-not-disturb", () => ({
   readDoNotDisturb: mockReadDoNotDisturb,
 }));
 
+vi.mock("@/lib/server/modules/notifications/quiet-hours", () => ({ quietNow: async () => false }));
 vi.mock("@/lib/server/modules/notifications/push-config", () => ({
   readPushConfig: mockReadPushConfig,
   DEFAULT_NTFY_URL: "https://ntfy.sh",

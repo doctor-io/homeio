@@ -330,6 +330,13 @@ export const settings = pgTable("settings", {
   doNotDisturb: boolean("do_not_disturb").notNull().default(false),
   /** Computers Homeio can wake: [{ id, name, mac }]. */
   wakeDevicesJson: jsonb("wake_devices_json").notNull().default([]),
+  // Settings 2.1. *Secret columns hold an encrypted JSON string (secrets.ts).
+  quietHoursJson: jsonb("quiet_hours_json").notNull().default({}),
+  smtpJson: jsonb("smtp_json").notNull().default({}),
+  smtpPasswordSecret: text("smtp_password_secret"),
+  webhooksSecret: text("webhooks_secret"),
+  offsiteJson: jsonb("offsite_json").notNull().default({}),
+  offsitePasswordSecret: text("offsite_password_secret"),
   /** Install app updates by themselves, at night, one app at a time. */
   appsAutoUpdate: boolean("apps_auto_update").notNull().default(false),
   /** AI assistants (MCP): off stops every key at once without deleting them. */

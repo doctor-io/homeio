@@ -218,6 +218,13 @@
       "when": 1793100000000,
       "tag": "0031_wake_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1793200000000,
+      "tag": "0032_settings_21",
+      "breakpoints": true
     }
   ]
 }
