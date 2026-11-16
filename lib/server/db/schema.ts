@@ -1,5 +1,8 @@
 import {
+  bigint,
   bigserial,
+  doublePrecision,
+  primaryKey,
   boolean,
   index,
   integer,
@@ -438,4 +441,46 @@ export const mcpActivity = pgTable(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("mcp_activity_at_idx").on(table.at)],
+);
+
+/** Photos app: one row per picture or video under Pictures (path relative to the Files root). */
+export const photos = pgTable(
+  "photos",
+  {
+    id: text("id").primaryKey(),
+    path: text("path").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    mtime: timestamp("mtime", { withTimezone: true }).notNull(),
+    /** From EXIF when it has one, else the file's date. */
+    takenAt: timestamp("taken_at", { withTimezone: true }).notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    isVideo: boolean("is_video").notNull().default(false),
+    lat: doublePrecision("lat"),
+    lon: doublePrecision("lon"),
+    place: text("place"),
+    camera: text("camera"),
+    exposure: text("exposure"),
+    favorite: boolean("favorite").notNull().default(false),
+    hasThumb: boolean("has_thumb").notNull().default(false),
+    indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("photos_path_idx").on(table.path), index("photos_taken_at_idx").on(table.takenAt)],
+);
+
+export const photoAlbums = pgTable("photo_albums", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  coverPhotoId: text("cover_photo_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const photoAlbumItems = pgTable(
+  "photo_album_items",
+  {
+    albumId: text("album_id").notNull().references(() => photoAlbums.id, { onDelete: "cascade" }),
+    photoId: text("photo_id").notNull().references(() => photos.id, { onDelete: "cascade" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.albumId, table.photoId] })],
 );

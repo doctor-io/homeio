@@ -1,0 +1,257 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import exif from "exif-reader";
+import sharp from "sharp";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { db } from "@/lib/server/db/drizzle";
+import { photos } from "@/lib/server/db/schema";
+import { logServerAction } from "@/lib/server/logging/logger";
+import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
+import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
+
+/**
+ * The Photos app's library: every picture and video under the Files root's
+ * Pictures folder (where Camera backup and Import photos put them). A scan
+ * reads what changed (size or date), takes the date, size, place and camera
+ * from EXIF, and makes a small WebP thumbnail with sharp. Originals are never
+ * touched.
+ */
+
+const IMAGE = /\.(jpe?g|png|webp|gif|avif|tiff?|heic|heif)$/i;
+const VIDEO = /\.(mp4|mov|m4v|webm|mkv|3gp)$/i;
+const LIBRARY = "Pictures";
+// ponytail: walks at most 100k files per scan; a larger library is indexed over several scans.
+const MAX_FILES = 100_000;
+const THUMB = 480;
+const PREVIEW = 2048;
+
+export const thumbsDir = () => path.join(resolveStoreStacksRoot(), ".photos", "thumbs");
+export const previewsDir = () => path.join(resolveStoreStacksRoot(), ".photos", "previews");
+
+type Found = { absolute: string; relative: string; size: number; mtime: Date };
+
+async function walk(root: string, rootRelative: string, dir: string, out: Found[]) {
+  if (out.length >= MAX_FILES) return;
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (out.length >= MAX_FILES) return;
+    if (entry.name.startsWith(".")) continue;
+    const absolute = path.join(dir, entry.name);
+    if (entry.isDirectory()) await walk(root, rootRelative, absolute, out);
+    else if (entry.isFile() && (IMAGE.test(entry.name) || VIDEO.test(entry.name))) {
+      const info = await stat(absolute).catch(() => null);
+      if (info) out.push({ absolute, relative: path.posix.join(rootRelative, path.relative(root, absolute).split(path.sep).join("/")), size: info.size, mtime: info.mtime });
+    }
+  }
+}
+
+/** [degrees, minutes, seconds] + "N"/"S" → signed decimal degrees. */
+export function gpsToDecimal(value: unknown, ref: unknown): number | null {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const [d, m, s] = value.map(Number);
+  if (![d, m, s].every(Number.isFinite)) return null;
+  const decimal = d + m / 60 + s / 3600;
+  return ref === "S" || ref === "W" ? -decimal : decimal;
+}
+
+function exposureText(photo: Record<string, unknown>) {
+  const parts: string[] = [];
+  if (typeof photo.FNumber === "number") parts.push(`f/${Number(photo.FNumber.toFixed(1))}`);
+  if (typeof photo.ExposureTime === "number") parts.push(photo.ExposureTime >= 1 ? `${photo.ExposureTime} s` : `1/${Math.round(1 / photo.ExposureTime)} s`);
+  const iso = photo.ISOSpeedRatings ?? photo.PhotographicSensitivity;
+  if (typeof iso === "number") parts.push(`ISO ${iso}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** What EXIF says, read through sharp; nothing for a video or a file sharp cannot open. */
+export async function readMetadata(file: string) {
+  const meta = await sharp(file, { failOn: "none" }).metadata();
+  const rotated = (meta.orientation ?? 1) >= 5;
+  const out = {
+    width: (rotated ? meta.height : meta.width) ?? null,
+    height: (rotated ? meta.width : meta.height) ?? null,
+    takenAt: null as Date | null,
+    lat: null as number | null,
+    lon: null as number | null,
+    camera: null as string | null,
+    exposure: null as string | null,
+  };
+  if (!meta.exif) return out;
+  try {
+    const tags = exif(meta.exif) as unknown as { Image?: Record<string, unknown>; Photo?: Record<string, unknown>; GPSInfo?: Record<string, unknown> };
+    const original = tags.Photo?.DateTimeOriginal ?? tags.Image?.DateTime;
+    if (original instanceof Date && !Number.isNaN(original.getTime())) out.takenAt = original;
+    out.lat = gpsToDecimal(tags.GPSInfo?.GPSLatitude, tags.GPSInfo?.GPSLatitudeRef);
+    out.lon = gpsToDecimal(tags.GPSInfo?.GPSLongitude, tags.GPSInfo?.GPSLongitudeRef);
+    const make = String(tags.Image?.Make ?? "").trim();
+    const model = String(tags.Image?.Model ?? "").trim();
+    // The model alone, as the board shows it ("Pixel 8", "iPhone 15"); the make only when there is no model.
+    out.camera = model || make || null;
+    out.exposure = tags.Photo ? exposureText(tags.Photo) : null;
+  } catch {
+    // Damaged EXIF: the file's own date stands in.
+  }
+  return out;
+}
+
+async function makeThumb(file: string, id: string) {
+  await mkdir(thumbsDir(), { recursive: true });
+  await sharp(file, { failOn: "none", limitInputPixels: 200_000_000 })
+    .rotate()
+    .resize(THUMB, THUMB, { fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 72 })
+    .toFile(path.join(thumbsDir(), `${id}.webp`));
+}
+
+let running: Promise<void> | null = null;
+let lastScanAt: Date | null = null;
+let progress = { done: 0, total: 0 };
+
+async function scanOnce() {
+  const root = await resolvePathWithinFilesRoot({ inputPath: LIBRARY, allowMissingLeaf: true });
+  await mkdir(root.absolutePath, { recursive: true });
+  const found: Found[] = [];
+  await walk(root.absolutePath, root.relativePath, root.absolutePath, found);
+  const known = new Map((await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime }).from(photos)).map((row) => [row.path, row]));
+  const changed = found.filter((f) => {
+    const row = known.get(f.relative);
+    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime();
+  });
+  progress = { done: 0, total: changed.length };
+
+  for (const file of changed) {
+    const id = known.get(file.relative)?.id ?? randomUUID();
+    const isVideo = VIDEO.test(file.relative);
+    const meta = isVideo ? null : await readMetadata(file.absolute).catch(() => null);
+    let hasThumb = false;
+    if (!isVideo && meta) hasThumb = await makeThumb(file.absolute, id).then(() => true, () => false);
+    const row = {
+      id,
+      path: file.relative,
+      sizeBytes: file.size,
+      mtime: file.mtime,
+      takenAt: meta?.takenAt ?? file.mtime,
+      width: meta?.width ?? null,
+      height: meta?.height ?? null,
+      isVideo,
+      lat: meta?.lat ?? null,
+      lon: meta?.lon ?? null,
+      camera: meta?.camera ?? null,
+      exposure: meta?.exposure ?? null,
+      hasThumb,
+      indexedAt: new Date(),
+    };
+    await db.insert(photos).values(row).onConflictDoUpdate({ target: photos.path, set: row });
+    progress.done += 1;
+  }
+
+  // Gone from disk (deleted, moved out of Pictures): out of the library too.
+  const present = new Set(found.map((f) => f.relative));
+  for (const [rel, row] of known) {
+    if (present.has(rel) || found.length >= MAX_FILES) continue;
+    await db.delete(photos).where(eq(photos.id, row.id));
+    await rm(path.join(thumbsDir(), `${row.id}.webp`), { force: true });
+    await rm(path.join(previewsDir(), `${row.id}.webp`), { force: true });
+  }
+  lastScanAt = new Date();
+  if (changed.length) logServerAction({ level: "info", layer: "service", action: "photos.scan", status: "success", message: `Indexed ${changed.length} photos` });
+}
+
+/** One scan at a time; a second call waits for the one running. */
+export function scanLibrary() {
+  if (!running) {
+    running = scanOnce()
+      .catch((error) => logServerAction({ level: "warn", layer: "service", action: "photos.scan", status: "error", message: "Photo scan failed", error }))
+      .finally(() => {
+        running = null;
+      });
+  }
+  return running;
+}
+
+/** A scan unless one ran in the last minute: opening Photos shows what the phone just sent. */
+export function scanIfStale() {
+  if (!lastScanAt || Date.now() - lastScanAt.getTime() > 60_000) void scanLibrary();
+}
+
+let timer: NodeJS.Timeout | null = null;
+export function startPhotoLibrary() {
+  if (timer) return;
+  setTimeout(() => void scanLibrary(), 30_000).unref();
+  timer = setInterval(() => void scanLibrary(), 10 * 60_000);
+  timer.unref();
+}
+
+export async function libraryStatus(): Promise<PhotoLibraryStatus> {
+  const [counts] = await db
+    .select({ photos: sql<number>`count(*) filter (where not ${photos.isVideo})::int`, videos: sql<number>`count(*) filter (where ${photos.isVideo})::int`, favorites: sql<number>`count(*) filter (where ${photos.favorite})::int` })
+    .from(photos);
+  return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: running !== null, done: progress.done, total: progress.total, lastScanAt: lastScanAt?.toISOString() ?? null };
+}
+
+const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
+  id: row.id,
+  path: row.path,
+  name: path.posix.basename(row.path),
+  takenAt: row.takenAt.toISOString(),
+  width: row.width,
+  height: row.height,
+  isVideo: row.isVideo,
+  favorite: row.favorite,
+  place: row.place,
+  lat: row.lat,
+  lon: row.lon,
+  camera: row.camera,
+  exposure: row.exposure,
+  sizeBytes: row.sizeBytes,
+  hasThumb: row.hasThumb,
+});
+
+/** Newest first, a page at a time: `before` is the takenAt of the last one shown. */
+export async function listPhotos(input: { before?: string | null; limit?: number; filter?: "all" | "favorites" | "videos" }) {
+  const limit = Math.min(Math.max(input.limit ?? 200, 1), 500);
+  const where = [
+    input.before ? lt(photos.takenAt, new Date(input.before)) : undefined,
+    input.filter === "favorites" ? eq(photos.favorite, true) : undefined,
+    input.filter === "videos" ? eq(photos.isVideo, true) : undefined,
+  ].filter(Boolean);
+  const rows = await db.select().from(photos).where(where.length ? and(...where) : undefined).orderBy(desc(photos.takenAt), desc(photos.id)).limit(limit);
+  return rows.map(toItem);
+}
+
+export async function getPhoto(id: string) {
+  const [row] = await db.select().from(photos).where(eq(photos.id, id)).limit(1);
+  return row ? toItem(row) : null;
+}
+
+export async function setFavorite(id: string, favorite: boolean) {
+  await db.update(photos).set({ favorite }).where(eq(photos.id, id));
+  return getPhoto(id);
+}
+
+/** The original's absolute path, checked to still be inside the Files root. */
+export async function originalPath(id: string) {
+  const photo = await getPhoto(id);
+  if (!photo) return null;
+  const resolved = await resolvePathWithinFilesRoot({ inputPath: photo.path });
+  return { photo, absolute: resolved.absolutePath };
+}
+
+/** A large WebP for the viewer (browsers cannot show HEIC or TIFF), made once and kept. */
+export async function previewFile(id: string) {
+  const file = path.join(previewsDir(), `${id}.webp`);
+  if (await stat(file).then(() => true, () => false)) return file;
+  const original = await originalPath(id);
+  if (!original || original.photo.isVideo) return null;
+  await mkdir(previewsDir(), { recursive: true });
+  await sharp(original.absolute, { failOn: "none", limitInputPixels: 200_000_000 })
+    .rotate()
+    .resize(PREVIEW, PREVIEW, { fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 82 })
+    .toFile(file);
+  return file;
+}

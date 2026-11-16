@@ -40,6 +40,10 @@ export async function register() {
     );
     startAppHealthService();
 
+    // Photos: a first scan of Pictures 30 s after start, then every 10 minutes.
+    const { startPhotoLibrary } = await import("@/lib/server/modules/photos/library");
+    startPhotoLibrary();
+
     // Daily check of the Let's Encrypt certificates for domains on this network.
     const { startCertificateRenewal } = await import("@/lib/server/modules/network/domains");
     startCertificateRenewal();
