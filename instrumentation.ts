@@ -43,6 +43,9 @@ export async function register() {
     // Photos: a first scan of Pictures 30 s after start, then every 10 minutes.
     const { startPhotoLibrary } = await import("@/lib/server/modules/photos/library");
     startPhotoLibrary();
+    // Faces and search: reads new photos every minute while it is turned on.
+    const { startSmartWorker } = await import("@/lib/server/modules/photos/smart");
+    startSmartWorker();
 
     // Daily check of the Let's Encrypt certificates for domains on this network.
     const { startCertificateRenewal } = await import("@/lib/server/modules/network/domains");

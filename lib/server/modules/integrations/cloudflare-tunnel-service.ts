@@ -1,7 +1,6 @@
 import "server-only";
 
-import { request } from "node:http";
-import { serverEnv } from "@/lib/server/env";
+import { dockerCall, type DockerResponse } from "@/lib/server/modules/docker/engine";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { getCloudflareTunnelConfig } from "@/lib/server/modules/integrations/cloudflare-tunnel-config";
 import {
@@ -26,48 +25,7 @@ import type {
 const CONTAINER_NAME = CLOUDFLARED_CONTAINER_NAME;
 const IMAGE = "cloudflare/cloudflared:latest";
 
-type DockerResponse = { statusCode: number; body: string };
 
-function dockerCall(
-  path: string,
-  options?: { method?: string; body?: unknown; timeoutMs?: number },
-): Promise<DockerResponse> {
-  const payload = options?.body === undefined ? null : JSON.stringify(options.body);
-
-  return new Promise((resolve, reject) => {
-    const req = request(
-      {
-        socketPath: serverEnv.DOCKER_SOCKET_PATH,
-        path,
-        method: options?.method ?? "GET",
-        headers: {
-          Host: "docker",
-          ...(payload
-            ? {
-                "Content-Type": "application/json",
-                "Content-Length": Buffer.byteLength(payload),
-              }
-            : {}),
-        },
-      },
-      (res) => {
-        let body = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk) => {
-          body += chunk;
-        });
-        res.on("end", () => resolve({ statusCode: res.statusCode ?? 0, body }));
-      },
-    );
-
-    req.setTimeout(options?.timeoutMs ?? 120_000, () => {
-      req.destroy(new Error("Docker API request timed out"));
-    });
-    req.on("error", reject);
-    if (payload) req.write(payload);
-    req.end();
-  });
-}
 
 function failed(response: DockerResponse) {
   return response.statusCode >= 400;

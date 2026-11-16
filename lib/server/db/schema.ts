@@ -3,6 +3,7 @@ import {
   bigserial,
   doublePrecision,
   primaryKey,
+  real,
   boolean,
   index,
   integer,
@@ -341,6 +342,8 @@ export const settings = pgTable("settings", {
   offsiteJson: jsonb("offsite_json").notNull().default({}),
   offsitePasswordSecret: text("offsite_password_secret"),
   domainsJson: jsonb("domains_json").notNull().default([]),
+  /** Faces and search by content (runs the photo model container). */
+  photosMlEnabled: boolean("photos_ml_enabled").notNull().default(false),
   /** Install app updates by themselves, at night, one app at a time. */
   appsAutoUpdate: boolean("apps_auto_update").notNull().default(false),
   /** AI assistants (MCP): off stops every key at once without deleting them. */
@@ -463,6 +466,8 @@ export const photos = pgTable(
     exposure: text("exposure"),
     favorite: boolean("favorite").notNull().default(false),
     hasThumb: boolean("has_thumb").notNull().default(false),
+    /** Read by the photo model (faces, search vector), or not yet. */
+    mlDone: boolean("ml_done").notNull().default(false),
     indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("photos_path_idx").on(table.path), index("photos_taken_at_idx").on(table.takenAt)],
@@ -483,4 +488,35 @@ export const photoAlbumItems = pgTable(
     addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.albumId, table.photoId] })],
+);
+
+/** CLIP vector of a photo: search by what is in it. */
+export const photoEmbeddings = pgTable("photo_embeddings", {
+  photoId: text("photo_id").primaryKey().references(() => photos.id, { onDelete: "cascade" }),
+  clip: real("clip").array().notNull(),
+});
+
+export const photoPeople = pgTable("photo_people", {
+  id: text("id").primaryKey(),
+  name: text("name"),
+  hidden: boolean("hidden").notNull().default(false),
+  coverFaceId: text("cover_face_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A face found in a photo; the box is relative (0–1) to the photo. */
+export const photoFaces = pgTable(
+  "photo_faces",
+  {
+    id: text("id").primaryKey(),
+    photoId: text("photo_id").notNull().references(() => photos.id, { onDelete: "cascade" }),
+    personId: text("person_id").references(() => photoPeople.id, { onDelete: "set null" }),
+    x1: real("x1").notNull(),
+    y1: real("y1").notNull(),
+    x2: real("x2").notNull(),
+    y2: real("y2").notNull(),
+    score: real("score").notNull(),
+    embedding: real("embedding").array().notNull(),
+  },
+  (table) => [index("photo_faces_person_idx").on(table.personId), index("photo_faces_photo_idx").on(table.photoId)],
 );

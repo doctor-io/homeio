@@ -1,6 +1,6 @@
 "use client";
 
-import type { PhotoAlbum, PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
+import type { PhotoAlbum, PhotoItem, PhotoLibraryStatus, PhotoPerson, PhotoSmartStatus } from "@/lib/shared/contracts/photos";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 export type PhotoFilter = "all" | "favorites" | "videos";
@@ -107,6 +107,57 @@ export function useUploadPhotos() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["photos"] }),
   });
 }
+
+/** Faces and search: polls while the model downloads or reads photos. */
+export function useSmart() {
+  return useQuery({
+    queryKey: ["photos", "smart"],
+    queryFn: () => json<PhotoSmartStatus>("/api/v1/photos/smart"),
+    refetchInterval: (query) => {
+      const s = query.state.data;
+      return s?.enabled && (s.model !== "ready" || s.working || s.done < s.total) ? 4000 : 60_000;
+    },
+  });
+}
+
+export function useSetSmart() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => json<PhotoSmartStatus>("/api/v1/photos/smart", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) }),
+    onSuccess: (data) => queryClient.setQueryData(["photos", "smart"], data),
+  });
+}
+
+export function usePeople(showHidden: boolean, poll: boolean) {
+  return useQuery({ queryKey: ["photos", "people", showHidden], queryFn: () => json<PhotoPerson[]>(`/api/v1/photos/people${showHidden ? "?hidden=1" : ""}`), refetchInterval: poll ? 8000 : false });
+}
+
+export function usePersonPhotos(personId: string | null) {
+  return useQuery({ queryKey: ["photos", "person", personId], queryFn: () => json<PhotoItem[]>(`/api/v1/photos/people/${personId}`), enabled: Boolean(personId) });
+}
+
+export function useEditPerson() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...change }: { id: string; name?: string; hidden?: boolean }) =>
+      json(`/api/v1/photos/people/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["photos"] }),
+  });
+}
+
+export function usePhotoSearch(query: string) {
+  return useQuery({ queryKey: ["photos", "search", query], queryFn: () => json<PhotoItem[]>(`/api/v1/photos/search?q=${encodeURIComponent(query)}`), enabled: query.trim().length > 0 });
+}
+
+/** People in one photo (faces found by the model), for the viewer. */
+export function usePeopleIn(photoId: string) {
+  return useQuery({
+    queryKey: ["photos", "of", photoId, "people"],
+    queryFn: () => json<PhotoItem & { people: { faceId: string; personId: string | null; name: string | null }[] }>(`/api/v1/photos/${photoId}`).then((p) => p.people),
+  });
+}
+
+export const faceUrl = (faceId: string) => `/api/v1/photos/faces/${faceId}/thumb`;
 
 export const thumbUrl = (photo: PhotoItem) => `/api/v1/photos/${photo.id}/thumb`;
 export const previewUrl = (photo: PhotoItem) => `/api/v1/photos/${photo.id}/thumb?size=large`;

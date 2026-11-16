@@ -3,15 +3,23 @@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { ChevronLeft, ChevronRight, Download, Film, Heart, Images, MapPin, Play, Plus, Search, Trash2, Upload, Users } from "@/components/icons/platform-icons";
-import type { PhotoAlbum, PhotoItem } from "@/lib/shared/contracts/photos";
+import type { PhotoAlbum, PhotoItem, PhotoPerson } from "@/lib/shared/contracts/photos";
 import { cn } from "@/lib/utils";
 import {
   originalUrl,
   previewUrl,
   thumbUrl,
+  faceUrl,
   useAlbums,
   useCreateAlbum,
   useEditAlbum,
+  useEditPerson,
+  usePeople,
+  usePeopleIn,
+  usePersonPhotos,
+  usePhotoSearch,
+  useSetSmart,
+  useSmart,
   usePhotoAlbums,
   usePhotoList,
   usePhotoStatus,
@@ -33,7 +41,7 @@ const SECTIONS: { id: Section; label: string; icon: ComponentType<{ className?: 
   { id: "timeline", label: "Photos", icon: Images },
   { id: "albums", label: "Albums", icon: Images },
   { id: "map", label: "Map", icon: MapPin },
-  { id: "people", label: "People", icon: Users, soon: true },
+  { id: "people", label: "People", icon: Users },
   { id: "favorites", label: "Favorites", icon: Heart },
   { id: "videos", label: "Videos", icon: Film },
 ];
@@ -71,7 +79,7 @@ function Tile({ photo, onOpen }: { photo: PhotoItem; onOpen: () => void }) {
 }
 
 /** Name an album: a new one, or a new name for one. */
-function AlbumNameDialog({ title, initial, action, onSave, onOpenChange }: { title: string; initial: string; action: string; onSave: (name: string) => Promise<unknown>; onOpenChange: (open: boolean) => void }) {
+function AlbumNameDialog({ title, initial, action, onSave, onOpenChange, description = "Photos stay where they are: an album only gathers them.", placeholder = "Iceland 2026" }: { title: string; initial: string; action: string; onSave: (name: string) => Promise<unknown>; onOpenChange: (open: boolean) => void; description?: string; placeholder?: string }) {
   const [name, setName] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,9 +100,9 @@ function AlbumNameDialog({ title, initial, action, onSave, onOpenChange }: { tit
       <DialogContent className="sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>Photos stay where they are: an album only gathers them.</DialogDescription>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <input autoFocus aria-label="Album name" value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => event.key === "Enter" && name.trim() && void save()} placeholder="Iceland 2026" className="h-12 rounded-[14px] border border-line bg-surface px-4 text-[15px] font-semibold outline-none focus:border-accent-fill" />
+        <input autoFocus aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => event.key === "Enter" && name.trim() && void save()} placeholder={placeholder} className="h-12 rounded-[14px] border border-line bg-surface px-4 text-[15px] font-semibold outline-none focus:border-accent-fill" />
         {error ? <p role="alert" className="m-0 text-[13px] font-semibold text-danger-ink">{error}</p> : null}
         <DialogFooter>
           <button type="button" className={cn(PILL, "bg-bg")} onClick={() => onOpenChange(false)}>
@@ -154,7 +162,31 @@ function InAlbums({ photo, albumId }: { photo: PhotoItem; albumId: string | null
   );
 }
 
-function Viewer({ photos, index, albumId, onIndex, onClose }: { photos: PhotoItem[]; index: number; albumId: string | null; onIndex: (i: number) => void; onClose: () => void }) {
+function PeopleIn({ photo, onPerson }: { photo: PhotoItem; onPerson: (personId: string) => void }) {
+  const people = usePeopleIn(photo.id);
+  if (!people.data?.length) return null;
+  return (
+    <>
+      <span className="text-sm font-extrabold">People</span>
+      <span className="flex flex-wrap gap-2">
+        {people.data.map((face) =>
+          face.personId ? (
+            <button key={face.faceId} type="button" onClick={() => onPerson(face.personId!)} title={face.name ?? "Add a name"} className="flex items-center gap-2 rounded-full bg-bg py-1 pr-3 pl-1 text-[13px] font-bold">
+              {/* eslint-disable-next-line @next/next/no-img-element -- the face, cropped by Homeio. */}
+              <img src={faceUrl(face.faceId)} alt="" className="size-8 rounded-full object-cover" />
+              {face.name ?? "Add a name"}
+            </button>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element -- a face not grouped with anyone yet.
+            <img key={face.faceId} src={faceUrl(face.faceId)} alt="Someone not recognised yet" title="Not recognised yet" className="size-10 rounded-full object-cover opacity-70" />
+          ),
+        )}
+      </span>
+    </>
+  );
+}
+
+function Viewer({ photos, index, albumId, onIndex, onClose, onPerson }: { photos: PhotoItem[]; index: number; albumId: string | null; onIndex: (i: number) => void; onClose: () => void; onPerson: (personId: string) => void }) {
   const photo = photos[index]!;
   const favorite = useToggleFavorite();
   const trash = useTrashPhoto();
@@ -246,10 +278,91 @@ function Viewer({ photos, index, albumId, onIndex, onClose }: { photos: PhotoIte
             ) : null}
           </span>
         ) : null}
+        <PeopleIn photo={photo} onPerson={onPerson} />
         <InAlbums photo={photo} albumId={albumId} />
         <span className="flex-1" />
         <span className="text-[13px] font-semibold break-all text-fg-2">Original in DATA › {photo.path.split("/").slice(0, -1).join(" › ")}</span>
       </aside>
+    </div>
+  );
+}
+
+/** Board CPho_people: who is in the photos, found on this server. Off until turned on: it runs a model. */
+function PeopleGrid({ onOpen }: { onOpen: (person: PhotoPerson) => void }) {
+  const smart = useSmart();
+  const setSmart = useSetSmart();
+  const [showHidden, setShowHidden] = useState(false);
+  const s = smart.data;
+  const busy = Boolean(s?.enabled && (s.model !== "ready" || s.working || s.done < s.total));
+  const people = usePeople(showHidden, busy);
+  if (!s) return <p className="text-[14px] font-semibold text-fg-2">Reading…</p>;
+  if (!s.enabled) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-16 text-center">
+        <Users className="size-14 text-fg-2" />
+        <span className="text-lg font-extrabold">Faces and search</span>
+        <span className="max-w-[460px] text-[14px] leading-relaxed font-semibold text-fg-2">
+          Homeio can group photos by the people in them, and find photos by what is in them (“dunes at sunset”). A model runs on this server for that: nothing leaves it. It downloads about 1 GB once, then reads your photos when the server is quiet.
+        </span>
+        <button
+          type="button"
+          className={cn(PILL, "bg-accent-fill text-white")}
+          disabled={setSmart.isPending}
+          onClick={() => window.confirm("Turn on faces and search? Homeio downloads the photo model (about 1 GB) and reads every photo once.") && setSmart.mutate(true)}
+        >
+          Turn on
+        </button>
+      </div>
+    );
+  }
+  const percent = s.total ? Math.round((s.done / s.total) * 100) : 100;
+  return (
+    <div className="flex flex-col gap-4">
+      {busy || s.error ? (
+        <div className="flex items-center gap-3.5 rounded-[20px] bg-surface px-4 py-3.5 shadow-[var(--shadow-hairline)]">
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="text-[15px] font-extrabold">
+              {s.error ? "The photo model stopped" : s.model === "absent" || s.model === "starting" ? "Downloading and starting the photo model" : `Looking for faces · ${s.done.toLocaleString()} of ${s.total.toLocaleString()} photos`}
+            </span>
+            {s.error ? (
+              <span className="text-[13px] font-semibold text-danger-ink">{s.error}</span>
+            ) : (
+              <span className="block h-2 rounded bg-line">
+                <span className={cn("block h-2 rounded bg-accent-fill", s.model !== "ready" && "animate-pulse")} style={{ width: `${s.model === "ready" ? percent : 15}%` }} />
+              </span>
+            )}
+          </span>
+          <span className="hidden text-[13px] font-semibold text-fg-2 @3xl/photos:inline">Runs on this server</span>
+        </div>
+      ) : null}
+      {people.data?.length ? (
+        <div className="grid grid-cols-3 gap-4 @3xl/photos:grid-cols-5 @5xl/photos:grid-cols-7">
+          {people.data.map((person) => (
+            <button key={person.id} type="button" onClick={() => onOpen(person)} className={cn("flex flex-col items-center gap-2 text-center", person.hidden && "opacity-50")}>
+              {person.coverFaceId ? (
+                // eslint-disable-next-line @next/next/no-img-element -- the person's face, cropped by Homeio.
+                <img src={faceUrl(person.coverFaceId)} alt="" className="size-[112px] rounded-full object-cover" />
+              ) : (
+                <span className="flex size-[112px] items-center justify-center rounded-full bg-surface">
+                  <Users className="size-8 text-fg-2" />
+                </span>
+              )}
+              <span className={cn("text-[14.5px] font-extrabold", !person.name && "text-link")}>{person.name ?? "Add a name"}</span>
+              <span className="-mt-1.5 text-[13px] font-semibold text-fg-2">{photoCount(person.count)}</span>
+            </button>
+          ))}
+        </div>
+      ) : !busy ? (
+        <p className="text-[14px] font-semibold text-fg-2">No faces found yet. People appear once three photos of the same face are read.</p>
+      ) : null}
+      <div className="flex gap-2">
+        <button type="button" className={cn(PILL, "h-9 bg-surface px-3.5 text-[14px] shadow-[var(--shadow-hairline)]")} aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>
+          {showHidden ? "Hide hidden people" : "Show hidden"}
+        </button>
+        <button type="button" className={cn(PILL, "h-9 bg-surface px-3.5 text-[14px] text-fg-2 shadow-[var(--shadow-hairline)]")} onClick={() => window.confirm("Turn off faces and search? The photo model stops; names and people already found are kept.") && setSmart.mutate(false)}>
+          Turn off faces and search
+        </button>
+      </div>
     </div>
   );
 }
@@ -293,29 +406,48 @@ export function PhotosApp() {
   const [album, setAlbum] = useState<PhotoAlbum | null>(null);
   const [dialog, setDialog] = useState<"new" | "rename" | null>(null);
   const [mapPick, setMapPick] = useState<{ ids: string[]; label: string } | null>(null);
+  const [person, setPerson] = useState<PhotoPerson | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [naming, setNaming] = useState(false);
   const filter: PhotoFilter = section === "favorites" ? "favorites" : section === "videos" ? "videos" : "all";
   const albumId = section === "albums" ? (album?.id ?? null) : null;
-  const showMap = section === "map" && mapPick === null;
-  const showGrid = (section !== "albums" || album !== null) && !showMap;
+  const searching = query.trim().length > 0;
+  const showMap = section === "map" && mapPick === null && !searching;
+  const showPeople = section === "people" && person === null && !searching;
+  const showGrid = (section !== "albums" || album !== null) && !showMap && !showPeople;
   const list = usePhotoList(filter, albumId, section === "map" ? (mapPick?.ids ?? null) : null);
   const status = usePhotoStatus();
   const upload = useUploadPhotos();
   const createAlbum = useCreateAlbum();
   const editAlbum = useEditAlbum();
   const albums = useAlbums();
+  const personPhotos = usePersonPhotos(section === "people" ? (person?.id ?? null) : null);
+  const search = usePhotoSearch(query);
+  const peopleList = usePeople(true, false);
+  const editPerson = useEditPerson();
+  const livePerson = person ? (peopleList.data?.find((x) => x.id === person.id) ?? person) : null;
   const [open, setOpen] = useState<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
-  const photos = useMemo(() => list.data?.pages.flat() ?? [], [list.data]);
+  const listPhotos = useMemo(() => list.data?.pages.flat() ?? [], [list.data]);
+  const showingPerson = section === "people" && person !== null;
+  const photos = useMemo(
+    () => (searching ? (search.data ?? []) : showingPerson ? (personPhotos.data ?? []) : listPhotos),
+    [searching, search.data, showingPerson, personPhotos.data, listPhotos],
+  );
+  const loading = searching ? search.isLoading : section === "people" && person ? personPhotos.isLoading : list.isLoading;
   const days = useMemo(() => {
     const groups: { key: string; label: string; items: { photo: PhotoItem; index: number }[] }[] = [];
+    // Search results keep their order (best first): one group, no days.
+    if (searching) return photos.length ? [{ key: "results", label: "Best matches first", items: photos.map((photo, index) => ({ photo, index })) }] : [];
     photos.forEach((photo, index) => {
       const key = dayKey(photo.takenAt);
       if (groups.at(-1)?.key !== key) groups.push({ key, label: dayLabel(photo.takenAt), items: [] });
       groups.at(-1)!.items.push({ photo, index });
     });
     return groups;
-  }, [photos]);
+  }, [photos, searching]);
   // The album as the server has it now (renamed, count changed).
   const liveAlbum = album ? (albums.data?.find((a) => a.id === album.id) ?? album) : null;
 
@@ -330,8 +462,15 @@ export function PhotosApp() {
   }, [list]);
 
   const s = status.data;
-  const counts =
-    section === "map"
+  const counts = searching
+    ? search.data
+      ? photoCount(search.data.length)
+      : "Searching…"
+    : section === "people"
+      ? livePerson
+        ? photoCount(livePerson.count)
+        : "Found on this server · nothing leaves it"
+      : section === "map"
       ? mapPick
         ? photoCount(mapPick.ids.length)
         : "Where your photos were taken"
@@ -342,21 +481,21 @@ export function PhotosApp() {
       : s
         ? `${s.photos.toLocaleString()} photos${s.videos ? ` · ${s.videos.toLocaleString()} videos` : ""}`
         : " ";
-  const title = liveAlbum?.name ?? mapPick?.label ?? SECTIONS.find((x) => x.id === section)!.label;
+  const title = searching ? `“${query}”` : livePerson ? (livePerson.name ?? "Add a name") : (liveAlbum?.name ?? mapPick?.label ?? SECTIONS.find((x) => x.id === section)!.label);
 
   return (
     <div className="@container/photos relative flex h-full gap-3.5 px-3.5 pb-3.5 font-sans text-fg">
       <aside aria-label="Photos sections" className="hidden w-[220px] shrink-0 flex-col gap-1 overflow-y-auto pt-1 @2xl/photos:flex">
         {SECTIONS.map((item) => {
           const Icon = item.icon;
-          const current = item.id === section && !(item.id === "albums" && album);
+          const current = item.id === section && !(item.id === "albums" && album) && !searching;
           return (
             <button
               key={item.id}
               type="button"
               disabled={item.soon}
               aria-current={current ? "page" : undefined}
-              onClick={() => (setSection(item.id), setAlbum(null), setMapPick(null), setOpen(null))}
+              onClick={() => (setSection(item.id), setAlbum(null), setMapPick(null), setPerson(null), setQuery(""), setSearchInput(""), setOpen(null))}
               className={cn(
                 "flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45",
                 current && "bg-accent-soft font-extrabold text-accent-ink",
@@ -387,7 +526,7 @@ export function PhotosApp() {
             key={a.id}
             type="button"
             aria-current={album?.id === a.id ? "page" : undefined}
-            onClick={() => (setSection("albums"), setAlbum(a), setMapPick(null), setOpen(null))}
+            onClick={() => (setSection("albums"), setAlbum(a), setMapPick(null), setPerson(null), setQuery(""), setSearchInput(""), setOpen(null))}
             className={cn("flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold hover:bg-hover", album?.id === a.id && "bg-accent-soft font-extrabold text-accent-ink")}
           >
             {a.coverPhotoId ? (
@@ -415,17 +554,30 @@ export function PhotosApp() {
         <div className="flex flex-wrap items-end gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-[13px] font-semibold text-fg-2">
-              {liveAlbum || mapPick ? (
-                <button type="button" className="font-bold text-link hover:underline" onClick={() => (liveAlbum ? setAlbum(null) : setMapPick(null))}>
-                  {liveAlbum ? "Albums" : "Map"}
+              {searching || liveAlbum || mapPick || livePerson ? (
+                <button
+                  type="button"
+                  className="font-bold text-link hover:underline"
+                  onClick={() => (searching ? (setQuery(""), setSearchInput("")) : liveAlbum ? setAlbum(null) : livePerson ? setPerson(null) : setMapPick(null))}
+                >
+                  {searching ? "Clear search" : liveAlbum ? "Albums" : livePerson ? "People" : "Map"}
                 </button>
               ) : null}
-              {liveAlbum || mapPick ? " · " : null}
+              {searching || liveAlbum || mapPick || livePerson ? " · " : null}
               {counts}
             </span>
             <h1 className="m-0 truncate text-[32px] font-extrabold tracking-[-0.02em]">{title}</h1>
           </div>
-          {liveAlbum ? (
+          {livePerson && !searching ? (
+            <>
+              <button type="button" className={cn(PILL, "bg-surface shadow-[var(--shadow-hairline)]")} onClick={() => setNaming(true)}>
+                {livePerson.name ? "Rename" : "Add a name"}
+              </button>
+              <button type="button" className={cn(PILL, "bg-surface shadow-[var(--shadow-hairline)]")} onClick={() => editPerson.mutate({ id: livePerson.id, hidden: !livePerson.hidden }, { onSuccess: () => !livePerson.hidden && setPerson(null) })}>
+                {livePerson.hidden ? "Show in People" : "Hide"}
+              </button>
+            </>
+          ) : liveAlbum ? (
             <>
               <button type="button" className={cn(PILL, "bg-surface shadow-[var(--shadow-hairline)]")} onClick={() => setDialog("rename")}>
                 Rename
@@ -448,10 +600,17 @@ export function PhotosApp() {
             </button>
           ) : (
             <>
-              <label className="hidden h-11 w-[300px] items-center gap-2.5 rounded-full bg-surface px-4 text-[15px] font-semibold text-fg-2 opacity-60 shadow-[var(--shadow-hairline)] @3xl/photos:flex" title="Search by people, places and things comes with the next update">
-                <Search className="size-[18px]" />
-                Search people, places, things
-              </label>
+              <form role="search" className="hidden h-11 w-[300px] items-center gap-2.5 rounded-full bg-surface px-4 shadow-[var(--shadow-hairline)] focus-within:shadow-[0_0_0_2px_var(--color-accent-fill)] @3xl/photos:flex" onSubmit={(event) => (event.preventDefault(), setQuery(searchInput.trim()), setOpen(null))}>
+                <Search className="size-[18px] text-fg-2" />
+                <input
+                  type="search"
+                  aria-label="Search photos"
+                  value={searchInput}
+                  onChange={(event) => (setSearchInput(event.target.value), event.target.value === "" && setQuery(""))}
+                  placeholder="Search people, places, things"
+                  className="min-w-0 flex-1 bg-transparent text-[15px] font-semibold outline-none placeholder:text-fg-2"
+                />
+              </form>
               <input ref={fileInput} type="file" accept="image/*,video/*" multiple hidden onChange={(event) => (event.target.files?.length ? upload.mutate([...event.target.files]) : undefined, (event.target.value = ""))} />
               <button type="button" disabled={upload.isPending} onClick={() => fileInput.current?.click()} className={cn(PILL, "bg-accent-fill text-white")}>
                 <Upload className="size-4" />
@@ -465,18 +624,23 @@ export function PhotosApp() {
         <div className={cn("-mx-[22px] min-h-0 flex-1", showMap ? "" : "overflow-y-auto px-[22px] pb-5")}>
           {showMap ? (
             <PhotoMap onPick={(ids, label) => setMapPick({ ids, label })} />
+          ) : showPeople ? (
+            <PeopleGrid onOpen={setPerson} />
           ) : !showGrid ? (
             <AlbumGrid onOpen={setAlbum} />
           ) : (
             <>
-              {list.isLoading ? <p className="text-[14px] font-semibold text-fg-2">Reading the library…</p> : null}
+              {loading ? <p className="text-[14px] font-semibold text-fg-2">{searching ? "Searching…" : "Reading the library…"}</p> : null}
+              {searching && search.error ? <p role="alert" className="text-[14px] font-semibold text-danger-ink">{(search.error as Error).message}</p> : null}
               {list.error ? <p role="alert" className="text-[14px] font-semibold text-danger-ink">{(list.error as Error).message}</p> : null}
-              {list.data && photos.length === 0 ? (
+              {!loading && photos.length === 0 && (searching ? search.data : section === "people" && person ? personPhotos.data : list.data) ? (
                 <div className="flex flex-col items-center gap-3 py-20 text-center">
                   <HomeioIcon name="folder-pictures" size={72} />
-                  <span className="text-lg font-extrabold">{albumId ? "This album is empty" : section === "timeline" ? "No photos yet" : section === "favorites" ? "No favorites yet" : "No videos yet"}</span>
+                  <span className="text-lg font-extrabold">{searching ? "Nothing found" : albumId ? "This album is empty" : section === "timeline" ? "No photos yet" : section === "favorites" ? "No favorites yet" : "No videos yet"}</span>
                   <span className="max-w-[380px] text-[14px] font-semibold text-fg-2">
-                    {albumId
+                    {searching
+                      ? "Try other words, a place or a person’s name. Searching by what is in a photo needs Faces and search, in People."
+                      : albumId
                       ? "Open a photo and add it here from “In albums”."
                       : section === "timeline"
                         ? "Turn on Camera backup in the Homeio app, import them from a USB drive, or upload them here."
@@ -505,9 +669,27 @@ export function PhotosApp() {
             </>
           )}
         </div>
-        {open !== null && photos[open] ? <Viewer photos={photos} index={open} albumId={albumId} onIndex={setOpen} onClose={() => setOpen(null)} /> : null}
+        {open !== null && photos[open] ? (
+          <Viewer
+            photos={photos}
+            index={open}
+            albumId={albumId}
+            onIndex={setOpen}
+            onClose={() => setOpen(null)}
+            onPerson={(personId) => {
+              setOpen(null);
+              setQuery("");
+              setSearchInput("");
+              setSection("people");
+              setPerson(peopleList.data?.find((x) => x.id === personId) ?? { id: personId, name: null, hidden: false, coverFaceId: null, count: 0 });
+            }}
+          />
+        ) : null}
       </div>
       {dialog === "new" ? <AlbumNameDialog title="New album" initial="" action="Create" onSave={(name) => createAlbum.mutateAsync({ name }).then((created) => setAlbum(created))} onOpenChange={(o) => !o && setDialog(null)} /> : null}
+      {naming && livePerson ? (
+        <AlbumNameDialog title={livePerson.name ? "Rename" : "Who is this?"} initial={livePerson.name ?? ""} action="Save" description="The name stays on this server. Search finds their photos by it." placeholder="Name" onSave={(name) => editPerson.mutateAsync({ id: livePerson.id, name })} onOpenChange={(o) => !o && setNaming(false)} />
+      ) : null}
       {dialog === "rename" && liveAlbum ? <AlbumNameDialog title="Rename the album" initial={liveAlbum.name} action="Rename" onSave={(name) => editAlbum.mutateAsync({ id: liveAlbum.id, name })} onOpenChange={(o) => !o && setDialog(null)} /> : null}
     </div>
   );

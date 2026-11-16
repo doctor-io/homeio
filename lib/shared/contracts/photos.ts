@@ -28,4 +28,16 @@ export type PhotoLibraryStatus = {
   lastScanAt: string | null;
 };
 
-export type PhotoAlbum = { id: string; name: string; count: number; coverPhotoId: string | null; createdAt: string };
+/** Faces and search: on or off, and how far the photo model has got. */
+export type PhotoSmartStatus = {
+  enabled: boolean;
+  model: "absent" | "starting" | "ready" | "stopped";
+  done: number;
+  total: number;
+  working: boolean;
+  error: string | null;
+};
+
+export type PhotoPerson = { id: string; name: string | null; hidden: boolean; coverFaceId: string | null; count: number };
+
+export type PhotoAlbum ={ id: string; name: string; count: number; coverPhotoId: string | null; createdAt: string };
