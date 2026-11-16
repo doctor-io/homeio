@@ -17,6 +17,7 @@ export async function GET(request: Request) {
     limit: Number(params.get("limit")) || 200,
     filter: filter === "favorites" || filter === "videos" ? filter : "all",
     album: params.get("album"),
+    ids: params.get("ids")?.split(",").filter(Boolean),
   });
   return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -14,15 +14,17 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 const PAGE = 200;
 
-export const photosKey = (filter: PhotoFilter, album: string | null) => ["photos", "list", filter, album] as const;
+export const photosKey = (filter: PhotoFilter, album: string | null, ids: string[] | null) => ["photos", "list", filter, album, ids?.join(",") ?? null] as const;
 
-/** Newest first, 200 at a time; the next page starts before the last one's date. */
-export function usePhotoList(filter: PhotoFilter, album: string | null = null) {
+/** Newest first, 200 at a time; the next page starts before the last one's date. `ids` limits it to those (a map bubble). */
+export function usePhotoList(filter: PhotoFilter, album: string | null = null, ids: string[] | null = null) {
   return useInfiniteQuery({
-    queryKey: photosKey(filter, album),
+    queryKey: photosKey(filter, album, ids),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
-      json<PhotoItem[]>(`/api/v1/photos?limit=${PAGE}&filter=${filter}${album ? `&album=${encodeURIComponent(album)}` : ""}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`),
+      json<PhotoItem[]>(
+        `/api/v1/photos?limit=${PAGE}&filter=${filter}${album ? `&album=${encodeURIComponent(album)}` : ""}${ids ? `&ids=${ids.slice(0, 500).join(",")}` : ""}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`,
+      ),
     getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]!.takenAt : null),
   });
 }

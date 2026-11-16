@@ -5,7 +5,8 @@ import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import exif from "exif-reader";
 import sharp from "sharp";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { placeName } from "@/lib/server/modules/photos/places";
 import { db } from "@/lib/server/db/drizzle";
 import { photoAlbumItems, photos } from "@/lib/server/db/schema";
 import { logServerAction } from "@/lib/server/logging/logger";
@@ -129,8 +130,10 @@ async function scanOnce() {
     const meta = isVideo ? null : await readMetadata(file.absolute).catch(() => null);
     let hasThumb = false;
     if (!isVideo && meta) hasThumb = await makeThumb(file.absolute, id).then(() => true, () => false);
+    const place = meta?.lat != null && meta.lon != null ? await placeName(meta.lat, meta.lon).catch(() => null) : null;
     const row = {
       id,
+      place,
       path: file.relative,
       sizeBytes: file.size,
       mtime: file.mtime,
@@ -147,6 +150,13 @@ async function scanOnce() {
     };
     await db.insert(photos).values(row).onConflictDoUpdate({ target: photos.path, set: row });
     progress.done += 1;
+  }
+
+  // Photos indexed before places existed get theirs (a grid lookup, cheap to retry when none is near).
+  const unplaced = await db.select({ id: photos.id, lat: photos.lat, lon: photos.lon }).from(photos).where(and(isNotNull(photos.lat), isNull(photos.place))).limit(5000);
+  for (const row of unplaced) {
+    const place = await placeName(row.lat!, row.lon!).catch(() => null);
+    if (place) await db.update(photos).set({ place }).where(eq(photos.id, row.id));
   }
 
   // Gone from disk (deleted, moved out of Pictures): out of the library too.
@@ -212,9 +222,10 @@ const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
 });
 
 /** Newest first, a page at a time: `before` is the takenAt of the last one shown. */
-export async function listPhotos(input: { before?: string | null; limit?: number; filter?: "all" | "favorites" | "videos"; album?: string | null }) {
+export async function listPhotos(input: { before?: string | null; limit?: number; filter?: "all" | "favorites" | "videos"; album?: string | null; ids?: string[] }) {
   const limit = Math.min(Math.max(input.limit ?? 200, 1), 500);
   const where = [
+    input.ids?.length ? inArray(photos.id, input.ids.slice(0, 500)) : undefined,
     input.before ? lt(photos.takenAt, new Date(input.before)) : undefined,
     input.filter === "favorites" ? eq(photos.favorite, true) : undefined,
     input.filter === "videos" ? eq(photos.isVideo, true) : undefined,
@@ -222,6 +233,17 @@ export async function listPhotos(input: { before?: string | null; limit?: number
   ].filter(Boolean);
   const rows = await db.select().from(photos).where(where.length ? and(...where) : undefined).orderBy(desc(photos.takenAt), desc(photos.id)).limit(limit);
   return rows.map(toItem);
+}
+
+/** Every photo with a place, for the map: id and position only, newest first. */
+export async function mapPoints() {
+  // ponytail: 20k points sent at once; tile or cluster on the server past that.
+  return db
+    .select({ id: photos.id, lat: photos.lat, lon: photos.lon, place: photos.place })
+    .from(photos)
+    .where(and(isNotNull(photos.lat), isNotNull(photos.lon)))
+    .orderBy(desc(photos.takenAt))
+    .limit(20_000) as Promise<{ id: string; lat: number; lon: number; place: string | null }[]>;
 }
 
 export async function getPhoto(id: string) {

@@ -21,6 +21,7 @@ import {
   type PhotoFilter,
 } from "@/modules/photos/hooks/usePhotos";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { PhotoMap } from "@/modules/photos/components/photo-map";
 
 // Board CPho_*: the Photos app. A sidebar of sections, a timeline grouped by
 // day, albums, and a viewer with the photo's details. Map, People and Search
@@ -31,7 +32,7 @@ type Section = "timeline" | "favorites" | "videos" | "albums" | "map" | "people"
 const SECTIONS: { id: Section; label: string; icon: ComponentType<{ className?: string }>; soon?: boolean }[] = [
   { id: "timeline", label: "Photos", icon: Images },
   { id: "albums", label: "Albums", icon: Images },
-  { id: "map", label: "Map", icon: MapPin, soon: true },
+  { id: "map", label: "Map", icon: MapPin },
   { id: "people", label: "People", icon: Users, soon: true },
   { id: "favorites", label: "Favorites", icon: Heart },
   { id: "videos", label: "Videos", icon: Film },
@@ -291,10 +292,12 @@ export function PhotosApp() {
   const [section, setSection] = useState<Section>("timeline");
   const [album, setAlbum] = useState<PhotoAlbum | null>(null);
   const [dialog, setDialog] = useState<"new" | "rename" | null>(null);
+  const [mapPick, setMapPick] = useState<{ ids: string[]; label: string } | null>(null);
   const filter: PhotoFilter = section === "favorites" ? "favorites" : section === "videos" ? "videos" : "all";
   const albumId = section === "albums" ? (album?.id ?? null) : null;
-  const showGrid = section !== "albums" || album !== null;
-  const list = usePhotoList(filter, albumId);
+  const showMap = section === "map" && mapPick === null;
+  const showGrid = (section !== "albums" || album !== null) && !showMap;
+  const list = usePhotoList(filter, albumId, section === "map" ? (mapPick?.ids ?? null) : null);
   const status = usePhotoStatus();
   const upload = useUploadPhotos();
   const createAlbum = useCreateAlbum();
@@ -328,14 +331,18 @@ export function PhotosApp() {
 
   const s = status.data;
   const counts =
-    section === "albums"
+    section === "map"
+      ? mapPick
+        ? photoCount(mapPick.ids.length)
+        : "Where your photos were taken"
+      : section === "albums"
       ? liveAlbum
         ? photoCount(liveAlbum.count)
         : `${albums.data?.length ?? 0} ${albums.data?.length === 1 ? "album" : "albums"}`
       : s
         ? `${s.photos.toLocaleString()} photos${s.videos ? ` · ${s.videos.toLocaleString()} videos` : ""}`
         : " ";
-  const title = liveAlbum?.name ?? SECTIONS.find((x) => x.id === section)!.label;
+  const title = liveAlbum?.name ?? mapPick?.label ?? SECTIONS.find((x) => x.id === section)!.label;
 
   return (
     <div className="@container/photos relative flex h-full gap-3.5 px-3.5 pb-3.5 font-sans text-fg">
@@ -349,7 +356,7 @@ export function PhotosApp() {
               type="button"
               disabled={item.soon}
               aria-current={current ? "page" : undefined}
-              onClick={() => (setSection(item.id), setAlbum(null), setOpen(null))}
+              onClick={() => (setSection(item.id), setAlbum(null), setMapPick(null), setOpen(null))}
               className={cn(
                 "flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45",
                 current && "bg-accent-soft font-extrabold text-accent-ink",
@@ -380,7 +387,7 @@ export function PhotosApp() {
             key={a.id}
             type="button"
             aria-current={album?.id === a.id ? "page" : undefined}
-            onClick={() => (setSection("albums"), setAlbum(a), setOpen(null))}
+            onClick={() => (setSection("albums"), setAlbum(a), setMapPick(null), setOpen(null))}
             className={cn("flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold hover:bg-hover", album?.id === a.id && "bg-accent-soft font-extrabold text-accent-ink")}
           >
             {a.coverPhotoId ? (
@@ -408,12 +415,12 @@ export function PhotosApp() {
         <div className="flex flex-wrap items-end gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-[13px] font-semibold text-fg-2">
-              {liveAlbum ? (
-                <button type="button" className="font-bold text-link hover:underline" onClick={() => setAlbum(null)}>
-                  Albums
+              {liveAlbum || mapPick ? (
+                <button type="button" className="font-bold text-link hover:underline" onClick={() => (liveAlbum ? setAlbum(null) : setMapPick(null))}>
+                  {liveAlbum ? "Albums" : "Map"}
                 </button>
               ) : null}
-              {liveAlbum ? " · " : null}
+              {liveAlbum || mapPick ? " · " : null}
               {counts}
             </span>
             <h1 className="m-0 truncate text-[32px] font-extrabold tracking-[-0.02em]">{title}</h1>
@@ -434,7 +441,7 @@ export function PhotosApp() {
                 Delete album
               </button>
             </>
-          ) : section === "albums" ? (
+          ) : section === "map" ? null : section === "albums" ? (
             <button type="button" className={cn(PILL, "bg-accent-fill text-white")} onClick={() => setDialog("new")}>
               <Plus className="size-4" />
               New album
@@ -455,8 +462,10 @@ export function PhotosApp() {
         </div>
         {upload.error ? <p role="alert" className="m-0 text-[13px] font-semibold text-danger-ink">{(upload.error as Error).message}</p> : null}
 
-        <div className="-mx-[22px] min-h-0 flex-1 overflow-y-auto px-[22px] pb-5">
-          {!showGrid ? (
+        <div className={cn("-mx-[22px] min-h-0 flex-1", showMap ? "" : "overflow-y-auto px-[22px] pb-5")}>
+          {showMap ? (
+            <PhotoMap onPick={(ids, label) => setMapPick({ ids, label })} />
+          ) : !showGrid ? (
             <AlbumGrid onOpen={setAlbum} />
           ) : (
             <>
