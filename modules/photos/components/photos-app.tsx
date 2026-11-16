@@ -1,13 +1,18 @@
 "use client";
 
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
-import { ChevronLeft, ChevronRight, Download, Film, Heart, Images, MapPin, Play, Search, Trash2, Upload, Users, X } from "@/components/icons/platform-icons";
-import type { PhotoItem } from "@/lib/shared/contracts/photos";
+import { ChevronLeft, ChevronRight, Download, Film, Heart, Images, MapPin, Play, Plus, Search, Trash2, Upload, Users } from "@/components/icons/platform-icons";
+import type { PhotoAlbum, PhotoItem } from "@/lib/shared/contracts/photos";
 import { cn } from "@/lib/utils";
 import {
   originalUrl,
   previewUrl,
   thumbUrl,
+  useAlbums,
+  useCreateAlbum,
+  useEditAlbum,
+  usePhotoAlbums,
   usePhotoList,
   usePhotoStatus,
   useToggleFavorite,
@@ -18,14 +23,14 @@ import {
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 
 // Board CPho_*: the Photos app. A sidebar of sections, a timeline grouped by
-// day, and a viewer with the photo's details. Albums, Map, People and Search
+// day, albums, and a viewer with the photo's details. Map, People and Search
 // come in the next slices.
 
 type Section = "timeline" | "favorites" | "videos" | "albums" | "map" | "people";
 
 const SECTIONS: { id: Section; label: string; icon: ComponentType<{ className?: string }>; soon?: boolean }[] = [
   { id: "timeline", label: "Photos", icon: Images },
-  { id: "albums", label: "Albums", icon: Images, soon: true },
+  { id: "albums", label: "Albums", icon: Images },
   { id: "map", label: "Map", icon: MapPin, soon: true },
   { id: "people", label: "People", icon: Users, soon: true },
   { id: "favorites", label: "Favorites", icon: Heart },
@@ -45,6 +50,9 @@ const dayLabel = (iso: string) => {
 const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" });
 const dayKey = (iso: string) => iso.slice(0, 10);
 const bytes = (n: number) => (n > 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
+const photoCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
+
+const PILL = "flex h-11 items-center gap-2 rounded-full px-5 text-[15px] font-bold disabled:opacity-60";
 
 function Tile({ photo, onOpen }: { photo: PhotoItem; onOpen: () => void }) {
   return (
@@ -61,14 +69,100 @@ function Tile({ photo, onOpen }: { photo: PhotoItem; onOpen: () => void }) {
   );
 }
 
-function Viewer({ photos, index, onIndex, onClose }: { photos: PhotoItem[]; index: number; onIndex: (i: number) => void; onClose: () => void }) {
+/** Name an album: a new one, or a new name for one. */
+function AlbumNameDialog({ title, initial, action, onSave, onOpenChange }: { title: string; initial: string; action: string; onSave: (name: string) => Promise<unknown>; onOpenChange: (open: boolean) => void }) {
+  const [name, setName] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(name.trim());
+      onOpenChange(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[440px]">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>Photos stay where they are: an album only gathers them.</DialogDescription>
+        </DialogHeader>
+        <input autoFocus aria-label="Album name" value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => event.key === "Enter" && name.trim() && void save()} placeholder="Iceland 2026" className="h-12 rounded-[14px] border border-line bg-surface px-4 text-[15px] font-semibold outline-none focus:border-accent-fill" />
+        {error ? <p role="alert" className="m-0 text-[13px] font-semibold text-danger-ink">{error}</p> : null}
+        <DialogFooter>
+          <button type="button" className={cn(PILL, "bg-bg")} onClick={() => onOpenChange(false)}>
+            Cancel
+          </button>
+          <button type="button" className={cn(PILL, "bg-accent-fill text-white")} disabled={busy || !name.trim()} onClick={() => void save()}>
+            {action}
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InAlbums({ photo, albumId }: { photo: PhotoItem; albumId: string | null }) {
+  const of = usePhotoAlbums(photo.id);
+  const albums = useAlbums();
+  const edit = useEditAlbum();
+  const create = useCreateAlbum();
+  const [naming, setNaming] = useState(false);
+  const missing = (albums.data ?? []).filter((a) => !(of.data ?? []).some((x) => x.id === a.id));
+  return (
+    <>
+      <span className="text-sm font-extrabold">In albums</span>
+      <span className="flex flex-wrap gap-1.5">
+        {(of.data ?? []).map((album) => (
+          <span key={album.id} className="flex h-[34px] items-center gap-1 rounded-full bg-bg pr-1.5 pl-3.5 text-sm font-bold">
+            {album.name}
+            {album.id === albumId ? null : (
+              <button type="button" aria-label={`Take out of ${album.name}`} className="flex size-6 items-center justify-center rounded-full hover:bg-hover" onClick={() => edit.mutate({ id: album.id, remove: [photo.id] })}>
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+        <select
+          aria-label="Add to an album"
+          value=""
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === "__new") setNaming(true);
+            else if (value) edit.mutate({ id: value, add: [photo.id] });
+          }}
+          className="h-[34px] rounded-full bg-bg px-3 text-sm font-bold"
+        >
+          <option value="">+ Add</option>
+          {missing.map((album) => (
+            <option key={album.id} value={album.id}>
+              {album.name}
+            </option>
+          ))}
+          <option value="__new">New album…</option>
+        </select>
+      </span>
+      {naming ? <AlbumNameDialog title="New album" initial="" action="Create" onSave={(name) => create.mutateAsync({ name, photoIds: [photo.id] })} onOpenChange={setNaming} /> : null}
+    </>
+  );
+}
+
+function Viewer({ photos, index, albumId, onIndex, onClose }: { photos: PhotoItem[]; index: number; albumId: string | null; onIndex: (i: number) => void; onClose: () => void }) {
   const photo = photos[index]!;
   const favorite = useToggleFavorite();
   const trash = useTrashPhoto();
+  const edit = useEditAlbum();
   const go = (step: number) => onIndex(Math.min(Math.max(index + step, 0), photos.length - 1));
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement | null)?.closest("input, select, textarea")) return;
       if (event.key === "ArrowLeft") go(-1);
       else if (event.key === "ArrowRight") go(1);
       else if (event.key === "Escape") onClose();
@@ -99,6 +193,11 @@ function Viewer({ photos, index, onIndex, onClose }: { photos: PhotoItem[]; inde
           <a aria-label="Download" className={roundButton} href={originalUrl(photo)} download={photo.name}>
             <Download className="size-5" />
           </a>
+          {albumId ? (
+            <button type="button" aria-label="Take out of this album" title="Take out of this album" className={roundButton} onClick={() => edit.mutate({ id: albumId, remove: [photo.id] }, { onSuccess: () => (photos.length > 1 ? go(index === photos.length - 1 ? -1 : 0) : onClose()) })}>
+              <Images className="size-5" />
+            </button>
+          ) : null}
           <button
             type="button"
             aria-label="Move to Trash"
@@ -119,7 +218,7 @@ function Viewer({ photos, index, onIndex, onClose }: { photos: PhotoItem[]; inde
           <ChevronRight className="size-5" />
         </button>
       </div>
-      <aside aria-label="About this photo" className="hidden w-[300px] shrink-0 flex-col gap-3.5 rounded-[20px] bg-surface p-[18px] shadow-[var(--shadow-hairline)] @3xl/photos:flex">
+      <aside aria-label="About this photo" className="hidden w-[300px] shrink-0 flex-col gap-3.5 overflow-y-auto rounded-[20px] bg-surface p-[18px] shadow-[var(--shadow-hairline)] @3xl/photos:flex">
         <span className="flex flex-col gap-0.5">
           <span className="text-lg font-extrabold">
             {dayLabel(photo.takenAt)}, {timeLabel(photo.takenAt)}
@@ -146,6 +245,7 @@ function Viewer({ photos, index, onIndex, onClose }: { photos: PhotoItem[]; inde
             ) : null}
           </span>
         ) : null}
+        <InAlbums photo={photo} albumId={albumId} />
         <span className="flex-1" />
         <span className="text-[13px] font-semibold break-all text-fg-2">Original in DATA › {photo.path.split("/").slice(0, -1).join(" › ")}</span>
       </aside>
@@ -153,12 +253,53 @@ function Viewer({ photos, index, onIndex, onClose }: { photos: PhotoItem[]; inde
   );
 }
 
+function AlbumGrid({ onOpen }: { onOpen: (album: PhotoAlbum) => void }) {
+  const albums = useAlbums();
+  if (albums.isLoading) return <p className="text-[14px] font-semibold text-fg-2">Reading albums…</p>;
+  if (!albums.data?.length) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-20 text-center">
+        <HomeioIcon name="folder-pictures" size={72} />
+        <span className="text-lg font-extrabold">No albums yet</span>
+        <span className="max-w-[380px] text-[14px] font-semibold text-fg-2">Make one with New album, or from a photo: “In albums” › New album.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-2 gap-4 @3xl/photos:grid-cols-3 @5xl/photos:grid-cols-4">
+      {albums.data.map((album) => (
+        <button key={album.id} type="button" onClick={() => onOpen(album)} className="group flex flex-col gap-2 text-left">
+          {album.coverPhotoId ? (
+            // eslint-disable-next-line @next/next/no-img-element -- the cover's thumbnail.
+            <img src={`/api/v1/photos/${album.coverPhotoId}/thumb`} alt="" className="aspect-[4/3] w-full rounded-[20px] object-cover transition-transform duration-200 group-hover:scale-[1.02]" />
+          ) : (
+            <span className="flex aspect-[4/3] w-full items-center justify-center rounded-[20px] bg-surface text-fg-2">
+              <Images className="size-10" />
+            </span>
+          )}
+          <span className="flex flex-col gap-px px-1">
+            <span className="text-[15px] font-extrabold">{album.name}</span>
+            <span className="text-[13px] font-semibold text-fg-2">{photoCount(album.count)}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function PhotosApp() {
   const [section, setSection] = useState<Section>("timeline");
+  const [album, setAlbum] = useState<PhotoAlbum | null>(null);
+  const [dialog, setDialog] = useState<"new" | "rename" | null>(null);
   const filter: PhotoFilter = section === "favorites" ? "favorites" : section === "videos" ? "videos" : "all";
-  const list = usePhotoList(filter);
+  const albumId = section === "albums" ? (album?.id ?? null) : null;
+  const showGrid = section !== "albums" || album !== null;
+  const list = usePhotoList(filter, albumId);
   const status = usePhotoStatus();
   const upload = useUploadPhotos();
+  const createAlbum = useCreateAlbum();
+  const editAlbum = useEditAlbum();
+  const albums = useAlbums();
   const [open, setOpen] = useState<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -172,8 +313,9 @@ export function PhotosApp() {
     });
     return groups;
   }, [photos]);
+  // The album as the server has it now (renamed, count changed).
+  const liveAlbum = album ? (albums.data?.find((a) => a.id === album.id) ?? album) : null;
 
-  // Load the next page when the bottom of the grid comes into view.
   useEffect(() => {
     const node = sentinel.current;
     if (!node) return;
@@ -185,24 +327,31 @@ export function PhotosApp() {
   }, [list]);
 
   const s = status.data;
-  const counts = s ? `${s.photos.toLocaleString()} photos${s.videos ? ` · ${s.videos.toLocaleString()} videos` : ""}` : " ";
-  const title = SECTIONS.find((x) => x.id === section)!.label;
+  const counts =
+    section === "albums"
+      ? liveAlbum
+        ? photoCount(liveAlbum.count)
+        : `${albums.data?.length ?? 0} ${albums.data?.length === 1 ? "album" : "albums"}`
+      : s
+        ? `${s.photos.toLocaleString()} photos${s.videos ? ` · ${s.videos.toLocaleString()} videos` : ""}`
+        : " ";
+  const title = liveAlbum?.name ?? SECTIONS.find((x) => x.id === section)!.label;
 
   return (
     <div className="@container/photos relative flex h-full gap-3.5 px-3.5 pb-3.5 font-sans text-fg">
-      <aside aria-label="Photos sections" className="hidden w-[220px] shrink-0 flex-col gap-1 pt-1 @2xl/photos:flex">
+      <aside aria-label="Photos sections" className="hidden w-[220px] shrink-0 flex-col gap-1 overflow-y-auto pt-1 @2xl/photos:flex">
         {SECTIONS.map((item) => {
           const Icon = item.icon;
-          const current = item.id === section;
+          const current = item.id === section && !(item.id === "albums" && album);
           return (
             <button
               key={item.id}
               type="button"
               disabled={item.soon}
               aria-current={current ? "page" : undefined}
-              onClick={() => (setSection(item.id), setOpen(null))}
+              onClick={() => (setSection(item.id), setAlbum(null), setOpen(null))}
               className={cn(
-                "flex h-11 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45",
+                "flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45",
                 current && "bg-accent-soft font-extrabold text-accent-ink",
               )}
             >
@@ -210,13 +359,41 @@ export function PhotosApp() {
               {item.label}
               <span className="flex-1" />
               <span className="text-[12.5px] font-bold text-fg-2">
-                {item.id === "timeline" && s ? (s.photos + s.videos).toLocaleString() : item.id === "favorites" && s?.favorites ? s.favorites : item.id === "videos" && s?.videos ? s.videos : item.soon ? "Soon" : ""}
+                {item.id === "timeline" && s
+                  ? (s.photos + s.videos).toLocaleString()
+                  : item.id === "favorites" && s?.favorites
+                    ? s.favorites
+                    : item.id === "videos" && s?.videos
+                      ? s.videos
+                      : item.id === "albums" && albums.data?.length
+                        ? albums.data.length
+                        : item.soon
+                          ? "Soon"
+                          : ""}
               </span>
             </button>
           );
         })}
+        {albums.data?.length ? <span className="px-3.5 pt-3 pb-1 text-[12.5px] font-extrabold tracking-[0.02em] text-fg-2">Albums</span> : null}
+        {(albums.data ?? []).slice(0, 8).map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            aria-current={album?.id === a.id ? "page" : undefined}
+            onClick={() => (setSection("albums"), setAlbum(a), setOpen(null))}
+            className={cn("flex h-11 shrink-0 items-center gap-3 rounded-full px-3.5 text-left text-[15px] font-semibold hover:bg-hover", album?.id === a.id && "bg-accent-soft font-extrabold text-accent-ink")}
+          >
+            {a.coverPhotoId ? (
+              // eslint-disable-next-line @next/next/no-img-element -- the cover's thumbnail.
+              <img src={`/api/v1/photos/${a.coverPhotoId}/thumb`} alt="" className="size-7 rounded-lg object-cover" />
+            ) : (
+              <Images className="size-5" />
+            )}
+            <span className="truncate">{a.name}</span>
+          </button>
+        ))}
         <span className="flex-1" />
-        <div className="flex flex-col gap-1.5 rounded-[18px] bg-surface px-3.5 py-3 shadow-[var(--shadow-hairline)]">
+        <div className="flex shrink-0 flex-col gap-1.5 rounded-[18px] bg-surface px-3.5 py-3 shadow-[var(--shadow-hairline)]">
           <span className="flex items-center gap-2 text-[13.5px] font-extrabold">
             <span className={cn("size-2 rounded-full", s?.scanning ? "animate-pulse bg-accent-fill" : "bg-ok")} />
             {s?.scanning ? "Looking for new photos" : "Up to date"}
@@ -230,57 +407,99 @@ export function PhotosApp() {
       <div className="relative flex min-w-0 flex-1 flex-col gap-4 overflow-hidden rounded-[24px] bg-bg px-[22px] pt-5">
         <div className="flex flex-wrap items-end gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-[13px] font-semibold text-fg-2">{counts}</span>
-            <h1 className="m-0 text-[32px] font-extrabold tracking-[-0.02em]">{title}</h1>
+            <span className="text-[13px] font-semibold text-fg-2">
+              {liveAlbum ? (
+                <button type="button" className="font-bold text-link hover:underline" onClick={() => setAlbum(null)}>
+                  Albums
+                </button>
+              ) : null}
+              {liveAlbum ? " · " : null}
+              {counts}
+            </span>
+            <h1 className="m-0 truncate text-[32px] font-extrabold tracking-[-0.02em]">{title}</h1>
           </div>
-          <label className="hidden h-11 w-[300px] items-center gap-2.5 rounded-full bg-surface px-4 text-[15px] font-semibold text-fg-2 opacity-60 shadow-[var(--shadow-hairline)] @3xl/photos:flex" title="Search by people, places and things comes with the next update">
-            <Search className="size-[18px]" />
-            Search people, places, things
-          </label>
-          <input ref={fileInput} type="file" accept="image/*,video/*" multiple hidden onChange={(event) => (event.target.files?.length ? upload.mutate([...event.target.files]) : undefined, (event.target.value = ""))} />
-          <button type="button" disabled={upload.isPending} onClick={() => fileInput.current?.click()} className="flex h-11 items-center gap-2 rounded-full bg-accent-fill px-5 text-[15px] font-bold text-white disabled:opacity-60">
-            <Upload className="size-4" />
-            {upload.isPending ? "Uploading…" : "Upload"}
-          </button>
+          {liveAlbum ? (
+            <>
+              <button type="button" className={cn(PILL, "bg-surface shadow-[var(--shadow-hairline)]")} onClick={() => setDialog("rename")}>
+                Rename
+              </button>
+              <button
+                type="button"
+                className={cn(PILL, "bg-surface text-danger-ink shadow-[var(--shadow-hairline)]")}
+                onClick={() => {
+                  if (!window.confirm(`Delete the album “${liveAlbum.name}”? Its photos stay in Photos.`)) return;
+                  editAlbum.mutate({ id: liveAlbum.id, delete: true }, { onSuccess: () => setAlbum(null) });
+                }}
+              >
+                Delete album
+              </button>
+            </>
+          ) : section === "albums" ? (
+            <button type="button" className={cn(PILL, "bg-accent-fill text-white")} onClick={() => setDialog("new")}>
+              <Plus className="size-4" />
+              New album
+            </button>
+          ) : (
+            <>
+              <label className="hidden h-11 w-[300px] items-center gap-2.5 rounded-full bg-surface px-4 text-[15px] font-semibold text-fg-2 opacity-60 shadow-[var(--shadow-hairline)] @3xl/photos:flex" title="Search by people, places and things comes with the next update">
+                <Search className="size-[18px]" />
+                Search people, places, things
+              </label>
+              <input ref={fileInput} type="file" accept="image/*,video/*" multiple hidden onChange={(event) => (event.target.files?.length ? upload.mutate([...event.target.files]) : undefined, (event.target.value = ""))} />
+              <button type="button" disabled={upload.isPending} onClick={() => fileInput.current?.click()} className={cn(PILL, "bg-accent-fill text-white")}>
+                <Upload className="size-4" />
+                {upload.isPending ? "Uploading…" : "Upload"}
+              </button>
+            </>
+          )}
         </div>
         {upload.error ? <p role="alert" className="m-0 text-[13px] font-semibold text-danger-ink">{(upload.error as Error).message}</p> : null}
 
         <div className="-mx-[22px] min-h-0 flex-1 overflow-y-auto px-[22px] pb-5">
-          {list.isLoading ? <p className="text-[14px] font-semibold text-fg-2">Reading the library…</p> : null}
-          {list.error ? <p role="alert" className="text-[14px] font-semibold text-danger-ink">{(list.error as Error).message}</p> : null}
-          {list.data && photos.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-20 text-center">
-              <HomeioIcon name="folder-pictures" size={72} />
-              <span className="text-lg font-extrabold">{section === "timeline" ? "No photos yet" : section === "favorites" ? "No favorites yet" : "No videos yet"}</span>
-              <span className="max-w-[380px] text-[14px] font-semibold text-fg-2">
-                {section === "timeline" ? "Turn on Camera backup in the Homeio app, import them from a USB drive, or upload them here." : section === "favorites" ? "Tap the heart on a photo to find it here." : "Videos from the phone and uploads show here."}
-              </span>
-            </div>
-          ) : null}
-          <div className="flex flex-col gap-3.5">
-            {days.map((day) => (
-              <section key={day.key} aria-label={day.label} className="flex flex-col gap-2">
-                <h2 className="m-0 flex items-baseline gap-2.5 text-[17px] font-extrabold">
-                  {day.label}
-                  <span className="text-[13px] font-semibold text-fg-2">{day.items.length}</span>
-                </h2>
-                <div className="grid grid-cols-3 gap-1.5 @2xl/photos:grid-cols-5 @4xl/photos:grid-cols-6 @6xl/photos:grid-cols-8">
-                  {day.items.map(({ photo, index }) => (
-                    <Tile key={photo.id} photo={photo} onOpen={() => setOpen(index)} />
-                  ))}
+          {!showGrid ? (
+            <AlbumGrid onOpen={setAlbum} />
+          ) : (
+            <>
+              {list.isLoading ? <p className="text-[14px] font-semibold text-fg-2">Reading the library…</p> : null}
+              {list.error ? <p role="alert" className="text-[14px] font-semibold text-danger-ink">{(list.error as Error).message}</p> : null}
+              {list.data && photos.length === 0 ? (
+                <div className="flex flex-col items-center gap-3 py-20 text-center">
+                  <HomeioIcon name="folder-pictures" size={72} />
+                  <span className="text-lg font-extrabold">{albumId ? "This album is empty" : section === "timeline" ? "No photos yet" : section === "favorites" ? "No favorites yet" : "No videos yet"}</span>
+                  <span className="max-w-[380px] text-[14px] font-semibold text-fg-2">
+                    {albumId
+                      ? "Open a photo and add it here from “In albums”."
+                      : section === "timeline"
+                        ? "Turn on Camera backup in the Homeio app, import them from a USB drive, or upload them here."
+                        : section === "favorites"
+                          ? "Tap the heart on a photo to find it here."
+                          : "Videos from the phone and uploads show here."}
+                  </span>
                 </div>
-              </section>
-            ))}
-          </div>
-          <div ref={sentinel} className="h-8" />
+              ) : null}
+              <div className="flex flex-col gap-3.5">
+                {days.map((day) => (
+                  <section key={day.key} aria-label={day.label} className="flex flex-col gap-2">
+                    <h2 className="m-0 flex items-baseline gap-2.5 text-[17px] font-extrabold">
+                      {day.label}
+                      <span className="text-[13px] font-semibold text-fg-2">{day.items.length}</span>
+                    </h2>
+                    <div className="grid grid-cols-3 gap-1.5 @2xl/photos:grid-cols-5 @4xl/photos:grid-cols-6 @6xl/photos:grid-cols-8">
+                      {day.items.map(({ photo, index }) => (
+                        <Tile key={photo.id} photo={photo} onOpen={() => setOpen(index)} />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+              <div ref={sentinel} className="h-8" />
+            </>
+          )}
         </div>
-        {open !== null && photos[open] ? <Viewer photos={photos} index={open} onIndex={setOpen} onClose={() => setOpen(null)} /> : null}
+        {open !== null && photos[open] ? <Viewer photos={photos} index={open} albumId={albumId} onIndex={setOpen} onClose={() => setOpen(null)} /> : null}
       </div>
-      {open !== null ? (
-        <button type="button" aria-label="Close the photo" className="sr-only" onClick={() => setOpen(null)}>
-          <X />
-        </button>
-      ) : null}
+      {dialog === "new" ? <AlbumNameDialog title="New album" initial="" action="Create" onSave={(name) => createAlbum.mutateAsync({ name }).then((created) => setAlbum(created))} onOpenChange={(o) => !o && setDialog(null)} /> : null}
+      {dialog === "rename" && liveAlbum ? <AlbumNameDialog title="Rename the album" initial={liveAlbum.name} action="Rename" onSave={(name) => editAlbum.mutateAsync({ id: liveAlbum.id, name })} onOpenChange={(o) => !o && setDialog(null)} /> : null}
     </div>
   );
 }

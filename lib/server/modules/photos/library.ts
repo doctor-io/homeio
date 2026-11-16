@@ -5,9 +5,9 @@ import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import exif from "exif-reader";
 import sharp from "sharp";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
-import { photos } from "@/lib/server/db/schema";
+import { photoAlbumItems, photos } from "@/lib/server/db/schema";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
@@ -212,12 +212,13 @@ const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
 });
 
 /** Newest first, a page at a time: `before` is the takenAt of the last one shown. */
-export async function listPhotos(input: { before?: string | null; limit?: number; filter?: "all" | "favorites" | "videos" }) {
+export async function listPhotos(input: { before?: string | null; limit?: number; filter?: "all" | "favorites" | "videos"; album?: string | null }) {
   const limit = Math.min(Math.max(input.limit ?? 200, 1), 500);
   const where = [
     input.before ? lt(photos.takenAt, new Date(input.before)) : undefined,
     input.filter === "favorites" ? eq(photos.favorite, true) : undefined,
     input.filter === "videos" ? eq(photos.isVideo, true) : undefined,
+    input.album ? inArray(photos.id, db.select({ id: photoAlbumItems.photoId }).from(photoAlbumItems).where(eq(photoAlbumItems.albumId, input.album))) : undefined,
   ].filter(Boolean);
   const rows = await db.select().from(photos).where(where.length ? and(...where) : undefined).orderBy(desc(photos.takenAt), desc(photos.id)).limit(limit);
   return rows.map(toItem);

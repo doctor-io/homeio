@@ -1,6 +1,6 @@
 "use client";
 
-import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
+import type { PhotoAlbum, PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 export type PhotoFilter = "all" | "favorites" | "videos";
@@ -14,15 +14,46 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 const PAGE = 200;
 
-export const photosKey = (filter: PhotoFilter) => ["photos", "list", filter] as const;
+export const photosKey = (filter: PhotoFilter, album: string | null) => ["photos", "list", filter, album] as const;
 
 /** Newest first, 200 at a time; the next page starts before the last one's date. */
-export function usePhotoList(filter: PhotoFilter) {
+export function usePhotoList(filter: PhotoFilter, album: string | null = null) {
   return useInfiniteQuery({
-    queryKey: photosKey(filter),
+    queryKey: photosKey(filter, album),
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) => json<PhotoItem[]>(`/api/v1/photos?limit=${PAGE}&filter=${filter}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`),
+    queryFn: ({ pageParam }) =>
+      json<PhotoItem[]>(`/api/v1/photos?limit=${PAGE}&filter=${filter}${album ? `&album=${encodeURIComponent(album)}` : ""}${pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""}`),
     getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]!.takenAt : null),
+  });
+}
+
+export function useAlbums() {
+  return useQuery({ queryKey: ["photos", "albums"], queryFn: () => json<PhotoAlbum[]>("/api/v1/photos/albums") });
+}
+
+/** The albums one photo is in, for the viewer. */
+export function usePhotoAlbums(photoId: string) {
+  return useQuery({ queryKey: ["photos", "of", photoId], queryFn: () => json<PhotoItem & { albums: { id: string; name: string }[] }>(`/api/v1/photos/${photoId}`).then((p) => p.albums) });
+}
+
+export function useCreateAlbum() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { name: string; photoIds?: string[] }) =>
+      json<PhotoAlbum>("/api/v1/photos/albums", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["photos"] }),
+  });
+}
+
+/** Rename, add or remove photos, or delete (the album only, never the photos). */
+export function useEditAlbum() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...change }: { id: string; name?: string; add?: string[]; remove?: string[]; delete?: boolean }) =>
+      change.delete
+        ? json(`/api/v1/photos/albums/${id}`, { method: "DELETE" })
+        : json(`/api/v1/photos/albums/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["photos"] }),
   });
 }
 

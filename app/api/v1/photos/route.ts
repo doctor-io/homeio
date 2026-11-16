@@ -16,6 +16,7 @@ export async function GET(request: Request) {
     before: before && !Number.isNaN(Date.parse(before)) ? before : null,
     limit: Number(params.get("limit")) || 200,
     filter: filter === "favorites" || filter === "videos" ? filter : "all",
+    album: params.get("album"),
   });
   return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
 }
