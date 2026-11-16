@@ -34,6 +34,7 @@ import { useDesktopAppearance } from "@/modules/shell/hooks/useDesktopAppearance
 import { useRebootRecovery } from "@/modules/shell/hooks/useRebootRecovery";
 import { useServerConnection } from "@/modules/shell/hooks/useServerConnection";
 import { Monitor } from "@/modules/system/components/monitor";
+import { PhotosApp } from "@/modules/photos/components/photos-app";
 import { DiskManager } from "@/modules/system/components/disk-manager";
 import { NotificationsPanel } from "@/modules/system/components/notifications-panel";
 import { CalendarWeatherPanel } from "@/modules/system/components/calendar-weather-panel";
@@ -574,6 +575,9 @@ function DesktopShellInner() {
   const windowBodies: Record<DesktopWindowId, DesktopWindowBody> = {
     files: {
       content: <FileManager openRequest={filesOpenRequest} />,
+    },
+    photos: {
+      content: <PhotosApp />,
     },
     settings: {
       content: (

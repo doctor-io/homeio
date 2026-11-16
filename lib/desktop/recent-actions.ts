@@ -9,6 +9,7 @@ export type RecentCommandAction =
       subtitle: string;
       windowId:
         | "files"
+        | "photos"
         | "settings"
         | "app-store"
         | "terminal"
@@ -37,6 +38,7 @@ type WindowRecentAction = Extract<RecentCommandAction, { kind: "window" }>;
 function isWindowId(value: unknown): value is WindowRecentAction["windowId"] {
   return (
     value === "files" ||
+    value === "photos" ||
     value === "settings" ||
     value === "app-store" ||
     value === "terminal" ||
