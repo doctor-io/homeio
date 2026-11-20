@@ -96,7 +96,7 @@ function Screen({ m }: { m: Machine }) {
           {m.progress.pct !== null ? <Bar pct={m.progress.pct} color="#1A66E0" /> : null}
         </span>
       ) : null}
-      {m.state === "failed" ? <span className="absolute inset-x-4 bottom-4 text-[13px] font-bold text-white/85">{m.error}</span> : null}
+      {m.error ? <span className="absolute inset-x-4 bottom-4 text-[13px] font-bold text-white/85">{m.error}</span> : null}
       <Logo os={m.os} size={34} className="absolute top-2.5 left-2.5" />
     </div>
   );

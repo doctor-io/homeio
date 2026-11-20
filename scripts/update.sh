@@ -175,7 +175,7 @@ ensure_disk_health_tool() {
 ensure_machines_tools() {
 	[[ -e /dev/kvm ]] || return 0
 	systemd-detect-virt --container --quiet 2>/dev/null && return 0
-	local packages=(qemu-utils libvirt-daemon-system libvirt-clients xz-utils)
+	local packages=(qemu-utils libvirt-daemon-system libvirt-clients xz-utils ipxe-qemu)
 	if [[ "$(uname -m)" == "aarch64" ]]; then
 		packages+=(qemu-system-arm qemu-efi-aarch64)
 	else

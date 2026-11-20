@@ -32,7 +32,8 @@ export async function DELETE(request: Request, context: Context) {
   const { id } = await context.params;
   if (pending.get(id)?.state === "failed") {
     pending.delete(id);
-    return NextResponse.json({ data: { ok: true } });
+    // Failed before libvirt knew it: nothing more to remove.
+    if (!(await known(id))) return NextResponse.json({ data: { ok: true } });
   }
   if (!(await known(id))) return NextResponse.json({ error: "No such machine." }, { status: 404 });
   await deleteMachine(id);

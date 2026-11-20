@@ -118,7 +118,8 @@ export async function listMachines(): Promise<Machine[]> {
       memPct: Math.round(memPct),
       uptimeSec: null,
       progress: null,
-      error: null,
+      // A failed start at creation leaves the machine defined but off: keep saying why.
+      error: pending.get(id)?.error ?? null,
     });
   }
   return [...out, ...[...pending.values()].filter((p) => !ids.includes(p.id))];
@@ -128,6 +129,7 @@ export async function machineAction(id: string, action: MachineAction) {
   const verb = { start: "start", shutdown: "shutdown", restart: "reboot", "force-off": "destroy" }[action];
   await virsh([verb, id], 60_000);
   addresses.delete(id);
+  if (action === "start") pending.delete(id);
 }
 
 /** Changes from the settings dialog. CPU and memory apply at the next restart; USB and the disk at once. */
