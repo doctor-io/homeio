@@ -11,6 +11,8 @@ import type { HomeioIconName } from "@/components/icons/icon-assets";
 export type DesktopWindowId =
   | "files"
   | "photos"
+  | "machines"
+  | "machine-console"
   | "settings"
   | "monitor"
   | "notifications"
@@ -53,6 +55,26 @@ export const DESKTOP_WINDOWS: DesktopWindowSpec[] = [
     defaultHeight: 782,
     commandSubtitle: "Your photos and videos, by date",
     inLauncher: true,
+    bare: true,
+  },
+  {
+    id: "machines",
+    title: "Machines",
+    icon: "machines",
+    defaultWidth: 1100,
+    defaultHeight: 782,
+    commandSubtitle: "Virtual machines, like Home Assistant OS",
+    inLauncher: true,
+    bare: true,
+  },
+  {
+    id: "machine-console",
+    title: "Machine",
+    icon: "machines",
+    defaultWidth: 1392,
+    defaultHeight: 782,
+    commandSubtitle: "A virtual machine's screen",
+    inLauncher: false,
     bare: true,
   },
   {

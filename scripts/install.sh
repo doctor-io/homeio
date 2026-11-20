@@ -376,6 +376,34 @@ ensure_disk_health_tool() {
 	fi
 }
 
+# Machines (virtual machines) run on libvirt + QEMU. Only where the server can
+# actually run them: hardware virtualization present, not inside a container.
+# Without recommends: those pull in a desktop's worth of packages.
+ensure_machines_tools() {
+	[[ -e /dev/kvm ]] || return 0
+	systemd-detect-virt --container --quiet 2>/dev/null && return 0
+	local packages=(qemu-utils libvirt-daemon-system libvirt-clients xz-utils)
+	if [[ "$(uname -m)" == "aarch64" ]]; then
+		packages+=(qemu-system-arm qemu-efi-aarch64)
+	else
+		packages+=(qemu-system-x86 ovmf swtpm swtpm-tools)
+	fi
+	local missing=()
+	local p
+	for p in "${packages[@]}"; do
+		dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || missing+=("$p")
+	done
+	if (( ${#missing[@]} > 0 )); then
+		print_status "Installing virtual machine tools (Machines)..."
+		apt-get update -qq >/dev/null 2>&1 || true
+		apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null 2>&1 || {
+			print_warn "Could not install the virtual machine tools; Machines will say so."
+			return 0
+		}
+	fi
+	systemctl enable --now libvirtd >/dev/null 2>&1 || true
+}
+
 ensure_security_dependencies() {
 	print_status "Ensuring security dependencies (ufw, fail2ban)..."
 
@@ -1301,6 +1329,7 @@ main() {
 	run_step "Installing extras packages..." install_extras
 	run_step "Ensuring security dependencies..." ensure_security_dependencies
 	run_step "Ensuring disk health tool..." ensure_disk_health_tool
+	run_step "Ensuring virtual machine tools..." ensure_machines_tools
 	run_step "Installing Docker..." install_docker
 	run_step "Installing Node.js..." install_node
 	run_step "Installing Go..." install_go

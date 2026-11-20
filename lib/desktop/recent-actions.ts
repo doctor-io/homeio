@@ -10,6 +10,7 @@ export type RecentCommandAction =
       windowId:
         | "files"
         | "photos"
+        | "machines"
         | "settings"
         | "app-store"
         | "terminal"
@@ -39,6 +40,7 @@ function isWindowId(value: unknown): value is WindowRecentAction["windowId"] {
   return (
     value === "files" ||
     value === "photos" ||
+    value === "machines" ||
     value === "settings" ||
     value === "app-store" ||
     value === "terminal" ||

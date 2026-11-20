@@ -89,6 +89,8 @@ async function main() {
   configureUpstreamKeepAlive(server);
   server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveOriginHost()));
 
+  void import("./lib/server/modules/machines/console-socket").then((module) => module.initializeMachineConsole(server));
+
   // Initialize WebSocket server for terminal (optional feature).
   // This gracefully fails if node-pty is not available.
   void import("./lib/server/modules/terminal/websocket-server")

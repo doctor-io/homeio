@@ -35,6 +35,9 @@ import { useRebootRecovery } from "@/modules/shell/hooks/useRebootRecovery";
 import { useServerConnection } from "@/modules/shell/hooks/useServerConnection";
 import { Monitor } from "@/modules/system/components/monitor";
 import { PhotosApp } from "@/modules/photos/components/photos-app";
+import { MachinesApp } from "@/modules/machines/components/machines-app";
+import { MachineConsole } from "@/modules/machines/components/machine-console";
+import type { Machine } from "@/lib/shared/contracts/machines";
 import { DiskManager } from "@/modules/system/components/disk-manager";
 import { NotificationsPanel } from "@/modules/system/components/notifications-panel";
 import { CalendarWeatherPanel } from "@/modules/system/components/calendar-weather-panel";
@@ -133,6 +136,8 @@ function DesktopShellInner() {
     target: AppActionTarget;
     tab: AppWindowTab;
   } | null>(null);
+  // The machine shown in the console window.
+  const [consoleMachine, setConsoleMachine] = useState<Machine | null>(null);
   const terminalAttachIdRef = useRef(0);
   const closeTimersRef = useRef<Partial<Record<DesktopWindowId, number>>>({});
   const appStoreLaunchNonceRef = useRef(0);
@@ -263,6 +268,7 @@ function DesktopShellInner() {
     // Cleared once the close animation is over, so the window doesn't empty
     // itself while it is still fading out.
     if (id === "app") setAppWindowTarget(null);
+    if (id === "machine-console") setConsoleMachine(null);
     if (id === "terminal") setTerminalAttachRequest(null);
     // A closed window gives its zone back; it opens floating next time.
     snapStore.release(id);
@@ -299,8 +305,8 @@ function DesktopShellInner() {
         return;
       }
       const spec = DESKTOP_WINDOWS_BY_ID.get(id);
-      // The app window needs an app; it is not something to reopen from the recent list.
-      if (spec && id !== "app") {
+      // The app and console windows need a target; not something to reopen from the recent list.
+      if (spec && id !== "app" && id !== "machine-console") {
         rememberAction({
           key: `window:${id}`,
           kind: "window",
@@ -503,7 +509,7 @@ function DesktopShellInner() {
           : undefined;
       return {
         id,
-        title: id === "app" && appWindowTarget ? appWindowTarget.target.appName : spec.title,
+        title: id === "app" && appWindowTarget ? appWindowTarget.target.appName : id === "machine-console" && consoleMachine ? consoleMachine.name : spec.title,
         icon: spec.icon,
         logoUrl: app?.logoUrl ?? null,
         running: windows.order.includes(id) && !windows.closing.includes(id),
@@ -511,7 +517,7 @@ function DesktopShellInner() {
         minimized: windows.minimized.includes(id),
       };
     },
-    [appWindowTarget, focusedWindow, installedApps.data, windows.closing, windows.minimized, windows.order],
+    [appWindowTarget, consoleMachine, focusedWindow, installedApps.data, windows.closing, windows.minimized, windows.order],
   );
   const pinnedEntries = useMemo(() => TASKBAR_PINNED.map(taskbarEntry), [taskbarEntry]);
   const { pinnedApps } = useDesktopPreferences().preferences;
@@ -578,6 +584,14 @@ function DesktopShellInner() {
     },
     photos: {
       content: <PhotosApp />,
+    },
+    machines: {
+      content: <MachinesApp onOpenConsole={(machine) => (setConsoleMachine(machine), openWindow("machine-console"))} />,
+    },
+    "machine-console": {
+      enabled: consoleMachine !== null,
+      title: consoleMachine?.name,
+      content: consoleMachine ? <MachineConsole key={consoleMachine.id} machine={consoleMachine} /> : null,
     },
     settings: {
       content: (

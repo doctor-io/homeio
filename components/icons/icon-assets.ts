@@ -14,6 +14,7 @@ const HOMEIO = "/icons/homeio";
 export const HOMEIO_ICONS = {
   files: `${HOMEIO}/files.svg`,
   terminal: `${HOMEIO}/terminal.svg`,
+  machines: `${HOMEIO}/machines.svg`,
   monitor: `${HOMEIO}/monitor.svg`,
   "app-store": `${HOMEIO}/app-store.svg`,
   settings: `${HOMEIO}/settings.svg`,
