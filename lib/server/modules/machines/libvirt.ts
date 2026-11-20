@@ -34,7 +34,8 @@ const infoCache = new Map<string, DomainInfo>();
 async function info(id: string, fresh = false): Promise<DomainInfo> {
   const cached = infoCache.get(id);
   if (cached && !fresh) return cached;
-  const parsed = parseDomainXml(await virsh(["dumpxml", id]), id);
+  // The saved config: CPU, memory and network changes show at once, though they apply at the next start.
+  const parsed = parseDomainXml(await virsh(["dumpxml", id, "--inactive"]), id);
   infoCache.set(id, parsed);
   return parsed;
 }
@@ -200,7 +201,8 @@ export async function deleteMachine(id: string) {
 
 /** The VNC port of a running machine, for the console relay. */
 export async function vncPort(id: string) {
-  return (await info(id, true)).vncPort;
+  // Only the running machine's XML has the port libvirt picked.
+  return parseDomainXml(await virsh(["dumpxml", id]), id).vncPort;
 }
 
 export async function knownIds() {
