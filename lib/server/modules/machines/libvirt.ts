@@ -5,6 +5,7 @@ import { readFile, rm, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { run } from "@/lib/server/platform/process";
 import type { Machine, MachineAction, MachineChanges, MachinesHost, MachineState } from "@/lib/shared/contracts/machines";
 import { interfaceXml, parseDomainXml, parseDomIfAddr, parseDomStats, usbXml, type DomainInfo } from "./domain-xml";
@@ -127,7 +128,26 @@ export async function listMachines(): Promise<Machine[]> {
 }
 
 export async function machineAction(id: string, action: MachineAction) {
-  const verb = { start: "start", shutdown: "shutdown", restart: "reboot", "force-off": "destroy" }[action];
+  if (action === "restart") {
+    // A guest reboot keeps the same QEMU, so saved CPU, memory and network would never apply:
+    // switch off, then start once libvirt says it is off. Runs on after the request returns.
+    await virsh(["shutdown", id], 60_000);
+    addresses.delete(id);
+    void (async () => {
+      for (let i = 0; i < 90; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if ((await virsh(["domstate", id])).trim() !== "shut off") continue;
+        await virsh(["start", id], 60_000);
+        addresses.delete(id);
+        return;
+      }
+      throw new Error("It did not switch off within three minutes.");
+    })().catch((error: unknown) =>
+      logServerAction({ level: "error", layer: "system", action: "machines.restart", status: "error", message: error instanceof Error ? error.message : String(error), meta: { id } }),
+    );
+    return;
+  }
+  const verb = { start: "start", shutdown: "shutdown", "force-off": "destroy" }[action];
   await virsh([verb, id], 60_000);
   addresses.delete(id);
   if (action === "start") pending.delete(id);
