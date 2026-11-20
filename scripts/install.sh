@@ -1140,11 +1140,11 @@ server {
         return 403 '{"error":"This action is not available in demo mode."}';
     }
 
-    # The Terminal window's shell runs over a WebSocket. Everything else
+    # The Terminal window's shell and the machine consoles run over WebSockets. Everything else
     # drops the Connection header to keep upstream connections alive, which
     # would strip the upgrade, so this path forwards it. \$http_host keeps
     # the port: the server checks it against the page's Origin.
-    location = /api/terminal {
+    location ~ ^/api/(terminal|v1/machines/[a-z0-9-]+/console)\$ {
         proxy_pass http://homeio_backend;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
