@@ -27,7 +27,7 @@ const DEFAULTS: Record<MachineOs, Defaults> = {
   ubuntu: { name: "Ubuntu desktop", meta: "24.04", cpus: 4, memGb: 8, diskGb: 64, auto: false, foot: "Ubuntu 24.04 · about 6 GB download" },
   debian: { name: "Debian", meta: "13", cpus: 2, memGb: 2, diskGb: 32, auto: false, foot: "Debian 13 · about 800 MB download" },
   windows: { name: "Windows 11", meta: "Your ISO", cpus: 4, memGb: 8, diskGb: 128, auto: false, foot: "Windows 11 · from your ISO file" },
-  haos: { name: "Home Assistant", meta: "OS 16", cpus: 2, memGb: 4, diskGb: 32, auto: true, foot: "Home Assistant OS · about 450 MB download", intro: "Homeio downloads Home Assistant OS and starts it. No installer: it opens in about two minutes." },
+  haos: { name: "Home Assistant", meta: "Latest", cpus: 2, memGb: 4, diskGb: 32, auto: true, foot: "Home Assistant OS · about 450 MB download", intro: "Homeio downloads Home Assistant OS and starts it. No installer: it opens in about two minutes." },
   android: { name: "Android", meta: "x86", cpus: 2, memGb: 4, diskGb: 16, auto: false, foot: "Android-x86 9.0 · about 1 GB download" },
   other: { name: "My machine", meta: "An ISO file", cpus: 2, memGb: 4, diskGb: 32, auto: false, foot: "From your ISO file" },
 };
