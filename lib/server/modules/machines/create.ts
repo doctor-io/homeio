@@ -33,11 +33,12 @@ export async function imageFor(os: MachineOs, arch: "x86_64" | "aarch64"): Promi
   const arm = arch === "aarch64";
   switch (os) {
     case "haos": {
-      const release = (await fetch("https://api.github.com/repos/home-assistant/operating-system/releases/latest", { headers: { Accept: "application/vnd.github+json" } }).then((r) => r.json())) as { tag_name?: string };
-      const v = release.tag_name;
-      if (!v) throw new Error("Could not find the latest Home Assistant OS.");
-      const file = arm ? `haos_generic-aarch64-${v}.qcow2.xz` : `haos_ova-${v}.qcow2.xz`;
-      return { url: `https://github.com/home-assistant/operating-system/releases/download/${v}/${file}`, file, sha256: null, kind: "qcow2.xz" };
+      // A patch release can ship only Raspberry Pi images: take the newest stable one that has ours.
+      const releases = (await fetch("https://api.github.com/repos/home-assistant/operating-system/releases?per_page=20", { headers: { Accept: "application/vnd.github+json" } }).then((r) => r.json())) as { prerelease?: boolean; draft?: boolean; assets?: { name: string; browser_download_url: string }[] }[];
+      const want = arm ? /^haos_generic-aarch64-[\d.]+\.qcow2\.xz$/ : /^haos_ova-[\d.]+\.qcow2\.xz$/;
+      const asset = (Array.isArray(releases) ? releases : []).filter((r) => !r.prerelease && !r.draft).flatMap((r) => r.assets ?? []).find((a) => want.test(a.name));
+      if (!asset) throw new Error("Could not find the latest Home Assistant OS.");
+      return { url: asset.browser_download_url, file: asset.name, sha256: null, kind: "qcow2.xz" };
     }
     case "ubuntu":
       return arm ? fromSums("https://cdimage.ubuntu.com/releases/noble/release", /desktop-arm64\.iso$/) : fromSums("https://releases.ubuntu.com/noble", /desktop-amd64\.iso$/);
