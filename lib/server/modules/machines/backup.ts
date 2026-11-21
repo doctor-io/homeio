@@ -52,7 +52,9 @@ export async function stageMachines(target: string): Promise<string[]> {
   for (const id of await homeioDomains()) {
     const dir = path.join(target, id);
     await mkdir(dir, { recursive: true });
-    // QEMU runs as its own user and writes the running copy itself.
+    // QEMU runs as its own user and writes the running copy itself: it has to
+    // get through the work folder (created private) down to this one.
+    await chmod(path.dirname(target), 0o755);
     await chmod(target, 0o755);
     await chmod(dir, 0o777);
     const xml = await virsh(["dumpxml", "--inactive", id]);
@@ -70,7 +72,8 @@ export async function stageMachines(target: string): Promise<string[]> {
     if (!disk.file || !disk.dev) continue;
     const out = path.join(dir, "disk.qcow2");
     if (running) {
-      const others = [...xml.matchAll(/<target dev='([^']+)'/g)].map((m) => m[1]).filter((d) => d !== disk.dev);
+      // Only disks: interfaces have a <target dev> too.
+      const others = [...xml.matchAll(/<disk [^>]*>[\s\S]*?<target dev='([^']+)'/g)].map((m) => m[1]).filter((d) => d !== disk.dev);
       const job = `<domainbackup><disks><disk name='${disk.dev}' type='file'><target file='${out}'/><driver type='qcow2'/></disk>${others.map((d) => `<disk name='${d}' backup='no'/>`).join("")}</disks></domainbackup>`;
       const jobFile = path.join(dir, "backup-job.xml");
       await writeFile(jobFile, job);
