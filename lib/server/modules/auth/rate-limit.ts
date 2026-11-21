@@ -2,6 +2,8 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 
+import { CLIENT_IP_HEADER } from "@/lib/server/modules/auth/client-ip";
+
 const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_RATE_LIMIT_MAX_FAILURES = 5;
 const USER_RATE_LIMIT_MAX_FAILURES = 10;
@@ -18,26 +20,9 @@ function normalizeUsername(username: string) {
   return username.trim().toLowerCase();
 }
 
-const IPV4_RE = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/;
-const IPV6_RE = /^[0-9a-fA-F:]+$/;
-
-function sanitizeIp(raw: string | undefined | null): string {
-  if (!raw) return "unknown";
-  const trimmed = raw.trim();
-  if (IPV4_RE.test(trimmed) || IPV6_RE.test(trimmed)) {
-    return trimmed;
-  }
-  return "unknown";
-}
-
+/** The address server.ts resolved for this request; see client-ip.ts. */
 export function getClientIp(request: Request) {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const candidate = forwardedFor.split(",")[0]?.trim();
-    return sanitizeIp(candidate);
-  }
-
-  return sanitizeIp(request.headers.get("x-real-ip"));
+  return request.headers.get(CLIENT_IP_HEADER) || "unknown";
 }
 
 /**

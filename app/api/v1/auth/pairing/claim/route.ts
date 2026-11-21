@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { recordSignIn } from "@/lib/server/modules/auth/devices";
+import { CLIENT_IP_HEADER } from "@/lib/server/modules/auth/client-ip";
 import { z } from "zod";
 import { getAuthCookieName, getSessionCookieOptions } from "@/lib/server/modules/auth/cookies";
 import { PairingError, claimPairingCode } from "@/lib/server/modules/auth/pairing-service";
@@ -18,10 +19,9 @@ export const runtime = "nodejs";
 
 const claimSchema = z.object({ code: z.string().min(1).max(256) });
 
+/** Null rather than "unknown": it lands in the claimed_ip column. */
 function clientIpOf(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || null;
-  return request.headers.get("x-real-ip")?.trim() || null;
+  return request.headers.get(CLIENT_IP_HEADER) || null;
 }
 
 /**

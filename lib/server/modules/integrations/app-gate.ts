@@ -4,6 +4,7 @@ import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage,
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 
+import { CLIENT_IP_HEADER } from "@/lib/server/modules/auth/client-ip";
 import { recordSignIn } from "@/lib/server/modules/auth/devices";
 import { clearLoginFailures, getLoginRateLimitKey, isLoginRateLimited, recordLoginFailure } from "@/lib/server/modules/auth/rate-limit";
 import { AuthError, authenticateSession, loginUser, logoutSession } from "@/lib/server/modules/auth/service";
@@ -78,13 +79,10 @@ function hostOf(req: IncomingMessage) {
   return (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
 }
 
-/** Cloudflare's own header first: the tunnel sets it and a visitor cannot. */
+/** The address server.ts resolved for this request; see client-ip.ts. */
 function clientIp(req: IncomingMessage) {
-  const cf = req.headers["cf-connecting-ip"];
-  if (typeof cf === "string" && cf) return cf;
-  const forwarded = req.headers["x-forwarded-for"];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
-  return first || req.socket.remoteAddress || "unknown";
+  const ip = req.headers[CLIENT_IP_HEADER];
+  return (typeof ip === "string" && ip) || "unknown";
 }
 
 // ponytail: in-memory fixed one-minute windows, per process; a restart resets them.
@@ -135,7 +133,6 @@ function asRequest(req: IncomingMessage) {
   for (const [key, value] of Object.entries(req.headers)) {
     if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(", ") : value);
   }
-  if (!headers.has("x-forwarded-for")) headers.set("x-forwarded-for", clientIp(req));
   return new Request(`http://${hostOf(req) || "localhost"}${req.url ?? "/"}`, { headers });
 }
 

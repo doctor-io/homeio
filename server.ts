@@ -4,6 +4,7 @@ import { parse } from "node:url";
 import compression from "compression";
 import { closeServerGracefully } from "./lib/server/http/graceful-shutdown";
 import { LISTEN_BACKLOG, configureUpstreamKeepAlive } from "./lib/server/http/keep-alive";
+import { CLIENT_IP_HEADER, resolveClientIp } from "./lib/server/modules/auth/client-ip";
 
 const dev = process.env.NODE_ENV !== "production";
 const hostname =
@@ -50,6 +51,19 @@ async function applyCompression(
   });
 }
 
+function joinHeader(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value.join(", ") : value;
+}
+
+/** Overwrites any value the client sent; see client-ip.ts. */
+function stampClientIp(req: IncomingMessage) {
+  req.headers[CLIENT_IP_HEADER] = resolveClientIp({
+    peer: req.socket.remoteAddress,
+    forwardedFor: joinHeader(req.headers["x-forwarded-for"]),
+    cfConnectingIp: joinHeader(req.headers["cf-connecting-ip"]),
+  });
+}
+
 process.on("uncaughtException", (error) => {
   console.error("Uncaught exception:", error);
   process.exit(1);
@@ -75,6 +89,7 @@ async function main() {
   const shutdownHooks: Array<() => Promise<unknown> | unknown> = [];
   const server = createServer(async (req, res) => {
     try {
+      stampClientIp(req);
       // Before compression: the app's responses pass through untouched.
       if (await gate.handleAppGateRequest(req, res, resolveOriginHost())) return;
       await applyCompression(req, res);
@@ -87,6 +102,8 @@ async function main() {
     }
   });
   configureUpstreamKeepAlive(server);
+  // Registered first so every other upgrade listener sees the stamped header.
+  server.on("upgrade", stampClientIp);
   server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveOriginHost()));
 
   void import("./lib/server/modules/machines/console-socket").then((module) => module.initializeMachineConsole(server));

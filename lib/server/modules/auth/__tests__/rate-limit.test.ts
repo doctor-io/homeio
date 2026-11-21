@@ -139,7 +139,7 @@ describe("partial-auth single-use guard", () => {
 describe("per-identity lockout (D-6)", () => {
   function requestFrom(ip: string) {
     return new Request("https://homeio.test/api/v1/apps", {
-      headers: { "x-forwarded-for": ip },
+      headers: { "x-homeio-client-ip": ip },
     });
   }
 

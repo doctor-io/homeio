@@ -115,10 +115,10 @@ describe("app gate", () => {
   });
 
   it("refuses requests over the rate limit", async () => {
-    const headers = { "cf-connecting-ip": "203.0.113.9" };
+    const headers = { "x-homeio-client-ip": "203.0.113.9" };
     expect((await call("/", { host: "kuma.example.com", headers })).status).toBe(200);
     expect((await call("/", { host: "kuma.example.com", headers })).status).toBe(200);
     expect((await call("/", { host: "kuma.example.com", headers })).status).toBe(429);
-    expect((await call("/", { host: "kuma.example.com", headers: { "cf-connecting-ip": "203.0.113.10" } })).status).toBe(200);
+    expect((await call("/", { host: "kuma.example.com", headers: { "x-homeio-client-ip": "203.0.113.10" } })).status).toBe(200);
   });
 });

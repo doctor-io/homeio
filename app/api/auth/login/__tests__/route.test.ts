@@ -116,7 +116,7 @@ describe("POST /api/auth/login", () => {
       const response = await POST(
         new Request("http://localhost/api/auth/login", {
           method: "POST",
-          headers: { "x-real-ip": "192.0.2.10" },
+          headers: { "x-homeio-client-ip": "192.0.2.10" },
           body: JSON.stringify({ username: "admin", password: "bad-pass" }),
         }),
       );
@@ -126,7 +126,7 @@ describe("POST /api/auth/login", () => {
     const limited = await POST(
       new Request("http://localhost/api/auth/login", {
         method: "POST",
-        headers: { "x-real-ip": "192.0.2.10" },
+        headers: { "x-homeio-client-ip": "192.0.2.10" },
         body: JSON.stringify({ username: "admin", password: "bad-pass" }),
       }),
     );
@@ -149,7 +149,7 @@ describe("POST /api/auth/login", () => {
       POST(
         new Request("http://localhost/api/auth/login", {
           method: "POST",
-          headers: { "x-real-ip": "203.0.113.9" },
+          headers: { "x-homeio-client-ip": "203.0.113.9" },
           body: JSON.stringify({ username: "admin", password: "bad-pass" }),
         }),
       );
@@ -180,7 +180,7 @@ describe("POST /api/auth/login", () => {
       await POST(
         new Request("http://localhost/api/auth/login", {
           method: "POST",
-          headers: { "x-real-ip": "192.0.2.10" },
+          headers: { "x-homeio-client-ip": "192.0.2.10" },
           body: JSON.stringify({ username: "admin", password: "bad-pass" }),
         }),
       );
@@ -189,7 +189,7 @@ describe("POST /api/auth/login", () => {
     const response = await POST(
       new Request("http://localhost/api/auth/login", {
         method: "POST",
-        headers: { "x-real-ip": "192.0.2.11" },
+        headers: { "x-homeio-client-ip": "192.0.2.11" },
         body: JSON.stringify({ username: "admin", password: "bad-pass" }),
       }),
     );
@@ -212,7 +212,7 @@ describe("POST /api/auth/login", () => {
     const makeRequest = (password: string) =>
       new Request("http://localhost/api/auth/login", {
         method: "POST",
-        headers: { "x-real-ip": "192.0.2.12" },
+        headers: { "x-homeio-client-ip": "192.0.2.12" },
         body: JSON.stringify({ username: "admin", password }),
       });
 
@@ -274,7 +274,7 @@ describe("POST /api/auth/login", () => {
     const makeRequest = (password: string) =>
       new Request("http://localhost/api/auth/login", {
         method: "POST",
-        headers: { "x-real-ip": "192.0.2.99" },
+        headers: { "x-homeio-client-ip": "192.0.2.99" },
         body: JSON.stringify({ username: "admin", password }),
       });
 
