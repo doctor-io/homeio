@@ -84,7 +84,6 @@ export const HOMEIO_ICONS = {
   battery: `${HOMEIO}/battery.svg`,
   "terminal-tool": `${HOMEIO}/terminal-tool.svg`,
   logs: `${HOMEIO}/logs.svg`,
-  ntfy: `${HOMEIO}/ntfy.svg`,
   "shared-folder": `${HOMEIO}/shared-folder.svg`,
   hdd: `${HOMEIO}/hdd.svg`,
 } as const;

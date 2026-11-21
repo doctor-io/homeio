@@ -311,16 +311,6 @@ export const settings = pgTable("settings", {
   onboardingCompletedAt: timestamp("onboarding_completed_at", { withTimezone: true }),
   timezone: text("timezone"),
   defaultStorageRoot: text("default_storage_root"),
-  // Push delivery (v2.0 Track 7). Off until an operator turns it on, so an
-  // upgraded install keeps exactly the notifications it had.
-  pushEnabled: boolean("push_enabled").notNull().default(false),
-  pushNtfyUrl: text("push_ntfy_url"),
-  pushNtfyTopic: text("push_ntfy_topic"),
-  pushNtfyTokenCiphertext: text("push_ntfy_token_ciphertext"),
-  pushNtfyTokenIv: text("push_ntfy_token_iv"),
-  pushNtfyTokenTag: text("push_ntfy_token_tag"),
-  /** False — the default — sends a signal with no alert text in it. */
-  pushIncludeContent: boolean("push_include_content").notNull().default(false),
   cloudflareTunnelEnabled: boolean("cloudflare_tunnel_enabled").notNull().default(false),
   cloudflareTunnelDomain: text("cloudflare_tunnel_domain"),
   cloudflareTunnelTokenCiphertext: text("cloudflare_tunnel_token_ciphertext"),

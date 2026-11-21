@@ -129,7 +129,7 @@ export function copyFor(step: FirstRunStep, version: string): StepCopy {
       return {
         kicker,
         title: "Add your phone",
-        lead: "Scan this with the Homeio app. Your phone signs in without a password and gets alerts.",
+        lead: "Scan this with the Homeio app. Your phone signs in without a password.",
         next: "I have scanned it",
         eta: "About 1 minute",
       };

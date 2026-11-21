@@ -80,7 +80,7 @@ export const SETTINGS_SEARCH_WORDS: Record<SettingsSectionId, string> = {
   backup: "backup restore archive retention snapshot",
   users: "user account password two-factor 2fa phone pair devices passkey",
   security: "firewall fail2ban ban intrusion ports sign-in",
-  notifications: "alerts push ntfy phone thresholds",
+  notifications: "alerts email quiet thresholds",
   power: "restart reboot shut down shutdown reset erase factory",
   advanced: "logs terminal telemetry usage stats ssh",
   about: "about version release notes github discord community sponsor support coffee source code licence license",

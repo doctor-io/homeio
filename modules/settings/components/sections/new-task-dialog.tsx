@@ -288,8 +288,8 @@ export function NewTaskDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         </div>
 
         <p className="flex items-center gap-3 rounded-[16px] bg-bg px-3.5 py-3 text-[13px] font-semibold text-fg-2">
-          <HomeioIcon name="ntfy" size={28} />
-          If it fails, Homeio tells you: a notification here and on your phone.
+          <HomeioIcon name="do-not-disturb" size={28} />
+          If it fails, Homeio tells you: a notification here, and by email if it is on.
         </p>
 
         {error ? <Notice tone="bad">{error}</Notice> : null}

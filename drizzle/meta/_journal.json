@@ -246,6 +246,13 @@
       "when": 1793500000000,
       "tag": "0035_photos_ml",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1793600000000,
+      "tag": "0036_drop_ntfy_push",
+      "breakpoints": true
     }
   ]
 }

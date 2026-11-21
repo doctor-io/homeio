@@ -6,7 +6,6 @@ export const queryKeys = {
   systemUpdates: ["system", "updates"] as const,
   systemSecurity: ["system", "security"] as const,
   systemBackups: ["system", "backups"] as const,
-  pushSettings: ["settings", "push"] as const,
   networkStatus: ["network", "status"] as const,
   networkOverview: ["network", "overview"] as const,
   diskActivity: ["system", "disks", "activity"] as const,
