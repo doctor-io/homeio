@@ -22,4 +22,6 @@ export type TelemetryPingPayload = {
   distro: string | null;
   /** VERSION_ID from /etc/os-release (12, 24.04…); null when absent or in Docker. */
   distroVersion: string | null;
+  /** Remote access (beta) is on: an address at homeio.me goes through the Homeio relay. */
+  remoteAccess: boolean;
 };

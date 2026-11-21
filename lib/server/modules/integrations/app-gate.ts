@@ -14,6 +14,7 @@ import { gatedRequests } from "@/lib/server/modules/integrations/app-gate-regist
 import { getCloudflareTunnelConfig } from "@/lib/server/modules/integrations/cloudflare-tunnel-config";
 import type { InstalledStackConfig } from "@/lib/shared/contracts/apps";
 import { renderGatePage } from "@/lib/server/modules/integrations/app-gate-page";
+import { remoteGateHosts } from "@/lib/server/modules/remote-access/service";
 
 /**
  * Apps published through the tunnel with a sign-in or a rate limit are routed
@@ -52,8 +53,9 @@ async function loadGates() {
     const gates = new Map<string, Gate>();
     try {
       const config = await getCloudflareTunnelConfig();
+      const stacks = await listInstalledStacksFromDb();
       if (config.enabled && config.domain) {
-        for (const stack of await listInstalledStacksFromDb()) {
+        for (const stack of stacks) {
           if (stack.status !== "installed" || !stack.tunnelSubdomain || !stack.webUiPort || !needsGate(stack)) continue;
           gates.set(`${stack.tunnelSubdomain}.${config.domain}`.toLowerCase(), {
             appId: stack.appId,
@@ -63,6 +65,18 @@ async function loadGates() {
             rateLimit: stack.publicRateLimit ?? null,
           });
         }
+      }
+      // Remote access (beta): every app opened from outside asks for the sign-in.
+      for (const [host, appId] of await remoteGateHosts()) {
+        const stack = stacks.find((s) => s.appId === appId);
+        if (stack?.status !== "installed" || !stack.webUiPort) continue;
+        gates.set(host, {
+          appId,
+          name: stack.displayName || stack.templateName || appId,
+          port: stack.webUiPort,
+          access: "signed-in",
+          rateLimit: null,
+        });
       }
     } catch {
       // No database yet (first run): nothing is gated.

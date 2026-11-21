@@ -1,0 +1,268 @@
+import "server-only";
+
+import { dockerCall, type DockerResponse } from "@/lib/server/modules/docker/engine";
+import { logServerAction } from "@/lib/server/logging/logger";
+import { listInstalledStacksFromDb } from "@/lib/server/modules/apps/stacks-repository";
+import { clearAppGateCache } from "@/lib/server/modules/integrations/app-gate";
+import { HOMEIO_COMPONENT_LABEL } from "@/lib/server/modules/integrations/cloudflared-connectors";
+import { resolveHomeioOriginPort, resolveOriginHost, toSubdomain } from "@/lib/server/modules/integrations/cloudflare-tunnel-exposure";
+import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
+import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+
+/**
+ * Remote access (beta): <name>.homeio.me through the Homeio relay.
+ *
+ * The relay (frps on a VPS) routes by SNI and never decrypts. Two containers
+ * run here, next to Homeio like cloudflared: frpc dials out to the relay, and
+ * Caddy holds the Let's Encrypt certificate (HTTP-01 through the tunnel),
+ * reads the visitor's real address from the PROXY header frpc adds, and hands
+ * every request to Homeio. Apps are reached as <app>.<name>.homeio.me through
+ * the app gate, so they always ask for the Homeio sign-in first.
+ */
+
+export const RELAY_API = process.env.HOMEIO_RELAY_API ?? "https://api.homeio.me";
+const ZONE = "homeio.me";
+const COMPONENT = "remote-access";
+const FRPC = { name: "homeio-remote-frpc", image: "ghcr.io/fatedier/frpc:v0.72.0" };
+const CADDY = { name: "homeio-remote-caddy", image: "caddy:2.11.2-alpine", volume: "homeio-remote-caddy" };
+// Loopback only, on ports no app is likely to hold.
+const HTTP_PORT = 12480;
+const HTTPS_PORT = 12443;
+const NAME = /^[a-z0-9][a-z0-9-]{1,18}[a-z0-9]$/;
+
+type Stored = { name?: string; apps?: string[] };
+type Relay = { addr: string; port: number; token: string };
+
+export class RemoteAccessError extends Error {
+  constructor(message: string, readonly status = 400, readonly code = "remote_access_error") {
+    super(message);
+  }
+}
+
+export async function readRemoteAccess(): Promise<{ name: string | null; apps: string[] }> {
+  const stored = ((await readSetting("remoteAccessJson")) ?? {}) as Stored;
+  return { name: stored.name ?? null, apps: stored.apps ?? [] };
+}
+
+const domainOf = (name: string) => `${name}.${ZONE}`;
+const appHost = (appId: string, name: string) => `${toSubdomain(appId)}.${domainOf(name)}`;
+
+async function relayCall(path: string, init: RequestInit = {}, token?: string) {
+  const response = await fetch(`${RELAY_API}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => {
+    throw new RemoteAccessError("The relay does not answer. Try again in a moment.", 502, "relay_unreachable");
+  });
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: response.status, body };
+}
+
+export async function checkName(name: string): Promise<RemoteAccessNameCheck> {
+  const { status, body } = await relayCall(`/relay/name/${encodeURIComponent(name)}`);
+  if (status !== 200) throw new RemoteAccessError("The relay could not check that name.", 502);
+  return body as RemoteAccessNameCheck;
+}
+
+// --- containers ------------------------------------------------------------
+
+const failed = (response: DockerResponse) => response.statusCode >= 400;
+const toError = (action: string, response: DockerResponse) =>
+  new Error(`${action} failed (${response.statusCode}): ${response.body.slice(0, 300)}`);
+
+export function frpcConfig(name: string, token: string, relay: Relay) {
+  const domains = `["${domainOf(name)}", "*.${domainOf(name)}"]`;
+  return `serverAddr = "${relay.addr}"
+serverPort = ${relay.port}
+auth.token = "${relay.token}"
+user = "${name}"
+metadatas.token = "${token}"
+log.level = "warn"
+
+[[proxies]]
+name = "https"
+type = "https"
+customDomains = ${domains}
+localIP = "127.0.0.1"
+localPort = ${HTTPS_PORT}
+transport.proxyProtocolVersion = "v2"
+
+[[proxies]]
+name = "http"
+type = "http"
+customDomains = ${domains}
+localIP = "127.0.0.1"
+localPort = ${HTTP_PORT}
+`;
+}
+
+export function caddyConfig(origin: string) {
+  return `{
+	http_port ${HTTP_PORT}
+	https_port ${HTTPS_PORT}
+	default_bind 127.0.0.1
+	on_demand_tls {
+		ask ${origin}/api/public/remote-access/ask
+	}
+	servers 127.0.0.1:${HTTPS_PORT} {
+		listener_wrappers {
+			proxy_protocol {
+				allow 127.0.0.1/32
+			}
+			tls
+		}
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy ${origin}
+}
+
+http:// {
+	redir https://{host}{uri} permanent
+}
+`;
+}
+
+async function removeContainer(name: string) {
+  const response = await dockerCall(`/containers/${name}?force=true`, { method: "DELETE", timeoutMs: 30_000 });
+  if (response.statusCode !== 404 && failed(response)) throw toError(`Removing ${name}`, response);
+}
+
+/** The config goes in through the environment, so nothing is mounted from a host path (Docker installs see other paths). */
+async function runContainer(spec: { name: string; image: string }, conf: string, command: string, binds: string[] = []) {
+  const pulled = await dockerCall(`/images/create?fromImage=${encodeURIComponent(spec.image)}`, { method: "POST", timeoutMs: 300_000 });
+  if (failed(pulled)) throw toError(`Pulling ${spec.image}`, pulled);
+  await removeContainer(spec.name);
+  const created = await dockerCall(`/containers/create?name=${spec.name}`, {
+    method: "POST",
+    body: {
+      Image: spec.image,
+      Entrypoint: ["sh", "-c"],
+      Cmd: [`printf '%s' "$HOMEIO_CONF" > /tmp/homeio.conf && exec ${command} /tmp/homeio.conf`],
+      Env: [`HOMEIO_CONF=${conf}`],
+      Labels: { [HOMEIO_COMPONENT_LABEL]: COMPONENT },
+      HostConfig: { NetworkMode: "host", RestartPolicy: { Name: "unless-stopped" }, Binds: binds },
+    },
+    timeoutMs: 60_000,
+  });
+  if (failed(created)) throw toError(`Creating ${spec.name}`, created);
+  const started = await dockerCall(`/containers/${spec.name}/start`, { method: "POST", timeoutMs: 60_000 });
+  if (failed(started)) throw toError(`Starting ${spec.name}`, started);
+}
+
+async function isRunning(name: string) {
+  const response = await dockerCall(`/containers/${name}/json`, { timeoutMs: 10_000 }).catch(() => null);
+  if (!response || failed(response)) return false;
+  return Boolean((JSON.parse(response.body) as { State?: { Running?: boolean } }).State?.Running);
+}
+
+async function startContainers(name: string, token: string) {
+  const { status, body } = await relayCall("/relay/me", {}, token);
+  if (status === 401) throw new RemoteAccessError("The relay no longer knows this address. Turn remote access off and on again.", 409, "relay_forgot");
+  if (status !== 200) throw new RemoteAccessError("The relay could not be reached. Try again in a moment.", 502);
+  const origin = `http://${resolveOriginHost()}:${resolveHomeioOriginPort()}`;
+  await runContainer(CADDY, caddyConfig(origin), "caddy run --adapter caddyfile --config", [`${CADDY.volume}:/data`]);
+  await runContainer(FRPC, frpcConfig(name, token, body.relay as Relay), "frpc -c");
+}
+
+// --- state -----------------------------------------------------------------
+
+let health: { at: number; ok: boolean } = { at: 0, ok: false };
+
+/** Opens the address from here, round the relay; the first call also has Caddy fetch the certificate. */
+async function answersFromOutside(domain: string) {
+  if (Date.now() - health.at < 20_000) return health.ok;
+  const ok = await fetch(`https://${domain}/api/health`, { signal: AbortSignal.timeout(10_000) })
+    .then((r) => r.ok, () => false);
+  health = { at: Date.now(), ok };
+  return ok;
+}
+
+export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
+  const { name, apps } = await readRemoteAccess();
+  const stacks = (await listInstalledStacksFromDb().catch(() => [])).filter((s) => s.status === "installed" && s.webUiPort);
+  const appList = name
+    ? stacks.map((s) => ({
+        appId: s.appId,
+        name: s.displayName || s.templateName || s.appId,
+        iconUrl: s.iconUrl,
+        host: appHost(s.appId, name),
+        enabled: apps.includes(s.appId),
+      }))
+    : [];
+  if (!name) return { enabled: false, name: null, domain: null, connected: false, error: null, apps: [] };
+
+  const domain = domainOf(name);
+  const [frpc, caddy] = await Promise.all([isRunning(FRPC.name), isRunning(CADDY.name)]);
+  const connected = frpc && caddy && (await answersFromOutside(domain));
+  const error = connected ? null : !frpc || !caddy ? "The tunnel is stopped on this server." : "The relay does not answer.";
+  return { enabled: true, name, domain, connected, error, apps: appList };
+}
+
+export async function enableRemoteAccess(name: string): Promise<RemoteAccessStatus> {
+  if ((await readRemoteAccess()).name) throw new RemoteAccessError("Remote access is already on.", 409);
+  if (!NAME.test(name) || name.includes("--")) throw new RemoteAccessError("3 to 20 lowercase letters, digits or single dashes.");
+  const { status, body } = await relayCall("/relay/register", { method: "POST", body: JSON.stringify({ name }) });
+  if (status === 403 && body.error === "beta full") throw new RemoteAccessError("The beta is full.", 403, "beta_full");
+  if (status !== 201) throw new RemoteAccessError(String(body.error ?? "The relay refused that name."), status === 409 ? 409 : 400);
+
+  const token = String(body.token);
+  await writeSetting("remoteAccessTokenSecret", sealSecret(token));
+  await writeSetting("remoteAccessJson", { name, apps: [] });
+  clearAppGateCache();
+  health = { at: 0, ok: false };
+  await startContainers(name, token);
+  logServerAction({ level: "info", layer: "service", action: "remote-access.enable", status: "success", message: `Remote access on as ${domainOf(name)}` });
+  return getRemoteAccessStatus();
+}
+
+/** "Try now": recreate both containers with the stored token. */
+export async function restartRemoteAccess(): Promise<RemoteAccessStatus> {
+  const { name } = await readRemoteAccess();
+  const token = openSecret(await readSetting("remoteAccessTokenSecret"));
+  if (!name || !token) throw new RemoteAccessError("Remote access is off.", 409);
+  health = { at: 0, ok: false };
+  await startContainers(name, token);
+  return getRemoteAccessStatus();
+}
+
+export async function setRemoteAccessApps(appIds: string[]): Promise<RemoteAccessStatus> {
+  const { name } = await readRemoteAccess();
+  if (!name) throw new RemoteAccessError("Remote access is off.", 409);
+  await writeSetting("remoteAccessJson", { name, apps: [...new Set(appIds.filter((id) => typeof id === "string"))] });
+  clearAppGateCache();
+  return getRemoteAccessStatus();
+}
+
+export async function disableRemoteAccess(): Promise<RemoteAccessStatus> {
+  const token = openSecret(await readSetting("remoteAccessTokenSecret"));
+  await removeContainer(FRPC.name);
+  await removeContainer(CADDY.name);
+  await dockerCall(`/volumes/${CADDY.volume}`, { method: "DELETE", timeoutMs: 30_000 }).catch(() => null);
+  // Frees the name on the relay; a relay that does not answer keeps it until it is cleaned up there.
+  if (token) await relayCall("/relay/me", { method: "DELETE" }, token).catch(() => null);
+  await writeSetting("remoteAccessTokenSecret", null);
+  await writeSetting("remoteAccessJson", {});
+  clearAppGateCache();
+  logServerAction({ level: "info", layer: "service", action: "remote-access.disable", status: "success", message: "Remote access off" });
+  return getRemoteAccessStatus();
+}
+
+/** Caddy's on-demand TLS asks here before it fetches a certificate: only our own name and the apps opened from outside. */
+export async function isRemoteHost(host: string) {
+  const { name, apps } = await readRemoteAccess();
+  if (!name) return false;
+  const h = host.toLowerCase();
+  return h === domainOf(name) || apps.some((appId) => appHost(appId, name) === h);
+}
+
+/** The app gate's remote entries: <app>.<name>.homeio.me → app, always behind the sign-in. */
+export async function remoteGateHosts(): Promise<Map<string, string>> {
+  const { name, apps } = await readRemoteAccess();
+  return new Map(name ? apps.map((appId) => [appHost(appId, name), appId]) : []);
+}

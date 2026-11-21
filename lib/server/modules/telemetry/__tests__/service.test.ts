@@ -79,9 +79,11 @@ describe("telemetry service", () => {
       "install",
       "instanceId",
       "platform",
+      "remoteAccess",
       "version",
     ]);
     expect(body.install).toBe("host");
+    expect(body.remoteAccess).toBe(false);
     expect(body.instanceId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.arch).toBe(process.arch);
     expect(body.platform).toBe(process.platform);

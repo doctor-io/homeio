@@ -1,0 +1,314 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import { apiJson } from "@/modules/settings/components/sections/settings-api";
+import { Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
+
+export const REMOTE_ACCESS_KEY = ["network", "remote-access"] as const;
+const URL = "/api/v1/settings/remote-access";
+
+/** Polls while the address is not answering yet. */
+export function useRemoteAccess(watch = false) {
+  return useQuery({
+    queryKey: REMOTE_ACCESS_KEY,
+    queryFn: () => apiJson<RemoteAccessStatus>(URL),
+    refetchInterval: (query) => (watch && query.state.data?.enabled && !query.state.data.connected ? 3000 : false),
+  });
+}
+
+const DANGER_BUTTON = "h-11 shrink-0 rounded-full bg-bad-soft px-5 text-[15px] font-extrabold whitespace-nowrap text-bad-ink disabled:opacity-50";
+const LIST = "m-0 flex list-none flex-col overflow-hidden rounded-[18px] border border-line p-0";
+const ITEM = "flex min-h-[60px] items-center gap-3 border-t border-line px-4 py-2 first:border-t-0";
+const TAG = "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-extrabold whitespace-nowrap";
+
+function Tick({ state }: { state: "done" | "busy" | "todo" | "bad" }) {
+  if (state === "busy") return <span role="img" aria-label="In progress" className="size-5 shrink-0 animate-spin rounded-full border-[3px] border-line border-t-accent-fill" />;
+  if (state === "done")
+    return (
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-fill text-white">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10" /></svg>
+      </span>
+    );
+  return <span className={cn("size-5 shrink-0 rounded-full border-2", state === "bad" ? "border-[#E5484D]" : "border-fg-2")} />;
+}
+
+function Step({ state, title, hint }: { state: "done" | "busy" | "todo" | "bad"; title: string; hint: string }) {
+  return (
+    <li className={ITEM}>
+      <Tick state={state} />
+      <span className="flex min-w-0 grow flex-col">
+        <span className="text-[15px] font-extrabold">{title}</span>
+        <span className="text-[13px] font-semibold text-fg-2">{hint}</span>
+      </span>
+    </li>
+  );
+}
+
+const Beta = () => <span className={cn(TAG, "bg-accent-soft text-accent-ink")}>Beta</span>;
+
+/** Boards CRemote_setup / connecting / on / error / full. */
+export function RemoteAccessDialog({
+  twoFactorOn,
+  onOpenChange,
+  onTurnOnTwoFactor,
+  onSetUpTailscale,
+}: {
+  twoFactorOn: boolean;
+  onOpenChange: (open: boolean) => void;
+  onTurnOnTwoFactor: () => void;
+  onSetUpTailscale: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const status = useRemoteAccess(true);
+  const [name, setName] = useState("");
+  const [check, setCheck] = useState<RemoteAccessNameCheck | null>(null);
+  const [full, setFull] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const save = (data: RemoteAccessStatus) => queryClient.setQueryData(REMOTE_ACCESS_KEY, data);
+
+  // Availability as you type, once the name settles.
+  useEffect(() => {
+    const value = name.trim().toLowerCase();
+    if (value.length < 3) return setCheck(null);
+    const timer = setTimeout(() => {
+      apiJson<RemoteAccessNameCheck>(`${URL}/name?name=${encodeURIComponent(value)}`).then(setCheck, () => setCheck(null));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [name]);
+
+  const enable = useMutation({
+    mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "POST", body: { name: name.trim().toLowerCase() } }),
+    onSuccess: (data) => (save(data), setStarting(true)),
+    onError: (error) => setFull(errorText(error) === "The beta is full."),
+  });
+  const restart = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "PUT" }), onSuccess: save });
+  const disable = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "DELETE" }), onSuccess: save });
+  const apps = useMutation({ mutationFn: (ids: string[]) => apiJson<RemoteAccessStatus>(URL, { method: "PATCH", body: { apps: ids } }), onSuccess: save });
+
+  const data = status.data;
+  const view = full ? "full" : !data?.enabled ? "setup" : data.connected ? "on" : starting ? "connecting" : "error";
+  useEffect(() => {
+    if (data?.connected) setStarting(false);
+  }, [data?.connected]);
+
+  const close = () => onOpenChange(false);
+  const enabledApps = (data?.apps ?? []).filter((app) => app.enabled).map((app) => app.appId);
+  const nameOk = check?.available && check.name === name.trim().toLowerCase();
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[640px]">
+        {view === "setup" ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center gap-2.5"><DialogTitle>Remote access</DialogTitle><Beta /></span>
+                <DialogDescription>Open homeio from anywhere at your own address. No port to open, no account to create.</DialogDescription>
+              </span>
+            </DialogHeader>
+            <label className="flex flex-col gap-2 text-[14px] font-extrabold">
+              Your address
+              <span className="flex h-12 items-center gap-2.5 rounded-[14px] border border-line bg-surface px-4 focus-within:border-accent-fill">
+                <input
+                  className="w-0 min-w-[3ch] bg-transparent font-mono text-[15px] font-semibold outline-none"
+                  style={{ width: `${Math.max(3, name.length + 1)}ch` }}
+                  value={name}
+                  maxLength={20}
+                  autoFocus
+                  spellCheck={false}
+                  aria-label="Your address"
+                  onChange={(event) => setName(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                />
+                <span className="grow font-mono text-[14px] font-medium text-fg-2">.homeio.me</span>
+                {check && check.name === name.trim().toLowerCase() ? (
+                  <span className={cn(TAG, "h-[26px]", check.available ? "bg-ok-soft text-ok-ink" : "bg-bad-soft text-bad-ink")}>
+                    {check.available ? "Available" : check.reason === "taken" ? "Taken" : check.reason === "reserved" ? "Reserved" : "Not allowed"}
+                  </span>
+                ) : null}
+              </span>
+              <span className="text-[13px] font-semibold text-fg-2">Letters, digits and dashes. To change it later, turn remote access off and on again.</span>
+            </label>
+            <ul className={LIST}>
+              {(
+                [
+                  ["router", "Your router stays closed", "homeio calls out to the relay; nothing comes in uninvited"],
+                  ["secret-key", "Only this server can read the pages", "The certificate stays here. The relay sees the address, not what you open"],
+                  ["category-security", "Always behind your sign-in", "homeio and every app you open from outside ask for your password"],
+                ] as const
+              ).map(([icon, title, hint]) => (
+                <li key={title} className={ITEM}>
+                  <HomeioIcon name={icon} size={32} />
+                  <span className="flex min-w-0 grow flex-col">
+                    <span className="text-[15px] font-extrabold">{title}</span>
+                    <span className="text-[13px] font-semibold text-fg-2">{hint}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!twoFactorOn ? (
+              <div className="flex gap-3 rounded-[18px] bg-warn-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold text-warn-ink">
+                <span className="text-[18px] font-black">!</span>
+                <span className="flex grow flex-col gap-0.5">
+                  <span className="text-[15px] font-extrabold">Two-factor is off</span>
+                  <span>Anyone who finds your address can try your password. Turn on two-factor first.</span>
+                </span>
+                <button type="button" className="h-8 shrink-0 self-center rounded-full bg-surface px-3.5 text-[13px] font-extrabold" onClick={onTurnOnTwoFactor}>
+                  Turn on two-factor
+                </button>
+              </div>
+            ) : null}
+            {enable.error && !full ? <Notice tone="bad">{errorText(enable.error)}</Notice> : null}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="grow text-[13px] font-semibold text-fg-2">Free during the beta. It may change or stop.</span>
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Cancel</button>
+              <button type="button" className={PRIMARY_BUTTON} disabled={!nameOk || enable.isPending} onClick={() => enable.mutate()}>
+                {enable.isPending ? "Turning on…" : "Turn on"}
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "connecting" && data ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <DialogTitle>Turning on remote access</DialogTitle>
+                <DialogDescription className="font-mono">{data.domain}</DialogDescription>
+              </span>
+            </DialogHeader>
+            <ol className={LIST}>
+              <Step state="done" title="Address reserved" hint={`${data.domain} and every app under it`} />
+              <Step state="busy" title="Certificate issued" hint="Let's Encrypt · kept on this server, renewed for you" />
+              <Step state="todo" title="Connecting to the relay" hint="Checking that the address opens from outside" />
+            </ol>
+            <div className="flex items-center gap-2.5">
+              <span className="grow text-[13px] font-semibold text-fg-2">About a minute. You can close this, it carries on.</span>
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Close</button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "on" && data ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <span className="flex flex-wrap items-center gap-2.5">
+                  <DialogTitle>Remote access</DialogTitle>
+                  <span className={cn(TAG, "bg-ok-soft text-ok-ink")}><span className="size-2 rounded-full bg-[#22C55E]" />Connected</span>
+                  <Beta />
+                </span>
+                <DialogDescription>Open homeio at this address from any browser or the Homeio app.</DialogDescription>
+              </span>
+            </DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-12 min-w-0 grow items-center truncate rounded-[14px] border border-line px-4 font-mono text-[15px]">https://{data.domain}</span>
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => void navigator.clipboard?.writeText(`https://${data.domain}`)}>Copy</button>
+              <a className={cn(PRIMARY_BUTTON, "inline-flex items-center")} href={`https://${data.domain}`} target="_blank" rel="noreferrer">Open</a>
+            </div>
+            {data.apps.length ? (
+              <div className="flex flex-col gap-2">
+                <span className="text-[14px] font-extrabold">Apps you can open from outside</span>
+                <ul className={LIST}>
+                  {data.apps.map((app) => (
+                    <li key={app.appId} className={ITEM}>
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-white shadow-[0_1px_4px_rgba(0,0,0,0.14)]">
+                        {app.iconUrl ? <img src={app.iconUrl} alt="" width={26} height={26} /> : null}
+                      </span>
+                      <span className="flex min-w-0 grow flex-col">
+                        <span className="text-[15px] font-extrabold">{app.name}</span>
+                        <span className={cn("truncate text-[13px] font-semibold text-fg-2", app.enabled && "font-mono")}>{app.enabled ? app.host : "Only on this network"}</span>
+                      </span>
+                      <Switch
+                        aria-label={`Open ${app.name} from outside`}
+                        checked={app.enabled}
+                        disabled={apps.isPending}
+                        onCheckedChange={(next) => apps.mutate(next ? [...enabledApps, app.appId] : enabledApps.filter((id) => id !== app.appId))}
+                      />
+                    </li>
+                  ))}
+                </ul>
+                <span className="text-[13px] font-semibold text-fg-2">Each app asks for your Homeio sign-in first, then opens as usual.</span>
+              </div>
+            ) : null}
+            {disable.error ? <Notice tone="bad">{errorText(disable.error)}</Notice> : null}
+            <div className="flex items-center gap-2.5">
+              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>Turn off</button>
+              <span className="grow" />
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Done</button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "error" && data ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center gap-2.5">
+                  <DialogTitle>Remote access</DialogTitle>
+                  <span className={cn(TAG, "bg-bad-soft text-bad-ink")}><span className="size-2 rounded-full bg-[#E5484D]" />Not connected</span>
+                </span>
+                <DialogDescription>{data.domain} does not open from outside. At home, nothing changes.</DialogDescription>
+              </span>
+            </DialogHeader>
+            <div className="flex gap-3 rounded-[18px] bg-bad-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold text-bad-ink">
+              <span className="text-[18px] font-black">!</span>
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[15px] font-extrabold">{data.error}</span>
+                <span>It may be down for maintenance. homeio tries again every minute and reconnects by itself.</span>
+              </span>
+            </div>
+            <ol className={LIST}>
+              <Step state="done" title="This server is online" hint="Internet reached through the router" />
+              <Step state="bad" title="Relay" hint="No answer from outside" />
+            </ol>
+            {restart.error || disable.error ? <Notice tone="bad">{errorText(restart.error ?? disable.error)}</Notice> : null}
+            <div className="flex items-center gap-2.5">
+              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>Turn off</button>
+              <span className="grow" />
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Close</button>
+              <button type="button" className={PRIMARY_BUTTON} disabled={restart.isPending} onClick={() => restart.mutate()}>
+                {restart.isPending ? "Trying…" : "Try now"}
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "full" ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <DialogTitle>The beta is full</DialogTitle>
+                <DialogDescription>Every place in the remote access beta is taken. Places open as servers leave it.</DialogDescription>
+              </span>
+            </DialogHeader>
+            <ul className={LIST}>
+              <li className={ITEM}>
+                <HomeioIcon name="tailscale" size={32} />
+                <span className="flex min-w-0 grow flex-col">
+                  <span className="text-[15px] font-extrabold">Tailscale works today</span>
+                  <span className="text-[13px] font-semibold text-fg-2">Free, for you and your devices. Set up here in Network</span>
+                </span>
+                <button type="button" className="h-8 shrink-0 rounded-full bg-surface-2 px-3.5 text-[13px] font-extrabold" onClick={onSetUpTailscale}>Set up</button>
+              </li>
+            </ul>
+            <div className="flex items-center gap-2.5">
+              <span className="grow text-[13px] font-semibold text-fg-2">Try again in a few days.</span>
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Close</button>
+            </div>
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}

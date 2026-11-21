@@ -72,7 +72,7 @@ export const SETTINGS_SEARCH_WORDS: Record<SettingsSectionId, string> = {
   general: "name hostname time zone timezone language hardware processor memory clock weather",
   appearance: "theme dark light wallpaper accent colour color taskbar widgets motion transparency",
   updates: "update upgrade version release apps channel",
-  network: "ip address dns router gateway tailscale cloudflare tunnel domain wifi ethernet",
+  network: "ip address dns router gateway tailscale cloudflare tunnel domain wifi ethernet remote access homeio.me",
   storage: "disk disks drive usb nas share shared folders smart raid space",
   docker: "containers images volumes prune clean engine compose",
   integrations: "tailscale cloudflare google drive email smtp webhook home assistant",

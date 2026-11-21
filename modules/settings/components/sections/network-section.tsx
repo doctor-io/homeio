@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ServiceDialog, type Service } from "@/modules/settings/components/sections/integrations-section";
 import { DomainDialog, useDomains, useRemoveDomain } from "@/modules/settings/components/sections/domain-dialog";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
+import { RemoteAccessDialog, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
 import { useNetworkOverview } from "@/modules/system/hooks/useNetworkOverview";
@@ -31,8 +32,12 @@ function mbps(value: number | null | undefined) {
 
 export function NetworkSection({
   backend,
+  twoFactorOn,
+  onOpenUsers,
 }: {
   backend: SettingsBackend;
+  twoFactorOn: boolean;
+  onOpenUsers: () => void;
 }) {
   const overview = useNetworkOverview(true);
   const tailscale = useTailscaleStatus();
@@ -46,6 +51,8 @@ export function NetworkSection({
   const [domainOpen, setDomainOpen] = useState(false);
   const [service, setService] = useState<Service | null>(null);
   const [addressDialog, setAddressDialog] = useState<"fixed" | "auto" | null>(null);
+  const remote = useRemoteAccess().data;
+  const [remoteOpen, setRemoteOpen] = useState(false);
 
   const data = overview.data;
   const main = data?.interfaces.find((iface) => iface.isDefault) ?? data?.interfaces.find((iface) => iface.up && iface.ip4) ?? null;
@@ -112,7 +119,7 @@ export function NetworkSection({
           </Row>
         </Card>
         <Card title="Reach it from anywhere">
-          <Gallery cols={2}>
+          <Gallery cols={3}>
             <GalleryItem
               icon="tailscale"
               title="Tailscale"
@@ -134,6 +141,14 @@ export function NetworkSection({
               chip={tunnelReady ? "Running" : tunnel.enabled ? "Stopped" : "Not set up"}
               tone={tunnelReady ? "ok" : tunnel.enabled ? "warn" : "off"}
               action={{ label: tunnel.enabled ? "Addresses" : "Set up", onClick: () => setService("tunnel") }}
+            />
+            <GalleryItem
+              icon="language"
+              title="Remote access"
+              sub={remote?.domain ?? "Your own address at homeio.me"}
+              chip={!remote?.enabled ? "Beta" : remote.connected ? "Connected" : "Not connected"}
+              tone={!remote?.enabled ? "info" : remote.connected ? "ok" : "bad"}
+              action={{ label: remote?.enabled ? "Manage" : "Turn on", onClick: () => setRemoteOpen(true) }}
             />
           </Gallery>
         </Card>
@@ -166,6 +181,14 @@ export function NetworkSection({
       {domainOpen && domains.data ? <DomainDialog state={domains.data} address={main?.ip4?.split("/")[0] ?? null} onOpenChange={setDomainOpen} /> : null}
       {addressDialog && address.data ? <FixedAddressDialog saved={address.data} fixed={addressDialog === "fixed"} onOpenChange={(open) => !open && setAddressDialog(null)} /> : null}
       <ServiceDialog open={service} onClose={() => setService(null)} />
+      {remoteOpen ? (
+        <RemoteAccessDialog
+          twoFactorOn={twoFactorOn}
+          onOpenChange={setRemoteOpen}
+          onTurnOnTwoFactor={() => (setRemoteOpen(false), onOpenUsers())}
+          onSetUpTailscale={() => (setRemoteOpen(false), setService("tailscale"))}
+        />
+      ) : null}
     </>
   );
 }

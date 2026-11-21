@@ -179,7 +179,13 @@ export function SettingsPanel({
       />
     ),
     updates: () => <UpdatesSection backend={backend} preferences={preferences} />,
-    network: () => <NetworkSection backend={backend} />,
+    network: () => (
+      <NetworkSection
+        backend={backend}
+        twoFactorOn={(user?.twoFactor ?? backend.general.twoFactor).enabled}
+        onOpenUsers={() => select("users")}
+      />
+    ),
     storage: () => <StorageSection backend={backend} onOpenFiles={onOpenFiles} />,
     docker: () => <DockerSection backend={backend} />,
     integrations: () => <IntegrationsSection />,

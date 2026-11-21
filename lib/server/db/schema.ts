@@ -338,6 +338,9 @@ export const settings = pgTable("settings", {
   appsAutoUpdate: boolean("apps_auto_update").notNull().default(false),
   /** AI assistants (MCP): off stops every key at once without deleting them. */
   mcpEnabled: boolean("mcp_enabled").notNull().default(true),
+  /** Remote access (beta): { name, apps } and the relay token, sealed. */
+  remoteAccessJson: jsonb("remote_access_json").notNull().default({}),
+  remoteAccessTokenSecret: text("remote_access_token_secret"),
 });
 
 export const filesGoogleDriveTokens = pgTable(
