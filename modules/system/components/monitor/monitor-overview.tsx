@@ -101,7 +101,7 @@ export function MonitorOverview({
   return (
     <>
       <PageTitle
-        title={healthTitle({ attention, storagePercent: metrics?.storage?.usedPercent ?? null, daemonDown })}
+        title={healthTitle({ attention, storagePercent: metrics?.storage?.usedPercent ?? null, memoryPercent: metrics?.memory.totalBytes ? (metrics.memory.usedBytes / metrics.memory.totalBytes) * 100 : null, daemonDown })}
         subtitle={subtitle}
       >
         <RangeSwitch range={range} onChange={onRange} />

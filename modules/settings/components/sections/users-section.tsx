@@ -173,7 +173,6 @@ export function UsersSection({
         sub={`The only account on this server · unlocks with a password${twoFactor.enabled ? " and a code" : ""}`}
         chips={[
           twoFactor.enabled ? { text: "Two-factor on", tone: "ok" } : { text: "Two-factor off", tone: "warn" },
-          { text: "No passkey yet", tone: "off" },
         ]}
       />
       <CardGrid>
@@ -195,7 +194,7 @@ export function UsersSection({
             {(account.data?.devices ?? []).map((device) => (
               <GalleryItem
                 key={device.id}
-                icon={isHomeioApp(device.userAgent) ? "phone" : "settings-general"}
+                icon={isHomeioApp(device.userAgent) ? "phone" : "machines"}
                 title={deviceName(device.userAgent)}
                 sub={
                   device.current
@@ -266,6 +265,7 @@ export function networkOf(ip: string) {
   const v4 = ip.replace(/^::ffff:/, "");
   const [a, b] = v4.split(".").map(Number);
   if (a === 100 && b >= 64 && b <= 127) return "Tailscale";
+  if (ip === "::1" || a === 127) return "On the server itself";
   if (a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || ip === "::1" || /^f[cd]/i.test(ip)) {
     return `${v4} · home`;
   }

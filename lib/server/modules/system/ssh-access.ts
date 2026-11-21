@@ -36,7 +36,7 @@ export async function readSshAccess(): Promise<SshAccess> {
   // The drop-in only counts if sshd reads the folder (Debian and Ubuntu do).
   const main = await readFile(MAIN, "utf8").catch(() => "");
   if (!/^\s*Include\s+\/etc\/ssh\/sshd_config\.d\/\*\.conf/m.test(main)) {
-    return { available: false, reason: "This SSH server does not read sshd_config.d", tailnetOnly: false };
+    return { available: false, reason: "This server’s SSH setup can’t be changed from Homeio", tailnetOnly: false };
   }
   return { available: true, reason: null, tailnetOnly: await exists(DROP_IN) };
 }

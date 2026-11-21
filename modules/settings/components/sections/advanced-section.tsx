@@ -51,7 +51,7 @@ export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => voi
             label="Send anonymous usage stats"
             hint={
               telemetry.settings?.disabledByEnv ? (
-                "Turned off by HOMEIO_TELEMETRY=false on this server"
+                "Turned off in this server’s settings file"
               ) : (
                 <>
                   A random ID, the version, the system and whether it runs in Docker, twice a day.{" "}

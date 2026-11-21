@@ -108,7 +108,7 @@ export function UpdatesSection({ backend, preferences }: { backend: SettingsBack
         chips={
           ready
             ? [{ text: "New version", tone: "info" }]
-            : [{ text: "Up to date", tone: "ok" }]
+            : []
         }
         actions={
           ready ? (

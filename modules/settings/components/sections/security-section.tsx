@@ -168,8 +168,8 @@ export function SecuritySection({ backend, isDemoMode }: { backend: SettingsBack
         stats={[
           { label: "Ban after", value: `${security.fail2ban.maxRetries} tries` },
           { label: "Ban for", value: formatDuration(security.fail2ban.banDuration) },
-          { label: "Incoming", value: capitalize(security.firewall.incomingPolicy) },
-          { label: "Outgoing", value: capitalize(security.firewall.outgoingPolicy) },
+          { label: "Incoming", value: security.firewall.enabled ? capitalize(security.firewall.incomingPolicy) : "Off" },
+          { label: "Outgoing", value: security.firewall.enabled ? capitalize(security.firewall.outgoingPolicy) : "Off" },
         ]}
       />
       <CardGrid>
@@ -216,14 +216,14 @@ function RecentSignIns() {
   });
   const events = signIns.data ?? [];
   if (signIns.isSuccess && events.length === 0) {
-    return <Row icon="settings-general" label="No sign-ins yet" hint="Each one appears here, with the attempts that failed" />;
+    return <Row icon="machines" label="No sign-ins yet" hint="Each one appears here, with the attempts that failed" />;
   }
   return (
     <>
       {events.map((event) => (
         <Row
           key={`${event.at}-${event.ip}`}
-          icon={isHomeioApp(event.userAgent) ? "phone" : "settings-general"}
+          icon={isHomeioApp(event.userAgent) ? "phone" : "machines"}
           label={event.outcome === "success" ? deviceName(event.userAgent) : `“${event.username}” · ${deviceName(event.userAgent)}`}
           hint={event.ip ? networkOf(event.ip) : "Unknown address"}
         >

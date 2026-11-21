@@ -121,11 +121,12 @@ export function buildMonitorRows(input: {
 }
 
 /** The title of the Overview: fine, or what isn't. */
-export function healthTitle(input: { attention: MonitorRow[]; storagePercent: number | null; daemonDown: boolean }) {
+export function healthTitle(input: { attention: MonitorRow[]; storagePercent: number | null; memoryPercent?: number | null; daemonDown: boolean }) {
   if (input.daemonDown) return "Docker isn’t answering";
   if (input.attention.length === 1) return `${input.attention[0]!.name} needs attention`;
   if (input.attention.length > 1) return `${input.attention.length} apps need attention`;
   if (input.storagePercent !== null && input.storagePercent >= 90) return "Storage is almost full";
+  if (input.memoryPercent != null && input.memoryPercent >= 95) return "Memory is almost full";
   return "Everything’s fine";
 }
 

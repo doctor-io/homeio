@@ -195,6 +195,9 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
           .join(" · ")}
         chips={[schedule.enabled ? { text: `Reboots ${describeSchedule(schedule).toLowerCase()}`, tone: "info" } : { text: "No reboot scheduled", tone: "off" }]}
       />
+      {!isDemoMode && !power.reboot.available && !power.shutdown.available ? (
+        <Notice tone="info">Homeio can’t restart or switch off this machine: that needs Homeio installed directly on a Linux server.</Notice>
+      ) : null}
       <CardGrid>
         <Card title="Now" wide>
           <Tiles>

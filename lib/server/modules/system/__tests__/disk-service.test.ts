@@ -181,6 +181,6 @@ describe("getDiskInventory", () => {
     );
 
     const inventory = await getDiskInventory();
-    expect(inventory.unavailableReason).toBe("Disk management needs Linux; this machine runs darwin.");
+    expect(inventory.unavailableReason).toBe("Disk management needs a Linux server.");
   });
 });

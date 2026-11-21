@@ -244,7 +244,7 @@ export function GeneralSection({
               {backend.generalPreferences.timezone}
             </button>
           </Row>
-          <Row icon="language" label="Language" hint={<>Français and <bdi>العربية</bdi> coming</>}>
+          <Row icon="language" label="Language">
             <RowValue>English</RowValue>
           </Row>
         </Card>

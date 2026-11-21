@@ -73,7 +73,7 @@ export function AppearanceSection({
         <div className="flex flex-wrap gap-x-7 gap-y-4 pt-0.5 pb-2.5">
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
             <span className="text-[13px] font-bold text-fg-2">Wallpaper</span>
-            <div className="-m-1 flex gap-2.5 overflow-x-auto p-1">
+            <div className="-m-1 flex flex-wrap gap-2.5 p-1">
               {[...uploaded, ...wallpaperOptions].map((wallpaper) => {
                 const pressed = appearance.wallpaper === wallpaper.src;
                 return (
@@ -123,7 +123,7 @@ export function AppearanceSection({
       </Card>
 
       <Card title="Taskbar and desktop" wide>
-        <Row icon="integrations" label="Widgets on the desktop" hint="Storage, system, apps, backup and network">
+        <Row icon="monitor" label="Widgets on the desktop" hint="Storage, system, apps, backup and network">
           <RowSwitch
             label="Widgets on the desktop"
             checked={appearance.widgetsEnabled}

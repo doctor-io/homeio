@@ -44,7 +44,7 @@ export function EmptyDesktop({
             Your server is ready{name ? `, ${name}` : ""}
           </h1>
           <span className="text-[15px] font-medium text-fg-2">
-            Nothing is installed yet. Start with one of these, or browse all {catalog?.apps.length ?? ""} apps.
+            No app from the App Store yet. Start with one of these, or browse all {catalog?.apps.length ?? ""}.
           </span>
         </div>
       </div>
@@ -56,7 +56,7 @@ export function EmptyDesktop({
                 <StoreLogo app={app} size={46} lift />
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate text-[15px] font-extrabold">{app.name}</span>
-                  <span className="truncate text-[13px] font-semibold text-fg-2">{app.categories[0] ?? app.description}</span>
+                  <span className="truncate text-[13px] font-semibold text-fg-2">{app.tagline ?? app.categories[0] ?? app.description}</span>
                 </span>
               </button>
               <StoreAppAction

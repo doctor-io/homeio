@@ -128,7 +128,7 @@ export function TasksSection({ creating, onCreatingChange }: { creating: boolean
       <Hero
         label="Scheduled tasks"
         icon="scheduled-tasks"
-        title={tasks.length === 1 ? "1 task" : `${tasks.length} tasks`}
+        title={tasks.length === 0 ? "No tasks" : tasks.length === 1 ? "1 task" : `${tasks.length} tasks`}
         sub={next ? `Next: ${next.label}, ${formatWhen(next.nextRunAt)}` : isLoading ? "Reading the tasks…" : "Nothing scheduled yet"}
         chips={chips}
       />

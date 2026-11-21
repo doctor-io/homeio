@@ -143,7 +143,7 @@ async function changeDisks<T>(change: () => Promise<T>): Promise<T> {
 
 function describeDiskListFailure(error: unknown) {
   if (process.platform !== "linux") {
-    return `Disk management needs Linux; this machine runs ${process.platform}.`;
+    return "Disk management needs a Linux server.";
   }
   if (isCommandMissing(error)) {
     return isContainerRuntime()

@@ -631,9 +631,6 @@ export function DiskManager() {
           {inside.map(item)}
           {plugged.length > 0 ? <span className="px-3 pt-3.5 pb-2 text-xs font-extrabold text-fg-2">Plugged in</span> : null}
           {plugged.map(item)}
-          {!isLoading && disks.length === 0 ? (
-            <p className="px-3 py-2 text-sm font-semibold text-fg-2">{data?.unavailableReason ?? "No disks found."}</p>
-          ) : null}
           {data?.readOnly ? (
             <p className="mt-auto px-3 pt-4 text-xs font-semibold text-fg-2">
               Homeio runs in Docker here, so disks are shown read-only: formatting, partitioning, mounting and wiping need
@@ -653,7 +650,7 @@ export function DiskManager() {
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
             <HomeioIcon name="data-disk" size={72} className="opacity-60" />
-            <p className="text-[15px] font-semibold text-fg-2">{isLoading ? "Looking for disks…" : "No disk to show."}</p>
+            <p className="max-w-[420px] text-[15px] font-semibold text-fg-2">{isLoading ? "Looking for disks…" : (data?.unavailableReason ?? "No disks found.")}</p>
           </div>
         )}
       </div>

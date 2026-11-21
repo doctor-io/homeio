@@ -292,8 +292,8 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
             <GalleryItem
               icon="mail"
               title="Email"
-              sub={email?.host ? email.from.replace(/^.*<|>$/g, "") : "Needs the SMTP integration"}
-              chip={emailOn ? "On" : "Off"}
+              sub={email?.host ? email.from.replace(/^.*<|>$/g, "") : "Set up an email account first"}
+              chip={emailOn ? "On" : email?.host ? "Off" : "Not set up"}
               tone={emailOn ? "ok" : "off"}
               action={
                 email?.host

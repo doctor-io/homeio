@@ -89,7 +89,7 @@ function useTiles(): Tile[] {
       detail: updates?.updateAvailable
         ? `${updates.latestVersion ?? "New version"} ready`
         : "Up to date",
-      icon: "system",
+      icon: "update",
       on: Boolean(updates?.updateAvailable),
       section: "updates",
     },

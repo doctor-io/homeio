@@ -241,6 +241,7 @@ describe("monitor model", () => {
   it("titles the overview by what matters most", () => {
     expect(healthTitle({ attention: [], storagePercent: 95, daemonDown: false })).toBe("Storage is almost full");
     expect(healthTitle({ attention: [], storagePercent: 40, daemonDown: true })).toBe("Docker isn’t answering");
+    expect(healthTitle({ attention: [], storagePercent: 40, memoryPercent: 99, daemonDown: false })).toBe("Memory is almost full");
     expect(healthTitle({ attention: [], storagePercent: 40, daemonDown: false })).toBe("Everything’s fine");
   });
 

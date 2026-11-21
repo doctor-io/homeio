@@ -370,7 +370,7 @@ export function GalleryItem({
         <HomeioIcon name={icon} size={46} />
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-[15px] font-extrabold">{title}</span>
-          <span className="truncate text-[12.5px] font-semibold text-fg-2">{sub}</span>
+          <span className="line-clamp-2 text-[12.5px] font-semibold text-fg-2">{sub}</span>
         </span>
       </div>
       {bar ? (
