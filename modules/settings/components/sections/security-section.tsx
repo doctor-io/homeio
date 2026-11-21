@@ -160,7 +160,7 @@ export function SecuritySection({ backend, isDemoMode }: { backend: SettingsBack
         label="Security"
         icon="secret-key"
         title={on === 3 ? "Well protected" : "Could be safer"}
-        sub={`${on} of 3 protections are on.${on < 3 ? " Turn the others on below." : ""}`}
+        sub={`${on} of 3 ${on === 1 ? "protection is" : "protections are"} on.${on < 3 ? " Turn the others on below." : ""}`}
         chips={[
           firewall ? { text: "Firewall on", tone: "ok" } : { text: "Firewall off", tone: "warn" },
           fail2ban ? { text: "Banning repeat failures", tone: "ok" } : { text: "No intrusion prevention", tone: "warn" },
