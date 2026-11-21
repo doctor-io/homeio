@@ -14,7 +14,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import type { SetupRestoreRequest } from "@/lib/shared/contracts/onboarding";
 import type { SystemBackupSummary } from "@/lib/shared/contracts/system";
+import { backupSourcesRequest } from "@/modules/settings/hooks/backend/api";
+import { useQuery } from "@tanstack/react-query";
 import { nextBackupAt } from "@/modules/system/hooks/useQuickStatus";
 import {
   Card,
@@ -158,7 +161,8 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
   const [offsiteOpen, setOffsiteOpen] = useState(false);
   const offsite = useOffsite().data ?? null;
   const copyNow = useCopyNow();
-  const [restoreTarget, setRestoreTarget] = useState<SystemBackupSummary | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<{ request: SetupRestoreRequest; createdAt: string } | null>(null);
   const backups = [...backup.backups].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const latest = backups.find((entry) => entry.status === "completed") ?? null;
   const recent = backups.slice(0, NIGHTS);
@@ -194,6 +198,11 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
           { label: "Saved to", value: backup.backupRoot },
           { label: "Schedule", value: backup.settings.enabled ? capitalize(backup.settings.frequency) : "Off" },
         ]}
+        actions={
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => setPicking(true)}>
+            Restore…
+          </button>
+        }
       />
       <CardGrid>
         <Card title={`Last ${NIGHTS} nights`} wide>
@@ -258,30 +267,19 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
           {copyNow.error ?? offsite?.lastError ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{copyNow.error ? (copyNow.error as Error).message : offsite?.lastError}</p> : null}
           {copyNow.data ? <p className="pb-2 text-[13px] font-semibold text-ok-ink">Copied to {copyNow.data.copiedTo}.</p> : null}
         </Card>
-        <Card title="Restore" wide>
-          {backups.length === 0 ? (
-            <Row icon="backup" label="No backups to restore yet" />
-          ) : (
-            backups.slice(0, 8).map((entry) => (
-              <Row
-                key={entry.id}
-                icon="backup"
-                label={capitalize(formatWhen(entry.createdAt) ?? entry.createdAt)}
-                hint={entry.status === "failed" ? "Failed" : `${formatSize(entry.sizeBytes)} · Homeio ${entry.appVersion}`}
-              >
-                {entry.status === "completed" ? (
-                  <RowButton disabled={Boolean(restoreUnavailable) || backup.restore.isPending} title={restoreUnavailable ?? undefined} onClick={() => setRestoreTarget(entry)}>
-                    Restore
-                  </RowButton>
-                ) : null}
-              </Row>
-            ))
-          )}
-          {restoreUnavailable ? <p className="pb-2 text-[13px] font-semibold text-fg-2">{restoreUnavailable}</p> : null}
-        </Card>
       </CardGrid>
       {offsiteOpen && offsite ? <OffsiteDialog saved={offsite} onOpenChange={setOffsiteOpen} /> : null}
       {scheduling ? <ScheduleDialog backend={backend} onOpenChange={setScheduling} /> : null}
+      {picking ? (
+        <RestorePicker
+          unavailable={restoreUnavailable}
+          onOpenChange={setPicking}
+          onPick={(target) => {
+            setPicking(false);
+            setRestoreTarget(target);
+          }}
+        />
+      ) : null}
       <AlertDialog open={restoreTarget !== null} onOpenChange={(open) => !open && setRestoreTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -300,7 +298,7 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
               disabled={backup.restore.isPending}
               onClick={(event) => {
                 event.preventDefault();
-                if (restoreTarget) void backend.actions.restoreBackup(restoreTarget.id).catch(() => undefined);
+                if (restoreTarget) void backend.actions.restoreBackup(restoreTarget.request).catch(() => undefined);
               }}
             >
               {backup.restore.isPending ? "Restoring…" : "Restore"}
@@ -324,5 +322,63 @@ export function BackupAction({ backend }: { backend: SettingsBackend }) {
     >
       {backup.runNow.isPending ? "Backing up…" : "Back up now"}
     </button>
+  );
+}
+
+/** "Restore…": backups on this server and on any plugged-in USB disk, newest first. */
+function RestorePicker({
+  unavailable,
+  onOpenChange,
+  onPick,
+}: {
+  unavailable: string | null;
+  onOpenChange: (open: boolean) => void;
+  onPick: (target: { request: SetupRestoreRequest; createdAt: string }) => void;
+}) {
+  const sources = useQuery({ queryKey: ["backup-sources"], queryFn: backupSourcesRequest });
+  const newest = (list: SystemBackupSummary[]) => [...list].filter((b) => b.status === "completed").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const groups = sources.data
+    ? [
+        { key: "server", title: "On this server", backups: newest(sources.data.server), request: (id: string): SetupRestoreRequest => ({ source: "server", backupId: id }) },
+        ...sources.data.usb.map((drive) => ({
+          key: drive.driveId,
+          title: `On ${drive.name}`,
+          backups: newest(drive.backups),
+          request: (id: string): SetupRestoreRequest => ({ source: "usb", driveId: drive.driveId, backupId: id }),
+        })),
+      ].filter((group) => group.backups.length > 0)
+    : [];
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[86vh] overflow-y-auto sm:max-w-[560px]">
+        <DialogHeader>
+          <DialogTitle>Restore a backup</DialogTitle>
+          <DialogDescription>From this server, or from a USB disk with a Backups/homeio folder, like one from another server.</DialogDescription>
+        </DialogHeader>
+        {unavailable ? <Notice tone="info">{unavailable}</Notice> : null}
+        {sources.isLoading ? <p className="text-[14px] font-semibold text-fg-2">Looking for backups…</p> : null}
+        {sources.error ? <Notice tone="bad">{errorText(sources.error)}</Notice> : null}
+        {sources.data && groups.length === 0 ? (
+          <p className="text-[14px] font-semibold text-fg-2">No backup on this server or on a USB disk. Plug in the disk that holds one: it shows here.</p>
+        ) : null}
+        {groups.map((group) => (
+          <div key={group.key} className="flex flex-col">
+            <span className="pb-1 text-[13px] font-bold text-fg-2">{group.title}</span>
+            {group.backups.slice(0, 8).map((entry) => (
+              <Row key={entry.id} icon="backup" label={capitalize(formatWhen(entry.createdAt) ?? entry.createdAt)} hint={`${formatSize(entry.sizeBytes)} · Homeio ${entry.appVersion}`}>
+                <RowButton disabled={Boolean(unavailable)} onClick={() => onPick({ request: group.request(entry.id), createdAt: entry.createdAt })}>
+                  Restore
+                </RowButton>
+              </Row>
+            ))}
+          </div>
+        ))}
+        <DialogFooter>
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => onOpenChange(false)}>
+            Close
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

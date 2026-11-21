@@ -31,6 +31,11 @@ const USB_BACKUP_FOLDER = path.join("Backups", "homeio");
 
 export async function listSetupBackups(): Promise<SetupBackupSources> {
   await assertSetupOpen();
+  return listBackupSources();
+}
+
+/** Backups on this server and on every USB disk, for the wizard and for Settings. */
+export async function listBackupSources(): Promise<SetupBackupSources> {
   const [server, availability, drives] = await Promise.all([
     listSystemBackups(),
     getSystemBackupAvailability(),
@@ -39,7 +44,7 @@ export async function listSetupBackups(): Promise<SetupBackupSources> {
 
   const usb = await Promise.all(
     drives.map(async (drive) => {
-      // Nobody can mount it from Files yet: there is no account to open Files with.
+      // Mounted here so a disk nobody opened in Files still shows its backups.
       const mounted = drive.mountpoint ? drive : await mountUsbDrive(drive.id).catch(() => null);
       const backups = mounted?.mountpoint ? await listBackupsInDirectory(path.join(mounted.mountpoint, USB_BACKUP_FOLDER)) : [];
       return { driveId: drive.id, name: drive.label, backups };
@@ -51,7 +56,12 @@ export async function listSetupBackups(): Promise<SetupBackupSources> {
 
 export async function startSetupRestore(request: SetupRestoreRequest) {
   await assertSetupOpen();
-  const sources = await listSetupBackups();
+  return restoreFromSource(request);
+}
+
+/** Schedule the restore of one backup from this server or a USB disk. The server restarts. */
+export async function restoreFromSource(request: SetupRestoreRequest) {
+  const sources = await listBackupSources();
   const pool =
     request.source === "server"
       ? sources.server

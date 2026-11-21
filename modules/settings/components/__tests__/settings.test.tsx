@@ -394,13 +394,25 @@ describe("SettingsPanel", () => {
     expect(backend.actions.runBackupNow).toHaveBeenCalled();
   });
 
-  it("restores a backup only after asking", async () => {
+  it("restores a backup from this server or a USB disk, only after asking", async () => {
+    const backups = (source: string) => [{ id: `${source}-1`, createdAt: "2026-11-20T03:00:00.000Z", sizeBytes: 1024, status: "completed", appVersion: "2.0.0" }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("/backups/sources")
+          ? new Response(JSON.stringify({ data: { availability: { available: true, reason: null }, server: backups("server"), usb: [{ driveId: "sdb1", name: "SanDisk", backups: backups("usb") }] } }))
+          : new Response(JSON.stringify({ error: "not here" }), { status: 404 }),
+      ),
+    );
     renderSettings("backup");
-    fireEvent.click(within(screen.getByRole("region", { name: "Restore" })).getByRole("button", { name: "Restore" }));
-    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByRole("button", { name: "Restore…" }));
+    const picker = await screen.findByRole("dialog", { name: "Restore a backup" });
+    await within(picker).findByText("On SanDisk");
+    fireEvent.click(within(picker).getAllByRole("button", { name: "Restore" })[1]);
+    const confirm = await screen.findByRole("alertdialog");
     expect(backend.actions.restoreBackup).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
-    expect(backend.actions.restoreBackup).toHaveBeenCalledWith("backup-1");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Restore" }));
+    expect(backend.actions.restoreBackup).toHaveBeenCalledWith({ source: "usb", driveId: "sdb1", backupId: "usb-1" });
   });
 
   it("saves intrusion prevention in minutes as seconds", async () => {

@@ -55,6 +55,7 @@ import {
   mapContainerToViewModel,
 } from "@/modules/settings/hooks/backend/formatters";
 import type { ScheduledRebootConfig } from "@/modules/settings/hooks/backend/types";
+import type { SetupRestoreRequest } from "@/lib/shared/contracts/onboarding";
 import {
   persistPowerActionState,
   useUpdateRecoveryState,
@@ -253,20 +254,20 @@ export function useSettingsBackend() {
 
   const restoreBackupMutation = useMutation({
     mutationFn: restoreBackupRequest,
-    onSuccess: (data, backupId) => {
+    onSuccess: (data, request) => {
       dispatchDesktopNotificationEvent({
-        id: `backup-restore-${backupId}`,
-        title: "Restore Scheduled",
-        message: `Restore from backup ${backupId} was accepted. Homeio will restart to finish it.`,
+        id: `backup-restore-${request.backupId}`,
+        title: "Restoring",
+        message: "Homeio restarts to finish the restore.",
         kind: "backup-report",
       });
       persistPowerActionState("restore", { restoreId: data.restoreId });
     },
-    onError: (error, backupId) => {
+    onError: (error, request) => {
       dispatchDesktopNotificationEvent({
-        id: `backup-restore-error-${backupId}-${Date.now()}`,
-        title: "Restore Failed",
-        message: error instanceof Error ? error.message : `Restore from ${backupId} failed.`,
+        id: `backup-restore-error-${request.backupId}-${Date.now()}`,
+        title: "The restore didn’t start",
+        message: error instanceof Error ? error.message : "Try again in a moment.",
         kind: "backup-report",
       });
     },
@@ -811,11 +812,11 @@ export function useSettingsBackend() {
       runBackupNow: async () => {
         await backupRunMutation.mutateAsync(undefined);
       },
-      restoreBackup: async (backupId: string) => {
+      restoreBackup: async (request: SetupRestoreRequest) => {
         // Replaces everything on the machine with the archive's contents, so
         // the server asks for the password again; this turns that into a
         // prompt rather than an error the user cannot act on.
-        await runElevated(() => restoreBackupMutation.mutateAsync(backupId));
+        await runElevated(() => restoreBackupMutation.mutateAsync(request));
       },
       rebootNow: async () => {
         await rebootMutation.mutateAsync(undefined);

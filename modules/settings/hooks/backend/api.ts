@@ -1,3 +1,4 @@
+import type { SetupBackupSources, SetupRestoreRequest } from "@/lib/shared/contracts/onboarding";
 import type {
   SystemBackupListResponse,
   SystemBackupSettings,
@@ -286,12 +287,14 @@ export function runBackupNowRequest(): Promise<BackupRunAcceptedResponse> {
   });
 }
 
-export function restoreBackupRequest(backupId: string): Promise<SystemRestoreAcceptedResponse> {
+export function restoreBackupRequest(request: SetupRestoreRequest): Promise<SystemRestoreAcceptedResponse> {
   return requestSettingsData<SystemRestoreAcceptedResponse>({
-    endpoint: `/api/v1/system/backups/${backupId}/restore`,
-    errorMessage: "Failed to restore backup",
-    init: {
-      method: "POST",
-    },
+    endpoint: "/api/v1/system/backups/restore-from",
+    errorMessage: "The restore didn’t start",
+    init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) },
   });
+}
+
+export function backupSourcesRequest(): Promise<SetupBackupSources> {
+  return requestSettingsData<SetupBackupSources>({ endpoint: "/api/v1/system/backups/sources", errorMessage: "Backups couldn’t be read" });
 }
