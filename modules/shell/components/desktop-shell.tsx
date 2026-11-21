@@ -586,7 +586,7 @@ function DesktopShellInner() {
       content: <PhotosApp />,
     },
     machines: {
-      content: <MachinesApp onOpenConsole={(machine) => (setConsoleMachine(machine), openWindow("machine-console"))} />,
+      content: <MachinesApp onOpenConsole={(machine) => (setConsoleMachine(machine), openWindow("machine-console"))} onOpenFiles={() => openWindow("files")} />,
     },
     "machine-console": {
       enabled: consoleMachine !== null,

@@ -271,7 +271,7 @@ function AutostartRow({ value, onChange }: { value: boolean; onChange: (v: boole
   );
 }
 
-function NewMachineDialog({ host, onClose }: { host: MachinesHost; onClose: () => void }) {
+function NewMachineDialog({ host, onClose, onOpenFiles }: { host: MachinesHost; onClose: () => void; onOpenFiles?: () => void }) {
   const [os, setOs] = useState<MachineOs>("ubuntu");
   const d = DEFAULTS[os];
   const maxMem = Math.max(1, gb(host.memoryMb) - 1);
@@ -357,9 +357,14 @@ function NewMachineDialog({ host, onClose }: { host: MachinesHost; onClose: () =
         <AutostartRow value={auto} onChange={setAuto} />
         {create.error ? <p role="alert" className="m-0 text-[13px] font-semibold text-danger-ink">{create.error.message}</p> : null}
         <DialogFooter className="items-center">
+          {needsIso && isos.data?.length === 0 && onOpenFiles ? (
+            <button type="button" className="h-11 rounded-full bg-surface-2 px-4 text-[14px] font-bold" onClick={onOpenFiles}>
+              Open Files to upload an ISO
+            </button>
+          ) : null}
           {needsIso ? (
             <select aria-label="ISO file" value={iso} onChange={(e) => setIso(e.target.value)} className="h-11 min-w-0 flex-1 rounded-full border border-line bg-surface px-4 text-[14px] font-semibold">
-              <option value="">{isos.data?.length === 0 ? "No ISO file in Files yet: upload one first" : "Choose the ISO file in Files"}</option>
+              <option value="">{isos.data?.length === 0 ? "No ISO file in Files yet" : "Choose the ISO file in Files"}</option>
               {(isos.data ?? []).map((f) => (
                 <option key={f.path} value={f.path}>
                   {f.path} · {f.sizeGb} GB
@@ -518,7 +523,7 @@ const REASONS: Record<NonNullable<MachinesHost["reason"]>, string> = {
   tools: "The virtual machine tools (libvirt and QEMU) are missing. Update Homeio to install them.",
 };
 
-export function MachinesApp({ onOpenConsole }: { onOpenConsole: (m: Machine) => void }) {
+export function MachinesApp({ onOpenConsole, onOpenFiles }: { onOpenConsole: (m: Machine) => void; onOpenFiles?: () => void }) {
   const { data, error } = useMachines();
   const [creating, setCreating] = useState(false);
   const [settingsId, setSettingsId] = useState<string | null>(null);
@@ -576,7 +581,7 @@ export function MachinesApp({ onOpenConsole }: { onOpenConsole: (m: Machine) => 
           </div>
         ) : null}
       </div>
-      {creating && host ? <NewMachineDialog host={host} onClose={() => setCreating(false)} /> : null}
+      {creating && host ? <NewMachineDialog host={host} onClose={() => setCreating(false)} onOpenFiles={onOpenFiles} /> : null}
       {settings && host ? <SettingsDialog m={settings} host={host} onClose={() => setSettingsId(null)} onDelete={() => (setSettingsId(null), setDeleting(settings))} /> : null}
       {deleting ? <DeleteDialog m={deleting} onClose={() => setDeleting(null)} /> : null}
     </div>
