@@ -80,7 +80,7 @@ function mockExecFileForBackup() {
       }
 
       if (command === "tar") {
-        void writeFile(args[1]!, "archive").then(() => {
+        void writeFile(args[args.indexOf("-czf") + 1]!, "archive").then(() => {
           callback(null, "", "");
         });
         return;
@@ -117,6 +117,20 @@ describe("backup-service", () => {
     serverEnvMock.NODE_ENV = "production";
 
     expect(resolveManagedBackupRoot()).toBe("/DATA/Backups/homeio");
+  });
+
+  it("leaves no archive behind when tar fails", async () => {
+    mockExecFileForBackup();
+    const passThrough = execFileMock.getMockImplementation()!;
+    execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+      if (command !== "tar") return passThrough(command, args, ...rest);
+      const callback = resolveExecFileCallback(rest);
+      void writeFile(args[args.indexOf("-czf") + 1]!, "half").then(() => callback(Object.assign(new Error("tar: disk full"), { code: 2 })));
+    });
+    const backupRoot = resolveManagedBackupRoot();
+    await expect(runSystemBackupNow()).rejects.toThrow();
+    const left = (await import("node:fs/promises")).readdir(backupRoot);
+    expect((await left).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
   });
 
   it("creates an archive manifest and prunes old backups beyond retention", async () => {

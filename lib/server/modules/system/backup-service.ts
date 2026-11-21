@@ -9,6 +9,9 @@ import { resolveStoreConfigDirectory } from "@/lib/server/modules/store/catalog-
 import { resolveDataRootDirectory, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import * as systemd from "@/lib/server/platform/systemd";
 import * as backup from "@/lib/server/platform/backup";
+import { MACHINES_DIR } from "@/lib/server/modules/machines/libvirt";
+import { stageMachines } from "@/lib/server/modules/machines/backup";
+import { stageApps, stageHost } from "@/lib/server/modules/system/backup-stages";
 import {
   isAvailable as isBinaryAvailable,
   type AllowedBinary,
@@ -492,6 +495,20 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
       tarArgs.push("-C", workRoot, "store-config");
     }
 
+    // Apps stopped one at a time, machines copied live, the server's name and
+    // clock: staged first, then left out of the data-root member so each is in
+    // the archive once, in its consistent form.
+    const appDirs = await stageApps(path.join(workRoot, "apps"));
+    const machineIds = await stageMachines(path.join(workRoot, "machines"));
+    await stageHost(path.join(workRoot, "host"));
+    const skipped = [...appDirs, ...machineIds.map((id) => path.join(MACHINES_DIR, id)), path.join(MACHINES_DIR, ".downloads")]
+      .filter((dir) => !isOutsideDataRoot(dir, dataRoot))
+      .map((dir) => normalizeTarPath(path.relative(dataRootParent, dir)));
+    tarArgs.splice(2, 0, ...skipped.flatMap((dir) => ["--exclude", dir]));
+    for (const member of ["apps", "machines", "host"]) {
+      if (await directoryExists(path.join(workRoot, member))) tarArgs.push("-C", workRoot, member);
+    }
+
     await backup.createArchive(tarArgs, { archivePath });
 
     const archiveStats = await stat(archivePath);
@@ -517,6 +534,10 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
     await copyAfterBackup(archivePath);
 
     return summary;
+  } catch (error) {
+    // A failed run left a whole archive with no manifest: gigabytes nobody sees or prunes.
+    await rm(archivePath, { force: true }).catch(() => undefined);
+    throw error;
   } finally {
     await rm(workRoot, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -634,6 +655,14 @@ export function buildRestoreShellCommand(
     // Archives predating the store registry carry no store-config member; the
     // guard leaves whatever is on disk alone rather than wiping the sources.
     `if [ -d ${shellEscape(restoredStoreConfigRoot)} ]; then rm -rf ${shellEscape(storeConfigRoot)}; mkdir -p ${shellEscape(path.dirname(storeConfigRoot))}; cp -a ${shellEscape(restoredStoreConfigRoot)} ${shellEscape(storeConfigRoot)}; fi`,
+    // Apps archived while stopped, machines copied live: back into their folders.
+    // A machine is defined again by Homeio at its next start (adoptRestoredMachines),
+    // on this server's network card.
+    "for t in " + shellEscape(path.join(restoreRoot, "apps")) + "/*.tar; do [ -e \"$t\" ] || continue; d=$(cat \"${t%.tar}.path\"); rm -rf \"$d\"; mkdir -p \"$(dirname \"$d\")\"; tar -xf \"$t\" -C \"$(dirname \"$d\")\"; done",
+    "if [ -d " + shellEscape(path.join(restoreRoot, "machines")) + " ]; then mkdir -p " + shellEscape(MACHINES_DIR) + "; for m in " + shellEscape(path.join(restoreRoot, "machines")) + "/*/; do id=$(basename \"$m\"); rm -rf " + shellEscape(MACHINES_DIR) + "/\"$id\"; cp -a \"$m\" " + shellEscape(MACHINES_DIR) + "/\"$id\"; done; fi",
+    // The server's name and clock; a name the network already uses elsewhere is the owner's call, as on the old server.
+    "if [ -s " + shellEscape(path.join(restoreRoot, "host", "hostname")) + " ]; then hostnamectl set-hostname \"$(cat " + shellEscape(path.join(restoreRoot, "host", "hostname")) + ")\" || true; fi",
+    "if [ -s " + shellEscape(path.join(restoreRoot, "host", "timezone")) + " ]; then timedatectl set-timezone \"$(cat " + shellEscape(path.join(restoreRoot, "host", "timezone")) + ")\" || true; fi",
     `step=loading-database`,
     // Terminate any stale DB connections (e.g. from an auto-restarted server)
     // before wiping the schema to avoid "other sessions using the schema" errors.

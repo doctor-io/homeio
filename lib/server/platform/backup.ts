@@ -38,9 +38,22 @@ export async function dumpDatabase(connectionString: string, outputPath: string)
  * records the destination without the whole tree.
  */
 export async function createArchive(args: readonly string[], { archivePath }: { archivePath: string }) {
-  await run("tar", args, {
+  await run("tar", ["--warning=no-file-changed", ...args], {
     timeoutMs: 60 * 60_000,
     env: process.env,
     loggableArgs: ["-czf", archivePath],
+    // 1 is "some file changed while it was read": a document saved during the
+    // night. The archive is still whole; failing the backup for it lost every
+    // other file. Apps and machines are staged consistently beforehand.
+    allowedExitCodes: [1],
+  });
+}
+
+/** An uncompressed tar of one folder, for staging an app while it is stopped. */
+export async function createPlainArchive(archivePath: string, parent: string, name: string) {
+  await run("tar", ["-cf", archivePath, "-C", parent, name], {
+    timeoutMs: 60 * 60_000,
+    env: process.env,
+    loggableArgs: ["-cf", archivePath, name],
   });
 }

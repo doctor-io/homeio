@@ -107,6 +107,8 @@ async function main() {
   server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveOriginHost()));
 
   void import("./lib/server/modules/machines/console-socket").then((module) => module.initializeMachineConsole(server));
+  // Machines that came back with a restore are defined again here, once libvirt answers.
+  void import("./lib/server/modules/machines/backup").then((module) => module.adoptRestoredMachines()).catch(() => undefined);
 
   // Initialize WebSocket server for terminal (optional feature).
   // This gracefully fails if node-pty is not available.
