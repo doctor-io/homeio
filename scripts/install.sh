@@ -1067,6 +1067,13 @@ install_reverse_proxy() {
 	fi
 
 	cat >"${nginx_conf}" <<EOF
+# Remote access: Caddy on this machine terminates HTTPS and comes in over
+# loopback saying so. Anyone else gets the scheme nginx itself saw.
+map "\$remote_addr:\$http_x_forwarded_proto" \$homeio_forwarded_proto {
+    default \$scheme;
+    "127.0.0.1:https" https;
+}
+
 upstream homeio_backend {
     server 127.0.0.1:${APP_PORT};
     # Idle connections kept per nginx worker for reuse. With too few, every
@@ -1152,7 +1159,7 @@ server {
         proxy_set_header Host \$http_host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
         proxy_buffering off;
     }
 
@@ -1166,7 +1173,7 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
         proxy_set_header Connection "";
 
         gzip off;

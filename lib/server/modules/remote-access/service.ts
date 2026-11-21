@@ -6,6 +6,7 @@ import { listInstalledStacksFromDb } from "@/lib/server/modules/apps/stacks-repo
 import { clearAppGateCache } from "@/lib/server/modules/integrations/app-gate";
 import { HOMEIO_COMPONENT_LABEL } from "@/lib/server/modules/integrations/cloudflared-connectors";
 import { resolveHomeioOriginPort, resolveOriginHost, toSubdomain } from "@/lib/server/modules/integrations/cloudflare-tunnel-exposure";
+import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
 import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 
@@ -165,7 +166,8 @@ async function startContainers(name: string, token: string) {
   const { status, body } = await relayCall("/relay/me", {}, token);
   if (status === 401) throw new RemoteAccessError("The relay no longer knows this address. Turn remote access off and on again.", 409, "relay_forgot");
   if (status !== 200) throw new RemoteAccessError("The relay could not be reached. Try again in a moment.", 502);
-  const origin = `http://${resolveOriginHost()}:${resolveHomeioOriginPort()}`;
+  // On a script install Caddy shares the host's network: loopback, which nginx trusts for X-Forwarded-Proto.
+  const origin = `http://${isContainerRuntime() ? resolveOriginHost() : "127.0.0.1"}:${resolveHomeioOriginPort()}`;
   await runContainer(CADDY, caddyConfig(origin), "caddy run --adapter caddyfile --config", [`${CADDY.volume}:/data`]);
   await runContainer(FRPC, frpcConfig(name, token, body.relay as Relay), "frpc -c");
 }
