@@ -8,7 +8,7 @@ type Part = "settings" | "apps" | "users" | "integrations";
 const PARTS: { key: Part; title: string; sub: string; on: boolean }[] = [
   { key: "settings", title: "Settings and look", sub: "Name, time zone, wallpaper, notifications, tasks", on: true },
   { key: "apps", title: "Apps and their settings", sub: "Compose files and variables, not their data", on: true },
-  { key: "users", title: "Users and access", sub: "People, their passwords and two-factor", on: true },
+  { key: "users", title: "Account and access", sub: "People, their passwords and two-factor", on: true },
   { key: "integrations", title: "Integrations and their keys", sub: "Cloudflare, Tailscale, Google Drive, email, webhooks", on: false },
 ];
 

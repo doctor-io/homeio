@@ -147,10 +147,7 @@ export function StorageSection({
             ) : null}
           </Row>
         </Card>
-        <Card title="Redundancy" roadmap>
-          <Row icon="storage" label="Pools" hint={storage.raid ? `${storage.raid.type} · ${storage.raid.status}` : "Mirror two disks so one can fail"}>
-            <RowValue>{storage.raid ? storage.raid.name : "None yet"}</RowValue>
-          </Row>
+        <Card title="Network shares">
           {networkShares.length > 0 ? (
             networkShares.map((share) => (
               <Row key={share.id} icon="nas" label="Network share" hint={`${share.source} · ${share.status.toLowerCase()}`}>
@@ -158,7 +155,9 @@ export function StorageSection({
               </Row>
             ))
           ) : (
-            <Row icon="nas" label="Network share" hint="Connect one from Files › Network" />
+            <Row icon="nas" label="No network share yet" hint="Folders from a NAS or another computer">
+              {onOpenFiles ? <RowButton onClick={onOpenFiles}>Connect in Files</RowButton> : null}
+            </Row>
           )}
         </Card>
       </CardGrid>

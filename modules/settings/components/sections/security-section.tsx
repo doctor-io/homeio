@@ -160,7 +160,7 @@ export function SecuritySection({ backend, isDemoMode }: { backend: SettingsBack
         label="Security"
         icon="secret-key"
         title={on === 3 ? "Well protected" : "Could be safer"}
-        sub={`${on} of 3 protections are on.${on < 3 ? " Turn the others on below." : " A passkey would add one more."}`}
+        sub={`${on} of 3 protections are on.${on < 3 ? " Turn the others on below." : ""}`}
         chips={[
           firewall ? { text: "Firewall on", tone: "ok" } : { text: "Firewall off", tone: "warn" },
           fail2ban ? { text: "Banning repeat failures", tone: "ok" } : { text: "No intrusion prevention", tone: "warn" },
@@ -174,7 +174,7 @@ export function SecuritySection({ backend, isDemoMode }: { backend: SettingsBack
       />
       <CardGrid>
         <Card title="Protections" wide>
-          <Gallery cols={4}>
+          <Gallery cols={3}>
             <GalleryItem
               icon="firewall"
               title="Firewall"
@@ -192,7 +192,6 @@ export function SecuritySection({ backend, isDemoMode }: { backend: SettingsBack
               action={{ label: "Settings", onClick: () => setEditing("fail2ban"), disabled: locked }}
             />
             <GalleryItem icon="backup-code" title="Password before risky actions" sub="Formatting, resets, restores" chip="On" tone="ok" />
-            <GalleryItem icon="backup-code" title="Passkey" sub="Sign in without a password" chip="Roadmap" tone="info" />
           </Gallery>
         </Card>
         <Card title="Recent sign-ins" wide>

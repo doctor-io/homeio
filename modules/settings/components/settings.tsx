@@ -168,7 +168,6 @@ export function SettingsPanel({
         preferences={preferences}
         weatherLocation={appearance.weatherLocation}
         onWeatherLocationChange={(weatherLocation) => onAppearanceChange({ weatherLocation })}
-        onOpenSection={select}
       />
     ),
     appearance: () => (
@@ -180,7 +179,7 @@ export function SettingsPanel({
       />
     ),
     updates: () => <UpdatesSection backend={backend} preferences={preferences} />,
-    network: () => <NetworkSection backend={backend} onOpenSection={select} />,
+    network: () => <NetworkSection backend={backend} />,
     storage: () => <StorageSection backend={backend} onOpenFiles={onOpenFiles} />,
     docker: () => <DockerSection backend={backend} />,
     integrations: () => <IntegrationsSection />,
@@ -216,7 +215,7 @@ export function SettingsPanel({
           showNav ? "hidden @3xl/settings:flex" : "flex",
         )}
       >
-        <SectionHeader group={section.group} title={section.label} onOpenNav={() => setShowNav(true)}>
+        <SectionHeader group={SETTINGS_SECTIONS.filter((s) => s.group === section.group).length > 1 ? section.group : ""} title={section.label} onOpenNav={() => setShowNav(true)}>
           {action}
         </SectionHeader>
         {/* Keyed, so a section's dialogs and drafts start fresh each visit. */}

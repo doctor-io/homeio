@@ -213,7 +213,7 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
               onChange={(on) => (on ? setScheduling(true) : void turnScheduleOff())}
             />
           </Row>
-          <Row icon="battery" label="Power supply" hint="Warnings from a USB UPS are planned">
+          <Row icon="battery" label="Power supply" hint="What the server runs on">
             <RowValue>{info ? (info.battery.hasBattery ? "Battery" : "Mains") : "—"}</RowValue>
           </Row>
           {scheduleError ?? schedule.error ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{scheduleError ?? schedule.error}</p> : null}

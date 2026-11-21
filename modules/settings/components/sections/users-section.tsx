@@ -167,7 +167,7 @@ export function UsersSection({
     <>
       {isDemoMode ? <Notice tone="info">This is the demo: sign-in settings can’t be changed.</Notice> : null}
       <Hero
-        label="Users and access"
+        label="Account and access"
         avatar={username.charAt(0).toUpperCase() || "?"}
         title={username}
         sub={`The only account on this server · unlocks with a password${twoFactor.enabled ? " and a code" : ""}`}
@@ -187,11 +187,6 @@ export function UsersSection({
             {twoFactor.enabled ? <Chip tone="ok">Authenticator app</Chip> : null}
             <RowButton tone={twoFactor.enabled ? "default" : "primary"} disabled={isDemoMode} onClick={() => setTwoFactorOpen(true)}>
               {twoFactor.enabled ? "Turn off" : "Turn on"}
-            </RowButton>
-          </Row>
-          <Row icon="backup-code" label="Passkey" hint="Face, fingerprint or a security key" disabled>
-            <RowButton tone="primary" disabled>
-              Add
             </RowButton>
           </Row>
         </Card>

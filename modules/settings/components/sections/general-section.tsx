@@ -20,8 +20,6 @@ import {
   RowSwitch,
   RowValue,
   SECONDARY_BUTTON,
-  Tile,
-  Tiles,
   errorText,
 } from "@/modules/settings/components/settings-parts";
 import {
@@ -31,11 +29,8 @@ import {
   normalizeHostnameDraft,
   type DesktopPreferencesApi,
   type SettingsBackend,
-  type SettingsSectionId,
 } from "@/modules/settings/components/settings-model";
 import { useState } from "react";
-
-const REPO = "https://github.com/doctor-io/homeio";
 
 function percent(value: number | undefined | null) {
   return value === undefined || value === null || !Number.isFinite(value) ? "—" : `${Math.round(value)}%`;
@@ -181,13 +176,11 @@ export function GeneralSection({
   preferences,
   weatherLocation,
   onWeatherLocationChange,
-  onOpenSection,
 }: {
   backend: SettingsBackend;
   preferences: DesktopPreferencesApi;
   weatherLocation: WeatherLocation | null;
   onWeatherLocationChange: (value: WeatherLocation | null) => void;
-  onOpenSection: (id: SettingsSectionId) => void;
 }) {
   const { data: metrics } = useSystemMetrics();
   const { data: info } = useServerInfo();
@@ -287,18 +280,6 @@ export function GeneralSection({
           >
             <RowButton onClick={() => setDialog("weather")}>{weatherLocation ? "Change" : "Set"}</RowButton>
           </Row>
-        </Card>
-        <Card title="Homeio" wide>
-          <Tiles>
-            <Tile
-              icon="update"
-              title="Updates"
-              sub={upToDate ? `${version} · up to date` : `${updates.latestVersion} is ready`}
-              onClick={() => onOpenSection("updates")}
-            />
-            <Tile icon="homeio-box" title="About Homeio" sub="Community, source code and support" onClick={() => onOpenSection("about")} />
-            <Tile icon="bug" title="Report a problem" sub="Opens an issue on GitHub" href={`${REPO}/issues/new`} />
-          </Tiles>
         </Card>
       </CardGrid>
       {dialog === "name" ? (

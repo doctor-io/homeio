@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ServiceDialog, type Service } from "@/modules/settings/components/sections/integrations-section";
 import { DomainDialog, useDomains, useRemoveDomain } from "@/modules/settings/components/sections/domain-dialog";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
@@ -21,7 +22,7 @@ import {
   RowButton,
   RowValue,
 } from "@/modules/settings/components/settings-parts";
-import type { SettingsBackend, SettingsSectionId } from "@/modules/settings/components/settings-model";
+import type { SettingsBackend } from "@/modules/settings/components/settings-model";
 
 function mbps(value: number | null | undefined) {
   if (value === null || value === undefined) return "—";
@@ -30,10 +31,8 @@ function mbps(value: number | null | undefined) {
 
 export function NetworkSection({
   backend,
-  onOpenSection,
 }: {
   backend: SettingsBackend;
-  onOpenSection: (id: SettingsSectionId) => void;
 }) {
   const overview = useNetworkOverview(true);
   const tailscale = useTailscaleStatus();
@@ -45,6 +44,7 @@ export function NetworkSection({
   const domains = useDomains();
   const removeDomain = useRemoveDomain();
   const [domainOpen, setDomainOpen] = useState(false);
+  const [service, setService] = useState<Service | null>(null);
   const [addressDialog, setAddressDialog] = useState<"fixed" | "auto" | null>(null);
 
   const data = overview.data;
@@ -119,7 +119,7 @@ export function NetworkSection({
               sub={tailnet ?? (tailscale.data?.installed ? "Installed, not signed in" : "Private access from your devices")}
               chip={tailnet ? "Connected" : "Not set up"}
               tone={tailnet ? "ok" : "off"}
-              action={{ label: tailnet ? "Manage" : "Set up", onClick: () => onOpenSection("integrations") }}
+              action={{ label: tailnet ? "Manage" : "Set up", onClick: () => setService("tailscale") }}
             />
             <GalleryItem
               icon="public-access"
@@ -133,7 +133,7 @@ export function NetworkSection({
               }
               chip={tunnelReady ? "Running" : tunnel.enabled ? "Stopped" : "Not set up"}
               tone={tunnelReady ? "ok" : tunnel.enabled ? "warn" : "off"}
-              action={{ label: tunnel.enabled ? "Addresses" : "Set up", onClick: () => onOpenSection("integrations") }}
+              action={{ label: tunnel.enabled ? "Addresses" : "Set up", onClick: () => setService("tunnel") }}
             />
           </Gallery>
         </Card>
@@ -165,6 +165,7 @@ export function NetworkSection({
       </CardGrid>
       {domainOpen && domains.data ? <DomainDialog state={domains.data} address={main?.ip4?.split("/")[0] ?? null} onOpenChange={setDomainOpen} /> : null}
       {addressDialog && address.data ? <FixedAddressDialog saved={address.data} fixed={addressDialog === "fixed"} onOpenChange={(open) => !open && setAddressDialog(null)} /> : null}
+      <ServiceDialog open={service} onClose={() => setService(null)} />
     </>
   );
 }
