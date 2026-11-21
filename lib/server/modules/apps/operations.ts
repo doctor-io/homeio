@@ -1322,13 +1322,13 @@ async function executeStoreOperation(operationId: string, params: OperationParam
 
     const appLabel = params.displayName ?? params.appId;
     if (params.action === "install") {
-      void createNotification({ title: "App Installed", body: `${appLabel} installed successfully`, kind: "success", category: "apps" }).catch(() => undefined);
+      void createNotification({ title: "App installed", body: `${appLabel} is installed and running`, kind: "success", category: "apps" }).catch(() => undefined);
     } else if (params.action === "update") {
-      void createNotification({ title: "App Updated", body: `${appLabel} updated successfully`, kind: "success", category: "apps" }).catch(() => undefined);
+      void createNotification({ title: "App updated", body: `${appLabel} runs its new version`, kind: "success", category: "apps" }).catch(() => undefined);
     } else if (params.action === "uninstall") {
-      void createNotification({ title: "App Uninstalled", body: `${appLabel} was uninstalled`, kind: "info", category: "apps" }).catch(() => undefined);
+      void createNotification({ title: "App removed", body: `${appLabel} is removed`, kind: "info", category: "apps" }).catch(() => undefined);
     } else if (params.action === "redeploy") {
-      void createNotification({ title: "App Redeployed", body: `${appLabel} redeployed successfully`, kind: "success", category: "apps" }).catch(() => undefined);
+      void createNotification({ title: "App restarted", body: `${appLabel} restarted with its new settings`, kind: "success", category: "apps" }).catch(() => undefined);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Operation failed";

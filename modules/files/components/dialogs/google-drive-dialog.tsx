@@ -134,7 +134,7 @@ export function GoogleDriveDialog({ isOpen, onClose }: GoogleDriveDialogProps) {
         ) : null}
         {connectionsQuery.error && isConfigured ? (
           <p className="text-[13px] font-semibold text-danger-ink">
-            {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : "Something went wrong"}
+            {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : "That didn’t work. Try again."}
           </p>
         ) : null}
 

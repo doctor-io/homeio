@@ -274,7 +274,7 @@ export function CommandTerminal({
             content:
               error instanceof Error
                 ? error.message
-                : "Failed to execute command",
+                : "The command didn’t run",
           },
         ]);
       }

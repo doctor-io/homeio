@@ -399,13 +399,13 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
       currentEntriesCount={currentEntries.length}
       currentPath={state.currentPath}
       currentPathForDisplay={currentPathForDisplay}
-      directoryErrorMessage={directoryQuery.error instanceof Error ? directoryQuery.error.message : "Failed to load files"}
+      directoryErrorMessage={directoryQuery.error instanceof Error ? directoryQuery.error.message : "This folder couldn’t be opened"}
       directoryIsError={directoryQuery.isError}
       directoryIsLoading={directoryQuery.isLoading}
       dispatch={dispatch}
       editorNotice={state.editorNotice}
       emptyTrashPending={emptyTrashMutation.isPending}
-      fileContentErrorMessage={fileContentQuery.error instanceof Error ? fileContentQuery.error.message : "Failed to open file"}
+      fileContentErrorMessage={fileContentQuery.error instanceof Error ? fileContentQuery.error.message : "This file couldn’t be opened"}
       fileContentIsError={fileContentQuery.isError}
       fileContentIsLoading={fileContentQuery.isLoading}
       fileInfoDialog={state.fileInfoDialog}

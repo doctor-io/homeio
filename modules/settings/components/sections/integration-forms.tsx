@@ -23,7 +23,7 @@ const SETTINGS_PANEL_INSET = "rounded-2xl bg-bg";
 export async function fetchGoogleOAuthConfig(): Promise<GoogleOAuthConfigPublic> {
   const res = await fetch("/api/v1/settings/google-oauth", { cache: "no-store" });
   const json = (await res.json()) as { data?: GoogleOAuthConfigPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to fetch");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be read");
   return json.data!;
 }
 
@@ -34,19 +34,19 @@ async function saveGoogleOAuthConfig(payload: { clientId: string; clientSecret: 
     body: JSON.stringify(payload),
   });
   const json = (await res.json()) as { data?: GoogleOAuthConfigPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to save");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be saved");
   return json.data!;
 }
 
 async function clearGoogleOAuthConfig(): Promise<void> {
   const res = await fetch("/api/v1/settings/google-oauth", { method: "DELETE" });
-  if (!res.ok) throw new Error("Failed to clear");
+  if (!res.ok) throw new Error("This couldn’t be removed");
 }
 
 async function fetchTailscaleConfig(): Promise<TailscaleConfigPublic> {
   const res = await fetch("/api/v1/settings/tailscale", { cache: "no-store" });
   const json = (await res.json()) as { data?: TailscaleConfigPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to fetch");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be read");
   return json.data!;
 }
 
@@ -57,19 +57,19 @@ async function saveTailscaleConfig(payload: { tailnet: string; apiKey: string })
     body: JSON.stringify(payload),
   });
   const json = (await res.json()) as { data?: TailscaleConfigPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to save");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be saved");
   return json.data!;
 }
 
 async function clearTailscaleConfig(): Promise<void> {
   const res = await fetch("/api/v1/settings/tailscale", { method: "DELETE" });
-  if (!res.ok) throw new Error("Failed to clear");
+  if (!res.ok) throw new Error("This couldn’t be removed");
 }
 
 async function fetchTailscaleStatus(): Promise<TailscaleStatusPublic> {
   const res = await fetch("/api/v1/system/tailscale/status", { cache: "no-store" });
   const json = (await res.json()) as { data?: TailscaleStatusPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to fetch");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be read");
   return json.data!;
 }
 
@@ -80,7 +80,7 @@ async function installTailscaleService(authKey?: string): Promise<TailscaleInsta
     body: JSON.stringify({ authKey: authKey ?? "" }),
   });
   const json = (await res.json()) as { data?: TailscaleInstallResult; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to install Tailscale");
+  if (!res.ok) throw new Error(json.error ?? "Tailscale couldn’t be installed");
   return json.data!;
 }
 
@@ -160,7 +160,7 @@ export function GoogleDriveConfig() {
     <div className="flex flex-col gap-1">
       {/* Status banner */}
       {isConfigured && !saveMutation.error && (
-        <Notice tone="info">{savedOk ? "Credentials saved successfully." : `OAuth app configured · Client ID: ${saved?.clientId?.slice(0, 20)}...`}</Notice>
+        <Notice tone="info">{savedOk ? "Saved." : `OAuth app configured · Client ID: ${saved?.clientId?.slice(0, 20)}...`}</Notice>
       )}
       {saveMutation.error && (
         <Notice tone="warn">{(saveMutation.error as Error).message}</Notice>
@@ -275,7 +275,7 @@ export function GoogleDriveConfig() {
 async function fetchCloudflareTunnelConfig(): Promise<CloudflareTunnelConfigPublic> {
   const res = await fetch("/api/v1/settings/cloudflare-tunnel", { cache: "no-store" });
   const json = (await res.json()) as { data?: CloudflareTunnelConfigPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to fetch");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be read");
   return json.data!;
 }
 
@@ -291,14 +291,14 @@ async function saveCloudflareTunnelConfigRequest(payload: {
     body: JSON.stringify(payload),
   });
   const json = (await res.json()) as { data?: CloudflareTunnelConfigPublic; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to save");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be saved");
   return json.data!;
 }
 
 async function fetchTunnelStatus(): Promise<CloudflareTunnelStatus> {
   const res = await fetch("/api/v1/system/cloudflare-tunnel", { cache: "no-store" });
   const json = (await res.json()) as { data?: CloudflareTunnelStatus; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to fetch status");
+  if (!res.ok) throw new Error(json.error ?? "The status couldn’t be read");
   return json.data!;
 }
 
@@ -309,21 +309,21 @@ async function activateTunnel(token?: string): Promise<CloudflareTunnelStatus> {
     body: JSON.stringify(token ? { token } : {}),
   });
   const json = (await res.json()) as { data?: CloudflareTunnelStatus; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to activate the tunnel");
+  if (!res.ok) throw new Error(json.error ?? "The tunnel couldn’t start");
   return json.data!;
 }
 
 async function deactivateTunnel(): Promise<CloudflareTunnelStatus> {
   const res = await fetch("/api/v1/system/cloudflare-tunnel", { method: "DELETE" });
   const json = (await res.json()) as { data?: CloudflareTunnelStatus; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to stop the tunnel");
+  if (!res.ok) throw new Error(json.error ?? "The tunnel couldn’t stop");
   return json.data!;
 }
 
 async function fetchTunnelExposures(): Promise<CloudflareTunnelAppExposure[]> {
   const res = await fetch("/api/v1/settings/cloudflare-tunnel/exposures", { cache: "no-store" });
   const json = (await res.json()) as { data?: CloudflareTunnelAppExposure[]; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to fetch");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be read");
   return json.data!;
 }
 
@@ -338,7 +338,7 @@ async function saveTunnelExposure(payload: {
     body: JSON.stringify(payload),
   });
   const json = (await res.json()) as { data?: CloudflareTunnelAppExposure; error?: string };
-  if (!res.ok) throw new Error(json.error ?? "Failed to save");
+  if (!res.ok) throw new Error(json.error ?? "This couldn’t be saved");
   return json.data!;
 }
 
@@ -423,7 +423,7 @@ export function TailscaleConfig() {
   return (
     <div className="flex flex-col gap-1">
       {isConfigured && !saveMutation.error && (
-        <Notice tone="info">{savedOk ? "Tailscale updated successfully." : `Tailscale configured · Tailnet: ${saved?.tailnet}`}</Notice>
+        <Notice tone="info">{savedOk ? "Saved." : `Tailscale configured · Tailnet: ${saved?.tailnet}`}</Notice>
       )}
       {saveMutation.error && (
         <Notice tone="warn">{(saveMutation.error as Error).message}</Notice>
@@ -868,7 +868,7 @@ export function CloudflareTunnelConfig() {
         <Notice tone="info">{`${listNames(maybeSameTunnel)} also runs cloudflared. If it serves this tunnel, stop one of the two connectors so traffic does not split between them.`}</Notice>
       )}
       {savedOk && !activationError && (
-        <Notice tone="info">Cloudflare Tunnel updated successfully.</Notice>
+        <Notice tone="info">Saved.</Notice>
       )}
 
       <div className={cn(SETTINGS_PANEL_INSET, "flex flex-col gap-3 px-4 py-3")}>
@@ -883,7 +883,7 @@ export function CloudflareTunnelConfig() {
           <label className="flex shrink-0 items-center gap-2 text-xs text-fg">
             <input
               type="checkbox"
-              aria-label="Enable Cloudflare Tunnel"
+              aria-label="Cloudflare Tunnel on"
               checked={enabled}
               disabled={isBusy}
               onChange={(event) =>

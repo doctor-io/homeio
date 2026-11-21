@@ -19,7 +19,7 @@ const CODE_FIELD = cn(FIELD, "text-center font-mono text-base tracking-[0.2em]")
 
 function describeError(error: unknown) {
   if (error instanceof TwoFactorApiError) return messageFor(error.code, error.message);
-  return error instanceof Error ? error.message : "Something went wrong";
+  return error instanceof Error ? error.message : "That didn’t work. Try again.";
 }
 
 function messageFor(code: TwoFactorErrorCode | "unknown", fallback: string) {

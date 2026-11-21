@@ -148,7 +148,7 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
   const { notifications, unreadCount, markAllRead, clearNotifications } = feed;
   const tiles = useTiles();
   const { data: apps } = useInstalledApps();
-  // Notifications don't carry an app id; the server writes the app's name first ("2FAuth installed successfully").
+  // Notifications don't carry an app id; the server writes the app's name first ("2FAuth is installed and running").
   const logoFor = (message: string) => apps?.find((app) => message.startsWith(`${app.name} `))?.logoUrl ?? null;
   const [now, setNow] = useState(() => new Date());
 

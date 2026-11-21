@@ -60,7 +60,7 @@ function PairPhone({ disabled }: { disabled: boolean }) {
       setPairing(json.data);
       setRemaining(secondsLeft(json.data.expiresAt));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Something went wrong");
+      setError(reason instanceof Error ? reason.message : "That didn’t work. Try again.");
     } finally {
       setBusy(false);
     }
