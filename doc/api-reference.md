@@ -133,8 +133,15 @@ Contracts: `lib/shared/contracts/files.ts`, `lib/shared/contracts/usb.ts`, `lib/
 | `POST` | `/api/v1/network/connect` | Y | Connect WiFi |
 | `POST` | `/api/v1/network/disconnect` | Y | Disconnect WiFi |
 | `GET` | `/api/v1/network/events/stream` | Y | SSE network events |
+| `GET` | `/api/v1/settings/remote-access` | Y | Remote access (beta) state: name, connected, apps |
+| `POST` | `/api/v1/settings/remote-access` | Y | Turn on with `{name}` (claims `<name>.homeio.me` on api.homeio.me) |
+| `PUT` | `/api/v1/settings/remote-access` | Y | Recreate the tunnel ("Try now") |
+| `PATCH` | `/api/v1/settings/remote-access` | Y | Apps opened from outside, `{apps: appId[]}` |
+| `DELETE` | `/api/v1/settings/remote-access` | Y | Turn off and free the name |
+| `GET` | `/api/v1/settings/remote-access/name?name=` | Y | Is the name free |
+| `GET` | `/api/public/remote-access/ask?domain=` | N | Caddy on-demand TLS check: 200 only for this server's name and opened apps |
 
-Contract: `lib/shared/contracts/network.ts`.
+Contracts: `lib/shared/contracts/network.ts`, `lib/shared/contracts/remote-access.ts`.
 
 ## Notifications
 

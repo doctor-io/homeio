@@ -84,14 +84,14 @@ async function main() {
 
   // Apps published with a sign-in or a rate limit reach Homeio first; see app-gate.ts.
   const gate = await import("./lib/server/modules/integrations/app-gate");
-  const { resolveOriginHost } = await import("./lib/server/modules/integrations/cloudflare-tunnel-exposure");
+  const { resolveAppHost } = await import("./lib/server/modules/integrations/cloudflare-tunnel-exposure");
 
   const shutdownHooks: Array<() => Promise<unknown> | unknown> = [];
   const server = createServer(async (req, res) => {
     try {
       stampClientIp(req);
       // Before compression: the app's responses pass through untouched.
-      if (await gate.handleAppGateRequest(req, res, resolveOriginHost())) return;
+      if (await gate.handleAppGateRequest(req, res, resolveAppHost())) return;
       await applyCompression(req, res);
       const parsedUrl = parse(req.url || "", true);
       await handle(req, res, parsedUrl);
@@ -104,7 +104,7 @@ async function main() {
   configureUpstreamKeepAlive(server);
   // Registered first so every other upgrade listener sees the stamped header.
   server.on("upgrade", stampClientIp);
-  server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveOriginHost()));
+  server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveAppHost()));
 
   void import("./lib/server/modules/machines/console-socket").then((module) => module.initializeMachineConsole(server));
   // Machines that came back with a restore are defined again here, once libvirt answers.

@@ -45,3 +45,12 @@ describe("remote access", () => {
     expect(caddy).toContain("allow 127.0.0.1/32");
   });
 });
+
+describe("defaultGateway", () => {
+  it("reads the gateway out of /proc/net/route", async () => {
+    const { defaultGateway } = await import("@/lib/server/modules/integrations/cloudflare-tunnel-exposure");
+    const table = "Iface\tDestination\tGateway \tFlags\neth0\t00000000\t016BA8C0\t0003\neth0\t006BA8C0\t00000000\t0001\n";
+    expect(defaultGateway(table)).toBe("192.168.107.1");
+    expect(defaultGateway("Iface\tDestination\tGateway\neth0\t006BA8C0\t00000000\n")).toBeNull();
+  });
+});

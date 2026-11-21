@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 
 import {
@@ -37,6 +38,39 @@ export function resolveOriginHost() {
   }
 
   return "localhost";
+}
+
+/** The default gateway from /proc/net/route (little-endian hex), or null. */
+export function defaultGateway(routeTable: string) {
+  for (const line of routeTable.split("\n").slice(1)) {
+    const [, destination, gateway] = line.trim().split(/\s+/);
+    if (destination !== "00000000" || !gateway || gateway === "00000000") continue;
+    return [6, 4, 2, 0].map((i) => parseInt(gateway.slice(i, i + 2), 16)).join(".");
+  }
+  return null;
+}
+
+let appHost: string | undefined;
+
+/**
+ * Where Homeio itself (the app gate) reaches an app's published port. On a
+ * script install that is this machine. In Docker, this container's own address
+ * has none of the host's published ports, so it is the bridge gateway, which is
+ * the host. HOMEIO_TUNNEL_ORIGIN_HOST overrides both.
+ */
+export function resolveAppHost() {
+  if (appHost !== undefined) return appHost;
+  const override = process.env.HOMEIO_TUNNEL_ORIGIN_HOST?.trim();
+  let gateway: string | null = null;
+  if (!override && isContainerRuntime()) {
+    try {
+      gateway = defaultGateway(readFileSync("/proc/net/route", "utf8"));
+    } catch {
+      // Not Linux: keep the guess below.
+    }
+  }
+  appHost = override || gateway || resolveOriginHost();
+  return appHost;
 }
 
 /**

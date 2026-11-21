@@ -162,12 +162,22 @@ async function isRunning(name: string) {
   return Boolean((JSON.parse(response.body) as { State?: { Running?: boolean } }).State?.Running);
 }
 
+/**
+ * Where Caddy, on the host's network, reaches Homeio. A script install: nginx on
+ * loopback, which nginx trusts for X-Forwarded-Proto. Docker: this container's
+ * own address and the port Homeio listens on inside it (the published 12026
+ * only exists on the host's addresses).
+ */
+export function homeioOrigin() {
+  const port = Number(process.env.HOMEIO_TUNNEL_HOMEIO_PORT) || (isContainerRuntime() ? Number(process.env.PORT) || 3000 : resolveHomeioOriginPort());
+  return `http://${isContainerRuntime() ? resolveOriginHost() : "127.0.0.1"}:${port}`;
+}
+
 async function startContainers(name: string, token: string) {
   const { status, body } = await relayCall("/relay/me", {}, token);
   if (status === 401) throw new RemoteAccessError("The relay no longer knows this address. Turn remote access off and on again.", 409, "relay_forgot");
   if (status !== 200) throw new RemoteAccessError("The relay could not be reached. Try again in a moment.", 502);
-  // On a script install Caddy shares the host's network: loopback, which nginx trusts for X-Forwarded-Proto.
-  const origin = `http://${isContainerRuntime() ? resolveOriginHost() : "127.0.0.1"}:${resolveHomeioOriginPort()}`;
+  const origin = homeioOrigin();
   await runContainer(CADDY, caddyConfig(origin), "caddy run --adapter caddyfile --config", [`${CADDY.volume}:/data`]);
   await runContainer(FRPC, frpcConfig(name, token, body.relay as Relay), "frpc -c");
 }
