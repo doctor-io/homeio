@@ -1,8 +1,8 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import os from "node:os";
 import { logServerAction } from "@/lib/server/logging/logger";
+import { serverName } from "@/lib/server/modules/notifications/server-name";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
 import { NOTIFICATION_CATEGORIES, type NotificationCategory, type NotificationRecord, type Webhook, type WebhookFormat } from "@/lib/shared/contracts/notifications";
 
@@ -74,7 +74,7 @@ export async function removeWebhook(id: string) {
 }
 
 /** The body each service expects. */
-export function webhookBody(format: WebhookFormat, n: Pick<NotificationRecord, "title" | "body" | "kind" | "category" | "createdAt">, server = os.hostname()) {
+export function webhookBody(format: WebhookFormat, n: Pick<NotificationRecord, "title" | "body" | "kind" | "category" | "createdAt">, server = serverName()) {
   if (format === "discord") return { content: `**${n.title}** · ${server}\n${n.body}`.slice(0, 2000) };
   if (format === "slack") return { text: `*${n.title}* · ${server}\n${n.body}` };
   return { title: n.title, body: n.body, kind: n.kind, category: n.category, createdAt: n.createdAt, server };

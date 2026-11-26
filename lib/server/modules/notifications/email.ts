@@ -1,9 +1,9 @@
 import "server-only";
 
 import nodemailer from "nodemailer";
-import os from "node:os";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { quietNow } from "@/lib/server/modules/notifications/quiet-hours";
+import { serverName } from "@/lib/server/modules/notifications/server-name";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
 import type { NotificationRecord, SmtpConfig, SmtpSecurity } from "@/lib/shared/contracts/notifications";
 
@@ -69,12 +69,21 @@ export async function sendEmail(subject: string, text: string, to?: string) {
   try {
     await mailer.sendMail({ from: config.from, to: to ?? config.from, subject, text });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new EmailError(/auth|535|534/i.test(message) ? "The server refused the username or password" : `Could not send: ${message}`);
+    throw new EmailError(emailFailure(error instanceof Error ? error.message : String(error)));
   }
 }
 
-export const sendTestEmail = () => sendEmail("Homeio test email", `Email from ${os.hostname()} works. Alerts will arrive here.`);
+/** What the mail server or OpenSSL said, in words for the dialog. */
+export function emailFailure(message: string) {
+  if (/auth|535|534/i.test(message)) return "The server refused the username or password";
+  if (/wrong version number|packet length too long/i.test(message)) {
+    return "This port does not use TLS. Pick STARTTLS (usually port 587) or None";
+  }
+  if (/STARTTLS: 5\d\d/i.test(message)) return "This server does not offer STARTTLS. Pick TLS (usually port 465) or None";
+  return `Could not send: ${message.trim()}`;
+}
+
+export const sendTestEmail = () => sendEmail("Homeio test email", `Email from ${serverName()} works. Alerts will arrive here.`);
 
 /** Called for every new notification; never throws. */
 export async function dispatchEmail(notification: NotificationRecord) {
@@ -82,7 +91,7 @@ export async function dispatchEmail(notification: NotificationRecord) {
     const config = parse(await readSetting("smtpJson"));
     if (!config.host || !config.alerts) return;
     if (await quietNow(notification.kind)) return;
-    await sendEmail(`${notification.title} · ${os.hostname()}`, notification.body);
+    await sendEmail(`${notification.title} · ${serverName()}`, notification.body);
   } catch (error) {
     logServerAction({ level: "warn", layer: "service", action: "notifications.email.failed", status: "error", error });
   }
