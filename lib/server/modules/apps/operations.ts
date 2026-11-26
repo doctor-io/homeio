@@ -91,6 +91,27 @@ const FINISHED_EVENT_TTL_MS = IS_TEST_ENV ? 1_000 : 60_000;
  */
 const activeOperationsByApp = new Set<string>();
 
+/**
+ * At most STORE_MAX_CONCURRENT_OPERATIONS run at once; the rest wait their
+ * turn as "queued" instead of being refused, so picking six apps during
+ * setup installs all six. MAX_PENDING_OPERATIONS bounds the waiting line.
+ */
+const MAX_PENDING_OPERATIONS = 20;
+let runningOperations = 0;
+const waitingOperations: Array<() => void> = [];
+
+function runWhenSlotFree(task: () => Promise<void>) {
+  const run = () => {
+    runningOperations += 1;
+    void task().finally(() => {
+      runningOperations -= 1;
+      waitingOperations.shift()?.();
+    });
+  };
+  if (runningOperations < serverEnv.STORE_MAX_CONCURRENT_OPERATIONS) run();
+  else waitingOperations.push(run);
+}
+
 export class StoreOperationError extends Error {
   constructor(
     message: string,
@@ -114,6 +135,8 @@ export function hasActiveOperation(appId: string) {
 /** Exposed only for unit tests — clears the in-memory guard between test cases. */
 export function _resetActiveOperationsForTesting() {
   activeOperationsByApp.clear();
+  runningOperations = 0;
+  waitingOperations.length = 0;
 }
 
 const DEPLOYMENT_HEALTH_TIMEOUT_MS = IS_TEST_ENV ? 25 : 25_000;
@@ -1373,9 +1396,9 @@ export async function startStoreOperation(params: OperationParams) {
     );
   }
 
-  if (activeOperationsByApp.size >= serverEnv.STORE_MAX_CONCURRENT_OPERATIONS) {
+  if (activeOperationsByApp.size >= MAX_PENDING_OPERATIONS) {
     throw new StoreOperationError(
-      "Too many app operations are already running. Wait for one to complete before starting another.",
+      `Up to ${MAX_PENDING_OPERATIONS} app operations can wait at once. Try again when some have finished.`,
       "operation_limit_reached",
       429,
     );
@@ -1415,9 +1438,7 @@ export async function startStoreOperation(params: OperationParams) {
     },
   });
 
-  queueMicrotask(() => {
-    void executeStoreOperation(operationId, params);
-  });
+  queueMicrotask(() => runWhenSlotFree(() => executeStoreOperation(operationId, params)));
 
   return {
     operationId,

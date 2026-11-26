@@ -167,19 +167,23 @@ describe("store operations", () => {
     } satisfies Partial<StoreOperationError>);
   });
 
-  it("rejects new operations when the global concurrency cap is reached", async () => {
+  it("queues operations past the concurrency cap instead of refusing them", async () => {
     vi.mocked(createStoreOperation).mockResolvedValue(undefined);
 
-    await startStoreOperation({ appId: "one", action: "install" });
-    await startStoreOperation({ appId: "two", action: "install" });
-    await startStoreOperation({ appId: "three", action: "install" });
+    for (const appId of ["one", "two", "three", "four", "five", "six"]) {
+      await expect(startStoreOperation({ appId, action: "install" })).resolves.toHaveProperty("operationId");
+    }
+  });
 
-    await expect(
-      startStoreOperation({ appId: "four", action: "install" }),
-    ).rejects.toMatchObject({
-      code: "operation_limit_reached",
-      statusCode: 429,
-    } satisfies Partial<StoreOperationError>);
+  it("refuses once the waiting line is full", async () => {
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+
+    // Started together, so none has finished (and left the line) yet.
+    const results = await Promise.allSettled(
+      Array.from({ length: 21 }, (_, index) => startStoreOperation({ appId: `app-${index}`, action: "install" })),
+    );
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(20);
+    expect(results[20]).toMatchObject({ status: "rejected", reason: { code: "operation_limit_reached", statusCode: 429 } });
   });
 
   it("runs install flow and completes with progress updates", async () => {
