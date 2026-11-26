@@ -786,10 +786,11 @@ export function useSettingsBackend() {
     actions: {
       checkForUpdates,
       applySystemUpdate: async () => {
-        if (isUpdateRecoveryActive || applySystemUpdateMutation.isPending) return;
+        if (isUpdateRecoveryActive || applySystemUpdateMutation.isPending ||
+          !updates.updateAvailable || !updates.latestVersion || !updates.canSelfUpdate) return;
 
         try {
-          await applySystemUpdateMutation.mutateAsync(undefined);
+          await applySystemUpdateMutation.mutateAsync(updates.latestVersion);
         } catch {
           return;
         }
