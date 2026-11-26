@@ -18,6 +18,7 @@ import {
   errorText,
 } from "@/modules/settings/components/settings-parts";
 import { formatWhen, type SettingsBackend } from "@/modules/settings/components/settings-model";
+import { UpdateChannelDialog, useUpdateChannel } from "@/modules/settings/components/sections/update-channel-dialog";
 import type { DesktopPreferencesApi } from "@/modules/settings/components/settings-model";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -31,6 +32,8 @@ export function UpdatesSection({ backend, preferences }: { backend: SettingsBack
   const catalog = useStoreCatalog({ installedOnly: true });
   const { updateApp, operationsByApp } = useSharedStoreActions();
   const [appError, setAppError] = useState<string | null>(null);
+  const channel = useUpdateChannel().data;
+  const [channelOpen, setChannelOpen] = useState(false);
   const queryClient = useQueryClient();
   const autoUpdate = useQuery({
     queryKey: AUTO_UPDATE_QUERY_KEY,
@@ -167,11 +170,19 @@ export function UpdatesSection({ backend, preferences }: { backend: SettingsBack
           <Row icon="homeio-box" label="Homeio updates" hint="You choose when Homeio itself updates">
             <RowValue>Ask me first</RowValue>
           </Row>
-          <Row icon="category-developer" label="Channel" hint="Published releases only">
-            <RowValue>Stable</RowValue>
+          <Row
+            icon="category-developer"
+            label="Channel"
+            hint={channel?.disabledReason ?? (channel?.channel === "beta" ? "Pre-releases too" : "Published releases only")}
+          >
+            <RowValue>{channel?.channel === "beta" ? "Beta" : "Stable"}</RowValue>
+            {channel && !channel.disabledReason ? <RowButton onClick={() => setChannelOpen(true)}>Change</RowButton> : null}
           </Row>
         </Card>
       </CardGrid>
+      {channelOpen && channel ? (
+        <UpdateChannelDialog saved={channel.channel} onOpenChange={(open) => !open && setChannelOpen(false)} />
+      ) : null}
     </>
   );
 }
