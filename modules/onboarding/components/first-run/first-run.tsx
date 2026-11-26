@@ -9,6 +9,7 @@ import { AccountStep, WelcomeArt, WelcomeStep } from "@/modules/onboarding/compo
 import { RestoreStep, RestoringStep, type StartedRestore } from "@/modules/onboarding/components/first-run/restore-steps";
 import { AppsStep, BackupStep, DoneArt, DoneStep, doneLead } from "@/modules/onboarding/components/first-run/finish-steps";
 import {
+  INSTALLING_COPY,
   NUMBERED,
   PEEKS,
   copyFor,
@@ -137,6 +138,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   }));
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<StartedRestore | null>(null);
+  const [installing, setInstalling] = useState(false);
 
   const move = useCallback((to: FirstRunStep, way: "forward" | "backward") => {
     setDirection(way);
@@ -183,7 +185,8 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
     else window.location.assign("/");
   }, [onFinished]);
 
-  const copy = copyFor(step, version);
+  const baseCopy = copyFor(step, version);
+  const copy = step === "apps" && installing ? { ...baseCopy, ...INSTALLING_COPY } : baseCopy;
   const n = step === "intro" ? -1 : NUMBERED.indexOf(step);
   const prev = previousStep(step);
   const next = nextStep(step);
@@ -223,7 +226,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   if (step === "remote") body = <RemoteStep onBack={back} onDone={(patch) => advance(patch)} />;
   if (step === "twofactor") body = <TwoFactorStep onBack={back} onDone={(patch) => advance(patch)} />;
   if (step === "phone") body = <PhoneStep onBack={back} onDone={(patch) => advance(patch)} />;
-  if (step === "apps") body = <AppsStep onBack={back} onDone={(patch) => advance(patch)} />;
+  if (step === "apps") body = <AppsStep onBack={back} onDone={(patch) => advance(patch)} onInstalling={setInstalling} />;
   if (step === "backup") body = <BackupStep onBack={back} onDone={(patch) => advance(patch)} />;
   if (step === "done") body = <DoneStep answers={answers} onOpen={open} />;
 

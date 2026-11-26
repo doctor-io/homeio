@@ -227,3 +227,33 @@ export function normalizeUsername(value: string) {
 export function isValidUsername(value: string) {
   return /^[a-z0-9_-]{3,32}$/.test(normalizeUsername(value));
 }
+
+/** One picked app on the "Installing your apps" view (board CSetup_installing). */
+export type StarterInstall = {
+  state: "waiting" | "running" | "done" | "failed";
+  status: string;
+  percent: number;
+};
+
+/**
+ * What a store operation means on that view. The server runs a few at a time
+ * and keeps the rest "queued", which reads as waiting its turn.
+ */
+export function starterInstall(operation: { status: string; currentStep: string; progressPercent: number } | null): StarterInstall {
+  if (!operation || operation.status === "queued") return { state: "waiting", status: "Waiting its turn", percent: 0 };
+  if (operation.status === "success") return { state: "done", status: "Installed · on the taskbar", percent: 100 };
+  if (operation.status === "error") return { state: "failed", status: "Couldn’t install · retry from the App Store", percent: 100 };
+  const percent = Math.max(2, Math.min(99, Math.round(operation.progressPercent)));
+  if (operation.currentStep === "pull-images") {
+    // Pulling runs from 15% to 80% of the whole operation (see installSteps).
+    const pulled = Math.min(100, Math.max(0, Math.round(((operation.progressPercent - 15) / 65) * 100)));
+    return { state: "running", status: `Downloading · ${pulled}%`, percent };
+  }
+  if (operation.currentStep === "compose-up" || operation.currentStep === "health-check") return { state: "running", status: "Starting up", percent };
+  return { state: "running", status: "Preparing", percent };
+}
+
+export const INSTALLING_COPY = {
+  title: "Installing your apps",
+  lead: "They keep going in the background, so you can finish setup now. Each app lands on the taskbar when it is ready.",
+};

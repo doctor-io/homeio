@@ -748,6 +748,17 @@
   }
 }
 
+/* A logo breathing a blue ring while its app installs (board CSetup_installing). */
+@keyframes homeio-install-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(26, 102, 224, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(26, 102, 224, 0);
+  }
+}
+
 @keyframes homeio-badge-pop {
   0% {
     transform: scale(0.4);
