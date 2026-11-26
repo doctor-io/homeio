@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { Copy, ExternalLink } from "@/components/icons/platform-icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
@@ -227,6 +228,27 @@ export function RemoteAccessDialog({
                         <span className="text-[15px] font-extrabold">{app.name}</span>
                         <span className={cn("truncate text-[13px] font-semibold text-fg-2", app.enabled && "font-mono")}>{app.enabled ? app.host : "Only on this network"}</span>
                       </span>
+                      {app.enabled ? (
+                        <span className="mr-1 flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            aria-label={`Copy the ${app.name} address`}
+                            className="flex size-[34px] items-center justify-center rounded-full bg-surface-2 text-fg hover:bg-surface-3"
+                            onClick={() => void navigator.clipboard?.writeText(`https://${app.host}`)}
+                          >
+                            <Copy className="size-4" strokeWidth={2.4} />
+                          </button>
+                          <a
+                            aria-label={`Open ${app.name} in a new tab`}
+                            className="flex size-[34px] items-center justify-center rounded-full bg-accent-fill text-white hover:brightness-110"
+                            href={`https://${app.host}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <ExternalLink className="size-4" strokeWidth={2.4} />
+                          </a>
+                        </span>
+                      ) : null}
                       <Switch
                         aria-label={`Open ${app.name} from outside`}
                         checked={app.enabled}
