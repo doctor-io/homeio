@@ -62,7 +62,7 @@ function PlanTag({ account }: { account: RemoteAccessAccount | null }) {
   return <span className={cn(TAG, "bg-accent-soft text-accent-ink")}>{text}</span>;
 }
 
-/** Boards CRemote_setup / connecting / on / trial / paused / error / full. */
+/** Boards CRemote_signin / code / setup / connecting / on / trial / paused / error / full. */
 export function RemoteAccessDialog({
   twoFactorOn,
   onOpenChange,
@@ -80,6 +80,10 @@ export function RemoteAccessDialog({
   const [check, setCheck] = useState<RemoteAccessNameCheck | null>(null);
   const [full, setFull] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
   const save = (data: RemoteAccessStatus) => queryClient.setQueryData(REMOTE_ACCESS_KEY, data);
 
   // Availability as you type, once the name settles.
@@ -97,6 +101,20 @@ export function RemoteAccessDialog({
     onSuccess: (data) => (save(data), setStarting(true)),
     onError: (error) => setFull(errorText(error) === "Remote access is full for now."),
   });
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn((left) => left - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+
+  const sendCode = useMutation({
+    mutationFn: () => apiJson(`${URL}/account`, { method: "POST", body: { email: email.trim() } }),
+    onSuccess: () => (setCode(""), setCodeSent(true), setResendIn(60)),
+  });
+  const verify = useMutation({
+    mutationFn: () => apiJson(`${URL}/account`, { method: "PUT", body: { email: email.trim(), code } }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: REMOTE_ACCESS_KEY }),
+  });
   const restart = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "PUT" }), onSuccess: save });
   const disable = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "DELETE" }), onSuccess: save });
   const apps = useMutation({ mutationFn: (ids: string[]) => apiJson<RemoteAccessStatus>(URL, { method: "PATCH", body: { apps: ids } }), onSuccess: save });
@@ -106,7 +124,11 @@ export function RemoteAccessDialog({
   const view = full
     ? "full"
     : !data?.enabled
-      ? "setup"
+      ? !data?.account && data
+        ? codeSent
+          ? "code"
+          : "signin"
+        : "setup"
       : account?.status === "expired"
         ? "paused"
         : data.connected
@@ -125,6 +147,119 @@ export function RemoteAccessDialog({
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[640px]">
+        {view === "signin" ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center gap-2.5">
+                  <DialogTitle>Remote access</DialogTitle>
+                  <span className={cn(TAG, "bg-ok-soft text-ok-ink")}>Free for 30 days</span>
+                </span>
+                <DialogDescription>Your own address, like ahmed.homeio.me. It needs a homeio.me account: you sign in with a code sent by email, no password.</DialogDescription>
+              </span>
+            </DialogHeader>
+            <label className="flex flex-col gap-2 text-[14px] font-extrabold">
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                autoFocus
+                className="h-12 rounded-[14px] border-2 border-accent-fill bg-surface px-4 text-[15px] font-semibold outline-none"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </label>
+            <ul className={LIST}>
+              {(
+                [
+                  ["router", "Your router stays closed", "homeio calls out to the relay; nothing comes in uninvited"],
+                  ["category-security", "Always behind your sign-in", "homeio and every app you open from outside ask for your password"],
+                ] as const
+              ).map(([icon, title, hint]) => (
+                <li key={title} className={ITEM}>
+                  <HomeioIcon name={icon} size={32} />
+                  <span className="flex min-w-0 grow flex-col">
+                    <span className="text-[15px] font-extrabold">{title}</span>
+                    <span className="text-[13px] font-semibold text-fg-2">{hint}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <span className="text-[13px] font-semibold text-fg-2">
+              After the trial, 4.99 € a month or 39 € a year. No card until then. By continuing you accept the homeio.me{" "}
+              <a href="https://homeio.me/terms" target="_blank" rel="noreferrer" className="text-link hover:underline">terms</a> and{" "}
+              <a href="https://homeio.me/privacy" target="_blank" rel="noreferrer" className="text-link hover:underline">privacy policy</a>.
+            </span>
+            {sendCode.error ? <Notice tone="bad">{errorText(sendCode.error)}</Notice> : null}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="grow" />
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Cancel</button>
+              <button
+                type="button"
+                className={PRIMARY_BUTTON}
+                disabled={!/^\S+@\S+\.\S+$/.test(email.trim()) || sendCode.isPending}
+                onClick={() => sendCode.mutate()}
+              >
+                {sendCode.isPending ? "Sending…" : "Email me a code"}
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "code" ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <DialogTitle>Check your email</DialogTitle>
+                <DialogDescription>Type the 6-digit code we sent to {email.trim()}.</DialogDescription>
+              </span>
+            </DialogHeader>
+            <label className="relative flex w-fit gap-2.5" aria-label="6-digit code">
+              {Array.from({ length: 6 }, (_, i) => (
+                <span
+                  key={i}
+                  aria-hidden
+                  className={cn(
+                    "flex h-16 w-14 items-center justify-center rounded-[14px] bg-surface text-[28px] font-extrabold",
+                    i === Math.min(code.length, 5) ? "border-2 border-accent-fill" : "border border-line",
+                  )}
+                >
+                  {code[i] ?? ""}
+                </span>
+              ))}
+              <input
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                className="absolute inset-0 opacity-0"
+              />
+            </label>
+            <span className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-fg-2">
+              No email? Check spam, or{" "}
+              {resendIn > 0 ? (
+                <span>resend in 0:{String(resendIn).padStart(2, "0")}</span>
+              ) : (
+                <button type="button" className="font-bold text-link hover:underline" onClick={() => sendCode.mutate()}>resend it</button>
+              )}
+              <span aria-hidden>·</span>
+              <button type="button" className="font-bold text-link hover:underline" onClick={() => setCodeSent(false)}>Use another email</button>
+            </span>
+            {verify.error || sendCode.error ? <Notice tone="bad">{errorText(verify.error ?? sendCode.error)}</Notice> : null}
+            <div className="flex items-center gap-2.5">
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => setCodeSent(false)}>Back</button>
+              <span className="grow" />
+              <button type="button" className={PRIMARY_BUTTON} disabled={code.length !== 6 || verify.isPending} onClick={() => verify.mutate()}>
+                {verify.isPending ? "Checking…" : "Verify"}
+              </button>
+            </div>
+          </>
+        ) : null}
+
         {view === "setup" ? (
           <>
             <DialogHeader className="flex-row items-center gap-3.5 pr-10">
