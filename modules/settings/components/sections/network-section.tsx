@@ -118,7 +118,8 @@ export function NetworkSection({
             <RowValue>{dns[0] ?? "—"}</RowValue>
           </Row>
         </Card>
-        <Card title="Reach it from anywhere">
+        {/* Wide: the gallery counts its columns on the whole settings width, so a half card squeezed three tiles. */}
+        <Card title="Reach it from anywhere" wide>
           <Gallery cols={3}>
             <GalleryItem
               icon="tailscale"
