@@ -19,6 +19,7 @@ import { AppWindow } from "@/modules/apps/components/app-window/app-window";
 import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { EmptyDesktop } from "@/modules/apps/components/empty-desktop";
+import { DesktopApps } from "@/modules/shell/components/desktop-apps";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { FileManager } from "@/modules/files/components/file-manager";
@@ -708,17 +709,23 @@ function DesktopShellInner() {
             onRestore={() => openSettingsSection("backup")}
           />
         </div>
-      ) : appearance.widgetsEnabled ? (
-        <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
-          <DesktopWidgets
-            onOpen={(target) => {
-              if (target === "launcher") setPanel("launcher");
-              else if (target === "backups") openSettingsSection("backup");
-              else openTool(target);
-            }}
-          />
-        </div>
-      ) : null}
+      ) : (
+        <>
+          {appearance.desktopAppsEnabled ? <DesktopApps beside={appearance.widgetsEnabled} /> : null}
+          {appearance.widgetsEnabled ? (
+            <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
+              <DesktopWidgets
+                hideApps={appearance.desktopAppsEnabled}
+                onOpen={(target) => {
+                  if (target === "launcher") setPanel("launcher");
+                  else if (target === "backups") openSettingsSection("backup");
+                  else openTool(target);
+                }}
+              />
+            </div>
+          ) : null}
+        </>
+      )}
 
       {DESKTOP_WINDOWS.map((spec) => {
         const body = windowBodies[spec.id];

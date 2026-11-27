@@ -87,7 +87,7 @@ const STATE_COLOURS = {
   danger: "text-danger-ink",
 } as const;
 
-function itemView(app: AppItem) {
+export function itemView(app: AppItem) {
   const view = appStatusView({
     status: app.status === "updating" || app.status === "unmanaged" ? "unknown" : app.status,
     condition: app.condition ?? null,

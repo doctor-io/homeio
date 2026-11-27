@@ -25,9 +25,11 @@ const DOT_COLOURS = {
 
 type DesktopWidgetsProps = {
   onOpen: (target: "files" | "monitor" | "launcher" | "backups") => void;
+  /** The apps are already on the desktop as icons. */
+  hideApps?: boolean;
 };
 
-export function DesktopWidgets({ onOpen }: DesktopWidgetsProps) {
+export function DesktopWidgets({ onOpen, hideApps = false }: DesktopWidgetsProps) {
   return (
     <aside
       aria-label="Widgets"
@@ -35,7 +37,7 @@ export function DesktopWidgets({ onOpen }: DesktopWidgetsProps) {
     >
       <StorageWidget onOpen={() => onOpen("files")} />
       <SystemWidget onOpen={() => onOpen("monitor")} />
-      <AppsWidget onOpen={() => onOpen("launcher")} />
+      {hideApps ? null : <AppsWidget onOpen={() => onOpen("launcher")} />}
       <BackupWidget onOpen={() => onOpen("backups")} />
       <UptimeWidget />
       <NetworkWidget onOpen={() => onOpen("monitor")} />

@@ -130,6 +130,13 @@ export function AppearanceSection({
             onChange={(widgetsEnabled) => onAppearanceChange({ widgetsEnabled })}
           />
         </Row>
+        <Row icon="apps" label="Apps on the desktop" hint="Your installed apps as icons, like a tablet. Replaces the Apps widget">
+          <RowSwitch
+            label="Apps on the desktop"
+            checked={appearance.desktopAppsEnabled}
+            onChange={(desktopAppsEnabled) => onAppearanceChange({ desktopAppsEnabled })}
+          />
+        </Row>
         <Row icon="appearance" label="Reduce transparency and motion" hint="Solid surfaces, no animations">
           <RowSwitch
             label="Reduce transparency and motion"

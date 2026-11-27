@@ -34,6 +34,8 @@ export type AppearanceSettings = {
   animationsEnabled: boolean
   /** Storage, system, apps, backup and network cards beside the windows. */
   widgetsEnabled: boolean
+  /** Installed apps as icons on the desktop, like a tablet; hides the Apps widget. */
+  desktopAppsEnabled: boolean
   /** Server-wide weather location; null falls back to the browser's geolocation. */
   weatherLocation: WeatherLocation | null
 }
@@ -88,6 +90,7 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   fontSize: "default",
   animationsEnabled: true,
   widgetsEnabled: true,
+  desktopAppsEnabled: false,
   weatherLocation: null,
 }
 
@@ -174,6 +177,10 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
       typeof value.widgetsEnabled === "boolean"
         ? value.widgetsEnabled
         : DEFAULT_APPEARANCE_SETTINGS.widgetsEnabled,
+    desktopAppsEnabled:
+      typeof value.desktopAppsEnabled === "boolean"
+        ? value.desktopAppsEnabled
+        : DEFAULT_APPEARANCE_SETTINGS.desktopAppsEnabled,
     weatherLocation: sanitizeWeatherLocation(value.weatherLocation),
   }
 }

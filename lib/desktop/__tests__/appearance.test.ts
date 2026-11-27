@@ -92,3 +92,11 @@ describe("resolveWallpaperSrc", () => {
     expect(resolveWallpaperSrc("/images/3.jpg", "dark")).toBe("/images/3.jpg");
   });
 });
+
+describe("desktopAppsEnabled", () => {
+  it("is off unless saved as true", () => {
+    expect(sanitizeAppearanceSettings({}).desktopAppsEnabled).toBe(false);
+    expect(sanitizeAppearanceSettings({ desktopAppsEnabled: "yes" }).desktopAppsEnabled).toBe(false);
+    expect(sanitizeAppearanceSettings({ desktopAppsEnabled: true }).desktopAppsEnabled).toBe(true);
+  });
+});
