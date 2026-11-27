@@ -20,6 +20,7 @@ import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { EmptyDesktop } from "@/modules/apps/components/empty-desktop";
 import { DesktopApps } from "@/modules/shell/components/desktop-apps";
+import { HomeEditBar } from "@/modules/shell/components/home-edit-bar";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { FileManager } from "@/modules/files/components/file-manager";
@@ -118,6 +119,8 @@ function DesktopShellInner() {
     EMPTY_WINDOWS as WindowManagerState<DesktopWindowId>,
   );
   const [panel, setPanel] = useState<TaskbarPanel | null>(null);
+  // "Edit home screen", from the desktop's right-click menu.
+  const [editingHome, setEditingHome] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [isLockStateHydrated, setIsLockStateHydrated] = useState(false);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<
@@ -685,6 +688,7 @@ function DesktopShellInner() {
         widgetsEnabled={appearance.widgetsEnabled}
         onSelectWallpaper={(wallpaper) => updateAppearance({ wallpaper })}
         onToggleWidgets={(widgetsEnabled) => updateAppearance({ widgetsEnabled })}
+        onEditHome={appearance.widgetsEnabled || appearance.desktopAppsEnabled ? () => setEditingHome(true) : undefined}
         onOpenSettings={openSettingsSection}
       >
         <DesktopWallpaper
@@ -711,11 +715,23 @@ function DesktopShellInner() {
         </div>
       ) : (
         <>
-          {appearance.desktopAppsEnabled ? <DesktopApps beside={appearance.widgetsEnabled} /> : null}
+          {appearance.desktopAppsEnabled ? (
+            <DesktopApps
+              beside={appearance.widgetsEnabled}
+              editing={editingHome}
+              order={appearance.desktopAppOrder}
+              onReorder={(desktopAppOrder) => updateAppearance({ desktopAppOrder })}
+            />
+          ) : null}
           {appearance.widgetsEnabled ? (
             <div className="absolute top-6 right-6 z-10 hidden min-[1100px]:block">
               <DesktopWidgets
                 hideApps={appearance.desktopAppsEnabled}
+                order={appearance.widgetOrder}
+                hidden={appearance.hiddenWidgets}
+                editing={editingHome}
+                onReorder={(widgetOrder) => updateAppearance({ widgetOrder })}
+                onHide={(id) => updateAppearance({ hiddenWidgets: [...appearance.hiddenWidgets, id] })}
                 onOpen={(target) => {
                   if (target === "launcher") setPanel("launcher");
                   else if (target === "backups") openSettingsSection("backup");
@@ -723,6 +739,13 @@ function DesktopShellInner() {
                 }}
               />
             </div>
+          ) : null}
+          {editingHome ? (
+            <HomeEditBar
+              removed={appearance.widgetsEnabled ? appearance.hiddenWidgets.filter((id) => !(id === "apps" && appearance.desktopAppsEnabled)) : []}
+              onAdd={(id) => updateAppearance({ hiddenWidgets: appearance.hiddenWidgets.filter((hidden) => hidden !== id) })}
+              onDone={() => setEditingHome(false)}
+            />
           ) : null}
         </>
       )}

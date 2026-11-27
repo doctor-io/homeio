@@ -1,9 +1,11 @@
 "use client";
 
 import { AppTile } from "@/components/icons/homeio-icon";
+import { orderBy } from "@/lib/desktop/appearance";
 import { cn } from "@/lib/utils";
 import { useAppGridController } from "@/modules/apps/components/app-grid-controller";
 import { itemView } from "@/modules/shell/components/launcher";
+import { useReorder } from "@/hooks/useReorder";
 
 const CELL = 128;
 
@@ -13,10 +15,24 @@ const CELL = 128;
  * 1100px) the tiles share their top line; alone, the block sits in the upper
  * third. It is as wide as its first row, up to 8 columns (11 without widgets),
  * and later rows start at its left edge so icons don't shift when one is added.
+ * In "Edit home screen" the icons wiggle and drag into a new order.
  */
-export function DesktopApps({ beside }: { beside: boolean }) {
+export function DesktopApps({
+  beside,
+  editing,
+  order,
+  onReorder,
+}: {
+  beside: boolean;
+  editing: boolean;
+  order: string[];
+  onReorder: (order: string[]) => void;
+}) {
   const { apps, openDashboardForApp } = useAppGridController({});
+  const sorted = orderBy(apps, order, (app) => app.id);
+  const reorder = useReorder(sorted.map((app) => app.id), onReorder, editing);
   if (apps.length === 0) return null;
+  const byId = new Map(sorted.map((app) => [app.id, app]));
   const cols = Math.min(apps.length, beside ? 8 : 11);
 
   return (
@@ -33,29 +49,47 @@ export function DesktopApps({ beside }: { beside: boolean }) {
         // ponytail: scrolls past what fits above the taskbar; pages or an "All apps" tile if that gets crowded.
         className="pointer-events-auto grid max-h-[calc(100vh-15vh-116px)] max-w-full grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-y-[18px] overflow-y-auto"
       >
-        {apps.map((app) => {
+        {reorder.order.map((id, index) => {
+          const app = byId.get(id);
+          if (!app) return null;
           const Fallback = app.icon;
+          const lifted = reorder.dragging === id;
           return (
             <button
-              key={app.id}
+              key={id}
               type="button"
-              aria-label={`Open ${app.name}`}
-              onClick={() => void openDashboardForApp(app)}
-              className="flex min-w-0 flex-col items-center gap-2 rounded-[20px] py-2"
+              aria-label={editing ? `Move ${app.name}` : `Open ${app.name}`}
+              onClick={editing ? undefined : () => void openDashboardForApp(app)}
+              {...reorder.itemProps(id)}
+              className={cn(
+                "flex min-w-0 flex-col items-center gap-2 rounded-[20px] py-2",
+                editing && "cursor-grab",
+                editing && !lifted && (index % 2 ? "animate-homeio-jiggle-alt" : "animate-homeio-jiggle"),
+              )}
             >
               <span className="relative">
-                <AppTile
-                  src={app.logoUrl}
-                  size={76}
-                  lift
-                  className="shadow-[0_4px_14px_rgba(40,24,8,0.14)]"
-                  fallback={<Fallback className="size-10 text-fg-2" />}
-                />
-                {itemView(app).attention ? (
+                {lifted ? (
+                  // Where it will land: the gap from the "dragging an icon" board.
+                  <span className="block size-[76px] rounded-[23px] border-2 border-dashed border-white/80 bg-white/15" />
+                ) : (
+                  <AppTile
+                    src={app.logoUrl}
+                    size={76}
+                    lift={!editing}
+                    className="shadow-[0_4px_14px_rgba(40,24,8,0.14)]"
+                    fallback={<Fallback className="size-10 text-fg-2" />}
+                  />
+                )}
+                {!lifted && itemView(app).attention ? (
                   <span aria-hidden className="absolute -right-[3px] -bottom-[3px] size-3.5 rounded-full border-[2.5px] border-white bg-warn" />
                 ) : null}
               </span>
-              <span className="max-w-full truncate rounded-[10px] bg-glass-strong px-[9px] py-0.5 text-[13px] font-bold text-fg backdrop-blur-md">
+              <span
+                className={cn(
+                  "max-w-full truncate rounded-[10px] px-[9px] py-0.5 text-[13px] font-bold text-fg",
+                  lifted ? "invisible" : "bg-glass-strong backdrop-blur-md",
+                )}
+              >
                 {app.name}
               </span>
             </button>

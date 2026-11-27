@@ -3,6 +3,9 @@
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
+import { DESKTOP_WIDGETS, type DesktopWidgetId } from "@/lib/desktop/appearance";
+import { useReorder } from "@/hooks/useReorder";
+import { Minus } from "@/components/icons/platform-icons";
 import { formatShortTime } from "@/lib/desktop/clock-format";
 import { cn } from "@/lib/utils";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
@@ -27,20 +30,79 @@ type DesktopWidgetsProps = {
   onOpen: (target: "files" | "monitor" | "launcher" | "backups") => void;
   /** The apps are already on the desktop as icons. */
   hideApps?: boolean;
+  order?: DesktopWidgetId[];
+  hidden?: DesktopWidgetId[];
+  /** "Edit home screen": widgets wiggle, drag into a new order and can be taken off. */
+  editing?: boolean;
+  onReorder?: (order: DesktopWidgetId[]) => void;
+  onHide?: (id: DesktopWidgetId) => void;
 };
 
-export function DesktopWidgets({ onOpen, hideApps = false }: DesktopWidgetsProps) {
+const WIDE = new Set<DesktopWidgetId>(["apps", "network"]);
+
+export const WIDGET_LABELS: Record<DesktopWidgetId, { label: string; hint: string; icon: HomeioIconName }> = {
+  storage: { label: "Storage", hint: "Space used and free on the data disk", icon: "storage" },
+  system: { label: "System", hint: "CPU, memory and temperature", icon: "system" },
+  apps: { label: "Apps", hint: "Your apps and what needs attention", icon: "apps" },
+  backup: { label: "Next backup", hint: "When the next backup runs", icon: "backup" },
+  uptime: { label: "Uptime", hint: "How long the server has been up", icon: "monitor" },
+  network: { label: "Network", hint: "Download and upload, last minutes", icon: "network" },
+};
+
+export function DesktopWidgets({
+  onOpen,
+  hideApps = false,
+  order = [...DESKTOP_WIDGETS],
+  hidden = [],
+  editing = false,
+  onReorder,
+  onHide,
+}: DesktopWidgetsProps) {
+  const shown = order.filter((id) => !hidden.includes(id) && !(id === "apps" && hideApps));
+  // Hidden widgets keep their place at the end, so adding one back puts it last.
+  const reorder = useReorder(shown, (next) => onReorder?.([...next, ...order.filter((id) => !next.includes(id))]), editing);
+  const widget: Record<DesktopWidgetId, React.ReactNode> = {
+    storage: <StorageWidget onOpen={() => onOpen("files")} />,
+    system: <SystemWidget onOpen={() => onOpen("monitor")} />,
+    apps: <AppsWidget onOpen={() => onOpen("launcher")} />,
+    backup: <BackupWidget onOpen={() => onOpen("backups")} />,
+    uptime: <UptimeWidget />,
+    network: <NetworkWidget onOpen={() => onOpen("monitor")} />,
+  };
+
   return (
     <aside
       aria-label="Widgets"
       className="grid w-[344px] auto-rows-[164px] grid-cols-2 gap-4 font-sans text-fg tabular-nums"
     >
-      <StorageWidget onOpen={() => onOpen("files")} />
-      <SystemWidget onOpen={() => onOpen("monitor")} />
-      {hideApps ? null : <AppsWidget onOpen={() => onOpen("launcher")} />}
-      <BackupWidget onOpen={() => onOpen("backups")} />
-      <UptimeWidget />
-      <NetworkWidget onOpen={() => onOpen("monitor")} />
+      {reorder.order.map((id) => {
+        const lifted = reorder.dragging === id;
+        return (
+          <div
+            key={id}
+            {...reorder.itemProps(id)}
+            className={cn(
+              "relative grid",
+              WIDE.has(id) && "col-span-2",
+              editing && "cursor-grab",
+              editing && !lifted && "animate-homeio-jiggle-soft",
+              lifted && "rounded-[24px] border-2 border-dashed border-white/80 bg-white/15",
+            )}
+          >
+            <div className={cn("grid", editing && "pointer-events-none", lifted && "invisible")}>{widget[id]}</div>
+            {editing && !lifted ? (
+              <button
+                type="button"
+                aria-label={`Remove the ${WIDGET_LABELS[id].label} widget`}
+                onClick={() => onHide?.(id)}
+                className="absolute -top-[9px] -left-[9px] z-10 flex size-7 items-center justify-center rounded-full bg-surface text-fg shadow-[0_2px_8px_rgba(0,0,0,0.25)]"
+              >
+                <Minus className="size-3" strokeWidth={3} />
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
     </aside>
   );
 }

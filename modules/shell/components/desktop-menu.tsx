@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Image as ImageIcon, Plus, Settings2, X } from "@/components/icons/platform-icons";
+import { Check, Image as ImageIcon, LayoutGrid, Plus, Settings2, X } from "@/components/icons/platform-icons";
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -76,6 +76,7 @@ export function DesktopMenu({
   widgetsEnabled,
   onSelectWallpaper,
   onToggleWidgets,
+  onEditHome,
   onOpenSettings,
 }: {
   children: ReactNode;
@@ -84,6 +85,8 @@ export function DesktopMenu({
   widgetsEnabled: boolean;
   onSelectWallpaper: (src: string) => void;
   onToggleWidgets: (enabled: boolean) => void;
+  /** Absent when there is nothing on the desktop to arrange. */
+  onEditHome?: () => void;
   onOpenSettings: (section: string) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -172,6 +175,11 @@ export function DesktopMenu({
         <ContextMenuCheckboxItem checked={widgetsEnabled} onCheckedChange={(checked) => onToggleWidgets(checked === true)}>
           Widgets on the desktop
         </ContextMenuCheckboxItem>
+        {onEditHome ? (
+          <ContextMenuItem onSelect={onEditHome}>
+            <LayoutGrid /> Edit home screen
+          </ContextMenuItem>
+        ) : null}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => onOpenSettings("appearance")}>
           <Settings2 /> Settings

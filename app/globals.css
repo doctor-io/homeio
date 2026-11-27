@@ -476,6 +476,23 @@
 
 /* Motion from the "13 · Motion" board. All of it stops under
    prefers-reduced-motion and when the user turns animations off. */
+/* "Edit home screen": icons and widgets rock a little, two speeds so they don't move in step. */
+@keyframes homeio-jiggle {
+  from {
+    rotate: -1.2deg;
+  }
+  to {
+    rotate: 1.2deg;
+  }
+}
+@keyframes homeio-jiggle-soft {
+  from {
+    rotate: -0.6deg;
+  }
+  to {
+    rotate: 0.6deg;
+  }
+}
 @keyframes homeio-float {
   0%,
   100% {
@@ -887,6 +904,15 @@
 
   .animate-homeio-float {
     animation: homeio-float 4s ease-in-out infinite;
+  }
+  .animate-homeio-jiggle {
+    animation: homeio-jiggle 0.32s ease-in-out infinite alternate;
+  }
+  .animate-homeio-jiggle-alt {
+    animation: homeio-jiggle 0.28s ease-in-out infinite alternate;
+  }
+  .animate-homeio-jiggle-soft {
+    animation: homeio-jiggle-soft 0.3s ease-in-out infinite alternate;
   }
   .animate-homeio-pulse {
     animation: homeio-pulse 2.4s ease-in-out infinite;

@@ -4,6 +4,8 @@ import {
   APPEARANCE_RADIUS_MIN,
   DEFAULT_APPEARANCE_SETTINGS,
   HOMEIO_WALLPAPER,
+  moveOver,
+  orderBy,
   resolveTheme,
   resolveWallpaperSrc,
   sanitizeAppearanceSettings,
@@ -98,5 +100,28 @@ describe("desktopAppsEnabled", () => {
     expect(sanitizeAppearanceSettings({}).desktopAppsEnabled).toBe(false);
     expect(sanitizeAppearanceSettings({ desktopAppsEnabled: "yes" }).desktopAppsEnabled).toBe(false);
     expect(sanitizeAppearanceSettings({ desktopAppsEnabled: true }).desktopAppsEnabled).toBe(true);
+  });
+});
+
+describe("home screen order", () => {
+  it("keeps known widgets once and lists every widget in the order", () => {
+    const s = sanitizeAppearanceSettings({ widgetOrder: ["network", "bogus", "network"], hiddenWidgets: ["apps", "x", "apps"] });
+    expect(s.widgetOrder).toEqual(["network", "storage", "system", "apps", "backup", "uptime"]);
+    expect(s.hiddenWidgets).toEqual(["apps"]);
+  });
+
+  it("caps app ids and drops junk", () => {
+    const s = sanitizeAppearanceSettings({ desktopAppOrder: ["a", 3, "", "a", "b".repeat(201), "c"] });
+    expect(s.desktopAppOrder).toEqual(["a", "c"]);
+  });
+
+  it("puts saved ids first and new ones after", () => {
+    expect(orderBy(["x", "a", "b", "new"], ["b", "a", "gone"], (id) => id)).toEqual(["b", "a", "x", "new"]);
+  });
+
+  it("moves forward after the target and backward before it", () => {
+    expect(moveOver(["A", "B", "C", "D"], "A", "C")).toEqual(["B", "C", "A", "D"]);
+    expect(moveOver(["A", "B", "C", "D"], "D", "B")).toEqual(["A", "D", "B", "C"]);
+    expect(moveOver(["A", "B"], "A", "A")).toEqual(["A", "B"]);
   });
 });

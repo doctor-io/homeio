@@ -36,9 +36,18 @@ export type AppearanceSettings = {
   widgetsEnabled: boolean
   /** Installed apps as icons on the desktop, like a tablet; hides the Apps widget. */
   desktopAppsEnabled: boolean
+  /** App ids in the order set in "Edit home screen"; apps not listed follow. */
+  desktopAppOrder: string[]
+  /** Widget order on the desktop, every widget listed once. */
+  widgetOrder: DesktopWidgetId[]
+  /** Widgets taken off the desktop in "Edit home screen". */
+  hiddenWidgets: DesktopWidgetId[]
   /** Server-wide weather location; null falls back to the browser's geolocation. */
   weatherLocation: WeatherLocation | null
 }
+
+export const DESKTOP_WIDGETS = ["storage", "system", "apps", "backup", "uptime", "network"] as const
+export type DesktopWidgetId = (typeof DESKTOP_WIDGETS)[number]
 
 export const APPEARANCE_CHANGED_EVENT = "desktop.appearance.changed"
 export const APPEARANCE_RADIUS_MIN = 2
@@ -91,6 +100,9 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   animationsEnabled: true,
   widgetsEnabled: true,
   desktopAppsEnabled: false,
+  desktopAppOrder: [],
+  widgetOrder: [...DESKTOP_WIDGETS],
+  hiddenWidgets: [],
   weatherLocation: null,
 }
 
@@ -148,6 +160,38 @@ export function sanitizeWeatherLocation(input: unknown): WeatherLocation | null 
   }
 }
 
+const widgetSet = new Set<string>(DESKTOP_WIDGETS)
+
+/** Known widget ids, each once, in the order given. */
+function widgetIds(value: unknown): DesktopWidgetId[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((id): id is DesktopWidgetId => typeof id === "string" && widgetSet.has(id)))]
+}
+
+/** App ids are free-form (store ids, container:<id>), so only their shape and count are capped. */
+function sanitizeAppOrder(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 200))].slice(0, 500)
+}
+
+/** Items in a saved order first, the rest after in their own order. */
+export function orderBy<T>(items: T[], order: string[], idOf: (item: T) => string): T[] {
+  const rank = new Map(order.map((id, index) => [id, index]))
+  return items
+    .map((item, index) => ({ item, index, rank: rank.get(idOf(item)) ?? order.length + index }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ item }) => item)
+}
+
+/** Drag reordering: the dragged id lands where `over` is, after it when moving forward. */
+export function moveOver<T>(order: T[], dragged: T, over: T): T[] {
+  if (dragged === over || !order.includes(dragged) || !order.includes(over)) return order
+  const target = order.indexOf(over)
+  const next = order.filter((id) => id !== dragged)
+  next.splice(target, 0, dragged)
+  return next
+}
+
 export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
   const raw = (input ?? {}) as Partial<AppearanceSettings>
   const value =
@@ -181,6 +225,9 @@ export function sanitizeAppearanceSettings(input: unknown): AppearanceSettings {
       typeof value.desktopAppsEnabled === "boolean"
         ? value.desktopAppsEnabled
         : DEFAULT_APPEARANCE_SETTINGS.desktopAppsEnabled,
+    desktopAppOrder: sanitizeAppOrder(value.desktopAppOrder),
+    widgetOrder: [...new Set([...widgetIds(value.widgetOrder), ...DESKTOP_WIDGETS])],
+    hiddenWidgets: widgetIds(value.hiddenWidgets),
     weatherLocation: sanitizeWeatherLocation(value.weatherLocation),
   }
 }
