@@ -113,8 +113,8 @@ export function copyFor(step: FirstRunStep, version: string): StepCopy {
       return {
         kicker,
         title: "Reach Homeio from anywhere",
-        lead: "Pick how you get in when you are away from home. You can add the other one later.",
-        next: "Continue",
+        lead: "Your own address on the internet, with a certificate, set up in a minute.",
+        next: "Start free trial",
         eta: "About 2 minutes",
       };
     case "twofactor":
@@ -164,7 +164,7 @@ export const PEEKS: Record<TrackStep, { icon: HomeioIconName; title: string; upc
   signin: { icon: "secret-key", title: "Sign in", upcoming: "With the password from your backup" },
   account: { icon: "users", title: "Your account", upcoming: "One account, unlocked with your password" },
   time: { icon: "clock", title: "Time and storage", upcoming: "Clock and where app data lives" },
-  remote: { icon: "tailscale", title: "Remote access", upcoming: "Tailscale, Cloudflare or home only" },
+  remote: { icon: "language", title: "Remote access", upcoming: "Your own address, free for 30 days" },
   twofactor: { icon: "secret-key", title: "Two-factor sign-in", upcoming: "A code from your phone when you sign in" },
   phone: { icon: "phone", title: "Your phone", upcoming: "Scan a code with the Homeio app" },
   apps: { icon: "app-store", title: "First apps", upcoming: "Pick a few to install now" },
@@ -178,6 +178,8 @@ export type FirstRunAnswers = {
   timezone?: string;
   storage?: string;
   remote?: string;
+  /** <name>.homeio.me when remote access was set up here; the apps step offers to open apps under it. */
+  remoteDomain?: string;
   twoFactor?: boolean;
   phone?: boolean;
   apps?: string[];
@@ -251,6 +253,35 @@ export function starterInstall(operation: { status: string; currentStep: string;
   }
   if (operation.currentStep === "compose-up" || operation.currentStep === "health-check") return { state: "running", status: "Starting up", percent };
   return { state: "running", status: "Preparing", percent };
+}
+
+/** The homeio.me views inside step 3 (boards CSetup_remote*). */
+export type RemoteView = "pick" | "email" | "code" | "name" | "connecting" | "on" | "error";
+
+export function remoteCopy(view: RemoteView, ctx: { email: string; domain: string }): { kicker: string; title: string; lead: string } | null {
+  const kicker = `Step ${NUMBERED.indexOf("remote") + 1} of ${NUMBERED.length} · homeio.me`;
+  switch (view) {
+    case "pick":
+      return null;
+    case "email":
+      return { kicker, title: "Create your homeio.me account", lead: "It holds your address and your trial. You sign in with a code sent by email, no password." };
+    case "code":
+      return { kicker, title: "Check your email", lead: `Type the 6-digit code we sent to ${ctx.email}.` };
+    case "name":
+      return { kicker, title: "Choose your address", lead: "Homeio opens at this name from anywhere. Apps you open from outside get their own address under it." };
+    case "connecting":
+      return { kicker, title: `Connecting ${ctx.domain}`, lead: "Homeio checks from outside that your address answers before going on." };
+    case "on":
+      return { kicker, title: `${ctx.domain} is ready`, lead: "Homeio now opens from anywhere at this address, always behind your sign-in." };
+    case "error":
+      return { kicker, title: `${ctx.domain} does not answer yet`, lead: "Your account and name are saved. The last check failed." };
+  }
+}
+
+/** The address an app gets under <name>.homeio.me, as the server builds it (toSubdomain). */
+export function remoteAppHost(appId: string, domain: string) {
+  const label = appId.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "").replace(/-$/, "").slice(0, 63);
+  return `${label}.${domain}`;
 }
 
 export const INSTALLING_COPY = {

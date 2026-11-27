@@ -341,6 +341,7 @@ export const settings = pgTable("settings", {
   /** Remote access (beta): { name, apps } and the relay token, sealed. */
   remoteAccessJson: jsonb("remote_access_json").notNull().default({}),
   remoteAccessTokenSecret: text("remote_access_token_secret"),
+  remoteAccessAccountSecret: text("remote_access_account_secret"),
   updateChannel: text("update_channel", { enum: ["stable", "beta"] }).notNull().default("stable"),
 });
 

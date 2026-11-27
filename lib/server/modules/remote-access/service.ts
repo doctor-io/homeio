@@ -8,7 +8,7 @@ import { HOMEIO_COMPONENT_LABEL } from "@/lib/server/modules/integrations/cloudf
 import { resolveHomeioOriginPort, resolveOriginHost, toSubdomain } from "@/lib/server/modules/integrations/cloudflare-tunnel-exposure";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
-import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 
 /**
  * Remote access (beta): <name>.homeio.me through the Homeio relay.
@@ -19,6 +19,10 @@ import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/con
  * reads the visitor's real address from the PROXY header frpc adds, and hands
  * every request to Homeio. Apps are reached as <app>.<name>.homeio.me through
  * the app gate, so they always ask for the Homeio sign-in first.
+ *
+ * Claiming a name needs a homeio.me account (30-day trial, then Premium). The
+ * server signs in with a code sent by email and keeps the account token sealed;
+ * turning remote access off keeps it.
  */
 
 export const RELAY_API = process.env.HOMEIO_RELAY_API ?? "https://api.homeio.me";
@@ -64,6 +68,51 @@ export async function checkName(name: string): Promise<RemoteAccessNameCheck> {
   const { status, body } = await relayCall(`/relay/name/${encodeURIComponent(name)}`);
   if (status !== 200) throw new RemoteAccessError("The relay could not check that name.", 502);
   return body as RemoteAccessNameCheck;
+}
+
+// --- homeio.me account ------------------------------------------------------
+
+let accountCache: { at: number; account: RemoteAccessAccount | null } = { at: 0, account: null };
+
+const accountToken = async () => openSecret(await readSetting("remoteAccessAccountSecret"));
+
+function relayError(status: number, body: Record<string, unknown>, fallback: string) {
+  return new RemoteAccessError(String(body.error ?? fallback), status === 429 ? 429 : status >= 500 ? 502 : 400);
+}
+
+/** Emails a 6-digit code to sign this server in to homeio.me. */
+export async function startAccountSignIn(email: string) {
+  const { status, body } = await relayCall("/relay/auth/start", { method: "POST", body: JSON.stringify({ email }) });
+  if (status !== 200) throw relayError(status, body, "The code could not be sent.");
+}
+
+export async function verifyAccountSignIn(email: string, code: string): Promise<RemoteAccessAccount> {
+  const { status, body } = await relayCall("/relay/auth/verify", { method: "POST", body: JSON.stringify({ email, code }) });
+  if (status !== 200) throw relayError(status, body, "Wrong or expired code.");
+  await writeSetting("remoteAccessAccountSecret", sealSecret(String(body.token)));
+  const account = body.account as RemoteAccessAccount;
+  accountCache = { at: Date.now(), account };
+  return account;
+}
+
+/** The signed-in account, read from the relay at most once a minute; null when signed out or the relay forgot the token. */
+export async function readAccount(fresh = false): Promise<RemoteAccessAccount | null> {
+  const token = await accountToken();
+  if (!token) return null;
+  if (!fresh && Date.now() - accountCache.at < 60_000) return accountCache.account;
+  const { status, body } = await relayCall("/relay/account", {}, token).catch(() => ({ status: 0, body: {} }));
+  if (status === 401) {
+    await writeSetting("remoteAccessAccountSecret", null);
+    accountCache = { at: Date.now(), account: null };
+  } else if (status === 200) {
+    accountCache = { at: Date.now(), account: body as unknown as RemoteAccessAccount };
+  }
+  return accountCache.account;
+}
+
+export async function signOutAccount() {
+  await writeSetting("remoteAccessAccountSecret", null);
+  accountCache = { at: Date.now(), account: null };
 }
 
 // --- containers ------------------------------------------------------------
@@ -207,20 +256,35 @@ export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
         enabled: apps.includes(s.appId),
       }))
     : [];
-  if (!name) return { enabled: false, name: null, domain: null, connected: false, error: null, apps: [] };
+  const account = await readAccount();
+  if (!name) return { enabled: false, name: null, domain: null, connected: false, error: null, apps: [], account };
 
   const domain = domainOf(name);
   const [frpc, caddy] = await Promise.all([isRunning(FRPC.name), isRunning(CADDY.name)]);
   const connected = frpc && caddy && (await answersFromOutside(domain));
-  const error = connected ? null : !frpc || !caddy ? "The tunnel is stopped on this server." : "The relay does not answer.";
-  return { enabled: true, name, domain, connected, error, apps: appList };
+  const error = connected
+    ? null
+    : account?.status === "expired"
+      ? "Your free trial has ended."
+      : !frpc || !caddy
+        ? "The tunnel is stopped on this server."
+        : "The relay does not answer.";
+  return { enabled: true, name, domain, connected, error, apps: appList, account };
 }
 
 export async function enableRemoteAccess(name: string): Promise<RemoteAccessStatus> {
   if ((await readRemoteAccess()).name) throw new RemoteAccessError("Remote access is already on.", 409);
   if (!NAME.test(name) || name.includes("--")) throw new RemoteAccessError("3 to 20 lowercase letters, digits or single dashes.");
-  const { status, body } = await relayCall("/relay/register", { method: "POST", body: JSON.stringify({ name }) });
-  if (status === 403 && body.error === "beta full") throw new RemoteAccessError("The beta is full.", 403, "beta_full");
+  const accountTok = await accountToken();
+  if (!accountTok) throw new RemoteAccessError("Sign in to homeio.me first.", 401, "signin_required");
+  const { status, body } = await relayCall("/relay/register", { method: "POST", body: JSON.stringify({ name }) }, accountTok);
+  if (status === 401) {
+    await signOutAccount();
+    throw new RemoteAccessError("Sign in to homeio.me again.", 401, "signin_required");
+  }
+  if (status === 402) throw new RemoteAccessError("Your free trial has ended. Choose a plan on homeio.me.", 402, "trial_ended");
+  if (status === 403 && body.error === "beta full") throw new RemoteAccessError("Remote access is full for now.", 403, "beta_full");
+  if (status === 409 && body.name) throw new RemoteAccessError(`This account already has ${String(body.name)}.${ZONE}.`, 409, "account_has_name");
   if (status !== 201) throw new RemoteAccessError(String(body.error ?? "The relay refused that name."), status === 409 ? 409 : 400);
 
   const token = String(body.token);

@@ -10,7 +10,43 @@ vi.mock("@/lib/server/modules/system/settings-store", () => ({
 vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({ listInstalledStacksFromDb: async () => [] }));
 vi.mock("@/lib/server/modules/integrations/app-gate", () => ({ clearAppGateCache: () => undefined }));
 
-const { caddyConfig, frpcConfig, isRemoteHost, remoteGateHosts } = await import("@/lib/server/modules/remote-access/service");
+const { caddyConfig, enableRemoteAccess, frpcConfig, isRemoteHost, readAccount, remoteGateHosts, verifyAccountSignIn } = await import(
+  "@/lib/server/modules/remote-access/service"
+);
+
+describe("homeio.me account", () => {
+  beforeEach(() => {
+    stored.remoteAccessJson = {};
+    stored.remoteAccessAccountSecret = null;
+    vi.unstubAllGlobals();
+  });
+
+  it("refuses to claim a name before signing in", async () => {
+    await expect(enableRemoteAccess("ahmed")).rejects.toMatchObject({ code: "signin_required", status: 401 });
+  });
+
+  it("keeps the account token from a verified code and sends it when claiming a name", async () => {
+    const account = { email: "a@b.co", status: "trial", plan: null, trialEnds: 1, accessUntil: 1, nameKeptUntil: 2 };
+    const calls: { url: string; auth: string | null }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, auth: new Headers(init.headers).get("Authorization") });
+      if (url.endsWith("/relay/auth/verify")) return Response.json({ token: "t".repeat(64), account });
+      if (url.endsWith("/relay/register")) return Response.json({ error: "trial ended" }, { status: 402 });
+      return Response.json({}, { status: 404 });
+    });
+    expect(await verifyAccountSignIn("a@b.co", "123456")).toEqual(account);
+    expect(stored.remoteAccessAccountSecret).toBe("t".repeat(64));
+    await expect(enableRemoteAccess("ahmed")).rejects.toMatchObject({ code: "trial_ended", status: 402 });
+    expect(calls.at(-1)).toEqual({ url: "https://api.homeio.me/relay/register", auth: `Bearer ${"t".repeat(64)}` });
+  });
+
+  it("forgets a token the relay no longer knows", async () => {
+    stored.remoteAccessAccountSecret = "x".repeat(64);
+    vi.stubGlobal("fetch", async () => Response.json({ error: "unknown token" }, { status: 401 }));
+    expect(await readAccount(true)).toBeNull();
+    expect(stored.remoteAccessAccountSecret).toBeNull();
+  });
+});
 
 describe("remote access", () => {
   beforeEach(() => {

@@ -34,6 +34,8 @@ export function StepFooter({
   onBack,
   onSkip,
   leading,
+  backLabel = "Back",
+  skipLabel = "Skip for now",
 }: {
   next: string;
   onNext: () => void;
@@ -42,6 +44,8 @@ export function StepFooter({
   onBack?: () => void;
   onSkip?: () => void;
   leading?: ReactNode;
+  backLabel?: string;
+  skipLabel?: string;
 }) {
   return (
     <div className={cn("flex flex-wrap items-center gap-2.5 pt-1", RISE_420)}>
@@ -54,13 +58,13 @@ export function StepFooter({
           className="flex h-[52px] items-center gap-2 rounded-full bg-window-control pr-5 pl-4 text-[15px] font-bold hover:bg-hover disabled:opacity-60"
         >
           <ChevronLeft className="size-4" strokeWidth={2.6} />
-          Back
+          {backLabel}
         </button>
       ) : null}
       <span className="flex-1" />
       {onSkip ? (
         <button type="button" onClick={onSkip} disabled={busy} className="h-[52px] rounded-full px-[18px] text-[15px] font-bold text-fg-2 hover:text-fg disabled:opacity-60">
-          Skip for now
+          {skipLabel}
         </button>
       ) : null}
       <button

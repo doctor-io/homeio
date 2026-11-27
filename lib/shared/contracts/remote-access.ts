@@ -19,6 +19,19 @@ export type RemoteAccessStatus = {
   /** Why it did not, in words for the dialog. */
   error: string | null;
   apps: RemoteAccessApp[];
+  /** The homeio.me account this server is signed in to, null when it is not. */
+  account: RemoteAccessAccount | null;
+};
+
+/** A homeio.me account, as the relay describes it. Dates are unix ms. */
+export type RemoteAccessAccount = {
+  email: string;
+  status: "trial" | "active" | "expired";
+  plan: "monthly" | "yearly" | "founder" | null;
+  trialEnds: number;
+  accessUntil: number;
+  /** After access ends the name stays reserved until then. */
+  nameKeptUntil: number;
 };
 
 export type RemoteAccessNameCheck = {

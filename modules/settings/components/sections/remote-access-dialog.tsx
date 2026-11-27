@@ -7,7 +7,7 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Copy, ExternalLink } from "@/components/icons/platform-icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import type { RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 import { Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
 
@@ -51,9 +51,18 @@ function Step({ state, title, hint }: { state: "done" | "busy" | "todo" | "bad";
   );
 }
 
-const Beta = () => <span className={cn(TAG, "bg-accent-soft text-accent-ink")}>Beta</span>;
+const ACCOUNT_PAGE = "https://homeio.me/account";
+const DAY = 86_400_000;
+const dateOf = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
-/** Boards CRemote_setup / connecting / on / error / full. */
+/** Trial, Premium, or Beta for a name claimed before accounts. */
+function PlanTag({ account }: { account: RemoteAccessAccount | null }) {
+  const days = account ? Math.max(0, Math.ceil((account.accessUntil - Date.now()) / DAY)) : 0;
+  const text = !account ? "Beta" : account.status === "trial" ? `Trial · ${days} ${days === 1 ? "day" : "days"} left` : "Premium";
+  return <span className={cn(TAG, "bg-accent-soft text-accent-ink")}>{text}</span>;
+}
+
+/** Boards CRemote_setup / connecting / on / trial / paused / error / full. */
 export function RemoteAccessDialog({
   twoFactorOn,
   onOpenChange,
@@ -86,14 +95,25 @@ export function RemoteAccessDialog({
   const enable = useMutation({
     mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "POST", body: { name: name.trim().toLowerCase() } }),
     onSuccess: (data) => (save(data), setStarting(true)),
-    onError: (error) => setFull(errorText(error) === "The beta is full."),
+    onError: (error) => setFull(errorText(error) === "Remote access is full for now."),
   });
   const restart = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "PUT" }), onSuccess: save });
   const disable = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "DELETE" }), onSuccess: save });
   const apps = useMutation({ mutationFn: (ids: string[]) => apiJson<RemoteAccessStatus>(URL, { method: "PATCH", body: { apps: ids } }), onSuccess: save });
 
   const data = status.data;
-  const view = full ? "full" : !data?.enabled ? "setup" : data.connected ? "on" : starting ? "connecting" : "error";
+  const account = data?.account ?? null;
+  const view = full
+    ? "full"
+    : !data?.enabled
+      ? "setup"
+      : account?.status === "expired"
+        ? "paused"
+        : data.connected
+          ? "on"
+          : starting
+            ? "connecting"
+            : "error";
   useEffect(() => {
     if (data?.connected) setStarting(false);
   }, [data?.connected]);
@@ -110,8 +130,8 @@ export function RemoteAccessDialog({
             <DialogHeader className="flex-row items-center gap-3.5 pr-10">
               <HomeioIcon name="language" size={56} />
               <span className="flex flex-col gap-1">
-                <span className="flex items-center gap-2.5"><DialogTitle>Remote access</DialogTitle><Beta /></span>
-                <DialogDescription>Open homeio from anywhere at your own address. No port to open, no account to create.</DialogDescription>
+                <span className="flex items-center gap-2.5"><DialogTitle>Remote access</DialogTitle><PlanTag account={account} /></span>
+                <DialogDescription>Open homeio from anywhere at your own address. No port to open.</DialogDescription>
               </span>
             </DialogHeader>
             <label className="flex flex-col gap-2 text-[14px] font-extrabold">
@@ -167,7 +187,9 @@ export function RemoteAccessDialog({
             ) : null}
             {enable.error && !full ? <Notice tone="bad">{errorText(enable.error)}</Notice> : null}
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="grow text-[13px] font-semibold text-fg-2">Free during the beta. It may change or stop.</span>
+              <span className="grow text-[13px] font-semibold text-fg-2">
+                {account ? `Signed in to homeio.me as ${account.email}.` : "Needs a homeio.me account: free for 30 days, then 4.99 € a month or 39 € a year."}
+              </span>
               <button type="button" className={SECONDARY_BUTTON} onClick={close}>Cancel</button>
               <button type="button" className={PRIMARY_BUTTON} disabled={!nameOk || enable.isPending} onClick={() => enable.mutate()}>
                 {enable.isPending ? "Turning on…" : "Turn on"}
@@ -205,11 +227,20 @@ export function RemoteAccessDialog({
                 <span className="flex flex-wrap items-center gap-2.5">
                   <DialogTitle>Remote access</DialogTitle>
                   <span className={cn(TAG, "bg-ok-soft text-ok-ink")}><span className="size-2 rounded-full bg-[#22C55E]" />Connected</span>
-                  <Beta />
+                  <PlanTag account={account} />
                 </span>
                 <DialogDescription>Open homeio at this address from any browser or the Homeio app.</DialogDescription>
               </span>
             </DialogHeader>
+            {account?.status === "trial" ? (
+              <div className="flex items-center gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
+                <span className="flex grow flex-col gap-0.5">
+                  <span className="text-[15px] font-extrabold">Your free trial ends on {dateOf(account.accessUntil).replace(/ \d{4}$/, "")}</span>
+                  <span className="text-fg-2">Then 4.99 € a month or 39 € a year. Homeio stays free and open source: Premium pays for the relay.</span>
+                </span>
+                <a className={cn(PRIMARY_BUTTON, "inline-flex h-10 items-center self-center")} href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">Choose a plan</a>
+              </div>
+            ) : null}
             <div className="flex items-center gap-2.5">
               <span className="flex h-12 min-w-0 grow items-center truncate rounded-[14px] border border-line px-4 font-mono text-[15px]">https://{data.domain}</span>
               <button type="button" className={SECONDARY_BUTTON} onClick={() => void navigator.clipboard?.writeText(`https://${data.domain}`)}>Copy</button>
@@ -301,6 +332,56 @@ export function RemoteAccessDialog({
               <button type="button" className={PRIMARY_BUTTON} disabled={restart.isPending} onClick={() => restart.mutate()}>
                 {restart.isPending ? "Trying…" : "Try now"}
               </button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "paused" && data && account ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center gap-2.5">
+                  <DialogTitle>Remote access</DialogTitle>
+                  <span className={cn(TAG, "bg-warn-soft text-warn-ink")}><span className="size-2 rounded-full bg-[#F59E0B]" />Paused</span>
+                </span>
+                <DialogDescription>
+                  Your free trial ended on {dateOf(account.accessUntil).replace(/ \d{4}$/, "")}. {data.domain} no longer opens from outside. At home, nothing changes.
+                </DialogDescription>
+              </span>
+            </DialogHeader>
+            <ul className={LIST}>
+              <li className={ITEM}>
+                <HomeioIcon name="secret-key" size={32} />
+                <span className="flex min-w-0 grow flex-col">
+                  <span className="text-[15px] font-extrabold">{data.domain} is kept for you</span>
+                  <span className="text-[13px] font-semibold text-fg-2">Until {dateOf(account.nameKeptUntil)}, then the name is released</span>
+                </span>
+              </li>
+              <li className={ITEM}>
+                <HomeioIcon name="router" size={32} />
+                <span className="flex min-w-0 grow flex-col">
+                  <span className="text-[15px] font-extrabold">Your settings stay here</span>
+                  <span className="text-[13px] font-semibold text-fg-2">
+                    {enabledApps.length
+                      ? `Choose a plan and ${data.apps.filter((app) => app.enabled).map((app) => app.name).join(" and ")} open from outside again`
+                      : "Choose a plan and Homeio opens from outside again"}
+                  </span>
+                </span>
+              </li>
+            </ul>
+            <div className="flex gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[15px] font-extrabold">4.99 € a month or 39 € a year</span>
+                <span className="text-fg-2">Homeio is free and open source. Premium pays for the relay and keeps the project going.</span>
+              </span>
+            </div>
+            {disable.error ? <Notice tone="bad">{errorText(disable.error)}</Notice> : null}
+            <div className="flex items-center gap-2.5">
+              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>Turn off</button>
+              <span className="grow" />
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Close</button>
+              <a className={cn(PRIMARY_BUTTON, "inline-flex items-center")} href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">Choose a plan</a>
             </div>
           </>
         ) : null}

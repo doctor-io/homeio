@@ -267,6 +267,13 @@
       "when": 1793800000000,
       "tag": "0038_update_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1793900000000,
+      "tag": "0039_remote_access_account",
+      "breakpoints": true
     }
   ]
 }

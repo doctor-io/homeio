@@ -10,6 +10,8 @@ import { RestoreStep, RestoringStep, type StartedRestore } from "@/modules/onboa
 import { AppsStep, BackupStep, DoneArt, DoneStep, doneLead } from "@/modules/onboarding/components/first-run/finish-steps";
 import {
   INSTALLING_COPY,
+  type RemoteView,
+  remoteCopy,
   NUMBERED,
   PEEKS,
   copyFor,
@@ -139,6 +141,8 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<StartedRestore | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [remoteView, setRemoteView] = useState<{ view: RemoteView; email: string; domain: string }>({ view: "pick", email: "", domain: "" });
+  const onRemoteView = useCallback((view: RemoteView, ctx: { email: string; domain: string }) => setRemoteView({ view, ...ctx }), []);
 
   const move = useCallback((to: FirstRunStep, way: "forward" | "backward") => {
     setDirection(way);
@@ -186,7 +190,8 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
   }, [onFinished]);
 
   const baseCopy = copyFor(step, version);
-  const copy = step === "apps" && installing ? { ...baseCopy, ...INSTALLING_COPY } : baseCopy;
+  const remoteOverride = step === "remote" ? remoteCopy(remoteView.view, remoteView) : null;
+  const copy = step === "apps" && installing ? { ...baseCopy, ...INSTALLING_COPY } : remoteOverride ? { ...baseCopy, ...remoteOverride } : baseCopy;
   const n = step === "intro" ? -1 : NUMBERED.indexOf(step);
   const prev = previousStep(step);
   const next = nextStep(step);
@@ -223,10 +228,10 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
     );
   if (step === "time")
     body = <TimeStep next={copy.next} onDone={(patch, saved) => advance(patch, saved)} />;
-  if (step === "remote") body = <RemoteStep onBack={back} onDone={(patch) => advance(patch)} />;
+  if (step === "remote") body = <RemoteStep onBack={back} onDone={(patch) => advance(patch)} onView={onRemoteView} />;
   if (step === "twofactor") body = <TwoFactorStep onBack={back} onDone={(patch) => advance(patch)} />;
   if (step === "phone") body = <PhoneStep onBack={back} onDone={(patch) => advance(patch)} />;
-  if (step === "apps") body = <AppsStep onBack={back} onDone={(patch) => advance(patch)} onInstalling={setInstalling} />;
+  if (step === "apps") body = <AppsStep onBack={back} onDone={(patch) => advance(patch)} onInstalling={setInstalling} remoteDomain={answers.remoteDomain} />;
   if (step === "backup") body = <BackupStep onBack={back} onDone={(patch) => advance(patch)} />;
   if (step === "done") body = <DoneStep answers={answers} onOpen={open} />;
 

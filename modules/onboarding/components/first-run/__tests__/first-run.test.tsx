@@ -119,7 +119,7 @@ describe("first run", () => {
   it("stays on a step the server didn't record, and says why", async () => {
     failStep = true;
     renderFirstRun({ resume: { status: "pending", step: 2, timezone: null, defaultStorageRoot: null, completedAt: null } });
-    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now, home only" }));
     expect(await screen.findByText("Database is down")).toBeTruthy();
     expect(currentCard()).toBe("Reach Homeio from anywhere");
   });

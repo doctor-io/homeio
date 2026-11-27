@@ -20,3 +20,11 @@ describe("starterInstall", () => {
     expect(starterInstall(op("error", "failed", 100))).toMatchObject({ state: "failed" });
   });
 });
+
+describe("remoteAppHost", () => {
+  it("builds the app address the way the server does", async () => {
+    const { remoteAppHost } = await import("@/modules/onboarding/components/first-run/first-run-model");
+    expect(remoteAppHost("home-assistant", "ahmed.homeio.me")).toBe("home-assistant.ahmed.homeio.me");
+    expect(remoteAppHost("AdGuard_Home!", "ahmed.homeio.me")).toBe("adguard-home.ahmed.homeio.me");
+  });
+});

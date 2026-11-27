@@ -4,7 +4,7 @@ import { AppTile } from "@/components/icons/homeio-icon";
 import { Check, Clock } from "@/components/icons/platform-icons";
 import type { StoreAppSummary } from "@/lib/shared/contracts/apps";
 import { cn } from "@/lib/utils";
-import { starterInstall, type FirstRunAnswers, type StarterInstall } from "@/modules/onboarding/components/first-run/first-run-model";
+import { remoteAppHost, starterInstall, type FirstRunAnswers, type StarterInstall } from "@/modules/onboarding/components/first-run/first-run-model";
 import { fetchStoreOperationSnapshot } from "@/modules/apps/hooks/useStoreOperation";
 import { ChoiceCard, RISE_340, StepError, StepFooter, errorMessage } from "@/modules/onboarding/components/first-run/wizard-parts";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -38,16 +38,20 @@ export function AppsStep({
   onBack,
   onDone,
   onInstalling,
+  remoteDomain,
 }: {
   onBack: () => void;
   onDone: (answers: FirstRunAnswers | null) => Promise<void>;
   onInstalling: (installing: boolean) => void;
+  /** Set when step 3 turned on <name>.homeio.me: each picked app can be opened from outside. */
+  remoteDomain?: string;
 }) {
   const [apps, setApps] = useState<StoreAppSummary[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tracked, setTracked] = useState<Record<string, Tracked> | null>(null);
+  const [exposed, setExposed] = useState<string[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,6 +103,15 @@ export function AppsStep({
       } catch (reason) {
         next[app.id] = { operationId: null, install: { state: "failed", status: errorMessage(reason, "Couldn’t start"), percent: 100 } };
       }
+    }
+    const outside = exposed.filter((id) => picked.includes(id));
+    if (remoteDomain && outside.length) {
+      // Stored now; each app answers at its address once it is installed.
+      await fetch("/api/v1/settings/remote-access", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ apps: outside }),
+      }).catch(() => undefined);
     }
     setTracked(next);
     setBusy(false);
@@ -155,6 +168,39 @@ export function AppsStep({
             ))}
           </div>
         )}
+        {remoteDomain && picked.length ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-bold">
+              Open from outside <span className="font-semibold text-fg-2">· off until you turn it on, always behind your sign-in</span>
+            </span>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {(apps ?? [])
+                .filter((app) => picked.includes(app.id))
+                .map((app) => {
+                  const on = exposed.includes(app.id);
+                  return (
+                    <div key={app.id} className="flex min-h-14 items-center gap-2.5 rounded-[18px] bg-hover px-3.5">
+                      <AppTile src={app.logoUrl} size={26} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="text-sm font-extrabold">{app.name}</span>
+                        <span className="truncate font-mono text-xs text-fg-2">{remoteAppHost(app.id, remoteDomain)}</span>
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={on}
+                        aria-label={`Open ${app.name} from outside`}
+                        onClick={() => setExposed((current) => (on ? current.filter((id) => id !== app.id) : [...current, app.id]))}
+                        className={cn("flex h-[26px] w-11 shrink-0 rounded-full p-[3px]", on ? "justify-end bg-accent-fill" : "justify-start bg-line-strong")}
+                      >
+                        <span className="size-5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.25)]" />
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        ) : null}
         {error ? <StepError>{error}</StepError> : null}
       </div>
       <StepFooter
