@@ -188,9 +188,10 @@ function AppsWidget({ onOpen }: { onOpen: () => void }) {
         </span>
       </span>
       {shown.length > 0 ? (
-        <span className="flex justify-between">
+        // Five fixed slots: two apps sit on the left, not pushed to both edges.
+        <span className="grid grid-cols-5">
           {shown.map(({ app, view }) => (
-            <span key={app.id} className="flex min-w-14 flex-col items-center gap-1.5">
+            <span key={app.id} className="flex min-w-0 flex-col items-center gap-1.5">
               <span className="relative">
                 <AppTile src={app.logoUrl} size={46} lift />
                 <span
@@ -201,7 +202,7 @@ function AppsWidget({ onOpen }: { onOpen: () => void }) {
                   )}
                 />
               </span>
-              <span className="max-w-16 truncate text-xs font-semibold">{app.name}</span>
+              <span className="max-w-full truncate text-xs font-semibold">{app.name}</span>
             </span>
           ))}
         </span>
