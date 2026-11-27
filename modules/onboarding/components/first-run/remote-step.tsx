@@ -308,8 +308,8 @@ export function RemoteStep({
                 aria-label="Name"
                 value={name}
                 onChange={(event) => setName(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 20))}
-                className="w-0 min-w-[3ch] flex-1 bg-transparent font-mono text-base outline-none"
-                style={{ maxWidth: `${Math.max(name.length, 3) + 1}ch` }}
+                className="bg-transparent font-mono text-base outline-none"
+                style={{ width: `${Math.max(name.length, 3)}ch` }}
               />
               <span className="flex-1 font-mono text-base text-fg-2">.homeio.me</span>
               {tag ? (
@@ -340,7 +340,7 @@ export function RemoteStep({
   const rows: { label: string; detail: string; state: "done" | "now" | "later" | "fail" }[] = [
     { label: "Account verified", detail: email || account?.email || "", state: "done" },
     { label: "Name reserved", detail: shownDomain, state: shown === "reserving" ? "now" : shown === "failed" && !domain ? "fail" : "done" },
-    { label: "Certificate issued", detail: "Kept on this server", state: shown === "on" ? "done" : shown === "certificate" ? "now" : shown === "failed" && domain ? "fail" : "later" },
+    { label: "Certificate issued", detail: shown === "failed" ? "No answer from outside" : "Kept on this server", state: shown === "on" ? "done" : shown === "certificate" ? "now" : shown === "failed" && domain ? "fail" : "later" },
     { label: "Reachable from outside", detail: shown === "on" ? "Checked from outside" : "", state: shown === "on" ? "done" : "later" },
   ];
   return (

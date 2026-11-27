@@ -76,8 +76,14 @@ let accountCache: { at: number; account: RemoteAccessAccount | null } = { at: 0,
 
 const accountToken = async () => openSecret(await readSetting("remoteAccessAccountSecret"));
 
+/** The relay answers in lower case ("wrong or expired code"); the dialogs show sentences. */
+const sentence = (text: string) => {
+  const t = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+};
+
 function relayError(status: number, body: Record<string, unknown>, fallback: string) {
-  return new RemoteAccessError(String(body.error ?? fallback), status === 429 ? 429 : status >= 500 ? 502 : 400);
+  return new RemoteAccessError(sentence(String(body.error ?? fallback)), status === 429 ? 429 : status >= 500 ? 502 : 400);
 }
 
 /** Emails a 6-digit code to sign this server in to homeio.me. */
@@ -285,7 +291,7 @@ export async function enableRemoteAccess(name: string): Promise<RemoteAccessStat
   if (status === 402) throw new RemoteAccessError("Your free trial has ended. Choose a plan on homeio.me.", 402, "trial_ended");
   if (status === 403 && body.error === "beta full") throw new RemoteAccessError("Remote access is full for now.", 403, "beta_full");
   if (status === 409 && body.name) throw new RemoteAccessError(`This account already has ${String(body.name)}.${ZONE}.`, 409, "account_has_name");
-  if (status !== 201) throw new RemoteAccessError(String(body.error ?? "The relay refused that name."), status === 409 ? 409 : 400);
+  if (status !== 201) throw new RemoteAccessError(sentence(String(body.error ?? "The relay refused that name.")), status === 409 ? 409 : 400);
 
   const token = String(body.token);
   await writeSetting("remoteAccessTokenSecret", sealSecret(token));
