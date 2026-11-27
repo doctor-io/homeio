@@ -1113,7 +1113,8 @@ server {
 
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
-    proxy_intercept_errors on;
+    # error_page covers nginx's own 502 when Homeio is down. Upstream errors pass
+    # through untouched, so an API's JSON reason (a 502 from the relay) reaches the page.
 
     error_page 502 503 504 /__homeio_unavailable.html;
 

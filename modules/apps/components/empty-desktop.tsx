@@ -8,7 +8,9 @@ import { appWebUrl, pickStarters } from "@/modules/apps/components/store/store-m
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
 import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
-import { useMemo } from "react";
+import { queryKeys } from "@/lib/shared/query-keys";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 
 /** "Brand-new server, nothing installed": a first handful of apps, right on the desktop. */
 export function EmptyDesktop({
@@ -29,6 +31,14 @@ export function EmptyDesktop({
     [catalog?.apps.length],
   );
   const shown = starters.map((app) => catalog?.apps.find((entry) => entry.id === app.id) ?? app);
+  // Setup can leave installs running that this page didn't start, so it never hears
+  // them finish: re-read the installed list while the card is up.
+  // ponytail: 10 s poll while empty; an "active operations" feed would make it instant.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const timer = setInterval(() => void queryClient.invalidateQueries({ queryKey: queryKeys.installedApps }), 10_000);
+    return () => clearInterval(timer);
+  }, [queryClient]);
   const name = user?.username ? user.username.charAt(0).toUpperCase() + user.username.slice(1) : null;
   const free = metrics?.storage ? formatBytesCompact(metrics.storage.availableBytes, 0) : null;
 
