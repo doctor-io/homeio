@@ -88,6 +88,14 @@ export function RemoteStep({
     return () => clearTimeout(timer);
   }, [resendIn]);
 
+  // Pre-fills the first free name built from the username (user, user-home, user2…); never over what they typed.
+  useEffect(() => {
+    if (view !== "name") return;
+    void readData<{ suggestion: string | null }>(`${API}/name`).then((result) => {
+      if (result?.suggestion) setName((typed) => typed || result.suggestion!);
+    });
+  }, [view]);
+
   // Availability, checked a moment after typing stops.
   useEffect(() => {
     setCheck(null);

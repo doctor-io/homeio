@@ -70,6 +70,16 @@ export async function checkName(name: string): Promise<RemoteAccessNameCheck> {
   return body as RemoteAccessNameCheck;
 }
 
+/** The first free name among user, user-home, user2…user5, to pre-fill the setup step; null when none is free. */
+export async function suggestName(username: string) {
+  const base = username.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 15).replace(/-+$/, "");
+  if (!base) return null;
+  for (const name of [base, `${base}-home`, `${base}2`, `${base}3`, `${base}4`, `${base}5`]) {
+    if ((await checkName(name).catch(() => null))?.available) return name;
+  }
+  return null;
+}
+
 // --- homeio.me account ------------------------------------------------------
 
 let accountCache: { at: number; account: RemoteAccessAccount | null } = { at: 0, account: null };
@@ -252,6 +262,7 @@ async function answersFromOutside(domain: string) {
 
 export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
   const { name, apps } = await readRemoteAccess();
+  if (name && Date.now() - reportedAt > 3_600_000) void reportToRelay(); // picks up a new version after an update
   const stacks = (await listInstalledStacksFromDb().catch(() => [])).filter((s) => s.status === "installed" && s.webUiPort);
   const appList = name
     ? stacks.map((s) => ({
@@ -278,6 +289,23 @@ export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
   return { enabled: true, name, domain, connected, error, apps: appList, account };
 }
 
+let reportedAt = 0;
+
+/** Tells the relay this version and the apps open from outside, shown on homeio.me/account. Best effort. */
+async function reportToRelay() {
+  reportedAt = Date.now();
+  const { name, apps } = await readRemoteAccess();
+  const token = openSecret(await readSetting("remoteAccessTokenSecret"));
+  if (!name || !token) return;
+  const stacks = await listInstalledStacksFromDb().catch(() => []);
+  const appNames = apps.map((id) => {
+    const stack = stacks.find((s) => s.appId === id);
+    return stack?.displayName || stack?.templateName || id;
+  });
+  const body = JSON.stringify({ version: process.env.NEXT_PUBLIC_APP_VERSION, apps: appNames });
+  await relayCall("/relay/me", { method: "POST", body }, token).catch(() => null);
+}
+
 export async function enableRemoteAccess(name: string): Promise<RemoteAccessStatus> {
   if ((await readRemoteAccess()).name) throw new RemoteAccessError("Remote access is already on.", 409);
   if (!NAME.test(name) || name.includes("--")) throw new RemoteAccessError("3 to 20 lowercase letters, digits or single dashes.");
@@ -299,6 +327,7 @@ export async function enableRemoteAccess(name: string): Promise<RemoteAccessStat
   clearAppGateCache();
   health = { at: 0, ok: false };
   await startContainers(name, token);
+  void reportToRelay();
   logServerAction({ level: "info", layer: "service", action: "remote-access.enable", status: "success", message: `Remote access on as ${domainOf(name)}` });
   return getRemoteAccessStatus();
 }
@@ -318,6 +347,7 @@ export async function setRemoteAccessApps(appIds: string[]): Promise<RemoteAcces
   if (!name) throw new RemoteAccessError("Remote access is off.", 409);
   await writeSetting("remoteAccessJson", { name, apps: [...new Set(appIds.filter((id) => typeof id === "string"))] });
   clearAppGateCache();
+  void reportToRelay();
   return getRemoteAccessStatus();
 }
 
