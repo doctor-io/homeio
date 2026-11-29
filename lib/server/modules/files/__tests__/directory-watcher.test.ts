@@ -10,6 +10,8 @@ import {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, WATCH_DEBOUNCE_MS + 250));
 // File events can arrive late on a loaded machine (macOS FSEvents): wait for the first call, then settle.
+// macOS starts FSEvents asynchronously: a write in the first moments after watching can be missed.
+const armed = () => new Promise((resolve) => setTimeout(resolve, 200));
 const firstCall = (fn: ReturnType<typeof vi.fn>) => vi.waitFor(() => expect(fn).toHaveBeenCalled(), { timeout: 3000 });
 
 describe("directory watcher", () => {
@@ -27,6 +29,7 @@ describe("directory watcher", () => {
     const onChange = vi.fn();
     const stop = watchDirectory(folder, onChange);
     expect(stop).not.toBeNull();
+    await armed();
 
     await Promise.all(["a", "b", "c", "d"].map((name) => writeFile(path.join(folder, name), name)));
     await firstCall(onChange);
@@ -44,6 +47,7 @@ describe("directory watcher", () => {
     const stopSecond = watchDirectory(folder, second);
     expect(watchedDirectoryCount()).toBe(before + 1);
 
+    await armed();
     await writeFile(path.join(folder, "x"), "x");
     await firstCall(first);
     await firstCall(second);

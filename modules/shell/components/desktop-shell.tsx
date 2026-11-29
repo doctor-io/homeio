@@ -721,6 +721,11 @@ function DesktopShellInner() {
               editing={editingHome}
               order={appearance.desktopAppOrder}
               onReorder={(desktopAppOrder) => updateAppearance({ desktopAppOrder })}
+              onOpenApp={(target, tab) => {
+                setAppWindowTarget({ target, tab });
+                openWindow("app");
+              }}
+              onOpenTerminal={({ containerName }) => openContainerTerminal(containerName)}
             />
           ) : null}
           {appearance.widgetsEnabled ? (

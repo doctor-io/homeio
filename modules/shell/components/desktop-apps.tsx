@@ -3,7 +3,13 @@
 import { AppTile } from "@/components/icons/homeio-icon";
 import { orderBy } from "@/lib/desktop/appearance";
 import { cn } from "@/lib/utils";
-import { useAppGridController } from "@/modules/apps/components/app-grid-controller";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
+import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
+import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
+import {
+  AppMenuContent,
+  useAppMenu,
+} from "@/modules/shell/components/app-menu";
 import { itemView } from "@/modules/shell/components/launcher";
 import { useReorder } from "@/hooks/useReorder";
 
@@ -15,23 +21,33 @@ const CELL = 128;
  * 1100px) the tiles share their top line; alone, the block sits in the upper
  * third. It is as wide as its first row, up to 8 columns (11 without widgets),
  * and later rows start at its left edge so icons don't shift when one is added.
- * In "Edit home screen" the icons wiggle and drag into a new order.
+ * In "Edit home screen" the icons wiggle and drag into a new order; otherwise a
+ * right-click opens the same app menu as the launcher.
  */
 export function DesktopApps({
   beside,
   editing,
   order,
   onReorder,
+  onOpenApp,
+  onOpenTerminal,
 }: {
   beside: boolean;
   editing: boolean;
   order: string[];
   onReorder: (order: string[]) => void;
+  onOpenApp: (target: AppActionTarget, tab: AppWindowTab) => void;
+  onOpenTerminal: (target: AppActionTarget) => void;
 }) {
-  const { apps, openDashboardForApp } = useAppGridController({});
+  const menu = useAppMenu({ onOpenApp, onOpenTerminal });
+  const { apps, openDashboardForApp } = menu.controller;
   const sorted = orderBy(apps, order, (app) => app.id);
-  const reorder = useReorder(sorted.map((app) => app.id), onReorder, editing);
-  if (apps.length === 0) return null;
+  const reorder = useReorder(
+    sorted.map((app) => app.id),
+    onReorder,
+    editing,
+  );
+  if (apps.length === 0) return menu.dialogs;
   const byId = new Map(sorted.map((app) => [app.id, app]));
   const cols = Math.min(apps.length, beside ? 8 : 11);
 
@@ -54,48 +70,74 @@ export function DesktopApps({
           if (!app) return null;
           const Fallback = app.icon;
           const lifted = reorder.dragging === id;
+          const view = itemView(app);
           return (
-            <button
-              key={id}
-              type="button"
-              aria-label={editing ? `Move ${app.name}` : `Open ${app.name}`}
-              onClick={editing ? undefined : () => void openDashboardForApp(app)}
-              {...reorder.itemProps(id)}
-              className={cn(
-                "flex min-w-0 flex-col items-center gap-2 rounded-[20px] py-2",
-                editing && "cursor-grab",
-                editing && !lifted && (index % 2 ? "animate-homeio-jiggle-alt" : "animate-homeio-jiggle"),
-              )}
-            >
-              <span className="relative">
-                {lifted ? (
-                  // Where it will land: the gap from the "dragging an icon" board.
-                  <span className="block size-[76px] rounded-[23px] border-2 border-dashed border-white/80 bg-white/15" />
-                ) : (
-                  <AppTile
-                    src={app.logoUrl}
-                    size={76}
-                    lift={!editing}
-                    className="shadow-[0_4px_14px_rgba(40,24,8,0.14)]"
-                    fallback={<Fallback className="size-10 text-fg-2" />}
-                  />
-                )}
-                {!lifted && itemView(app).attention ? (
-                  <span aria-hidden className="absolute -right-[3px] -bottom-[3px] size-3.5 rounded-full border-[2.5px] border-white bg-warn" />
-                ) : null}
-              </span>
-              <span
-                className={cn(
-                  "max-w-full truncate rounded-[10px] px-[9px] py-0.5 text-[13px] font-bold text-fg",
-                  lifted ? "invisible" : "bg-glass-strong backdrop-blur-md",
-                )}
-              >
-                {app.name}
-              </span>
-            </button>
+            <ContextMenu key={id}>
+              <ContextMenuTrigger asChild disabled={editing}>
+                <button
+                  type="button"
+                  aria-label={editing ? `Move ${app.name}` : `Open ${app.name}`}
+                  onClick={
+                    editing ? undefined : () => void openDashboardForApp(app)
+                  }
+                  {...reorder.itemProps(id)}
+                  className={cn(
+                    "flex min-w-0 flex-col items-center gap-2 rounded-[20px] py-2",
+                    editing && "cursor-grab",
+                    editing &&
+                      !lifted &&
+                      (index % 2
+                        ? "animate-homeio-jiggle-alt"
+                        : "animate-homeio-jiggle"),
+                  )}
+                >
+                  <span className="relative">
+                    {lifted ? (
+                      // Where it will land: the gap from the "dragging an icon" board.
+                      <span className="block size-[76px] rounded-[23px] border-2 border-dashed border-white/80 bg-white/15" />
+                    ) : (
+                      <AppTile
+                        src={app.logoUrl}
+                        size={76}
+                        lift={!editing}
+                        className="shadow-[0_4px_14px_rgba(40,24,8,0.14)]"
+                        fallback={<Fallback className="size-10 text-fg-2" />}
+                      />
+                    )}
+                    {!lifted && view.attention ? (
+                      <span
+                        aria-hidden
+                        className="absolute -right-[3px] -bottom-[3px] size-3.5 rounded-full border-[2.5px] border-white bg-warn"
+                      />
+                    ) : null}
+                  </span>
+                  <span
+                    className={cn(
+                      "max-w-full truncate rounded-[10px] px-[9px] py-0.5 text-[13px] font-bold text-fg",
+                      lifted ? "invisible" : "bg-glass-strong backdrop-blur-md",
+                    )}
+                  >
+                    {app.name}
+                  </span>
+                </button>
+              </ContextMenuTrigger>
+              <AppMenuContent
+                app={app}
+                label={
+                  app.updateAvailable && view.tone === "ok"
+                    ? "Update ready"
+                    : view.label
+                }
+                tone={view.tone}
+                busy={menu.isBusy(app)}
+                pinned={menu.pinnedApps.includes(app.id)}
+                onAction={(action) => menu.run(app, action)}
+              />
+            </ContextMenu>
           );
         })}
       </nav>
+      {menu.dialogs}
     </div>
   );
 }
