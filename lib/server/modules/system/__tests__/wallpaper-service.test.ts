@@ -35,6 +35,7 @@ describe("wallpaper service", () => {
     expect(wallpaperThumbSrc("/images/7.jpg")).toBe("/images/thumbs/7.webp");
 
     expect(await deleteCustomWallpaper(name)).toBe(true);
+    expect(await readCustomWallpaper(name, true)).toBeNull();
     expect(await listCustomWallpapers()).toEqual([]);
   });
 

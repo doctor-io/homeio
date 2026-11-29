@@ -1,9 +1,12 @@
 "use client";
 
 import { wallpaperThumbSrc, type AccentColorOption, type AppearanceSettings, type DesktopTheme, type WallpaperOption } from "@/lib/desktop/appearance";
+import { Plus } from "@/components/icons/platform-icons";
 import { useCustomWallpapers } from "@/hooks/useCustomWallpapers";
 import { cn } from "@/lib/utils";
 import { Card, CardGrid, Row, RowSwitch } from "@/modules/settings/components/settings-parts";
+import { useRef } from "react";
+import { toast } from "sonner";
 
 const THEMES: { value: DesktopTheme; label: string; src: string; card: string }[] = [
   { value: "light", label: "Light", src: "/images/wallpaper-light.jpg", card: "rgba(255, 255, 255, 0.86)" },
@@ -38,8 +41,17 @@ export function AppearanceSection({
   accentOptions: AccentColorOption[];
   onAppearanceChange: (patch: Partial<AppearanceSettings>) => void;
 }) {
-  // Photos uploaded from the desktop's right-click menu, newest first.
-  const uploaded: WallpaperOption[] = useCustomWallpapers().wallpapers.map((src, index, all) => ({
+  // Photos uploaded here or from the desktop's right-click menu, newest first.
+  const custom = useCustomWallpapers();
+  const fileRef = useRef<HTMLInputElement>(null);
+  async function upload(file: File) {
+    try {
+      onAppearanceChange({ wallpaper: await custom.upload.mutateAsync(file) });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn’t use that photo");
+    }
+  }
+  const uploaded: WallpaperOption[] = custom.wallpapers.map((src, index, all) => ({
     id: src,
     name: `Your photo ${all.length - index}`,
     src,
@@ -97,6 +109,27 @@ export function AppearanceSection({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                aria-label="Your own photo"
+                title="Your own photo: JPEG, PNG, WebP or AVIF up to 10 MB"
+                disabled={custom.upload.isPending}
+                onClick={() => fileRef.current?.click()}
+                className="flex h-[60px] w-[92px] shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-line-strong text-link disabled:opacity-60"
+              >
+                {custom.upload.isPending ? <span className="text-[12px] font-bold">Uploading…</span> : <Plus className="size-[22px]" strokeWidth={2.4} />}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void upload(file);
+                }}
+              />
             </div>
           </div>
           <div className="flex flex-col gap-2.5">

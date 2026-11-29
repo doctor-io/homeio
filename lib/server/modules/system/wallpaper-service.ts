@@ -11,6 +11,10 @@ export const WALLPAPER_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const WALLPAPER_MAX_WIDTH = 2560;
 const WALLPAPER_WEBP_QUALITY = 80;
 const WALLPAPER_NAME = /^[0-9a-f-]{36}\.webp$/;
+const THUMB_DIRECTORY = ".thumbs";
+
+/** The 384px version pickers show, so a grid of photos stays light. */
+const makeThumb = (image: Buffer) => sharp(image).resize({ width: 384 }).webp({ quality: 72 }).toBuffer();
 
 function wallpaperDirectory() {
   // Inside the stacks root, not beside it: in Docker that root is the /stacks
@@ -30,6 +34,8 @@ export async function saveCustomWallpaper(input: Buffer) {
   const directory = wallpaperDirectory();
   await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, name), output);
+  await mkdir(path.join(directory, THUMB_DIRECTORY), { recursive: true });
+  await writeFile(path.join(directory, THUMB_DIRECTORY, name), await makeThumb(output));
   return `${CUSTOM_WALLPAPER_PATH_PREFIX}${name}`;
 }
 
@@ -49,6 +55,7 @@ export async function deleteCustomWallpaper(name: string) {
   if (!WALLPAPER_NAME.test(name)) return false;
   try {
     await unlink(path.join(wallpaperDirectory(), name));
+    await unlink(path.join(wallpaperDirectory(), THUMB_DIRECTORY, name)).catch(() => {});
     return true;
   } catch {
     return false;
@@ -57,10 +64,16 @@ export async function deleteCustomWallpaper(name: string) {
 
 export async function readCustomWallpaper(name: string, thumb = false) {
   if (!WALLPAPER_NAME.test(name)) return null;
+  const directory = wallpaperDirectory();
   try {
-    const image = await readFile(path.join(wallpaperDirectory(), name));
-    // ponytail: made on each request; the browser caches it for good (immutable).
-    return thumb ? await sharp(image).resize({ width: 384 }).webp({ quality: 72 }).toBuffer() : image;
+    if (!thumb) return await readFile(path.join(directory, name));
+    const saved = await readFile(path.join(directory, THUMB_DIRECTORY, name)).catch(() => null);
+    if (saved) return saved;
+    // Uploaded before thumbnails were saved: make it once and keep it.
+    const made = await makeThumb(await readFile(path.join(directory, name)));
+    await mkdir(path.join(directory, THUMB_DIRECTORY), { recursive: true });
+    await writeFile(path.join(directory, THUMB_DIRECTORY, name), made);
+    return made;
   } catch {
     return null;
   }
