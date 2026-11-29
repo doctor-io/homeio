@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as systemd from "@/lib/server/platform/systemd";
 import * as tailscale from "@/lib/server/platform/tailscale";
+import { clearTailscaleConfig } from "@/lib/server/modules/integrations/tailscale-config";
 import { isCommandMissing } from "@/lib/server/platform/process";
 import type {
   TailscaleInstallResult,
@@ -160,4 +161,11 @@ async function runInstall(authKey?: string): Promise<TailscaleInstallResult> {
     stdout,
     stderr,
   };
+}
+
+/** Leaves the tailnet and forgets the stored auth key; Tailscale itself stays installed. */
+export async function disconnectTailscale(): Promise<TailscaleStatusPublic> {
+  await tailscale.logout();
+  await clearTailscaleConfig();
+  return getLocalTailscaleStatus();
 }

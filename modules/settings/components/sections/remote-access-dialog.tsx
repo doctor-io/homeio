@@ -23,10 +23,10 @@ export function useRemoteAccess(watch = false) {
   });
 }
 
-const DANGER_BUTTON = "h-11 shrink-0 rounded-full bg-bad-soft px-5 text-[15px] font-extrabold whitespace-nowrap text-bad-ink disabled:opacity-50";
-const LIST = "m-0 flex list-none flex-col overflow-hidden rounded-[18px] border border-line p-0";
-const ITEM = "flex min-h-[60px] items-center gap-3 border-t border-line px-4 py-2 first:border-t-0";
-const TAG = "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-extrabold whitespace-nowrap";
+export const DANGER_BUTTON = "h-11 shrink-0 rounded-full bg-bad-soft px-5 text-[15px] font-extrabold whitespace-nowrap text-bad-ink disabled:opacity-50";
+export const LIST = "m-0 flex list-none flex-col overflow-hidden rounded-[18px] border border-line p-0";
+export const ITEM = "flex min-h-[60px] items-center gap-3 border-t border-line px-4 py-2 first:border-t-0";
+export const TAG = "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-extrabold whitespace-nowrap";
 
 function Tick({ state }: { state: "done" | "busy" | "todo" | "bad" }) {
   if (state === "busy") return <span role="img" aria-label="In progress" className="size-5 shrink-0 animate-spin rounded-full border-[3px] border-line border-t-accent-fill" />;
@@ -39,7 +39,7 @@ function Tick({ state }: { state: "done" | "busy" | "todo" | "bad" }) {
   return <span className={cn("size-5 shrink-0 rounded-full border-2", state === "bad" ? "border-[#E5484D]" : "border-fg-2")} />;
 }
 
-function Step({ state, title, hint }: { state: "done" | "busy" | "todo" | "bad"; title: string; hint: string }) {
+export function Step({ state, title, hint }: { state: "done" | "busy" | "todo" | "bad"; title: string; hint: string }) {
   return (
     <li className={ITEM}>
       <Tick state={state} />

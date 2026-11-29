@@ -41,6 +41,7 @@ export type CloudflareTunnelStatus = {
 export type CloudflareTunnelAppExposure = {
   appId: string;
   name: string;
+  iconUrl: string | null;
   /** Port the app's web UI listens on, null when it has none. */
   port: number | null;
   /** Subdomain in use, or the suggestion to prefill when not exposed yet. */

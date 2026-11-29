@@ -9,6 +9,8 @@ import {
 } from "@/lib/server/modules/files/directory-watcher";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, WATCH_DEBOUNCE_MS + 250));
+// File events can arrive late on a loaded machine (macOS FSEvents): wait for the first call, then settle.
+const firstCall = (fn: ReturnType<typeof vi.fn>) => vi.waitFor(() => expect(fn).toHaveBeenCalled(), { timeout: 3000 });
 
 describe("directory watcher", () => {
   let folder = "";
@@ -27,6 +29,7 @@ describe("directory watcher", () => {
     expect(stop).not.toBeNull();
 
     await Promise.all(["a", "b", "c", "d"].map((name) => writeFile(path.join(folder, name), name)));
+    await firstCall(onChange);
     await settle();
 
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -42,6 +45,8 @@ describe("directory watcher", () => {
     expect(watchedDirectoryCount()).toBe(before + 1);
 
     await writeFile(path.join(folder, "x"), "x");
+    await firstCall(first);
+    await firstCall(second);
     await settle();
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);

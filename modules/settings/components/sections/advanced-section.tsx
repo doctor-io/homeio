@@ -3,12 +3,15 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TELEMETRY_STATS_PAGE_URL } from "@/lib/shared/contracts/telemetry";
 import { formatLogLine, LogsViewer, useLogs } from "@/modules/settings/components/sections/logs-viewer";
-import { Card, CardGrid, LogBlock, Row, RowSwitch, Tile, Tiles } from "@/modules/settings/components/settings-parts";
+import { Card, CardGrid, LogBlock, Row, RowButton, RowSwitch, Tile, Tiles } from "@/modules/settings/components/settings-parts";
 import { useTelemetrySettings } from "@/modules/settings/hooks/useTelemetrySettings";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExportDialog, ImportDialog } from "@/modules/settings/components/sections/export-dialog";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
+import { LocalHttpsDialog } from "@/modules/settings/components/sections/network-dialogs";
+import { useNetworkOverview } from "@/modules/system/hooks/useNetworkOverview";
+import type { DomainsState } from "@/lib/shared/contracts/network";
 
 type SshAccess = { available: boolean; reason: string | null; tailnetOnly: boolean };
 const SSH_KEY = ["system", "ssh"] as const;
@@ -17,7 +20,11 @@ const RECENT_LINES = 6;
 
 export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => void }) {
   const [logsOpen, setLogsOpen] = useState(false);
-  const [dialog, setDialog] = useState<"export" | "import" | null>(null);
+  const [dialog, setDialog] = useState<"export" | "import" | "https" | null>(null);
+  const domains = useQuery({ queryKey: ["network", "domains"], queryFn: () => apiJson<DomainsState>("/api/v1/network/domains") });
+  const local = domains.data?.domains.find((entry) => entry.target === "lan");
+  const network = useNetworkOverview(dialog === "https");
+  const lanIp = (network.data?.interfaces.find((iface) => iface.isDefault) ?? network.data?.interfaces.find((iface) => iface.up && iface.ip4))?.ip4?.split("/")[0] ?? null;
   const queryClient = useQueryClient();
   const ssh = useQuery({ queryKey: SSH_KEY, queryFn: () => apiJson<SshAccess>("/api/v1/system/ssh") });
   const setSsh = useMutation({
@@ -81,10 +88,18 @@ export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => voi
               onChange={(on) => setSsh.mutate(on)}
             />
           </Row>
+          <Row
+            icon="secret-key"
+            label="HTTPS on this network"
+            hint={local ? (local.status === "ok" ? `https://${local.domain}` : local.status === "working" ? `${local.step}…` : (local.error ?? "Failed")) : "A name on your domain with a real certificate, at home only"}
+          >
+            <RowButton onClick={() => setDialog("https")}>{local ? "Manage" : "Set up"}</RowButton>
+          </Row>
         </Card>
       </CardGrid>
       {dialog === "export" ? <ExportDialog onOpenChange={(open) => !open && setDialog(null)} /> : null}
       {dialog === "import" ? <ImportDialog onOpenChange={(open) => !open && setDialog(null)} /> : null}
+      {dialog === "https" ? <LocalHttpsDialog address={lanIp} onOpenChange={(open) => !open && setDialog(null)} /> : null}
       <Dialog open={logsOpen} onOpenChange={setLogsOpen}>
         <DialogContent className="sm:max-w-[860px]">
           <DialogHeader className="pr-10">

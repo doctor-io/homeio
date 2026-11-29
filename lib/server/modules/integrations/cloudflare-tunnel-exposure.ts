@@ -124,6 +124,7 @@ export async function listCloudflareTunnelExposures(): Promise<CloudflareTunnelA
       return {
         appId: stack.appId,
         name: stack.displayName || stack.templateName || stack.appId,
+        iconUrl: stack.iconUrl ?? null,
         port: stack.webUiPort,
         subdomain,
         exposed,
@@ -218,6 +219,7 @@ export async function saveCloudflareTunnelExposure(input: {
   return {
     appId: stack.appId,
     name: stack.displayName || stack.templateName || stack.appId,
+    iconUrl: stack.iconUrl ?? null,
     port: stack.webUiPort,
     subdomain,
     exposed: input.exposed,

@@ -3,31 +3,16 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { Card, CardGrid, Gallery, GalleryItem, Hero, type HeroChip } from "@/modules/settings/components/settings-parts";
-import {
-  CloudflareTunnelConfig,
-  fetchGoogleOAuthConfig,
-  GoogleDriveConfig,
-  TailscaleConfig,
-} from "@/modules/settings/components/sections/integration-forms";
+import { fetchGoogleOAuthConfig, GoogleDriveConfig } from "@/modules/settings/components/sections/integration-forms";
 import { AiAssistantsDialog, useMcpOverview } from "@/modules/settings/components/sections/ai-assistants-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { EmailDialog, useEmail } from "@/modules/settings/components/sections/email-dialog";
 import { WebhooksDialog, useWebhooks } from "@/modules/settings/components/sections/webhooks-dialog";
 
-export type Service = "tailscale" | "tunnel" | "drive";
+export type Service = "drive";
 
 const DIALOGS: Record<Service, { title: string; description: string; body: () => ReactNode }> = {
-  tailscale: {
-    title: "Tailscale",
-    description: "Private access to this server from your own devices, wherever they are.",
-    body: () => <TailscaleConfig />,
-  },
-  tunnel: {
-    title: "Cloudflare Tunnel",
-    description: "Public addresses for the apps you choose, without opening a port on the router.",
-    body: () => <CloudflareTunnelConfig />,
-  },
   drive: {
     title: "Google Drive",
     description: "Browse and copy your Drive files from inside Files.",
@@ -106,7 +91,7 @@ export function IntegrationsSection() {
   );
 }
 
-/** Tailscale, Cloudflare Tunnel or Google Drive set-up, opened from Network or Integrations. */
+/** Google Drive set-up. Tailscale and Cloudflare Tunnel have their own dialogs in Network. */
 export function ServiceDialog({ open, onClose }: { open: Service | null; onClose: () => void }) {
   return (
     <Dialog open={open !== null} onOpenChange={(next) => !next && onClose()}>

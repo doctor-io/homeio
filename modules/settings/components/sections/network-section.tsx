@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ServiceDialog, type Service } from "@/modules/settings/components/sections/integrations-section";
-import { DomainDialog, useDomains, useRemoveDomain } from "@/modules/settings/components/sections/domain-dialog";
+import { TailscaleDialog, TunnelDialog } from "@/modules/settings/components/sections/network-dialogs";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { RemoteAccessDialog, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
@@ -46,10 +45,7 @@ export function NetworkSection({
   const exposures = useTunnelExposures(tunnelReady);
   const { data: metrics } = useSystemMetrics();
   const address = useAddress();
-  const domains = useDomains();
-  const removeDomain = useRemoveDomain();
-  const [domainOpen, setDomainOpen] = useState(false);
-  const [service, setService] = useState<Service | null>(null);
+  const [service, setService] = useState<"tailscale" | "tunnel" | null>(null);
   const [addressDialog, setAddressDialog] = useState<"fixed" | "auto" | null>(null);
   const remote = useRemoteAccess().data;
   const [remoteOpen, setRemoteOpen] = useState(false);
@@ -122,6 +118,14 @@ export function NetworkSection({
         <Card title="Reach it from anywhere" wide>
           <Gallery cols={3}>
             <GalleryItem
+              icon="language"
+              title="Remote access"
+              sub={remote?.domain ?? "Your own address at homeio.me"}
+              chip={!remote?.enabled ? "Beta" : remote.connected ? "Connected" : "Not connected"}
+              tone={!remote?.enabled ? "info" : remote.connected ? "ok" : "bad"}
+              action={{ label: remote?.enabled ? "Manage" : "Turn on", onClick: () => setRemoteOpen(true) }}
+            />
+            <GalleryItem
               icon="tailscale"
               title="Tailscale"
               sub={tailnet ?? (tailscale.data?.installed ? "Installed, not signed in" : "Private access from your devices")}
@@ -137,51 +141,18 @@ export function NetworkSection({
                   ? `${publicCount} public ${publicCount === 1 ? "address" : "addresses"}`
                   : tunnel.enabled
                     ? "Not running"
-                    : "Public addresses for chosen apps"
+                    : "Needs your own domain on Cloudflare"
               }
               chip={tunnelReady ? "Running" : tunnel.enabled ? "Stopped" : "Not set up"}
               tone={tunnelReady ? "ok" : tunnel.enabled ? "warn" : "off"}
-              action={{ label: tunnel.enabled ? "Addresses" : "Set up", onClick: () => setService("tunnel") }}
-            />
-            <GalleryItem
-              icon="language"
-              title="Remote access"
-              sub={remote?.domain ?? "Your own address at homeio.me"}
-              chip={!remote?.enabled ? "Beta" : remote.connected ? "Connected" : "Not connected"}
-              tone={!remote?.enabled ? "info" : remote.connected ? "ok" : "bad"}
-              action={{ label: remote?.enabled ? "Manage" : "Turn on", onClick: () => setRemoteOpen(true) }}
+              action={{ label: tunnel.enabled ? "Manage" : "Set up", onClick: () => setService("tunnel") }}
             />
           </Gallery>
         </Card>
-        <Card title="Domains and certificates" wide>
-          {(domains.data?.domains ?? []).map((entry) => {
-            const days = entry.expiresAt ? Math.max(0, Math.round((Date.parse(entry.expiresAt) - Date.now()) / 86_400_000)) : null;
-            return (
-              <Row
-                key={entry.domain}
-                icon="backup-code"
-                label={entry.domain}
-                hint={entry.status === "failed" ? entry.error ?? "Failed" : entry.status === "working" ? `${entry.step}…` : entry.target === "internet" ? "Through the Cloudflare Tunnel" : "HTTPS renewed for you"}
-              >
-                <Chip tone={entry.status === "ok" ? "ok" : entry.status === "working" ? "info" : "bad"}>
-                  {entry.status === "ok" ? (days === null ? "Public" : `Valid · ${days} days`) : entry.status === "working" ? "Setting up" : "Failed"}
-                </Chip>
-                <RowButton disabled={removeDomain.isPending || entry.status === "working"} onClick={() => removeDomain.mutate(entry.domain)}>
-                  Remove
-                </RowButton>
-              </Row>
-            );
-          })}
-          <Row icon="language" label="Add a domain" hint="Certificate issued automatically">
-            <RowButton tone="primary" disabled={!domains.data} onClick={() => setDomainOpen(true)}>
-              Add
-            </RowButton>
-          </Row>
-        </Card>
       </CardGrid>
-      {domainOpen && domains.data ? <DomainDialog state={domains.data} address={main?.ip4?.split("/")[0] ?? null} onOpenChange={setDomainOpen} /> : null}
       {addressDialog && address.data ? <FixedAddressDialog saved={address.data} fixed={addressDialog === "fixed"} onOpenChange={(open) => !open && setAddressDialog(null)} /> : null}
-      <ServiceDialog open={service} onClose={() => setService(null)} />
+      {service === "tailscale" ? <TailscaleDialog onOpenChange={() => setService(null)} /> : null}
+      {service === "tunnel" ? <TunnelDialog onOpenChange={() => setService(null)} onOpenRemoteAccess={() => (setService(null), setRemoteOpen(true))} /> : null}
       {remoteOpen ? (
         <RemoteAccessDialog
           twoFactorOn={twoFactorOn}
