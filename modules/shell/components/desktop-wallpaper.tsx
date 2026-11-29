@@ -61,11 +61,11 @@ export function DesktopWallpaper({
       }, WALLPAPER_FADE_MS + 80);
     };
 
+    // decode() waits until the bitmap is ready off the main thread, so the
+    // fade never starts with a frame stuck decoding a big photo.
     const preload = new Image();
-    preload.decoding = "async";
     preload.src = src;
-    if (preload.complete) start();
-    else preload.onload = preload.onerror = start;
+    preload.decode().then(start, start);
 
     return () => {
       window.cancelAnimationFrame(frame);
@@ -73,25 +73,23 @@ export function DesktopWallpaper({
     };
   }, [animate, ready, shown, src]);
 
-  const layer = "absolute inset-0 bg-cover bg-center bg-no-repeat";
+  const layer = "absolute inset-0 size-full object-cover";
+  // The old wallpaper stays opaque underneath: fading both halves would dip
+  // through the background colour halfway.
   return (
     <div aria-hidden className="absolute inset-0 bg-bg">
-      {shown ? (
-        <div
-          className={layer}
-          style={{
-            backgroundImage: `url('${shown}')`,
-            opacity: incoming && fading ? 0 : 1,
-            transition: animate ? `opacity ${WALLPAPER_FADE_MS}ms ease-out` : undefined,
-          }}
-        />
-      ) : null}
+      {/* eslint-disable-next-line @next/next/no-img-element -- full-screen background, some served by the API */}
+      {shown ? <img src={shown} alt="" decoding="async" className={layer} /> : null}
       {incoming ? (
-        <div
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={incoming}
+          alt=""
+          decoding="async"
           className={layer}
           style={{
-            backgroundImage: `url('${incoming}')`,
             opacity: fading ? 1 : 0,
+            willChange: "opacity",
             transition: animate ? `opacity ${WALLPAPER_FADE_MS}ms ease-out` : undefined,
           }}
         />

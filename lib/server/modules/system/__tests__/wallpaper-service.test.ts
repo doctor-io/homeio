@@ -11,7 +11,7 @@ vi.mock("@/lib/server/storage/data-root", async () => {
   return { resolveStoreStacksRoot: () => root };
 });
 
-import { isCustomWallpaper } from "@/lib/desktop/appearance";
+import { isCustomWallpaper, wallpaperThumbSrc } from "@/lib/desktop/appearance";
 import {
   deleteCustomWallpaper,
   listCustomWallpapers,
@@ -21,7 +21,7 @@ import {
 
 describe("wallpaper service", () => {
   it("re-encodes an upload, lists it, serves it and deletes it", async () => {
-    const png = await sharp({ create: { width: 64, height: 40, channels: 3, background: "#1A66E0" } }).png().toBuffer();
+    const png = await sharp({ create: { width: 1600, height: 1000, channels: 3, background: "#1A66E0" } }).png().toBuffer();
     const src = await saveCustomWallpaper(png);
 
     expect(isCustomWallpaper(src)).toBe(true);
@@ -30,6 +30,9 @@ describe("wallpaper service", () => {
     const name = src.split("/").pop() as string;
     const served = await readCustomWallpaper(name);
     expect((await sharp(served as Buffer).metadata()).format).toBe("webp");
+    expect((await sharp((await readCustomWallpaper(name, true)) as Buffer).metadata()).width).toBe(384);
+    expect(wallpaperThumbSrc(src)).toBe(`${src}?thumb=1`);
+    expect(wallpaperThumbSrc("/images/7.jpg")).toBe("/images/thumbs/7.webp");
 
     expect(await deleteCustomWallpaper(name)).toBe(true);
     expect(await listCustomWallpapers()).toEqual([]);

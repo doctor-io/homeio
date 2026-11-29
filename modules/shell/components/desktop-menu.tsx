@@ -13,7 +13,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { useCustomWallpapers } from "@/hooks/useCustomWallpapers";
-import { DEFAULT_APPEARANCE_SETTINGS, type WallpaperOption } from "@/lib/desktop/appearance";
+import { DEFAULT_APPEARANCE_SETTINGS, wallpaperThumbSrc, type WallpaperOption } from "@/lib/desktop/appearance";
 import { cn } from "@/lib/utils";
 import { type ReactNode, useRef } from "react";
 import { toast } from "sonner";
@@ -41,7 +41,7 @@ function WallpaperTile({
         className={cn("block overflow-hidden rounded-[14px] outline-offset-2", selected && "outline-[3px] outline-accent-fill outline-solid")}
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- small thumbnails, some served by the API */}
-        <img src={src} alt="" loading="lazy" className="block aspect-[16/10] w-full object-cover" />
+        <img src={wallpaperThumbSrc(src)} alt="" loading="lazy" decoding="async" className="block aspect-[16/10] w-full object-cover" />
       </button>
       {selected ? (
         <span aria-hidden="true" className="absolute top-1.5 left-1.5 flex size-6 items-center justify-center rounded-full bg-accent-fill text-white">

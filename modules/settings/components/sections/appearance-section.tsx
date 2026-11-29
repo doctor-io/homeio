@@ -1,6 +1,6 @@
 "use client";
 
-import type { AccentColorOption, AppearanceSettings, DesktopTheme, WallpaperOption } from "@/lib/desktop/appearance";
+import { wallpaperThumbSrc, type AccentColorOption, type AppearanceSettings, type DesktopTheme, type WallpaperOption } from "@/lib/desktop/appearance";
 import { useCustomWallpapers } from "@/hooks/useCustomWallpapers";
 import { cn } from "@/lib/utils";
 import { Card, CardGrid, Row, RowSwitch } from "@/modules/settings/components/settings-parts";
@@ -18,7 +18,7 @@ function ThemePreview({ src, card }: { src: string; card: string }) {
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" className="block size-full object-cover" />
+      <img src={wallpaperThumbSrc(src)} alt="" decoding="async" className="block size-full object-cover" />
       <span className="absolute top-2.5 left-2.5 h-[66px] w-[62px] rounded-[10px]" style={{ background: card }} />
       <span className="absolute top-2.5 right-2.5 h-10 w-[34px] rounded-lg" style={{ background: card }} />
       <span className="absolute bottom-2 left-1/2 h-3.5 w-[84px] -translate-x-1/2 rounded-[7px]" style={{ background: card }} />
@@ -93,7 +93,7 @@ export function AppearanceSection({
                     className={cn("h-[60px] w-[92px] shrink-0 overflow-hidden rounded-xl", pressed && SELECTED)}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={wallpaper.src} alt="" loading="lazy" className="block size-full object-cover" />
+                    <img src={wallpaperThumbSrc(wallpaper.src)} alt="" loading="lazy" decoding="async" className="block size-full object-cover" />
                   </button>
                 );
               })}

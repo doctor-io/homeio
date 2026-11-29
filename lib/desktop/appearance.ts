@@ -119,6 +119,12 @@ export function isCustomWallpaper(value: string) {
   return customWallpaperPattern.test(value)
 }
 
+/** A small version for pickers: decoding two dozen 5K photos freezes the page. */
+export function wallpaperThumbSrc(src: string) {
+  if (isCustomWallpaper(src)) return `${src}?thumb=1`
+  return src.replace(/^\/images\/([\w-]+)\.jpg$/, "/images/thumbs/$1.webp")
+}
+
 export const AUTO_ACCENT_VALUE = "auto"
 
 function isDesktopTheme(value: unknown): value is DesktopTheme {

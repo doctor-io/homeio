@@ -55,10 +55,12 @@ export async function deleteCustomWallpaper(name: string) {
   }
 }
 
-export async function readCustomWallpaper(name: string) {
+export async function readCustomWallpaper(name: string, thumb = false) {
   if (!WALLPAPER_NAME.test(name)) return null;
   try {
-    return await readFile(path.join(wallpaperDirectory(), name));
+    const image = await readFile(path.join(wallpaperDirectory(), name));
+    // ponytail: made on each request; the browser caches it for good (immutable).
+    return thumb ? await sharp(image).resize({ width: 384 }).webp({ quality: 72 }).toBuffer() : image;
   } catch {
     return null;
   }

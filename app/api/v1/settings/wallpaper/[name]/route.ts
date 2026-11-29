@@ -12,7 +12,7 @@ export async function GET(
   if (apiSession.response) return apiSession.response;
 
   const { name } = await params;
-  const image = await readCustomWallpaper(name);
+  const image = await readCustomWallpaper(name, new URL(request.url).searchParams.has("thumb"));
   if (!image) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   return new NextResponse(new Uint8Array(image), {
