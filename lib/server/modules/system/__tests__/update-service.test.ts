@@ -3,9 +3,10 @@ import path from "node:path";
 import { inc } from "semver";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
-const { execFileMock, statMock } = vi.hoisted(() => ({
+const { execFileMock, statMock, versionOverride } = vi.hoisted(() => ({
   execFileMock: vi.fn(),
   statMock: vi.fn(),
+  versionOverride: { value: null as string | null },
 }));
 
 vi.mock("node:child_process", () => ({
@@ -14,7 +15,11 @@ vi.mock("node:child_process", () => ({
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof NodeFsPromises>();
-  return { ...original, stat: statMock };
+  const readFile = ((file: Parameters<typeof original.readFile>[0], ...rest: unknown[]) =>
+    versionOverride.value && String(file).endsWith("package.json")
+      ? Promise.resolve(JSON.stringify({ version: versionOverride.value }))
+      : (original.readFile as (...args: unknown[]) => unknown)(file, ...rest)) as typeof original.readFile;
+  return { ...original, stat: statMock, readFile };
 });
 
 vi.mock("@/lib/server/modules/system/update-channel-repository", () => ({
@@ -78,6 +83,7 @@ describe("update-service", () => {
     // Release mode unless a test opts into following a branch.
     vi.stubEnv("HOMEIO_REPO_BRANCH", "");
     vi.stubEnv("HOMEIO_CONTAINER", "");
+    versionOverride.value = null;
   });
 
   afterEach(() => {
@@ -296,6 +302,28 @@ describe("update-service", () => {
         "HOME=/root",
       ]),
       // The platform wrapper always passes options — a timeout above all.
+      expect.any(Object),
+      expect.any(Function),
+    );
+  });
+
+  it("keeps a beta build on Beta whatever channel is saved", async () => {
+    versionOverride.value = "2.0.0-beta.1";
+    statMock.mockResolvedValue({});
+    succeedAllExecFileCalls();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json([
+      { tag_name: "v2.0.0-beta.2", prerelease: true, draft: false },
+      { tag_name: "v1.12.0", prerelease: false, draft: false },
+    ]));
+
+    expect(await getSystemUpdateChannel()).toEqual({ channel: "beta", disabledReason: expect.stringContaining("beta") });
+    await expect(setSystemUpdateChannel("stable")).rejects.toThrow("beta");
+    expect(writeUpdateChannel).not.toHaveBeenCalled();
+    expect(await getSystemUpdateStatus()).toMatchObject({ latestVersion: "2.0.0-beta.2", updateAvailable: true });
+    await scheduleSystemUpdate("2.0.0-beta.2");
+    expect(execFileMock).toHaveBeenCalledWith(
+      "systemd-run",
+      expect.arrayContaining(["--setenv", "HOMEIO_REPO_BRANCH=v2.0.0-beta.2"]),
       expect.any(Object),
       expect.any(Function),
     );
