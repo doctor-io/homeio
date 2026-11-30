@@ -39,6 +39,7 @@ vi.mock("@/lib/server/env", () => ({
 
 import {
     buildRestoreShellCommand,
+    buildScheduledBackupServiceFile,
     getSystemBackupAvailability,
     getSystemBackupsSnapshot,
     listBackupsInDirectory,
@@ -117,6 +118,10 @@ describe("backup-service", () => {
     serverEnvMock.NODE_ENV = "production";
 
     expect(resolveManagedBackupRoot()).toBe("/DATA/Backups/homeio");
+  });
+
+  it("gives the nightly runner the install's .env, or env.ts refuses to start", () => {
+    expect(buildScheduledBackupServiceFile()).toContain(`EnvironmentFile=-${path.join(process.cwd(), ".env")}\n`);
   });
 
   it("leaves no archive behind when tar fails", async () => {

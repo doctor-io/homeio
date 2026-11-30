@@ -238,7 +238,7 @@ function buildOnCalendar(settings: SystemBackupSettings) {
   return `${DAY_TO_ON_CALENDAR[settings.dayOfWeek]} *-*-* ${hour}:${minute}:00`;
 }
 
-function buildScheduledBackupServiceFile() {
+export function buildScheduledBackupServiceFile() {
   const workdir = process.cwd();
   const runnerPath = path.join(workdir, "dist-server/lib/server/modules/system/backup-runner.js");
   const command = [
@@ -248,7 +248,17 @@ function buildScheduledBackupServiceFile() {
     `exec /usr/bin/env node ${shellEscape(runnerPath)} >> ${shellEscape(BACKUP_LOG_PATH)} 2>&1`,
   ].join("; ");
 
-  return `[Unit]\nDescription=Homeio scheduled backup\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/env bash -lc ${shellEscape(command)}\n`;
+  // The install's .env, like homeio.service: without it the runner has no
+  // AUTH_SESSION_SECRET and env.ts refuses to start.
+  return `[Unit]\nDescription=Homeio scheduled backup\n\n[Service]\nType=oneshot\nEnvironmentFile=-${path.join(workdir, ".env")}\nExecStart=/usr/bin/env bash -lc ${shellEscape(command)}\n`;
+}
+
+/** Rewrites the service of an enabled schedule, so units written by older versions get fixes. */
+export async function refreshScheduledBackupService() {
+  const settings = await getSystemBackupSettings();
+  if (!settings.enabled) return;
+  await writeFile(SYSTEMD_SERVICE_PATH, buildScheduledBackupServiceFile(), "utf8");
+  await systemd.reload();
 }
 
 function buildScheduledBackupTimerFile(settings: SystemBackupSettings) {

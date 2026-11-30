@@ -20,6 +20,9 @@ export async function register() {
     const { repairMissingComposeFiles } = await import("@/lib/server/modules/apps/compose-repair");
     void repairMissingComposeFiles().catch((error) => console.error("[apps] Compose repair failed:", error));
 
+    const { refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
+    void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
+
     const { startScheduledTaskRunner } = await import(
       "@/lib/server/modules/scheduled-tasks/runner"
     );
