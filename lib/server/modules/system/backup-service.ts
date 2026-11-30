@@ -222,6 +222,9 @@ async function scheduleDetachedShellCommand(command: string, unitSuffix: string)
   await systemd.runDetachedCommand(command, {
     unit: unitName,
     description: "Homeio restore operation",
+    // DATABASE_URL comes from the .env, not the command: a transient unit's
+    // command line is readable by every user (systemctl show).
+    properties: [`EnvironmentFile=-${path.join(process.cwd(), ".env")}`],
   });
 }
 
@@ -244,12 +247,12 @@ export function buildScheduledBackupServiceFile() {
   const command = [
     `cd ${shellEscape(workdir)}`,
     `export NODE_ENV=production`,
-    `export DATABASE_URL=${shellEscape(serverEnv.DATABASE_URL)}`,
     `exec /usr/bin/env node ${shellEscape(runnerPath)} >> ${shellEscape(BACKUP_LOG_PATH)} 2>&1`,
   ].join("; ");
 
   // The install's .env, like homeio.service: without it the runner has no
-  // AUTH_SESSION_SECRET and env.ts refuses to start.
+  // AUTH_SESSION_SECRET and env.ts refuses to start. It also carries
+  // DATABASE_URL: never write it into the unit, which every user can read.
   return `[Unit]\nDescription=Homeio scheduled backup\n\n[Service]\nType=oneshot\nEnvironmentFile=-${path.join(workdir, ".env")}\nExecStart=/usr/bin/env bash -lc ${shellEscape(command)}\n`;
 }
 
@@ -622,7 +625,7 @@ export function buildRestoreShellCommand(
     `set -Eeuo pipefail`,
     `step=starting`,
     `write_restore_status() { mkdir -p ${shellEscape(path.dirname(RESTORE_STATUS_PATH))} && printf '%s,"status":"%s","step":"%s","exitCode":%s,"at":"%s"}\\n' ${shellEscape(statusFields)} "$1" "$step" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > ${shellEscape(statusTmp)} && mv ${shellEscape(statusTmp)} ${shellEscape(RESTORE_STATUS_PATH)}; }`,
-    `compose_stacks() { if [ -d ${shellEscape(stacksRoot)} ]; then known=$(psql ${shellEscape(serverEnv.DATABASE_URL)} -At -F '|' -c ${shellEscape(stackProjectsSql)} 2>/dev/null || true); find ${shellEscape(stacksRoot)} -name docker-compose.yml -print0 | while IFS= read -r -d '' compose; do project=$(printf '%s\\n' "$known" | awk -F'|' -v f="$compose" '$1 == f { print $2; exit }'); if [ -n "$project" ]; then docker compose -p "$project" -f "$compose" "$@" || true; else docker compose -f "$compose" "$@" || true; fi; done; fi; }`,
+    `compose_stacks() { if [ -d ${shellEscape(stacksRoot)} ]; then known=$(psql \"$DATABASE_URL\" -At -F '|' -c ${shellEscape(stackProjectsSql)} 2>/dev/null || true); find ${shellEscape(stacksRoot)} -name docker-compose.yml -print0 | while IFS= read -r -d '' compose; do project=$(printf '%s\\n' "$known" | awk -F'|' -v f="$compose" '$1 == f { print $2; exit }'); if [ -n "$project" ]; then docker compose -p "$project" -f "$compose" "$@" || true; else docker compose -f "$compose" "$@" || true; fi; done; fi; }`,
     `restart_existing_stacks() { compose_stacks up -d; }`,
     `restore_failed() { status=$?; trap - ERR; write_restore_status failed "$status" || true; echo "[$(date -Is)] Restore failed with exit $status during $step; attempting service recovery"; systemctl unmask home-server.service || true; systemctl start home-server.service || true; restart_existing_stacks; exit $status; }`,
     `trap restore_failed ERR`,
@@ -649,14 +652,14 @@ export function buildRestoreShellCommand(
     `test -s ${shellEscape(dumpFile)}`,
     `step=rehearsing`,
     `{ printf '%s\n' ${shellEscape(resetSchemasSql)}; cat ${shellEscape(dumpFile)}; } > ${shellEscape(combinedSqlFile)}`,
-    `psql ${shellEscape(serverEnv.DATABASE_URL)} -v ON_ERROR_STOP=1 -c ${shellEscape(terminateConnectionsSql)} || true`,
+    `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -c ${shellEscape(terminateConnectionsSql)} || true`,
     // A dump that is present is not a dump that loads. The load below rolls
     // itself back on failure, but by then the data root, the stacks and the
     // store registry have already been replaced, so a broken dump left the
     // files of the archive under the database of today. Play the whole load
     // once and throw it away before anything on disk is touched.
     `{ printf '%s\n' 'BEGIN;'; cat ${shellEscape(combinedSqlFile)}; printf '\n%s\n' 'ROLLBACK;'; } > ${shellEscape(rehearsalSqlFile)}`,
-    `psql ${shellEscape(serverEnv.DATABASE_URL)} -v ON_ERROR_STOP=1 -f ${shellEscape(rehearsalSqlFile)}`,
+    `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f ${shellEscape(rehearsalSqlFile)}`,
     `step=replacing-files`,
     `if [ -d ${shellEscape(dataRoot)} ]; then find ${shellEscape(dataRoot)} -mindepth 1 -maxdepth 1 ${keepBackups}-exec rm -rf {} +; else mkdir -p ${shellEscape(dataRoot)}; fi`,
     `mkdir -p ${shellEscape(dataRoot)}`,
@@ -676,11 +679,11 @@ export function buildRestoreShellCommand(
     `step=loading-database`,
     // Terminate any stale DB connections (e.g. from an auto-restarted server)
     // before wiping the schema to avoid "other sessions using the schema" errors.
-    `psql ${shellEscape(serverEnv.DATABASE_URL)} -v ON_ERROR_STOP=1 -c ${shellEscape(terminateConnectionsSql)} || true`,
+    `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -c ${shellEscape(terminateConnectionsSql)} || true`,
     // One transaction: if any statement fails the whole thing rolls back and
     // the existing database survives. Previously the wipe was committed before
     // the dump ran, so a failure left nothing behind.
-    `psql ${shellEscape(serverEnv.DATABASE_URL)} -v ON_ERROR_STOP=1 --single-transaction -f ${shellEscape(combinedSqlFile)}`,
+    `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 --single-transaction -f ${shellEscape(combinedSqlFile)}`,
     `rm -rf ${shellEscape(restoreRoot)}`,
     // `docker compose down` above removed the containers, so nothing is left
     // for a restart policy to bring back at boot: without this the restore

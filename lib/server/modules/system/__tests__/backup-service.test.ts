@@ -124,6 +124,10 @@ describe("backup-service", () => {
     expect(buildScheduledBackupServiceFile()).toContain(`EnvironmentFile=-${path.join(process.cwd(), ".env")}\n`);
   });
 
+  it("keeps the database password out of the unit, which every user can read", () => {
+    expect(buildScheduledBackupServiceFile()).not.toContain("postgres:postgres@");
+  });
+
   it("leaves no archive behind when tar fails", async () => {
     mockExecFileForBackup();
     const passThrough = execFileMock.getMockImplementation()!;
@@ -284,6 +288,8 @@ describe("backup-service", () => {
     expect(command).toContain("DROP SCHEMA IF EXISTS public CASCADE");
     expect(command).toContain("psql");
     expect(command).toContain("systemctl reboot");
+    // A transient unit's command line is readable by every user.
+    expect(command).not.toContain("postgres:postgres@");
   });
 
   it("restores without being able to destroy what it cannot replace", async () => {
@@ -586,7 +592,8 @@ describe("backup-service", () => {
         .replaceAll("/var/lib/homeio", path.join(root, "state"));
 
       const result = spawnSync("bash", ["-c", command], {
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        // The unit loads DATABASE_URL from the .env.
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, DATABASE_URL: "postgres://postgres:postgres@localhost:5432/homeio" },
         encoding: "utf8",
       });
       const calls = await readFile(callLog, "utf8").then((raw) => raw.trim().split("\n"), () => []);
