@@ -51,7 +51,7 @@ export function Step({ state, title, hint }: { state: "done" | "busy" | "todo" |
   );
 }
 
-const ACCOUNT_PAGE = "https://homeio.me/account";
+export const ACCOUNT_PAGE = "https://homeio.me/account";
 const DAY = 86_400_000;
 const dateOf = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 

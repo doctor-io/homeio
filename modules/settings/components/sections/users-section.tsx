@@ -1,8 +1,10 @@
 "use client";
 
 import type { AccountOverview, SignedInDevice, TwoFactorStatus } from "@/lib/shared/contracts/auth";
+import type { RemoteAccessAccount } from "@/lib/shared/contracts/remote-access";
 import { cn } from "@/lib/utils";
 import { PasswordDialog } from "@/modules/settings/components/sections/password-dialog";
+import { ACCOUNT_PAGE, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
 import { TwoFactorDialog } from "@/modules/settings/components/sections/two-factor-dialog";
 import {
   Card,
@@ -15,6 +17,7 @@ import {
   PRIMARY_BUTTON,
   Row,
   RowButton,
+  RowValue,
 } from "@/modules/settings/components/settings-parts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
@@ -133,14 +136,78 @@ function formatDay(iso: string | null) {
   return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString(undefined, { day: "numeric", month: "long" });
 }
 
+const DAY = 86_400_000;
+const PLAN_NAMES = { monthly: "Monthly", yearly: "Yearly", founder: "Founder" } as const;
+const day = (ms: number, year = false) =>
+  new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", ...(year ? { year: "numeric" } : {}) });
+
+/** The plan row of the homeio.me card. Boards CSet_meTrial / mePaid / mePaused. */
+export function planSummary(account: RemoteAccessAccount, domain: string | null, now = Date.now()) {
+  if (account.status === "trial") {
+    const days = Math.max(0, Math.ceil((account.accessUntil - now) / DAY));
+    return { chip: "Free trial", tone: "info" as const, hint: `${days} ${days === 1 ? "day" : "days"} left · ends ${day(account.accessUntil)}` };
+  }
+  if (account.status === "active") {
+    const plan = account.plan ? `${PLAN_NAMES[account.plan]} · ` : "";
+    return { chip: "Premium", tone: "ok" as const, hint: `${plan}renews on ${day(account.accessUntil, true)}` };
+  }
+  const ended = `${account.plan ? "Premium" : "Trial"} ended ${day(account.accessUntil)}`;
+  return { chip: "Paused", tone: "warn" as const, hint: domain ? `${ended} · ${domain} kept until ${day(account.nameKeptUntil)}` : ended };
+}
+
+/** Boards CSet_meTrial / mePaid / mePaused / meNone. Nothing for a beta name claimed before accounts. */
+function HomeioMeCard({ onOpenNetwork }: { onOpenNetwork: () => void }) {
+  const remote = useRemoteAccess().data;
+  if (!remote) return null;
+  const account = remote.account;
+  if (!account) {
+    if (remote.enabled) return null;
+    return (
+      <Card title="homeio.me">
+        <Row icon="cloud-on-demand" label="Remote access" hint="Reach this server from anywhere at a name.homeio.me address · free for 30 days">
+          <RowButton onClick={onOpenNetwork}>Set up</RowButton>
+        </Row>
+      </Card>
+    );
+  }
+  const plan = planSummary(account, remote.domain);
+  return (
+    <Card title="homeio.me">
+      <Row icon="mail" label="Account" hint="Signed in with a code sent by email">
+        <RowValue>{account.email}</RowValue>
+      </Row>
+      <Row icon="cloud-on-demand" label="Plan" hint={plan.hint}>
+        <Chip tone={plan.tone}>{plan.chip}</Chip>
+      </Row>
+      {account.status === "active" ? (
+        <Row icon="secret-key" label="Billing" hint="Invoices, card and plan on homeio.me">
+          <RowButton href={ACCOUNT_PAGE}>Manage</RowButton>
+        </Row>
+      ) : (
+        <Row
+          icon="secret-key"
+          label="Premium"
+          hint={account.status === "trial" ? "4.99 € a month or 39 € a year · the days left are kept" : "Remote access comes back as soon as you pay"}
+        >
+          <RowButton tone="primary" href={ACCOUNT_PAGE}>
+            Choose a plan
+          </RowButton>
+        </Row>
+      )}
+    </Card>
+  );
+}
+
 export function UsersSection({
   username,
   twoFactor,
   isDemoMode,
+  onOpenNetwork,
 }: {
   username: string;
   twoFactor: TwoFactorStatus;
   isDemoMode: boolean;
+  onOpenNetwork: () => void;
 }) {
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -215,6 +282,7 @@ export function UsersSection({
         <Card title="Pair another phone">
           <PairPhone disabled={isDemoMode} />
         </Card>
+        {isDemoMode ? null : <HomeioMeCard onOpenNetwork={onOpenNetwork} />}
       </CardGrid>
       {twoFactorOpen ? <TwoFactorDialog status={twoFactor} onOpenChange={setTwoFactorOpen} /> : null}
       {passwordOpen ? (

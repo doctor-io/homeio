@@ -196,6 +196,7 @@ export function SettingsPanel({
         username={user?.username ?? backend.general.username}
         twoFactor={user?.twoFactor ?? backend.general.twoFactor}
         isDemoMode={isDemoMode}
+        onOpenNetwork={() => select("network")}
       />
     ),
     security: () => <SecuritySection backend={backend} isDemoMode={isDemoMode} />,
