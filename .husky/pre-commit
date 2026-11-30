@@ -14,7 +14,14 @@ npm test
 # Every commit carries a version, so an install can always be traced back to
 # what it is running. No tag and no commit of its own — the bump rides along
 # with the change that caused it.
-npm version patch --no-git-tag-version --force
-git add package.json package-lock.json
+# A pre-release (2.0.0-beta.1) is left alone: `npm version patch` would turn
+# it into the final 2.0.0. The next beta number is set by hand when it ships.
+case "$(node -p "require('./package.json').version")" in
+	*-*) ;;
+	*)
+		npm version patch --no-git-tag-version --force
+		git add package.json package-lock.json
+		;;
+esac
 
 npx lint-staged

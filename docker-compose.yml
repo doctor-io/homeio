@@ -1,7 +1,7 @@
 services:
   homeio:
     build: .
-    image: ghcr.io/doctor-io/homeio:latest
+    image: ghcr.io/doctor-io/homeio:${HOMEIO_TAG:-latest}
     container_name: homeio
     restart: unless-stopped
     ports:

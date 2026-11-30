@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 const { execFileMock, statMock, versionOverride } = vi.hoisted(() => ({
   execFileMock: vi.fn(),
   statMock: vi.fn(),
-  versionOverride: { value: null as string | null },
+  versionOverride: { value: "1.0.0" },
 }));
 
 vi.mock("node:child_process", () => ({
@@ -16,7 +16,7 @@ vi.mock("node:child_process", () => ({
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof NodeFsPromises>();
   const readFile = ((file: Parameters<typeof original.readFile>[0], ...rest: unknown[]) =>
-    versionOverride.value && String(file).endsWith("package.json")
+    String(file).endsWith("package.json")
       ? Promise.resolve(JSON.stringify({ version: versionOverride.value }))
       : (original.readFile as (...args: unknown[]) => unknown)(file, ...rest)) as typeof original.readFile;
   return { ...original, stat: statMock, readFile };
@@ -40,7 +40,6 @@ import {
   scheduleSystemUpdate,
   setSystemUpdateChannel,
 } from "@/lib/server/modules/system/update-service";
-import packageJson from "@/package.json";
 
 function resolveExecFileCallback(args: unknown[]) {
   const maybeCallback = args.at(-1);
@@ -83,7 +82,8 @@ describe("update-service", () => {
     // Release mode unless a test opts into following a branch.
     vi.stubEnv("HOMEIO_REPO_BRANCH", "");
     vi.stubEnv("HOMEIO_CONTAINER", "");
-    versionOverride.value = null;
+    // The real package.json may be a beta, which changes the channel.
+    versionOverride.value = "1.0.0";
   });
 
   afterEach(() => {
@@ -119,13 +119,13 @@ describe("update-service", () => {
   });
 
   it("offers the latest published release, not whatever main holds", async () => {
-    const nextVersion = inc(packageJson.version, "patch");
+    const nextVersion = inc("1.0.0", "patch");
     if (!nextVersion) throw new Error("The package version must use SemVer.");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(releaseResponse(`v${nextVersion}`));
 
     const status = await getSystemUpdateStatus();
 
-    expect(status.currentVersion).toBe(packageJson.version);
+    expect(status.currentVersion).toBe("1.0.0");
     expect(status.latestVersion).toBe(nextVersion);
     expect(status.updateAvailable).toBe(true);
     expect(status.checkedAt).toBeTruthy();
