@@ -184,3 +184,35 @@ describe("getDiskInventory", () => {
     expect(inventory.unavailableReason).toBe("Disk management needs a Linux server.");
   });
 });
+
+describe("getDiskInventory on Ubuntu's LVM layout", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    invalidateDiskList();
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    vi.stubEnv("HOMEIO_CONTAINER", "");
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("lists the logical volume mounted at / under its partition", async () => {
+    const lv = { name: "ubuntu--vg-ubuntu--lv", type: "lvm", size: 100e9, fstype: "ext4", mountpoint: "/" };
+    execFileMock.mockImplementation((...args: unknown[]) =>
+      (args.at(-1) as (...a: unknown[]) => void)(null, {
+        stdout: JSON.stringify({
+          blockdevices: [{
+            name: "nvme0n1", type: "disk", size: 512e9, tran: "nvme", children: [
+              { name: "nvme0n1p1", type: "part", size: 1e9, mountpoint: "/boot/efi" },
+              { name: "nvme0n1p2", type: "part", size: 2e9, mountpoint: "/boot" },
+              { name: "nvme0n1p3", type: "part", size: 509e9, fstype: "LVM2_member", children: [lv] },
+            ],
+          }],
+        }),
+        stderr: "",
+      }),
+    );
+
+    const [disk] = (await getDiskInventory()).disks;
+    expect(disk!.partitions.map((p) => p.mountpoint)).toEqual(["/boot/efi", "/boot", null, "/"]);
+  });
+});

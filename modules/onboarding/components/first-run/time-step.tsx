@@ -52,7 +52,8 @@ function size(bytes: number | null) {
 export function storageOptions(disks: DiskDevice[]): StorageOption[] {
   return disks.flatMap((disk) =>
     disk.partitions
-      .filter((partition) => Boolean(partition.mountpoint) && !partition.ro)
+      // Real folders only ([SWAP] is not one); /boot and the EFI partition belong to the system.
+      .filter((partition) => partition.mountpoint?.startsWith("/") && !partition.ro && !/^\/(boot|efi)(\/|$)/.test(partition.mountpoint))
       .map((partition) => {
         const system = partition.mountpoint === "/";
         return {

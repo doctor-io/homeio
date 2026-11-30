@@ -78,6 +78,7 @@ type LsblkChild = {
   mountpoint: string | null;
   ro: boolean | string;
   parttype: string | null;
+  children?: LsblkChild[];
 };
 
 type LsblkDevice = {
@@ -183,7 +184,11 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
     if (/^(loop|ram|zram|nbd)/.test(dev.name)) continue;
     if (!dev.size) continue;
 
-    const partitions: DiskPartition[] = (dev.children ?? [])
+    // LVM and LUKS volumes sit under their partition (Ubuntu puts / on
+    // nvme0n1p3 → ubuntu--vg-ubuntu--lv), so walk the whole tree.
+    const flatten = (children: LsblkChild[] = []): LsblkChild[] =>
+      children.flatMap((c) => [c, ...flatten(c.children)]);
+    const partitions: DiskPartition[] = flatten(dev.children)
       .filter((c) => c.type === "part" || c.type === "lvm" || c.type === "crypt")
       .map((c) => {
         const info = parsePartitionInfo(c.name);
