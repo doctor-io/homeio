@@ -1,19 +1,34 @@
 import type { ExecFileException } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
 import type * as FileSystem from "node:fs";
+import type * as FsPromises from "node:fs/promises";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { NextRequest } from "next/server";
 import type { Pool } from "pg";
-import { coerce, gt, inc } from "semver";
+import { coerce, inc } from "semver";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { version as installedVersion } from "../../package.json";
+import { version as packageVersion } from "../../package.json";
 
 const execFile = vi.hoisted(() => vi.fn());
+// The scenario starts from a stable install. A beta build always follows Beta,
+// so the installed version is pinned to the stable core of package.json.
+const installedVersion = vi.hoisted(() => ({ value: "" }));
 
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof ChildProcess>()),
   execFile,
 }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>();
+  return {
+    ...fs,
+    readFile: ((filename: unknown, ...rest: unknown[]) =>
+      filename === `${process.cwd()}/package.json` && installedVersion.value
+        ? Promise.resolve(JSON.stringify({ version: installedVersion.value }))
+        : (fs.readFile as (...args: unknown[]) => unknown)(filename, ...rest)) as typeof fs.readFile,
+  };
+});
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof FileSystem>();
@@ -27,6 +42,7 @@ vi.mock("node:fs", async (importOriginal) => {
 let pool: Pool | undefined;
 
 beforeAll(async () => {
+  installedVersion.value = coerce(packageVersion)?.version ?? "";
   const databaseUrl = process.env.HOMEIO_INTEGRATION_DATABASE_URL;
   if (!databaseUrl) throw new Error("Set HOMEIO_INTEGRATION_DATABASE_URL to a disposable empty PostgreSQL database.");
 
@@ -55,7 +71,7 @@ afterAll(async () => {
 });
 
 it("persists Beta and schedules exactly the advertised GitHub pre-release", async () => {
-  const stableVersion = coerce(installedVersion)?.version;
+  const stableVersion = installedVersion.value;
   const betaSeries = stableVersion && inc(stableVersion, "major");
   if (!stableVersion || !betaSeries) throw new Error("The package version must use SemVer.");
   const beta = `${betaSeries}-beta.10`;
@@ -79,11 +95,9 @@ it("persists Beta and schedules exactly the advertised GitHub pre-release", asyn
   vi.stubGlobal("fetch", fetchMock);
   const schedulerStarted = Promise.withResolvers<void>();
   const releaseScheduler = Promise.withResolvers<void>();
-  execFile.mockImplementation((
-    command: string,
-    _args: string[],
-    callback: (error: ExecFileException | null, result: { stdout: string; stderr: string }) => void,
-  ) => {
+  // `run()` calls execFile(binary, args, options, callback): the callback is last.
+  execFile.mockImplementation((command: string, ...rest: unknown[]) => {
+    const callback = rest.at(-1) as (error: ExecFileException | null, result: { stdout: string; stderr: string }) => void;
     if (!["which", "systemctl", "systemd-run"].includes(command)) {
       throw new Error(`Unexpected process: ${command}`);
     }
@@ -125,9 +139,9 @@ it("persists Beta and schedules exactly the advertised GitHub pre-release", asyn
   });
   expect(await (await status.GET(request())).json()).toMatchObject({
     data: {
-      currentVersion: installedVersion,
+      currentVersion: stableVersion,
       latestVersion: stableVersion,
-      updateAvailable: gt(stableVersion, installedVersion),
+      updateAvailable: false,
     },
   });
 
@@ -158,7 +172,9 @@ it("persists Beta and schedules exactly the advertised GitHub pre-release", asyn
           SELECT 1 FROM pg_stat_activity
           WHERE datname = current_database()
             AND wait_event_type = 'Lock'
-            AND query ILIKE 'insert into "settings"%on conflict%do update%'
+            -- pg_stat_activity cuts the query at 1 KB; the settings insert lists
+            -- every column, so "on conflict" falls past the cut.
+            AND query ILIKE 'insert into "settings"%'
         ) AS blocked
       `);
       return rows[0].blocked;
@@ -203,7 +219,7 @@ it("persists Beta and schedules exactly the advertised GitHub pre-release", asyn
 
   const launches = execFile.mock.calls.filter(([command]) => command === "systemd-run");
   expect(launches).toEqual([["systemd-run", expect.arrayContaining([
-    `--setenv=HOMEIO_REPO_BRANCH=v${beta}`,
-    "--setenv=HOMEIO_REPO_URL=https://github.com/doctor-io/homeio.git",
-  ]), expect.any(Function)]]);
+    `HOMEIO_REPO_BRANCH=v${beta}`,
+    "HOMEIO_REPO_URL=https://github.com/doctor-io/homeio.git",
+  ]), expect.anything(), expect.any(Function)]]);
 });
