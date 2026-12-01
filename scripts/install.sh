@@ -1203,6 +1203,15 @@ EOF
 	systemctl restart nginx
 }
 
+# Read by Homeio at start: see SYSTEM_VERSION_FILE in update.sh.
+mark_system_version() {
+	local file="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}" version
+	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
+	[[ -n "${version}" ]] || return 0
+	mkdir -p "$(dirname "${file}")"
+	printf '%s\n' "${version}" >"${file}"
+}
+
 install_dbus_helper_service() {
 	command_exists systemctl || { print_error "systemd is required but systemctl is not available."; exit 1; }
 
@@ -1365,6 +1374,7 @@ main() {
 	run_step "Installing upload server service..." install_upload_server_service
 	run_step "Configuring reverse proxy..." install_reverse_proxy
 	run_step "Installing DBus helper service..." install_dbus_helper_service
+	mark_system_version
 	print_summary
 }
 

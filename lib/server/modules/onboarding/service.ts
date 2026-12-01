@@ -32,9 +32,9 @@ export class OnboardingError extends Error {
 function toStatus(value: string | null | undefined): OnboardingStatus {
   if (value === "pending") return "pending";
   if (value === "complete") return "complete";
-  // NULL, or anything we do not recognise, means the wizard does not apply to
-  // this install. Failing to "not_applicable" keeps an unexpected value from
-  // trapping an existing user behind a setup screen.
+  // NULL: registered before the wizard existed, so an update from 1.x.
+  if (value === null || value === undefined) return "upgrade";
+  // Anything we do not recognise: never trap someone behind a setup screen.
   return "not_applicable";
 }
 

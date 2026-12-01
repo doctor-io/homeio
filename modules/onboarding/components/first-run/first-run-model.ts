@@ -16,6 +16,7 @@ export type FirstRunStep =
   | "account"
   | "time"
   | "remote"
+  | "expose"
   | "twofactor"
   | "phone"
   | "apps"
@@ -39,6 +40,19 @@ export const SAVED_STEPS: FirstRunStep[] = ["time", "remote", "twofactor", "phon
 
 export const FLOW: TrackStep[] = ["welcome", ...NUMBERED, "done"];
 
+/**
+ * After an update from 1.x (boards CUpg_*): only what 1.x never had. The
+ * account, clock, first apps and phone are left out; the apps step follows a
+ * started trial; two-factor and backups only show when not already set.
+ */
+export function upgradeSteps(state: { remoteDomain?: string; twoFactorOn: boolean; backupScheduled: boolean }): TrackStep[] {
+  const steps: TrackStep[] = ["remote"];
+  if (state.remoteDomain) steps.push("expose");
+  if (!state.twoFactorOn) steps.push("twofactor");
+  if (!state.backupScheduled) steps.push("backup");
+  return steps;
+}
+
 export function serverStepFor(step: FirstRunStep): OnboardingStepNumber | null {
   const index = SAVED_STEPS.indexOf(step);
   return index === -1 ? null : ((index + 1) as OnboardingStepNumber);
@@ -49,25 +63,36 @@ export function stepForServer(step: number): FirstRunStep {
   return SAVED_STEPS[index] ?? "time";
 }
 
-export function nextStep(step: FirstRunStep): TrackStep | null {
+export function nextStep(step: FirstRunStep, numbered: TrackStep[] = NUMBERED): TrackStep | null {
   if (step === "intro") return "welcome";
   if (RESTORE_ROAD[step]) return RESTORE_ROAD[step][1];
-  const index = FLOW.indexOf(step);
-  return index === -1 || index === FLOW.length - 1 ? null : FLOW[index + 1];
+  const flow: TrackStep[] = ["welcome", ...numbered, "done"];
+  const index = flow.indexOf(step);
+  return index === -1 || index === flow.length - 1 ? null : flow[index + 1];
 }
 
-export function previousStep(step: FirstRunStep): TrackStep | null {
+export function previousStep(step: FirstRunStep, numbered: TrackStep[] = NUMBERED): TrackStep | null {
   if (step === "intro") return null;
   if (RESTORE_ROAD[step]) return RESTORE_ROAD[step][0];
-  const index = FLOW.indexOf(step);
-  return index <= 0 ? null : FLOW[index - 1];
+  const flow: TrackStep[] = ["welcome", ...numbered, "done"];
+  const index = flow.indexOf(step);
+  return index <= 0 ? null : flow[index - 1];
 }
 
 type StepCopy = { kicker: string; title: string; lead: string; next: string; eta: string };
 
-export function copyFor(step: FirstRunStep, version: string): StepCopy {
-  const n = step === "intro" ? -1 : NUMBERED.indexOf(step);
-  const kicker = n >= 0 ? `Step ${n + 1} of ${NUMBERED.length}` : "";
+export function copyFor(step: FirstRunStep, version: string, numbered: TrackStep[] = NUMBERED, upgrade = false): StepCopy {
+  const n = step === "intro" ? -1 : numbered.indexOf(step);
+  const kicker = n >= 0 ? `Step ${n + 1} of ${numbered.length}` : "";
+  if (upgrade && step === "welcome")
+    return {
+      kicker: `Homeio ${version}`,
+      title: "Welcome to Homeio 2.0",
+      lead: "Your apps, files and settings came across. A few things are new and worth a minute.",
+      next: "Set them up",
+      eta: "About 2 minutes",
+    };
+  if (upgrade && step === "done") return { kicker: "All set", title: "Homeio 2.0 is ready", lead: "", next: "Open my desktop", eta: "Done" };
   switch (step) {
     case "welcome":
       return {
@@ -117,6 +142,14 @@ export function copyFor(step: FirstRunStep, version: string): StepCopy {
         next: "Start free trial",
         eta: "About 2 minutes",
       };
+    case "expose":
+      return {
+        kicker,
+        title: "Open your apps from outside",
+        lead: "Each app you turn on gets its own address under your homeio.me name. Nothing opens until you say so.",
+        next: "Continue",
+        eta: "About 1 minute",
+      };
     case "twofactor":
       return {
         kicker,
@@ -165,12 +198,20 @@ export const PEEKS: Record<TrackStep, { icon: HomeioIconName; title: string; upc
   account: { icon: "users", title: "Your account", upcoming: "One account, unlocked with your password" },
   time: { icon: "clock", title: "Time and storage", upcoming: "Clock and where app data lives" },
   remote: { icon: "language", title: "Remote access", upcoming: "Your own address, free for 30 days" },
+  expose: { icon: "app-store", title: "Apps from outside", upcoming: "Pick which apps answer from outside" },
   twofactor: { icon: "secret-key", title: "Two-factor sign-in", upcoming: "A code from your phone when you sign in" },
   phone: { icon: "phone", title: "Your phone", upcoming: "Scan a code with the Homeio app" },
   apps: { icon: "app-store", title: "First apps", upcoming: "Pick a few to install now" },
   backup: { icon: "backup", title: "Backups", upcoming: "Keep a copy of your settings" },
   done: { icon: "homeio-box", title: "Homeio is ready", upcoming: "A summary, then your desktop" },
 };
+
+/** The welcome and summary cards say 2.0 after an update. */
+export function peekFor(step: TrackStep, upgrade: boolean) {
+  if (upgrade && step === "welcome") return { ...PEEKS.welcome, title: "Welcome to Homeio 2.0" };
+  if (upgrade && step === "done") return { ...PEEKS.done, title: "Homeio 2.0 is ready" };
+  return PEEKS[step];
+}
 
 /** What each finished step settled, for the card it leaves behind and the summary. */
 export type FirstRunAnswers = {
@@ -183,6 +224,8 @@ export type FirstRunAnswers = {
   twoFactor?: boolean;
   phone?: boolean;
   apps?: string[];
+  /** Apps opened from outside at the step after remote access, after an update. */
+  exposed?: string[];
   backup?: string;
 };
 
@@ -196,6 +239,8 @@ export function summaryFor(step: FirstRunStep | TrackStep, answers: FirstRunAnsw
       return [answers.timezone, answers.storage].filter(Boolean).join(" · ") || "Skipped";
     case "remote":
       return answers.remote ?? "Home only";
+    case "expose":
+      return answers.exposed?.length ? answers.exposed.join(" and ") : "None for now";
     case "twofactor":
       return answers.twoFactor ? "On · backup codes saved" : "Skipped";
     case "phone":
@@ -258,8 +303,12 @@ export function starterInstall(operation: { status: string; currentStep: string;
 /** The homeio.me views inside step 3 (boards CSetup_remote*). */
 export type RemoteView = "pick" | "email" | "code" | "name" | "connecting" | "on" | "error";
 
-export function remoteCopy(view: RemoteView, ctx: { email: string; domain: string }): { kicker: string; title: string; lead: string } | null {
-  const kicker = `Step ${NUMBERED.indexOf("remote") + 1} of ${NUMBERED.length} · homeio.me`;
+export function remoteCopy(
+  view: RemoteView,
+  ctx: { email: string; domain: string },
+  numbered: TrackStep[] = NUMBERED,
+): { kicker: string; title: string; lead: string } | null {
+  const kicker = `Step ${numbered.indexOf("remote") + 1} of ${numbered.length} · homeio.me`;
   switch (view) {
     case "pick":
       return null;

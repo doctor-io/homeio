@@ -56,6 +56,12 @@ if [[ "${UPLOAD_SERVICE_UNIT}" != *.service ]]; then
 	UPLOAD_SERVICE_UNIT="${UPLOAD_SERVICE_UNIT}.service"
 fi
 
+# The version whose system part (packages, nginx, units) this machine has.
+# Homeio compares it with its own version at start: an update run by an older
+# updater (1.x runs its own copy) leaves it behind, and Homeio then runs this
+# script with --system-only once to catch up.
+SYSTEM_VERSION_FILE="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}"
+
 BACKUP_DIR=""
 PREVIOUS_GIT_REV=""
 ROLLBACK_READY="false"
@@ -797,7 +803,34 @@ print_summary() {
 	fi
 }
 
+mark_system_version() {
+	local version
+	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
+	[[ -n "${version}" ]] || return 0
+	mkdir -p "$(dirname "${SYSTEM_VERSION_FILE}")"
+	printf '%s\n' "${version}" >"${SYSTEM_VERSION_FILE}"
+}
+
+# The system part of an update, for code that is already in place and built:
+# what an older updater did not know to do. The app keeps running.
+system_only() {
+	require_root
+	ensure_service_shutdown_behavior
+	ensure_security_dependencies
+	ensure_disk_health_tool
+	ensure_machines_tools
+	configure_reverse_proxy
+	restart_dbus_helper_service
+	restart_upload_server_service
+	mark_system_version
+	print_status "System part of the update applied."
+}
+
 main() {
+	if [[ "${1:-}" == "--system-only" ]]; then
+		system_only
+		return
+	fi
 	require_root
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
@@ -833,6 +866,7 @@ main() {
 	fi
 
 	ROLLBACK_READY="false"
+	mark_system_version
 	print_summary
 }
 

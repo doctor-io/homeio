@@ -7,11 +7,15 @@ export const ONBOARDING_LAST_STEP = 6;
 export type OnboardingStepNumber = 1 | 2 | 3 | 4 | 5 | 6;
 
 /**
- * `not_applicable` covers every install created before the first-run wizard
- * existed. Those rows carry a NULL `onboarding_state`, so an operator
- * upgrading from 1.7 is never sent through setup.
+ * `upgrade` is an install made before the first-run wizard existed (1.x): its
+ * row carries a NULL `onboarding_state`. It gets the short "what is new in 2.0"
+ * flow once, not the account and clock steps. `not_applicable` is a value this
+ * version does not know, which must never trap anyone behind a setup screen.
  */
-export type OnboardingStatus = "not_applicable" | "pending" | "complete";
+export type OnboardingStatus = "not_applicable" | "upgrade" | "pending" | "complete";
+
+/** The system part of an update that 2.0 applies itself after an older updater (see system-finish.ts). */
+export type SystemFinishState = "not_needed" | "running" | "done" | "failed";
 
 export type OnboardingState = {
   status: OnboardingStatus;
@@ -37,12 +41,12 @@ export function isOnboardingStepNumber(value: unknown): value is OnboardingStepN
 }
 
 /**
- * The single place that decides whether a user is sent to the wizard. Only an
- * explicitly pending install qualifies: `complete` has been through it, and
- * `not_applicable` predates it. Anything else falls through to the desktop.
+ * The single place that decides whether a user is sent to the wizard: a new
+ * install part-way through it, or a 1.x install that has not seen the 2.0 flow.
+ * Anything else falls through to the desktop.
  */
 export function shouldEnterSetup(status: OnboardingStatus): boolean {
-  return status === "pending";
+  return status === "pending" || status === "upgrade";
 }
 
 /** Backups the first-run wizard can restore from: on this server, and on each USB disk. */

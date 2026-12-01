@@ -20,6 +20,11 @@ export async function register() {
     const { repairMissingComposeFiles } = await import("@/lib/server/modules/apps/compose-repair");
     void repairMissingComposeFiles().catch((error) => console.error("[apps] Compose repair failed:", error));
 
+    // After an update run by an older updater (1.x): apply the system part it
+    // left out, once, in the background. No-op when it is already in place.
+    const { finishSystemUpdateIfNeeded } = await import("@/lib/server/modules/system/system-finish");
+    void finishSystemUpdateIfNeeded().catch((error) => console.error("[update] System finish failed to start:", error));
+
     const { refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
     void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
 

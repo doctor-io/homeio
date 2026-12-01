@@ -101,6 +101,6 @@ export async function markOnboardingComplete(): Promise<void> {
         onboarding_completed_at = NOW(),
         updated_at = NOW()
     WHERE id = 'singleton'
-      AND onboarding_state = 'pending'
+      AND (onboarding_state = 'pending' OR onboarding_state IS NULL)
   `);
 }

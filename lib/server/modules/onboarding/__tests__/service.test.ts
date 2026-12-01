@@ -46,16 +46,16 @@ beforeEach(() => {
 });
 
 describe("getOnboardingState", () => {
-  it("treats an install that predates the wizard as not applicable", async () => {
+  it("sends an install that predates the wizard (1.x) through the upgrade flow", async () => {
     mockFindOnboardingRow.mockResolvedValue(row({ onboardingState: null }));
 
-    await expect(getOnboardingState()).resolves.toMatchObject({ status: "not_applicable" });
+    await expect(getOnboardingState()).resolves.toMatchObject({ status: "upgrade" });
   });
 
-  it("treats a missing settings row as not applicable", async () => {
+  it("treats a missing settings row like an install that predates the wizard", async () => {
     mockFindOnboardingRow.mockResolvedValue(null);
 
-    await expect(getOnboardingState()).resolves.toMatchObject({ status: "not_applicable" });
+    await expect(getOnboardingState()).resolves.toMatchObject({ status: "upgrade" });
   });
 
   it("never traps a user behind setup on an unrecognised state", async () => {
@@ -153,8 +153,17 @@ describe("finishOnboarding", () => {
     expect(mockMarkOnboardingComplete).toHaveBeenCalledTimes(1);
   });
 
-  it("is a no-op for an install that never started the wizard", async () => {
-    mockFindOnboardingRow.mockResolvedValue(row({ onboardingState: null }));
+  it("completes the upgrade flow of an install that predates the wizard", async () => {
+    mockFindOnboardingRow
+      .mockResolvedValueOnce(row({ onboardingState: null }))
+      .mockResolvedValueOnce(row({ onboardingState: "complete" }));
+
+    await expect(finishOnboarding()).resolves.toMatchObject({ status: "complete" });
+    expect(mockMarkOnboardingComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("is a no-op on a state this version does not know", async () => {
+    mockFindOnboardingRow.mockResolvedValue(row({ onboardingState: "wat" }));
 
     await expect(finishOnboarding()).resolves.toMatchObject({ status: "not_applicable" });
     expect(mockMarkOnboardingComplete).not.toHaveBeenCalled();
