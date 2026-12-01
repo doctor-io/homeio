@@ -2,6 +2,9 @@ import { afterEach, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+// next/font only works inside a Next build; a test just needs a class name.
+vi.mock("next/font/local", () => ({ default: () => ({ className: "font-local", variable: "--font-local", style: {} }) }));
+
 vi.mock("@/lib/server/modules/auth/api", async () => {
   const { NextResponse } = await import("next/server");
 

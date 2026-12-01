@@ -32,10 +32,10 @@ import { ExposeStep, UpgradeDoneStep, UpgradeWelcomeStep } from "@/modules/onboa
 import { StepError, sendJson } from "@/modules/onboarding/components/first-run/wizard-parts";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { fetchSystemBackupsRequest } from "@/modules/settings/hooks/backend/api";
-import { Dancing_Script } from "next/font/google";
+import localFont from "next/font/local";
 import { useCallback, useEffect, useState } from "react";
 
-const handwriting = Dancing_Script({ subsets: ["latin"], weight: "700", display: "swap" });
+const handwriting = localFont({ src: "../../../../app/fonts/dancing-script-latin-700-normal.woff2", weight: "700", display: "swap" });
 
 const GLASS =
   "border border-[var(--wizard-edge)] bg-[var(--wizard-glass)] backdrop-blur-[40px] backdrop-saturate-[180%] shadow-[0_40px_100px_rgba(40,24,8,0.3)] dark:shadow-[0_40px_100px_rgba(0,0,0,0.55)]";

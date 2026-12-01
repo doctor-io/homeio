@@ -840,6 +840,10 @@ main() {
 
 	ROLLBACK_READY="true"
 	trap 'on_error ${LINENO} $?' ERR
+	# A step that fails with an explicit `exit 1` (the build, the health check)
+	# never fires ERR: without this the update stopped there, Homeio stayed
+	# stopped and nothing was rolled back.
+	trap 'rc=$?; [[ ${rc} -ne 0 ]] && on_error "${LINENO}" "${rc}"' EXIT
 
 	ensure_service_shutdown_behavior
 	stop_upload_server
