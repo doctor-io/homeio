@@ -104,3 +104,18 @@ export async function markOnboardingComplete(): Promise<void> {
       AND (onboarding_state = 'pending' OR onboarding_state IS NULL)
   `);
 }
+
+/**
+ * 1.x showed installed apps on the desktop; 2.0 has them off until turned on
+ * in Settings. An install coming from 1.x keeps them, unless the choice was
+ * already made on 2.0.
+ */
+export async function keepDesktopAppsFromOneX(): Promise<void> {
+  await db.execute(sql`
+    UPDATE settings
+    SET appearance_json = appearance_json || '{"desktopAppsEnabled": true}'::jsonb,
+        updated_at = NOW()
+    WHERE id = 'singleton'
+      AND NOT (appearance_json ? 'desktopAppsEnabled')
+  `);
+}

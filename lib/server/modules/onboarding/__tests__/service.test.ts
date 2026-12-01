@@ -5,7 +5,9 @@ const {
   mockMarkOnboardingComplete,
   mockMarkOnboardingPending,
   mockSaveOnboardingProgress,
+  mockKeepDesktopApps,
 } = vi.hoisted(() => ({
+  mockKeepDesktopApps: vi.fn(),
   mockFindOnboardingRow: vi.fn(),
   mockMarkOnboardingComplete: vi.fn(),
   mockMarkOnboardingPending: vi.fn(),
@@ -17,6 +19,7 @@ vi.mock("@/lib/server/modules/onboarding/repository", () => ({
   markOnboardingComplete: mockMarkOnboardingComplete,
   markOnboardingPending: mockMarkOnboardingPending,
   saveOnboardingProgress: mockSaveOnboardingProgress,
+  keepDesktopAppsFromOneX: mockKeepDesktopApps,
 }));
 
 import {
@@ -151,6 +154,8 @@ describe("finishOnboarding", () => {
 
     await expect(finishOnboarding()).resolves.toMatchObject({ status: "complete" });
     expect(mockMarkOnboardingComplete).toHaveBeenCalledTimes(1);
+    // A new install keeps 2.0's default: apps off the desktop.
+    expect(mockKeepDesktopApps).not.toHaveBeenCalled();
   });
 
   it("completes the upgrade flow of an install that predates the wizard", async () => {
@@ -160,6 +165,8 @@ describe("finishOnboarding", () => {
 
     await expect(finishOnboarding()).resolves.toMatchObject({ status: "complete" });
     expect(mockMarkOnboardingComplete).toHaveBeenCalledTimes(1);
+    // 1.x had the apps on the desktop: they stay there.
+    expect(mockKeepDesktopApps).toHaveBeenCalledTimes(1);
   });
 
   it("is a no-op on a state this version does not know", async () => {

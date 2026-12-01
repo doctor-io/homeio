@@ -11,6 +11,7 @@ import {
 } from "@/lib/shared/contracts/onboarding";
 import {
   findOnboardingRow,
+  keepDesktopAppsFromOneX,
   markOnboardingComplete,
   markOnboardingPending,
   saveOnboardingProgress,
@@ -101,6 +102,7 @@ export async function finishOnboarding(): Promise<OnboardingState> {
     return current;
   }
 
+  if (current.status === "upgrade") await keepDesktopAppsFromOneX();
   await markOnboardingComplete();
   return getOnboardingState();
 }
