@@ -709,7 +709,13 @@ rollback_release() {
 
 	if [[ -n "${BACKUP_DIR}" && -d "${BACKUP_DIR}" ]]; then
 		print_status "Restoring backup from ${BACKUP_DIR}..."
-		rsync -a --delete "${BACKUP_DIR}/" "${INSTALL_DIR}/"
+		# The backup leaves .git out, so a plain --delete would wipe it and the
+		# next update would clone the latest release over a newer database.
+		# Point git back at the old revision and keep .git through the restore.
+		if [[ -n "${PREVIOUS_GIT_REV}" && -d "${INSTALL_DIR}/.git" ]]; then
+			git -C "${INSTALL_DIR}" checkout --force "${PREVIOUS_GIT_REV}" --quiet || true
+		fi
+		rsync -a --delete --exclude ".git" "${BACKUP_DIR}/" "${INSTALL_DIR}/"
 	elif [[ -n "${PREVIOUS_GIT_REV}" && -d "${INSTALL_DIR}/.git" ]]; then
 		print_status "Restoring previous git revision ${PREVIOUS_GIT_REV}..."
 		git -C "${INSTALL_DIR}" checkout --force "${PREVIOUS_GIT_REV}" --quiet
