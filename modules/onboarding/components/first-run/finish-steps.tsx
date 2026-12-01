@@ -227,13 +227,19 @@ const KEEP = 7;
 export function BackupStep({ onBack, onDone }: { onBack: () => void; onDone: (answers: FirstRunAnswers) => Promise<void> }) {
   const [frequency, setFrequency] = useState<Frequency>("daily");
   const [root, setRoot] = useState<string | null>(null);
+  // The Docker image has no pg_dump or systemd: a schedule there could never run.
+  const [canBackUp, setCanBackUp] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     fetchSystemBackupsRequest()
-      .then((data) => !cancelled && setRoot(data.backupRoot))
+      .then((data) => {
+        if (cancelled) return;
+        setRoot(data.backupRoot);
+        setCanBackUp(data.availability?.runNow?.available !== false);
+      })
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -244,6 +250,10 @@ export function BackupStep({ onBack, onDone }: { onBack: () => void; onDone: (an
     setBusy(true);
     setError(null);
     try {
+      if (!canBackUp) {
+        await onDone({ backup: "By hand" });
+        return;
+      }
       await saveBackupSettingsRequest({
         enabled: frequency !== "manual",
         frequency: frequency === "weekly" ? "weekly" : "daily",

@@ -14,4 +14,9 @@ describe("storageOptions", () => {
 
     expect(storageOptions(disks).map((o) => o.mountpoint)).toEqual(["/", "/mnt/data"]);
   });
+
+  it("offers nothing in Docker, where lsblk shows the files Docker mounts", () => {
+    const disks = [{ name: "vda", model: null, partitions: [part("vda1", "/etc/resolv.conf")] }] as unknown as DiskDevice[];
+    expect(storageOptions(disks)).toEqual([]);
+  });
 });

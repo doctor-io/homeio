@@ -53,7 +53,8 @@ export function storageOptions(disks: DiskDevice[]): StorageOption[] {
   return disks.flatMap((disk) =>
     disk.partitions
       // Real folders only ([SWAP] is not one); /boot and the EFI partition belong to the system.
-      .filter((partition) => partition.mountpoint?.startsWith("/") && !partition.ro && !/^\/(boot|efi)(\/|$)/.test(partition.mountpoint))
+      // In Docker, lsblk reports the files Docker mounts (/etc/resolv.conf, /etc/hosts) as mountpoints.
+      .filter((partition) => partition.mountpoint?.startsWith("/") && !partition.ro && !/^\/(boot|efi|etc)(\/|$)/.test(partition.mountpoint))
       .map((partition) => {
         const system = partition.mountpoint === "/";
         return {

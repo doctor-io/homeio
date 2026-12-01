@@ -19,6 +19,7 @@ type Call = { url: string; method: string; body: unknown };
 
 let calls: Call[] = [];
 let failStep = false;
+let canBackUp = true;
 
 function reply(data: unknown, status = 200) {
   return new Response(JSON.stringify(status < 400 ? { data } : { error: data }), {
@@ -38,7 +39,12 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit) {
   if (url.startsWith("/api/v1/system/disks")) return reply({ disks: [] });
   if (url === "/api/v1/system/preferences" && method === "GET") return reply({ hostname: "homeio", timezone: "UTC" });
   if (url === "/api/v1/system/preferences") return reply({ hostname: "homeio", timezone: "Europe/Paris" });
-  if (url === "/api/v1/system/backups") return reply({ backupRoot: "/DATA/Backups/homeio", backups: [], settings: {}, availability: {} });
+  if (url === "/api/v1/system/backups") return reply({
+      backupRoot: "/DATA/Backups/homeio",
+      backups: [],
+      settings: {},
+      availability: { runNow: { available: canBackUp, reason: null }, restore: { available: canBackUp, reason: null } },
+    });
   if (url === "/api/v1/system/backups/settings") return reply({});
   if (url === "/api/auth/me") return reply({ username: "ahmed", twoFactor: { enabled: false, enrolledAt: null } });
   return reply("Not found", 404);
@@ -57,6 +63,7 @@ function currentCard() {
 beforeEach(() => {
   calls = [];
   failStep = false;
+  canBackUp = true;
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
 });
 
@@ -122,6 +129,17 @@ describe("first run", () => {
     fireEvent.click(screen.getByRole("button", { name: "Not now, home only" }));
     expect(await screen.findByText("Database is down")).toBeTruthy();
     expect(currentCard()).toBe("Reach Homeio from anywhere");
+  });
+
+  it("finishes without a schedule where backups cannot run, as in Docker", async () => {
+    canBackUp = false;
+    renderFirstRun({ resume: { status: "pending", step: 6, timezone: "Europe/Paris", defaultStorageRoot: null, completedAt: null } });
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/v1/system/backups")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /Finish/ }));
+
+    await waitFor(() => expect(currentCard()).toBe("Homeio is ready"));
+    expect(calls.some((call) => call.url === "/api/v1/system/backups/settings")).toBe(false);
+    expect(within(screen.getByRole("region", { name: "Homeio is ready" })).getByText("By hand")).toBeTruthy();
   });
 
   it("finishes with the backup schedule, completes setup and opens the desktop", async () => {
