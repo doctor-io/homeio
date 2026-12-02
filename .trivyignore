@@ -1,0 +1,17 @@
+# node-tar 7.x (fixed only in tar 8). It reaches the image through
+# usocket -> node-gyp 11, which needs tar 7. The image installs with
+# `npm ci --ignore-scripts`, so node-gyp, and tar with it, never runs there.
+# Review when node-gyp moves to tar 8. Each entry expires and blocks again.
+CVE-2026-140234 exp:2027-03-01
+CVE-2026-140235 exp:2027-03-01
+CVE-2026-140236 exp:2027-03-01
+CVE-2026-140238 exp:2027-03-01
+CVE-2026-140239 exp:2027-03-01
+CVE-2026-140240 exp:2027-03-01
+CVE-2026-140242 exp:2027-03-01
+CVE-2026-140244 exp:2027-03-01
+CVE-2026-140245 exp:2027-03-01
+CVE-2026-140246 exp:2027-03-01
+CVE-2026-140247 exp:2027-03-01
+CVE-2026-140249 exp:2027-03-01
+CVE-2026-140250 exp:2027-03-01
