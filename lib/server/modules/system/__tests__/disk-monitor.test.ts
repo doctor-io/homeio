@@ -26,7 +26,7 @@ const sda = {
   transport: "sata",
   isRemovable: false,
   partitions: [
-    { name: "sda1", device: "/dev/sda1", number: 1, fstype: "ext4", label: null, uuid: "u", sizeBytes: 500_000_000_000, mountpoint: "/", type: "part", ro: false },
+    { name: "sda1", device: "/dev/sda1", number: 1, fstype: "ext4", label: null, uuid: "u", sizeBytes: 500_000_000_000, mountpoint: "/", type: "part", parent: null, ro: false },
   ],
 };
 

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile, access } from "node:fs/promises";
 import path from "node:path";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import * as storage from "@/lib/server/platform/storage";
@@ -186,11 +186,11 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
 
     // LVM and LUKS volumes sit under their partition (Ubuntu puts / on
     // nvme0n1p3 → ubuntu--vg-ubuntu--lv), so walk the whole tree.
-    const flatten = (children: LsblkChild[] = []): LsblkChild[] =>
-      children.flatMap((c) => [c, ...flatten(c.children)]);
+    const flatten = (children: LsblkChild[] = [], parent: string | null = null): { c: LsblkChild; parent: string | null }[] =>
+      children.flatMap((c) => [{ c, parent }, ...flatten(c.children, c.name)]);
     const partitions: DiskPartition[] = flatten(dev.children)
-      .filter((c) => c.type === "part" || c.type === "lvm" || c.type === "crypt")
-      .map((c) => {
+      .filter(({ c }) => c.type === "part" || c.type === "lvm" || c.type === "crypt")
+      .map(({ c, parent }) => {
         const info = parsePartitionInfo(c.name);
         return {
           name: c.name,
@@ -202,6 +202,7 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
           sizeBytes: c.size ?? null,
           mountpoint: c.mountpoint ?? null,
           type: c.type,
+          parent,
           ro: c.ro === true || c.ro === "1",
         };
       });
@@ -287,6 +288,38 @@ async function checkDeviceNotMounted(deviceOrDisk: string, isWholeDisk = false):
     if (err instanceof DiskRequestError) throw err;
     // /proc/mounts might not exist on macOS in local dev
   }
+  await checkDeviceNotInUse(deviceOrDisk, isWholeDisk);
+}
+
+/**
+ * Not mounted is not the same as free. Ubuntu's root sits on an LVM volume
+ * inside nvme0n1p3, so /proc/mounts names /dev/mapper/…, never the partition,
+ * and the partition looks idle while formatting it would erase the system.
+ * The kernel lists every LVM, LUKS or RAID volume built on a device under its
+ * holders; swap shows up in /proc/swaps.
+ */
+async function checkDeviceNotInUse(deviceOrDisk: string, isWholeDisk = false): Promise<void> {
+  const name = deviceOrDisk.replace("/dev/", "");
+  const names = [name];
+  if (isWholeDisk) {
+    const entries = await readdir(`/sys/class/block/${name}`).catch(() => [] as string[]);
+    names.push(...entries.filter((entry) => entry.startsWith(name)));
+  }
+  for (const entry of names) {
+    const holders = await readdir(`/sys/class/block/${entry}/holders`).catch(() => [] as string[]);
+    if (holders.length) {
+      throw new DiskRequestError(
+        `Cannot modify /dev/${entry}: it holds another volume (${holders.join(", ")}), such as LVM, encryption or RAID`,
+      );
+    }
+  }
+  const swaps = await readFile("/proc/swaps", "utf8").catch(() => "");
+  for (const line of swaps.split("\n").slice(1)) {
+    const swapDevice = line.trim().split(/\s+/)[0];
+    if (swapDevice && names.some((entry) => swapDevice === `/dev/${entry}`)) {
+      throw new DiskRequestError(`Cannot modify ${swapDevice}: it is in use as swap`);
+    }
+  }
 }
 
 export async function formatPartition(
@@ -332,6 +365,7 @@ export async function mountPartition(
     throw new DiskRequestError("Device and mount point cannot contain whitespace or newline characters");
   }
 
+  await checkDeviceNotInUse(device);
   const target = resolveMountTarget(mountPoint);
   await mkdir(target, { recursive: true });
   await changeDisks(() => storage.mount(device, target));

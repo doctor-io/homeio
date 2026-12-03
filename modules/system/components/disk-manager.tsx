@@ -86,6 +86,43 @@ function usedOn(partition: DiskPartition, volumes: StorageVolumeMetrics[]) {
   return volume ? volume.usedBytes : null;
 }
 
+/** Partitions cut on the disk itself: what takes room in the bar. Volumes inside them (LVM, LUKS) don't. */
+function topLevel(disk: DiskDevice) {
+  return disk.partitions.filter((partition) => partition.parent === null);
+}
+
+function childrenOf(disk: DiskDevice, partition: DiskPartition) {
+  return disk.partitions.filter((entry) => entry.parent === partition.name);
+}
+
+/** What a partition holds, counting the volumes built inside it: nvme0n1p3 shows what its LVM volume uses. */
+function usedWithin(disk: DiskDevice, partition: DiskPartition, volumes: StorageVolumeMetrics[]): number | null {
+  const own = usedOn(partition, volumes);
+  if (own !== null) return own;
+  const inside = childrenOf(disk, partition)
+    .map((child) => usedWithin(disk, child, volumes))
+    .filter((used): used is number => used !== null);
+  return inside.length ? inside.reduce((sum, used) => sum + used, 0) : null;
+}
+
+function depthOf(disk: DiskDevice, partition: DiskPartition) {
+  let depth = 0;
+  for (let parent = partition.parent; parent; depth++) {
+    parent = disk.partitions.find((entry) => entry.name === parent)?.parent ?? null;
+  }
+  return depth;
+}
+
+/** Not a filesystem but a container for one, or swap: formatting or mounting it is never what anyone means. */
+const CONTAINER_FSTYPES = new Set(["LVM2_member", "crypto_LUKS", "linux_raid_member", "swap"]);
+
+function holdsVolumes(disk: DiskDevice, partition: DiskPartition) {
+  return CONTAINER_FSTYPES.has(partition.fstype ?? "") || childrenOf(disk, partition).length > 0;
+}
+
+/** Same list the server refuses to touch. */
+const SYSTEM_MOUNTPOINTS = new Set(["/", "/boot", "/boot/efi", "/etc", "/usr", "/var", "/home"]);
+
 function smartLine(smart: DiskMonitorEntry | undefined) {
   if (!smart) return null;
   const parts = [];
@@ -152,25 +189,33 @@ function DiskListItem({
 }
 
 function PartitionBar({ disk, volumes }: { disk: DiskDevice; volumes: StorageVolumeMetrics[] }) {
-  const total = disk.sizeBytes ?? disk.partitions.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
+  const segments = topLevel(disk);
+  const total = disk.sizeBytes ?? segments.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
   if (!total) return null;
-  const used = disk.partitions.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
+  const used = segments.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
   const free = Math.max(0, total - used);
-  const label = disk.partitions
+  const label = segments
     .map((partition, index) => `Partition ${index + 1} uses ${formatDiskSize(partition.sizeBytes)}`)
     .concat(free > total * 0.01 ? [`${formatDiskSize(free)} free`] : [])
     .join(", ");
   return (
     <div className="rounded-[22px] bg-surface p-[18px] shadow-[var(--shadow-hairline)]">
       <div role="img" aria-label={label} className="flex h-14 gap-1">
-        {disk.partitions.map((partition) => {
+        {segments.map((partition) => {
           const share = ((partition.sizeBytes ?? 0) / total) * 100;
-          const usedBytes = usedOn(partition, volumes);
+          const usedBytes = usedWithin(disk, partition, volumes);
           const fill = usedBytes !== null && partition.sizeBytes ? (usedBytes / partition.sizeBytes) * 100 : null;
+          // A 1 GB boot partition next to 500 GB gets a sliver: "n…" helps no one, the table names it.
+          const small = share < 8;
+          const name = [partition.label ?? partition.name, partition.fstype].filter(Boolean).join(" · ");
           return (
             <span
               key={partition.name}
-              className="relative flex min-w-[56px] flex-col justify-center overflow-hidden rounded-[14px] bg-accent-fill px-4 text-white"
+              title={`${name} · ${formatDiskSize(partition.sizeBytes)}`}
+              className={cn(
+                "relative flex shrink-0 flex-col justify-center overflow-hidden rounded-[14px] bg-accent-fill text-white",
+                small ? "min-w-3" : "min-w-[56px] px-4",
+              )}
               style={{ width: `${share}%` }}
             >
               {fill !== null ? (
@@ -178,13 +223,15 @@ function PartitionBar({ disk, volumes }: { disk: DiskDevice; volumes: StorageVol
                   <span className="block h-1.5 bg-white" style={{ width: `${fill}%` }} />
                 </span>
               ) : null}
-              <span className="relative truncate text-sm font-extrabold">
-                {[partition.label ?? partition.name, partition.fstype].filter(Boolean).join(" · ")}
-              </span>
-              <span className="relative truncate text-xs font-semibold opacity-85">
-                {formatDiskSize(partition.sizeBytes)}
-                {usedBytes !== null ? ` · ${formatDiskSize(usedBytes)} used` : ""}
-              </span>
+              {small ? null : (
+                <>
+                  <span className="relative truncate text-sm font-extrabold">{name}</span>
+                  <span className="relative truncate text-xs font-semibold opacity-85">
+                    {formatDiskSize(partition.sizeBytes)}
+                    {usedBytes !== null ? ` · ${formatDiskSize(usedBytes)} used` : ""}
+                  </span>
+                </>
+              )}
             </span>
           );
         })}
@@ -403,7 +450,7 @@ function DiskDetail({
   const wipe = useDiskWipe();
   const create = useDiskCreatePartition();
   const system = isSystemDisk(disk);
-  const partitioned = disk.partitions.reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
+  const partitioned = topLevel(disk).reduce((sum, partition) => sum + (partition.sizeBytes ?? 0), 0);
   const free = disk.sizeBytes ? disk.sizeBytes - partitioned : 0;
   const hasFree = disk.sizeBytes !== null && free > disk.sizeBytes * 0.01 && free > 64 * MIB;
   const subtitle = [disk.name, disk.model, formatDiskSize(disk.sizeBytes), smartLine(smart)].filter(Boolean).join(" · ");
@@ -465,11 +512,17 @@ function DiskDetail({
           </div>
           {disk.partitions.map((partition) => {
             const used = usedOn(partition, volumes);
-            const isRoot = partition.mountpoint === "/" || partition.mountpoint === "/boot" || partition.mountpoint === "/boot/efi";
+            const busy = (partition.mountpoint !== null && SYSTEM_MOUNTPOINTS.has(partition.mountpoint)) || holdsVolumes(disk, partition);
+            const plain = partition.type === "part" && !busy;
+            // Nothing on the disk Linux runs from gets formatted, whatever the partition.
+            const canFormat = plain && !system;
+            const canMount = plain && !partition.mountpoint && Boolean(partition.fstype);
+            const canUnmount = Boolean(partition.mountpoint) && !busy;
+            const depth = depthOf(disk, partition);
             return (
               <div key={partition.name} className="grid min-h-[52px] grid-cols-[1.4fr_0.7fr_1.2fr_0.8fr_1fr_196px] items-center border-b border-line px-4 text-sm font-semibold last:border-b-0">
-                <span className="flex min-w-0 items-center gap-2 font-extrabold">
-                  <span className="size-2.5 shrink-0 rounded-[3px] bg-accent-fill" />
+                <span className="flex min-w-0 items-center gap-2 font-extrabold" style={{ paddingLeft: depth * 20 }}>
+                  {depth > 0 ? <span className="shrink-0 text-fg-2">↳</span> : <span className="size-2.5 shrink-0 rounded-[3px] bg-accent-fill" />}
                   <span className="truncate">{partitionName(partition)}</span>
                 </span>
                 <span>{partition.fstype ?? "–"}</span>
@@ -477,26 +530,24 @@ function DiskDetail({
                 <span>{formatDiskSize(partition.sizeBytes)}</span>
                 <span>{used !== null ? `${formatDiskSize(used)} used` : "–"}</span>
                 <span className="flex justify-end gap-1.5">
-                  {!isRoot ? (
-                    <>
-                      <button type="button" disabled={readOnly} onClick={() => setPending({ kind: "format", partition })} className={SMALL}>
-                        Format
-                      </button>
-                      {partition.mountpoint ? (
-                        <button
-                          type="button"
-                          disabled={readOnly || unmount.isPending}
-                          onClick={() => void run(() => unmount.mutateAsync({ device: partition.device }), `${partition.label ?? partition.name} is unmounted`)}
-                          className={SMALL}
-                        >
-                          Unmount
-                        </button>
-                      ) : (
-                        <button type="button" disabled={readOnly || !partition.fstype} onClick={() => setPending({ kind: "mount", partition })} className={SMALL}>
-                          Mount
-                        </button>
-                      )}
-                    </>
+                  {canFormat ? (
+                    <button type="button" disabled={readOnly} onClick={() => setPending({ kind: "format", partition })} className={SMALL}>
+                      Format
+                    </button>
+                  ) : null}
+                  {canUnmount ? (
+                    <button
+                      type="button"
+                      disabled={readOnly || unmount.isPending}
+                      onClick={() => void run(() => unmount.mutateAsync({ device: partition.device }), `${partition.label ?? partition.name} is unmounted`)}
+                      className={SMALL}
+                    >
+                      Unmount
+                    </button>
+                  ) : canMount ? (
+                    <button type="button" disabled={readOnly} onClick={() => setPending({ kind: "mount", partition })} className={SMALL}>
+                      Mount
+                    </button>
                   ) : null}
                 </span>
               </div>

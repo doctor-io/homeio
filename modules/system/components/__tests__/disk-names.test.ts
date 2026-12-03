@@ -19,7 +19,7 @@ const disk = (name: string, extra: Partial<DiskDevice> = {}): DiskDevice => ({
 describe("disk names", () => {
   it("names the system disk, numbers the others and keeps a USB stick's model", () => {
     const names = diskNames([
-      disk("nvme0n1", { partitions: [{ name: "nvme0n1p2", device: "/dev/nvme0n1p2", number: 2, fstype: "ext4", label: null, uuid: null, sizeBytes: 1, mountpoint: "/", type: "part", ro: false }] }),
+      disk("nvme0n1", { partitions: [{ name: "nvme0n1p2", device: "/dev/nvme0n1p2", number: 2, fstype: "ext4", label: null, uuid: null, sizeBytes: 1, mountpoint: "/", type: "part", parent: null, ro: false }] }),
       disk("nvme1n1"),
       disk("sda", { isRemovable: true, transport: "usb", model: "SanDisk Ultra" }),
     ]);

@@ -3,7 +3,7 @@ import type { DiskDevice } from "@/lib/shared/contracts/disks";
 import { storageOptions } from "../time-step";
 
 const part = (name: string, mountpoint: string | null) =>
-  ({ name, device: `/dev/${name}`, number: null, fstype: "ext4", label: null, uuid: null, sizeBytes: 1e9, mountpoint, type: "part", ro: false });
+  ({ name, device: `/dev/${name}`, number: null, fstype: "ext4", label: null, uuid: null, sizeBytes: 1e9, mountpoint, type: "part", parent: null, ro: false });
 
 describe("storageOptions", () => {
   it("offers the system volume and data disks, never /boot, the EFI partition or swap", () => {

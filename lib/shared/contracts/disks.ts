@@ -10,6 +10,8 @@ export type DiskPartition = {
   sizeBytes: number | null;
   mountpoint: string | null;
   type: string;
+  /** The volume this one is built inside (nvme0n1p3 for an LVM volume); null when it sits on the disk itself. */
+  parent: string | null;
   ro: boolean;
 };
 
