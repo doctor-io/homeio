@@ -3,6 +3,7 @@ import "server-only";
 import { hostname } from "node:os";
 import {
   listContainers,
+  publishedPorts,
   runContainerAction,
   type ContainerAction,
   type DockerContainer,
@@ -103,6 +104,8 @@ export async function listUnmanagedContainers(): Promise<UnmanagedContainer[]> {
         displayName: customization?.displayName ?? null,
         iconUrl: customization?.iconUrl ?? null,
         dashboardUrl: customization?.dashboardUrl ?? null,
+        // ponytail: first TCP port, may be an API port; the custom link overrides it.
+        webUiPort: publishedPorts(container).find((entry) => entry.protocol === "tcp")?.port ?? null,
         isHomeio: isHomeio(container, name),
       };
     })

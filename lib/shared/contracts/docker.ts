@@ -63,8 +63,10 @@ export type UnmanagedContainer = {
   displayName: string | null;
   /** Icon the operator picked; the default container icon when null. */
   iconUrl: string | null;
-  /** Link "Open Dashboard" goes to; disabled when null. */
+  /** Link "Open Dashboard" goes to; the published port is used when null. */
   dashboardUrl: string | null;
+  /** Lowest host TCP port it publishes, the likely web UI; null when none. */
+  webUiPort: number | null;
   /** Homeio's own container or its database (Docker install): never stopped from here. */
   isHomeio: boolean;
 };

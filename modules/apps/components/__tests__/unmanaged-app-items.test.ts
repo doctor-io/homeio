@@ -17,6 +17,8 @@ function container(overrides: Partial<UnmanagedContainer>): UnmanagedContainer {
     displayName: null,
     iconUrl: null,
     dashboardUrl: null,
+    webUiPort: null,
+    isHomeio: false,
     ...overrides,
   };
 }
@@ -28,6 +30,14 @@ describe("buildUnmanagedAppItems", () => {
     expect(item.name).toBe("jellyfin");
     expect(item.logoUrl).toBeNull();
     expect(requireAppActionTarget(item, { requireDashboardUrl: true })).toBeNull();
+  });
+
+  it("opens the published port when no link is set", () => {
+    const [item] = buildUnmanagedAppItems([container({ webUiPort: 8090 })]);
+
+    expect(requireAppActionTarget(item, { requireDashboardUrl: true })?.dashboardUrl).toBe(
+      "http://localhost:8090",
+    );
   });
 
   it("uses the name, icon and link the operator set (#55)", () => {

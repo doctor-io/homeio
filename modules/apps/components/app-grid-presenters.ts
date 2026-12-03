@@ -372,7 +372,7 @@ export function buildUnmanagedAppItems(
       status: "unmanaged" as const,
       condition: container.condition,
       category: "Containers",
-      webUiPort: null,
+      webUiPort: container.webUiPort,
       webUiUrl: container.dashboardUrl,
       containerName: container.name,
       updateAvailable: false,

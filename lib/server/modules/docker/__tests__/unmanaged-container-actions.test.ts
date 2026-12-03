@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("node:os", () => ({ hostname: () => "aaaaaaaaaaaa" }));
 vi.mock("@/lib/server/modules/docker/stats", () => ({
   listContainers: vi.fn(),
+  publishedPorts: () => [],
   runContainerAction: vi.fn(),
 }));
 vi.mock("@/lib/server/modules/docker/container-customizations", () => ({
