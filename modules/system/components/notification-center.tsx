@@ -12,9 +12,9 @@ import {
   useBackupsState,
   useSecurityState,
   useTailscaleStatus,
-  useTunnelState,
 } from "@/modules/system/hooks/useQuickStatus";
 import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
+import { useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
 import { useSystemUpdateStatus } from "@/modules/system/hooks/useSystemUpdateStatus";
 import { useEffect, useState } from "react";
 
@@ -44,9 +44,22 @@ type Tile = {
   onToggle?: () => void;
 };
 
+// Notifications carry no icon: the title says what they are about.
+const TITLE_ICONS: [RegExp, HomeioIconName][] = [
+  [/temperature/i, "metric-temperature"],
+  [/memory/i, "metric-memory"],
+  [/cpu/i, "metric-cpu"],
+  [/disk|storage/i, "storage"],
+  [/backup/i, "backup"],
+  [/sign-in|security|firewall/i, "firewall"],
+  [/update/i, "update"],
+  [/^app/i, "apps"],
+];
+const iconFor = (title: string) => TITLE_ICONS.find(([pattern]) => pattern.test(title))?.[1] ?? "system";
+
 function useTiles(): Tile[] {
+  const { data: remote } = useRemoteAccess();
   const { data: tailscale } = useTailscaleStatus();
-  const tunnel = useTunnelState();
   const { data: security } = useSecurityState();
   const { data: backups } = useBackupsState();
   const { data: updates } = useSystemUpdateStatus();
@@ -55,17 +68,17 @@ function useTiles(): Tile[] {
 
   return [
     {
+      label: "Remote access",
+      detail: !remote?.enabled ? "Off" : remote.connected ? (remote.domain ?? "Connected") : "Not connected",
+      icon: "language",
+      on: Boolean(remote?.enabled && remote.connected),
+      section: "network",
+    },
+    {
       label: "Tailscale",
       detail: tailscale?.connected ? "Connected" : tailscale?.installed ? "Not connected" : "Off",
       icon: "tailscale",
       on: Boolean(tailscale?.connected),
-      section: "integrations",
-    },
-    {
-      label: "Public access",
-      detail: tunnel.enabled ? (tunnel.running ? "Tunnel online" : "Tunnel down") : "Off",
-      icon: "public-access",
-      on: tunnel.enabled && tunnel.running,
       section: "integrations",
     },
     {
@@ -148,8 +161,9 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
   const { notifications, unreadCount, markAllRead, clearNotifications } = feed;
   const tiles = useTiles();
   const { data: apps } = useInstalledApps();
-  // Notifications don't carry an app id; the server writes the app's name first ("2FAuth is installed and running").
-  const logoFor = (message: string) => apps?.find((app) => message.startsWith(`${app.name} `))?.logoUrl ?? null;
+  // Notifications don't carry an app id; the server writes the app's name, or its id when it has none, first ("uptime-kuma is installed and running").
+  const logoFor = (message: string) =>
+    apps?.find((app) => message.startsWith(`${app.name} `) || message.startsWith(`${app.id} `))?.logoUrl ?? null;
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -248,7 +262,7 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
               key={item.id}
               className="flex gap-3 rounded-[22px] bg-surface p-3.5 shadow-[var(--shadow-hairline)]"
             >
-              {logoFor(item.message) ? <AppTile src={logoFor(item.message)} size={42} /> : <HomeioIcon name="system" size={42} />}
+              {logoFor(item.message) ? <AppTile src={logoFor(item.message)} size={42} /> : <HomeioIcon name={iconFor(item.title)} size={42} />}
               <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
                 <div className="flex justify-between gap-2">
                   <span className="truncate text-[15px] font-extrabold">{item.title}</span>
