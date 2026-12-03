@@ -13,11 +13,16 @@ export const runtime = "nodejs";
 
 const settingsSchema = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
+  // Store icons are served by Homeio itself (/api/v1/store/assets/...), so a
+  // path on this server is as valid as an absolute URL.
   iconUrl: z
     .string()
     .trim()
-    .url("iconUrl must be a valid URL")
     .max(500)
+    .refine(
+      (value) => /^\/(?!\/)/.test(value) || z.string().url().safeParse(value).success,
+      "iconUrl must be a valid URL or a path on this server",
+    )
     .nullable()
     .optional(),
   env: z.record(z.string(), z.string()).optional(),
