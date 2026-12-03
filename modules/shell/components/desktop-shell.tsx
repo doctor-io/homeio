@@ -20,6 +20,7 @@ import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { EmptyDesktop } from "@/modules/apps/components/empty-desktop";
 import { DesktopApps } from "@/modules/shell/components/desktop-apps";
+import { DesktopLinkDialog } from "@/modules/shell/components/desktop-link";
 import { HomeEditBar } from "@/modules/shell/components/home-edit-bar";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
@@ -121,6 +122,7 @@ function DesktopShellInner() {
   const [panel, setPanel] = useState<TaskbarPanel | null>(null);
   // "Edit home screen", from the desktop's right-click menu.
   const [editingHome, setEditingHome] = useState(false);
+  const [addingLink, setAddingLink] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [isLockStateHydrated, setIsLockStateHydrated] = useState(false);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<
@@ -689,6 +691,7 @@ function DesktopShellInner() {
         onSelectWallpaper={(wallpaper) => updateAppearance({ wallpaper })}
         onToggleWidgets={(widgetsEnabled) => updateAppearance({ widgetsEnabled })}
         onEditHome={appearance.widgetsEnabled || appearance.desktopAppsEnabled ? () => setEditingHome(true) : undefined}
+        onAddLink={appearance.desktopAppsEnabled ? () => setAddingLink(true) : undefined}
         onOpenSettings={openSettingsSection}
       >
         <DesktopWallpaper
@@ -697,6 +700,7 @@ function DesktopShellInner() {
           animate={appearance.animationsEnabled}
         />
       </DesktopMenu>
+      {addingLink ? <DesktopLinkDialog open onOpenChange={setAddingLink} /> : null}
 
       {currentUser?.isDemoMode && (
         <div className="absolute top-6 left-6 z-50 flex items-center gap-2 rounded-full bg-glass-strong px-3.5 py-2 text-sm font-bold shadow-[var(--shadow-card)] backdrop-blur-xl">

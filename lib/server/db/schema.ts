@@ -188,6 +188,15 @@ export const containerCustomizations = pgTable("container_customizations", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** A desktop tile that only opens an address: nothing is installed or run for it (issue #76). */
+export const desktopLinks = pgTable("desktop_links", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  iconUrl: text("icon_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const filesNetworkShares = pgTable(
   "files_network_shares",
   {

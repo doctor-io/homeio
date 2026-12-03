@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Image as ImageIcon, LayoutGrid, Plus, Settings2, X } from "@/components/icons/platform-icons";
+import { Check, Image as ImageIcon, LayoutGrid, Link2, Plus, Settings2, X } from "@/components/icons/platform-icons";
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -77,6 +77,7 @@ export function DesktopMenu({
   onSelectWallpaper,
   onToggleWidgets,
   onEditHome,
+  onAddLink,
   onOpenSettings,
 }: {
   children: ReactNode;
@@ -87,6 +88,8 @@ export function DesktopMenu({
   onToggleWidgets: (enabled: boolean) => void;
   /** Absent when there is nothing on the desktop to arrange. */
   onEditHome?: () => void;
+  /** Absent when apps are not shown on the desktop, where a link tile would not appear. */
+  onAddLink?: () => void;
   onOpenSettings: (section: string) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -178,6 +181,11 @@ export function DesktopMenu({
         {onEditHome ? (
           <ContextMenuItem onSelect={onEditHome}>
             <LayoutGrid /> Edit home screen
+          </ContextMenuItem>
+        ) : null}
+        {onAddLink ? (
+          <ContextMenuItem onSelect={onAddLink}>
+            <Link2 /> Add a link…
           </ContextMenuItem>
         ) : null}
         <ContextMenuSeparator />

@@ -12,6 +12,11 @@ import {
 } from "@/modules/shell/components/app-menu";
 import { itemView } from "@/modules/shell/components/launcher";
 import { useReorder } from "@/hooks/useReorder";
+import { useDesktopLinks } from "@/hooks/useDesktopLinks";
+import { desktopLinkOrderId, type DesktopLink } from "@/lib/shared/contracts/desktop-links";
+import { DesktopLinkDialog, DesktopLinkMenuContent, LinkTile, openLink } from "@/modules/shell/components/desktop-link";
+import { useState } from "react";
+import { toast } from "sonner";
 
 const CELL = 128;
 
@@ -22,7 +27,8 @@ const CELL = 128;
  * third. It is as wide as its first row, up to 8 columns (11 without widgets),
  * and later rows start at its left edge so icons don't shift when one is added.
  * In "Edit home screen" the icons wiggle and drag into a new order; otherwise a
- * right-click opens the same app menu as the launcher.
+ * right-click opens the same app menu as the launcher. Links (issue #76) sit in
+ * the same grid and order, with their own short menu.
  */
 export function DesktopApps({
   beside,
@@ -41,15 +47,24 @@ export function DesktopApps({
 }) {
   const menu = useAppMenu({ onOpenApp, onOpenTerminal });
   const { apps, openDashboardForApp } = menu.controller;
-  const sorted = orderBy(apps, order, (app) => app.id);
+  const { links, remove } = useDesktopLinks();
+  const [editingLink, setEditingLink] = useState<DesktopLink | null>(null);
+  const tiles = [
+    ...apps.map((app) => ({ id: app.id, app })),
+    ...links.map((link) => ({ id: desktopLinkOrderId(link.id), link })),
+  ];
+  const sorted = orderBy(tiles, order, (tile) => tile.id);
   const reorder = useReorder(
-    sorted.map((app) => app.id),
+    sorted.map((tile) => tile.id),
     onReorder,
     editing,
   );
-  if (apps.length === 0) return menu.dialogs;
-  const byId = new Map(sorted.map((app) => [app.id, app]));
-  const cols = Math.min(apps.length, beside ? 8 : 11);
+  const linkDialog = editingLink ? (
+    <DesktopLinkDialog key={editingLink.id} link={editingLink} open onOpenChange={(open) => !open && setEditingLink(null)} />
+  ) : null;
+  if (tiles.length === 0) return menu.dialogs;
+  const byId = new Map(sorted.map((tile) => [tile.id, tile]));
+  const cols = Math.min(tiles.length, beside ? 8 : 11);
 
   return (
     <div
@@ -66,10 +81,54 @@ export function DesktopApps({
         className="pointer-events-auto grid max-h-[calc(100vh-15vh-116px)] max-w-full grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-y-[18px] overflow-y-auto"
       >
         {reorder.order.map((id, index) => {
-          const app = byId.get(id);
+          const tile = byId.get(id);
+          if (!tile) return null;
+          const lifted = reorder.dragging === id;
+          const jiggle =
+            editing && !lifted && (index % 2 ? "animate-homeio-jiggle-alt" : "animate-homeio-jiggle");
+          if ("link" in tile && tile.link) {
+            const link = tile.link;
+            return (
+              <ContextMenu key={id}>
+                <ContextMenuTrigger asChild disabled={editing}>
+                  <button
+                    type="button"
+                    aria-label={editing ? `Move ${link.name}` : `Open ${link.name}`}
+                    onClick={editing ? undefined : () => openLink(link.url)}
+                    {...reorder.itemProps(id)}
+                    className={cn("flex min-w-0 flex-col items-center gap-2 rounded-[20px] py-2", editing && "cursor-grab", jiggle)}
+                  >
+                    {lifted ? (
+                      <span className="block size-[76px] rounded-[23px] border-2 border-dashed border-white/80 bg-white/15" />
+                    ) : (
+                      <LinkTile link={link} size={76} lift={!editing} className="shadow-[0_4px_14px_rgba(40,24,8,0.14)]" />
+                    )}
+                    <span
+                      className={cn(
+                        "max-w-full truncate rounded-[10px] px-[9px] py-0.5 text-[13px] font-bold text-fg",
+                        lifted ? "invisible" : "bg-glass-strong backdrop-blur-md",
+                      )}
+                    >
+                      {link.name}
+                    </span>
+                  </button>
+                </ContextMenuTrigger>
+                <DesktopLinkMenuContent
+                  link={link}
+                  onEdit={() => setEditingLink(link)}
+                  onRemove={() =>
+                    remove.mutate(link.id, {
+                      onSuccess: () => toast.success(`${link.name} removed`),
+                      onError: (error) => toast.error(error.message),
+                    })
+                  }
+                />
+              </ContextMenu>
+            );
+          }
+          const app = "app" in tile ? tile.app : null;
           if (!app) return null;
           const Fallback = app.icon;
-          const lifted = reorder.dragging === id;
           const view = itemView(app);
           return (
             <ContextMenu key={id}>
@@ -84,11 +143,7 @@ export function DesktopApps({
                   className={cn(
                     "flex min-w-0 flex-col items-center gap-2 rounded-[20px] py-2",
                     editing && "cursor-grab",
-                    editing &&
-                      !lifted &&
-                      (index % 2
-                        ? "animate-homeio-jiggle-alt"
-                        : "animate-homeio-jiggle"),
+                    jiggle,
                   )}
                 >
                   <span className="relative">
@@ -138,6 +193,7 @@ export function DesktopApps({
         })}
       </nav>
       {menu.dialogs}
+      {linkDialog}
     </div>
   );
 }

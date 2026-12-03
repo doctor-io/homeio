@@ -274,6 +274,13 @@
       "when": 1793900000000,
       "tag": "0039_remote_access_account",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1794000000000,
+      "tag": "0040_desktop_links",
+      "breakpoints": true
     }
   ]
 }

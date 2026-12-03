@@ -1,5 +1,6 @@
 export const queryKeys = {
   appearanceSettings: ["settings", "appearance"] as const,
+  desktopLinks: ["settings", "desktop-links"] as const,
   systemMetrics: ["system", "metrics"] as const,
   systemMetricsHistory: (range: string) => ["system", "metrics", "history", range] as const,
   systemPreferences: ["system", "preferences"] as const,

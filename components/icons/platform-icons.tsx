@@ -94,6 +94,7 @@ export {
   Minimize2,
   Minus,
   MinusIcon,
+  Monitor,
   MonitorSpeaker,
   MoreHorizontal,
   MoreHorizontalIcon,

@@ -31,6 +31,15 @@ vi.mock("@/modules/shell/components/app-menu", async (importOriginal) => ({
   }),
 }));
 
+const removeLink = vi.fn();
+vi.mock("@/hooks/useDesktopLinks", () => ({
+  useDesktopLinks: () => ({
+    links: [{ id: "l1", name: "Proxmox", url: "https://192.168.1.39:8006", iconUrl: null }],
+    save: { mutate: vi.fn(), isPending: false, error: null },
+    remove: { mutate: removeLink },
+  }),
+}));
+
 const { DesktopApps } = await import("@/modules/shell/components/desktop-apps");
 
 function renderApps(editing: boolean) {
@@ -51,5 +60,17 @@ describe("DesktopApps", () => {
     renderApps(true);
     fireEvent.contextMenu(screen.getByRole("button", { name: "Move Uptime Kuma" }));
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("shows a link beside the apps, opens it on click and has its own short menu", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderApps(false);
+    fireEvent.click(screen.getByRole("button", { name: "Open Proxmox" }));
+    expect(open).toHaveBeenCalledWith("https://192.168.1.39:8006", "_blank", "noopener,noreferrer");
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Open Proxmox" }));
+    screen.getByRole("menu", { name: "Proxmox" });
+    expect(screen.queryByRole("menuitem", { name: /Stop|Restart|Logs/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Remove/ }));
+    expect(removeLink).toHaveBeenCalledWith("l1", expect.anything());
   });
 });
