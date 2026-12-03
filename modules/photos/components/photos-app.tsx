@@ -1,5 +1,16 @@
 "use client";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { ChevronLeft, ChevronRight, Download, Film, Heart, Images, MapPin, Play, Plus, Search, Trash2, Upload, Users } from "@/components/icons/platform-icons";
@@ -28,7 +39,7 @@ import {
   useUploadPhotos,
   type PhotoFilter,
 } from "@/modules/photos/hooks/usePhotos";
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { PhotoMap } from "@/modules/photos/components/photo-map";
 
 // Board CPho_*: the Photos app. A sidebar of sections, a timeline grouped by
@@ -195,7 +206,8 @@ function Viewer({ photos, index, albumId, onIndex, onClose, onPerson }: { photos
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest("input, select, textarea")) return;
+      // Typing, or answering a dialog over the viewer: Escape closes that, not the photo.
+      if ((event.target as HTMLElement | null)?.closest("input, select, textarea, [role=alertdialog]")) return;
       if (event.key === "ArrowLeft") go(-1);
       else if (event.key === "ArrowRight") go(1);
       else if (event.key === "Escape") onClose();
@@ -231,18 +243,18 @@ function Viewer({ photos, index, albumId, onIndex, onClose, onPerson }: { photos
               <Images className="size-5" />
             </button>
           ) : null}
-          <button
-            type="button"
+          <ConfirmButton
             aria-label="Move to Trash"
             className={roundButton}
             disabled={trash.isPending}
-            onClick={() => {
-              if (!window.confirm(`Move ${photo.name} to the Trash?`)) return;
-              trash.mutate(photo, { onSuccess: () => (photos.length > 1 ? go(index === photos.length - 1 ? -1 : 0) : onClose()) });
-            }}
+            title={`Move ${photo.name} to the Trash?`}
+            description="You can put it back from the Trash in Files."
+            action="Move to Trash"
+            danger
+            onConfirm={() => trash.mutate(photo, { onSuccess: () => (photos.length > 1 ? go(index === photos.length - 1 ? -1 : 0) : onClose()) })}
           >
             <Trash2 className="size-5" />
-          </button>
+          </ConfirmButton>
         </div>
         <button type="button" aria-label="Previous" disabled={index === 0} className={cn(roundButton, "absolute top-1/2 left-3.5 -translate-y-1/2")} onClick={() => go(-1)}>
           <ChevronLeft className="size-5" />
@@ -287,6 +299,46 @@ function Viewer({ photos, index, albumId, onIndex, onClose, onPerson }: { photos
   );
 }
 
+/** A button that asks first, in Homeio's own dialog rather than the browser's confirm(). */
+function ConfirmButton({
+  title,
+  description,
+  action,
+  danger,
+  onConfirm,
+  children,
+  ...button
+}: {
+  title: string;
+  description: string;
+  action: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  children: ReactNode;
+} & Omit<ComponentProps<"button">, "onClick" | "title">) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <button type="button" {...button}>
+          {children}
+        </button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction className={danger ? "bg-danger-fill text-white hover:brightness-110" : undefined} onClick={onConfirm}>
+            {action}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 /** Board CPho_people: who is in the photos, found on this server. Off until turned on: it runs a model. */
 function PeopleGrid({ onOpen }: { onOpen: (person: PhotoPerson) => void }) {
   const smart = useSmart();
@@ -304,14 +356,16 @@ function PeopleGrid({ onOpen }: { onOpen: (person: PhotoPerson) => void }) {
         <span className="max-w-[460px] text-[14px] leading-relaxed font-semibold text-fg-2">
           Homeio can group photos by the people in them, and find photos by what is in them (“dunes at sunset”). A model runs on this server for that: nothing leaves it. It downloads about 1 GB once, then reads your photos when the server is quiet.
         </span>
-        <button
-          type="button"
+        <ConfirmButton
           className={cn(PILL, "bg-accent-fill text-white")}
           disabled={setSmart.isPending}
-          onClick={() => window.confirm("Turn on faces and search? Homeio downloads the photo model (about 1 GB) and reads every photo once.") && setSmart.mutate(true)}
+          title="Turn on faces and search?"
+          description="Homeio downloads the photo model (about 1 GB) and reads every photo once."
+          action="Turn on"
+          onConfirm={() => setSmart.mutate(true)}
         >
           Turn on
-        </button>
+        </ConfirmButton>
       </div>
     );
   }
@@ -359,9 +413,15 @@ function PeopleGrid({ onOpen }: { onOpen: (person: PhotoPerson) => void }) {
         <button type="button" className={cn(PILL, "h-9 bg-surface px-3.5 text-[14px] shadow-[var(--shadow-hairline)]")} aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>
           {showHidden ? "Hide hidden people" : "Show hidden"}
         </button>
-        <button type="button" className={cn(PILL, "h-9 bg-surface px-3.5 text-[14px] text-fg-2 shadow-[var(--shadow-hairline)]")} onClick={() => window.confirm("Turn off faces and search? The photo model stops; names and people already found are kept.") && setSmart.mutate(false)}>
+        <ConfirmButton
+          className={cn(PILL, "h-9 bg-surface px-3.5 text-[14px] text-fg-2 shadow-[var(--shadow-hairline)]")}
+          title="Turn off faces and search?"
+          description="The photo model stops. Names and people already found are kept."
+          action="Turn off"
+          onConfirm={() => setSmart.mutate(false)}
+        >
           Turn off faces and search
-        </button>
+        </ConfirmButton>
       </div>
     </div>
   );
@@ -582,16 +642,16 @@ export function PhotosApp() {
               <button type="button" className={cn(PILL, "bg-surface shadow-[var(--shadow-hairline)]")} onClick={() => setDialog("rename")}>
                 Rename
               </button>
-              <button
-                type="button"
+              <ConfirmButton
                 className={cn(PILL, "bg-surface text-danger-ink shadow-[var(--shadow-hairline)]")}
-                onClick={() => {
-                  if (!window.confirm(`Delete the album “${liveAlbum.name}”? Its photos stay in Photos.`)) return;
-                  editAlbum.mutate({ id: liveAlbum.id, delete: true }, { onSuccess: () => setAlbum(null) });
-                }}
+                title={`Delete the album “${liveAlbum.name}”?`}
+                description="Its photos stay in Photos."
+                action="Delete album"
+                danger
+                onConfirm={() => editAlbum.mutate({ id: liveAlbum.id, delete: true }, { onSuccess: () => setAlbum(null) })}
               >
                 Delete album
-              </button>
+              </ConfirmButton>
             </>
           ) : section === "map" ? null : section === "albums" ? (
             <button type="button" className={cn(PILL, "bg-accent-fill text-white")} onClick={() => setDialog("new")}>

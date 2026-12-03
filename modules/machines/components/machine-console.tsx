@@ -1,5 +1,6 @@
 "use client";
 
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Machine } from "@/lib/shared/contracts/machines";
 import { cn } from "@/lib/utils";
 import { useMachineAction, useMachines } from "@/modules/machines/hooks/useMachines";
@@ -27,6 +28,7 @@ function keysym(ch: string) {
   return code < 0x100 ? code : 0x01000000 + code;
 }
 
+const PILL = "inline-flex h-11 items-center justify-center rounded-full px-5 text-[15px] font-bold whitespace-nowrap disabled:opacity-50";
 const SMALL = "inline-flex h-[34px] items-center whitespace-nowrap rounded-full bg-surface-2 px-3.5 text-[13.5px] font-bold disabled:opacity-50";
 
 export function MachineConsole({ machine }: { machine: Machine }) {
@@ -34,6 +36,8 @@ export function MachineConsole({ machine }: { machine: Machine }) {
   const rfb = useRef<Rfb | null>(null);
   const [status, setStatus] = useState<"connecting" | "connected" | "closed">("connecting");
   const [attempt, setAttempt] = useState(0);
+  const [pasting, setPasting] = useState(false);
+  const [text, setText] = useState("");
   const { data } = useMachines();
   const live = data?.machines.find((m) => m.id === machine.id) ?? machine;
   const action = useMachineAction();
@@ -60,15 +64,15 @@ export function MachineConsole({ machine }: { machine: Machine }) {
     };
   }, [machine.id, running, attempt]);
 
-  function paste() {
-    const text = window.prompt("Text to type into the machine");
+  function type() {
+    setPasting(false);
     if (!text || !rfb.current) return;
     for (const ch of text) {
       const k = keysym(ch);
       rfb.current.sendKey(k, null, true);
       rfb.current.sendKey(k, null, false);
     }
-    rfb.current.focus();
+    setText("");
   }
 
   const look = OS_LOOK[live.os];
@@ -86,7 +90,7 @@ export function MachineConsole({ machine }: { machine: Machine }) {
         <button type="button" className={SMALL} disabled={status !== "connected"} onClick={() => rfb.current?.sendCtrlAltDel()}>
           Ctrl+Alt+Del
         </button>
-        <button type="button" className={SMALL} disabled={status !== "connected"} onClick={paste}>
+        <button type="button" className={SMALL} disabled={status !== "connected"} onClick={() => setPasting(true)}>
           Paste text
         </button>
         <button type="button" className={SMALL} disabled={status !== "connected"} onClick={() => void screen.current?.requestFullscreen()}>
@@ -121,6 +125,43 @@ export function MachineConsole({ machine }: { machine: Machine }) {
         ) : null}
         {status === "connected" ? <span className="pointer-events-none absolute right-4 bottom-3 text-[12px] font-bold text-white/80">Click inside to type</span> : null}
       </div>
+      <Dialog open={pasting} onOpenChange={setPasting}>
+        <DialogContent
+          className="sm:max-w-[480px]"
+          // Back to the screen, not to the button, so the next keystrokes reach the machine.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            rfb.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Paste text</DialogTitle>
+            <DialogDescription>Homeio types it into {live.name}, key by key. Shift+Enter starts a new line.</DialogDescription>
+          </DialogHeader>
+          <textarea
+            autoFocus
+            aria-label="Text to type into the machine"
+            rows={4}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                type();
+              }
+            }}
+            className="resize-none rounded-[14px] border border-line bg-surface px-4 py-3 font-mono text-[14px] outline-none focus:border-accent-fill"
+          />
+          <DialogFooter>
+            <button type="button" className={cn(PILL, "bg-bg")} onClick={() => setPasting(false)}>
+              Cancel
+            </button>
+            <button type="button" className={cn(PILL, "bg-accent-fill text-white")} disabled={!text} onClick={type}>
+              Type it
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
