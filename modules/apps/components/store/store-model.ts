@@ -81,6 +81,14 @@ export function weekNumber(date: Date) {
   return Math.floor(date.getTime() / (7 * 24 * 60 * 60 * 1000));
 }
 
+/** Picked apps first, then the others turned by the week so the rest gets a turn. */
+export function pickedThenTurned<T>(apps: T[], picked: T[], week: number) {
+  const first = picked.filter((app) => apps.includes(app));
+  const rest = apps.filter((app) => !first.includes(app));
+  const start = rest.length > 0 ? week % rest.length : 0;
+  return [...first, ...rest.slice(start), ...rest.slice(0, start)];
+}
+
 export function matchesSearch(app: StoreAppSummary, query: string) {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;

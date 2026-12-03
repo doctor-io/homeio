@@ -22,6 +22,7 @@ import {
   appWebUrl,
   isSameView,
   matchesSearch,
+  pickedThenTurned,
   weekNumber,
   type StoreView,
 } from "@/modules/apps/components/store/store-model";
@@ -168,7 +169,15 @@ export function AppStore({
     const pool = [...recommended, ...apps].filter((app) => !popular.includes(app));
     return [...new Set(pool)].slice(0, LIST_COUNT);
   }, [apps, popular, recommended]);
-  const collection = useMemo(() => apps.filter((app) => app.categories.includes(COLLECTION.category)), [apps]);
+  const collection = useMemo(
+    () =>
+      pickedThenTurned(
+        apps.filter((app) => app.categories.includes(COLLECTION.category)),
+        recommended,
+        weekNumber(new Date()),
+      ),
+    [apps, recommended],
+  );
 
   const searching = search.trim().length > 0;
   const listApps = useMemo(() => {

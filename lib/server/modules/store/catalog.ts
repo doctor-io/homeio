@@ -395,7 +395,7 @@ async function revalidateSourceSnapshot(
     ? [
         homeioStore.categoryEntries,
         homeioStore.featuredAppIds.map((appid) => ({ appid })),
-        [],
+        homeioStore.recommendedAppIds.map((appid) => ({ appid })),
       ]
     : await Promise.all([
         readJsonFile<CasaosCategoryEntry[]>(path.join(repoPath, "category-list.json"), []),

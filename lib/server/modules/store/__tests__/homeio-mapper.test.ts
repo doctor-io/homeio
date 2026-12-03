@@ -141,7 +141,7 @@ describe("homeio mapper", () => {
   });
 
   describe("store.yml", () => {
-    it("lists categories and featured apps in the requested language", async () => {
+    it("lists categories, featured and recommended apps in the requested language", async () => {
       await writeFile(
         path.join(store, "store.yml"),
         `format: 1
@@ -149,6 +149,7 @@ categories:
   - { id: ai, name: { en: AI, fr: IA } }
   - { id: games, name: { en: Games, fr: Jeux } }
 featured: [demo, 7]
+recommended: [plex, jellyfin]
 `,
         "utf8",
       );
@@ -157,6 +158,7 @@ featured: [demo, 7]
         categoryNames: { ai: "IA", games: "Jeux" },
         categoryEntries: [{ name: "IA" }, { name: "Jeux" }],
         featuredAppIds: ["demo"],
+        recommendedAppIds: ["plex", "jellyfin"],
       });
     });
 

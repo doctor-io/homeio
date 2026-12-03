@@ -154,6 +154,10 @@ export function parseHomeioApp(appDir: string, options: HomeioMapOptions = {}): 
   };
 }
 
+function idList(value: unknown) {
+  return (Array.isArray(value) ? value : []).filter((id): id is string => typeof id === "string");
+}
+
 export function parseHomeioStore(storePath: string, locale = "en") {
   const store = asRecord(yaml.load(readFileSync(path.join(storePath, "store.yml"), "utf8")));
   if (store.format !== 1) {
@@ -170,8 +174,7 @@ export function parseHomeioStore(storePath: string, locale = "en") {
   return {
     categoryNames,
     categoryEntries: Object.values(categoryNames).map((name) => ({ name })),
-    featuredAppIds: (Array.isArray(store.featured) ? store.featured : []).filter(
-      (id): id is string => typeof id === "string",
-    ),
+    featuredAppIds: idList(store.featured),
+    recommendedAppIds: idList(store.recommended),
   };
 }
