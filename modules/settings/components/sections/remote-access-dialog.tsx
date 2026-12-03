@@ -53,7 +53,11 @@ export function Step({ state, title, hint }: { state: "done" | "busy" | "todo" |
 
 export const ACCOUNT_PAGE = "https://homeio.me/account";
 const DAY = 86_400_000;
-const dateOf = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+/** "30 December", with the year only when it is not this year. */
+const dateOf = (ms: number) => {
+  const d = new Date(ms);
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+};
 
 /** Trial, Premium, or Beta for a name claimed before accounts. */
 function PlanTag({ account }: { account: RemoteAccessAccount | null }) {
@@ -370,7 +374,7 @@ export function RemoteAccessDialog({
             {account?.status === "trial" ? (
               <div className="flex items-center gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
                 <span className="flex grow flex-col gap-0.5">
-                  <span className="text-[15px] font-extrabold">Your free trial ends on {dateOf(account.accessUntil).replace(/ \d{4}$/, "")}</span>
+                  <span className="text-[15px] font-extrabold">Your free trial ends on {dateOf(account.accessUntil)}</span>
                   <span className="text-fg-2">Then 4.99 € a month or 39 € a year. Homeio stays free and open source: Premium pays for the relay.</span>
                 </span>
                 <a className={cn(PRIMARY_BUTTON, "inline-flex h-10 items-center self-center")} href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">Choose a plan</a>
@@ -481,7 +485,7 @@ export function RemoteAccessDialog({
                   <span className={cn(TAG, "bg-warn-soft text-warn-ink")}><span className="size-2 rounded-full bg-[#F59E0B]" />Paused</span>
                 </span>
                 <DialogDescription>
-                  Your free trial ended on {dateOf(account.accessUntil).replace(/ \d{4}$/, "")}. {data.domain} no longer opens from outside. At home, nothing changes.
+                  Your free trial ended on {dateOf(account.accessUntil)}. {data.domain} no longer opens from outside. At home, nothing changes.
                 </DialogDescription>
               </span>
             </DialogHeader>
