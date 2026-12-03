@@ -3,7 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CloudflareTunnelAppExposure, CloudflareTunnelExposureSaveRequest } from "@/lib/shared/contracts/cloudflare-tunnel";
 import { queryKeys } from "@/lib/shared/query-keys";
+import type { RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { useTailscaleStatus, useTunnelState } from "@/modules/system/hooks/useQuickStatus";
+import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { apiJson } from "@/modules/settings/components/sections/settings-api";
 
 // Same key and unwrapped shape as Settings › Integrations, so both share one cache entry.
 async function fetchExposures(): Promise<CloudflareTunnelAppExposure[]> {
@@ -34,7 +37,7 @@ export function useTunnelExposures(enabled: boolean) {
 }
 
 export type AppRoute = {
-  id: "home" | "tailscale" | "public";
+  id: "remote" | "home" | "tailscale" | "public";
   name: string;
   who: string;
   url: string | null;
@@ -46,10 +49,10 @@ export type AppRoute = {
 };
 
 /**
- * The three ways to reach an app from the "Network and access" board: the
- * home network, Tailscale and a public address through the Cloudflare tunnel.
- * Only the public address has a switch of its own today; the other two show
- * what is true.
+ * The ways to reach an app from the "Network and access" board: the
+ * Homeio remote access (<app>.<name>.homeio.me), the home network, Tailscale
+ * and a public address through the Cloudflare tunnel. Remote access and the
+ * public address have a switch; the other two show what is true.
  */
 export function useAppAccess(app: { appId: string; port: number | null; localUrl: string | null }) {
   const queryClient = useQueryClient();
@@ -66,10 +69,38 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
     },
   });
 
+  const remote = useRemoteAccess().data;
+  const remoteApp = remote?.apps.find((entry) => entry.appId === app.appId) ?? null;
+  const remoteSave = useMutation({
+    mutationFn: (on: boolean) => {
+      const ids = (remote?.apps ?? []).filter((entry) => (entry.appId === app.appId ? on : entry.enabled)).map((entry) => entry.appId);
+      return apiJson<RemoteAccessStatus>("/api/v1/settings/remote-access", { method: "PATCH", body: { apps: ids } });
+    },
+    onSuccess: (data) => queryClient.setQueryData(REMOTE_ACCESS_KEY, data),
+  });
+
   const tailnetHost = tailscale.data?.dnsName?.replace(/\.$/, "") ?? null;
   const tailscaleOn = Boolean(tailscale.data?.connected && tailnetHost);
 
   const routes: AppRoute[] = [
+    {
+      id: "remote",
+      name: "Remote access",
+      who: "From anywhere · homeio.me",
+      url: remoteApp?.enabled ? `https://${remoteApp.host}` : null,
+      on: Boolean(remote?.enabled && remoteApp?.enabled),
+      canToggle: Boolean(remote?.enabled && remoteApp),
+      note: !remote?.enabled
+        ? "Turn on Remote access in Settings"
+        : !remoteApp
+          ? "This app has no web page"
+          : !remote.connected
+            ? "Remote access isn’t connected"
+            : remoteApp.enabled
+              ? "Behind your Homeio sign-in"
+              : "Off",
+      noteTone: !remote?.enabled || !remoteApp || !remote.connected ? "warn" : remoteApp.enabled ? "ok" : "muted",
+    },
     {
       id: "home",
       name: "Home network",
@@ -114,7 +145,9 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
     domain: tunnel.domain,
     tunnelReady,
     saving: save.isPending,
-    saveError: save.error instanceof Error ? save.error.message : null,
+    remoteSaving: remoteSave.isPending,
+    saveError: [save.error, remoteSave.error].find((error) => error instanceof Error)?.message ?? null,
+    setRemote: (on: boolean) => remoteSave.mutate(on),
     setPublic: (exposed: boolean, subdomain?: string) =>
       save.mutate({ appId: app.appId, exposed, subdomain: subdomain ?? exposure?.subdomain }),
     /** Who may open it and how fast; kept as is when the address is off. */

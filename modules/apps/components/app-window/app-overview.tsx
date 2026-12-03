@@ -42,8 +42,8 @@ export function AppOverview({
   const statsText = (value: string) => (available === false || !data.status.running ? "—" : last ? value : "…");
 
   const accessRows = access.routes.filter((route) => route.on && route.url);
-  const tint = { home: "#1A66E0", tailscale: "#1C1E25", public: "#F38020" } as const;
-  const glyph = { home: GLYPHS.home, tailscale: GLYPHS.globe, public: GLYPHS.cloud } as const;
+  const tint = { remote: "#7C3AED", home: "#1A66E0", tailscale: "#1C1E25", public: "#F38020" } as const;
+  const glyph = { remote: GLYPHS.globe, home: GLYPHS.home, tailscale: GLYPHS.globe, public: GLYPHS.cloud } as const;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-[22px]">

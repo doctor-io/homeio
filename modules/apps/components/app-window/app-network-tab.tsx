@@ -8,8 +8,8 @@ import type { AppWindowData } from "@/modules/apps/components/app-window/app-win
 import { CARD, GLYPHS } from "@/modules/apps/components/app-window/app-window-parts";
 import { useState } from "react";
 
-const TINT: Record<AppRoute["id"], string> = { home: "#1A66E0", tailscale: "#1C1E25", public: "#F38020" };
-const ICON: Record<AppRoute["id"], string> = { home: GLYPHS.home, tailscale: GLYPHS.globe, public: GLYPHS.cloud };
+const TINT: Record<AppRoute["id"], string> = { remote: "#7C3AED", home: "#1A66E0", tailscale: "#1C1E25", public: "#F38020" };
+const ICON: Record<AppRoute["id"], string> = { remote: GLYPHS.globe, home: GLYPHS.home, tailscale: GLYPHS.globe, public: GLYPHS.cloud };
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -40,7 +40,7 @@ function RouteCard({ route, pending, onToggle }: { route: AppRoute; pending: boo
   return (
     <article
       aria-label={route.name}
-      className={cn(CARD, "flex min-w-0 flex-col gap-2.5 border-2 px-[18px] py-4", route.id === "public" && route.on ? "border-accent-fill" : "border-transparent")}
+      className={cn(CARD, "flex min-w-0 flex-col gap-2.5 border-2 px-[18px] py-4", (route.id === "public" || route.id === "remote") && route.on ? "border-accent-fill" : "border-transparent")}
     >
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] text-white" style={{ background: TINT[route.id] }}>
@@ -209,13 +209,13 @@ export function AppNetworkTab({ data }: { data: AppWindowData }) {
         </span>
         <h1 className="text-[30px] leading-tight font-extrabold tracking-[-0.02em]">Network and access</h1>
       </div>
-      <div className="grid grid-cols-1 gap-3 @3xl/app:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 @3xl/app:grid-cols-2 @6xl/app:grid-cols-4">
         {access.routes.map((route) => (
           <RouteCard
             key={route.id}
             route={route}
-            pending={route.id === "public" && access.saving}
-            onToggle={(on) => access.setPublic(on)}
+            pending={route.id === "remote" ? access.remoteSaving : route.id === "public" && access.saving}
+            onToggle={(on) => (route.id === "remote" ? access.setRemote(on) : access.setPublic(on))}
           />
         ))}
       </div>
