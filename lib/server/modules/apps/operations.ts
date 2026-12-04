@@ -181,13 +181,18 @@ async function pullImagesWithProgress(
   }
 }
 
-function assertValidPort(port: number) {
+/**
+ * A port Homeio publishes stays at 1024 and up, clear of its own 80 and 443. On the
+ * host network nothing is published: the app listens where it listens, so any port.
+ */
+function assertValidPort(port: number, hostNetwork = false) {
   if (!Number.isInteger(port)) {
     throw new Error("webUiPort must be an integer");
   }
 
-  if (port < 1024 || port > 65535) {
-    throw new Error("webUiPort must be between 1024 and 65535");
+  const min = hostNetwork ? 1 : 1024;
+  if (port < min || port > 65535) {
+    throw new Error(`webUiPort must be between ${min} and 65535`);
   }
 }
 
@@ -614,7 +619,7 @@ async function runInstallOrRedeployOperation(
       : existingStack?.webUiPort ?? composeSourcePort ?? template.port ?? null;
 
   if (requestedPort !== null) {
-    assertValidPort(requestedPort);
+    assertValidPort(requestedPort, composeSourcePrimary?.service.networkMode === "host");
 
     const occupied = await findStackByWebUiPort(requestedPort, {
       excludeAppId: params.appId,

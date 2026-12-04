@@ -74,7 +74,8 @@ export function ComposeForm({
   const host = state.network.trim().toLowerCase() === "host";
 
   // On the server's network the app listens on its own container port, so the
-  // web page moves there; back on its own network, that port gets mapped again.
+  // web page moves there; back on its own network, that port gets mapped again,
+  // on the same port of Homeio unless it is one Homeio can't publish (below 1024).
   function changeNetwork(network: string) {
     if (network === "host") {
       const web = state.ports.find((row) => row.host.trim() === state.webUi.port.trim()) ?? state.ports[0];
@@ -84,7 +85,10 @@ export function ComposeForm({
     const port = state.webUi.port.trim();
     set({
       network,
-      ports: state.ports.length > 0 || !port ? state.ports : [{ id: rowId("port"), host: port, container: port, protocol: "TCP" }],
+      ports:
+        state.ports.length > 0 || !port
+          ? state.ports
+          : [{ id: rowId("port"), host: Number(port) >= 1024 ? port : "", container: port, protocol: "TCP" }],
     });
   }
 

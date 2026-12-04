@@ -32,4 +32,21 @@ describe("ComposeForm network", () => {
     fireEvent.change(screen.getByLabelText(/Network/), { target: { value: "bridge" } });
     expect(screen.getByLabelText("Port on Homeio")).toHaveProperty("value", "8081");
   });
+
+  it("maps the web page port again when an app on the server's network had none", () => {
+    function HostHarness() {
+      const [state, setState] = useState<ClassicConfigState>(() => ({
+        ...createDefaultClassicState({ title: "whoami", iconUrl: "" }),
+        network: "host",
+        ports: [],
+        webUi: { protocol: "http", host: "", port: "80", path: "" },
+      }));
+      return <ComposeForm state={state} onChange={setState} />;
+    }
+    render(<HostHarness />);
+    fireEvent.change(screen.getByLabelText(/Network/), { target: { value: "bridge" } });
+    // 80 can't be published by Homeio: left for the person to choose.
+    expect(screen.getByLabelText("Port on Homeio")).toHaveProperty("value", "");
+    expect(screen.getByLabelText("Port in the container")).toHaveProperty("value", "80");
+  });
 });

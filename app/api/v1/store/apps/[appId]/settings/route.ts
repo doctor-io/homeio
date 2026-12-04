@@ -26,7 +26,8 @@ const settingsSchema = z.object({
     .nullable()
     .optional(),
   env: z.record(z.string(), z.string()).optional(),
-  webUiPort: z.number().int().min(1024).max(65535).optional(),
+  // The operation enforces 1024+ unless the app runs on the host network.
+  webUiPort: z.number().int().min(1).max(65535).optional(),
   webUiUrl: z
     .string()
     .trim()
