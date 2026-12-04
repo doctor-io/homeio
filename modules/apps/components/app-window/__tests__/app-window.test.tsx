@@ -101,11 +101,12 @@ const fetchMock = vi.fn();
 function setup(tab: AppWindowTab = "overview") {
   const onTabChange = vi.fn();
   const onOpenTerminal = vi.fn();
+  const onClose = vi.fn();
   const utils = render(
-    <AppWindow appId="uptimekuma" appName="Uptime Kuma" tab={tab} onTabChange={onTabChange} onOpenTerminal={onOpenTerminal} />,
+    <AppWindow appId="uptimekuma" appName="Uptime Kuma" tab={tab} onTabChange={onTabChange} onOpenTerminal={onOpenTerminal} onClose={onClose} />,
     { wrapper: createWrapper(createTestQueryClient()) },
   );
-  return { ...utils, onTabChange, onOpenTerminal };
+  return { ...utils, onTabChange, onOpenTerminal, onClose };
 }
 
 describe("app window", () => {
@@ -184,8 +185,8 @@ describe("app window", () => {
     expect(onTabChange).toHaveBeenCalledWith("settings");
   });
 
-  it("saves a changed tag and restarts", async () => {
-    setup("settings");
+  it("saves a changed tag and restarts, then closes so the desktop icon shows the progress", async () => {
+    const { onClose } = setup("settings");
     expect(screen.getByText("No changes")).toBeTruthy();
     fireEvent.change(within(screen.getByRole("region", { name: "Container" })).getByLabelText("Tag"), { target: { value: "2.5.0" } });
     expect(screen.getByText(/^1 change · saving recreates the container/)).toBeTruthy();
@@ -195,6 +196,16 @@ describe("app window", () => {
     const payload = actions.saveAppSettings.mock.calls[0]![0] as { appId: string; composeSource: string };
     expect(payload.appId).toBe("uptimekuma");
     expect(payload.composeSource).toContain("louislam/uptime-kuma:2.5.0");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("stays open with the error when the save fails", async () => {
+    actions.saveAppSettings.mockRejectedValueOnce(new Error("Invalid settings payload"));
+    const { onClose } = setup("settings");
+    fireEvent.change(within(screen.getByRole("region", { name: "Container" })).getByLabelText("Tag"), { target: { value: "2.5.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and restart" }));
+    expect(await screen.findByText("Invalid settings payload")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("turns the public address on through the tunnel", async () => {

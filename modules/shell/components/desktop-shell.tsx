@@ -664,6 +664,7 @@ function DesktopShellInner() {
             onOpenTerminal={(containerName) =>
               openContainerTerminal(containerName)
             }
+            onClose={() => closeWindow("app")}
           />
         ) : null,
     },

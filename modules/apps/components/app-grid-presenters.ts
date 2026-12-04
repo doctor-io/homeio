@@ -63,6 +63,8 @@ export type AppItem = {
   condition?: AppConditionSummary | null;
   /** What a busy app is doing, so it reads "Removing…" rather than "Updating…". */
   busyAction?: StoreOperationAction | null;
+  /** How far that operation is, 0-100, for the bar on its desktop icon. */
+  busyProgress?: number | null;
   /** Homeio's own container or database: shown, but never stopped from the menu. */
   isHomeio?: boolean;
 };
@@ -419,15 +421,18 @@ export function buildAppItems(params: {
 
       const operationState = operationsByApp[appId];
       let busyAction: StoreOperationAction | null = null;
+      let busyProgress: number | null = null;
       if (operationState && isStoreOperationActiveStatus(operationState.status)) {
         derivedStatus = "updating";
         busyAction = operationState.action;
+        busyProgress = operationState.progressPercent;
       } else if (
         installed?.activeOperation &&
         isStoreOperationActiveStatus(installed.activeOperation.status)
       ) {
         derivedStatus = "updating";
         busyAction = installed.activeOperation.action;
+        busyProgress = installed.activeOperation.progressPercent;
       }
 
       const optimisticStatus = statusByAppId[appId];
@@ -450,6 +455,7 @@ export function buildAppItems(params: {
         containerName: installed?.containerName ?? null,
         updateAvailable: catalog?.updateAvailable ?? false,
         busyAction,
+        busyProgress,
       } satisfies AppItem;
     })
     .sort((left, right) => left.name.localeCompare(right.name));

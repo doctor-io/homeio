@@ -60,12 +60,15 @@ export function AppWindow({
   tab,
   onTabChange,
   onOpenTerminal,
+  onClose,
 }: {
   appId: string;
   appName: string;
   tab: AppWindowTab;
   onTabChange: (tab: AppWindowTab) => void;
   onOpenTerminal: (containerName: string) => void;
+  /** Closes the window, so a redeploy is followed on the desktop icon. */
+  onClose?: () => void;
 }) {
   const slots = useWindowHeaderSlots();
   const { uninstallApp } = useSharedStoreActions();
@@ -108,7 +111,7 @@ export function AppWindow({
       {slots.center ? createPortal(tabs, slots.center) : <div className="flex justify-center px-3 pt-3">{tabs}</div>}
 
       {tab === "overview" ? <AppOverview data={data} onTab={onTabChange} onOpenTerminal={openTerminal} /> : null}
-      {tab === "settings" ? <AppSettingsTab data={data} /> : null}
+      {tab === "settings" ? <AppSettingsTab data={data} onSaved={onClose} /> : null}
       {tab === "network" ? <AppNetworkTab data={data} /> : null}
       {tab === "storage" ? <StorageTab data={data} /> : null}
       {tab === "logs" ? <AppLogsTab key={data.containerName ?? "none"} data={data} /> : null}

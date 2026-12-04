@@ -46,8 +46,10 @@ function SettingsEditor({
   initialCompose,
   initialState,
   primaryServiceName,
+  onSaved,
 }: {
   data: AppWindowData;
+  onSaved?: () => void;
   initialCompose: string;
   initialState: ClassicConfigState;
   primaryServiceName?: string;
@@ -122,6 +124,7 @@ function SettingsEditor({
           initialComposeSource: initialCompose,
         }),
       );
+      onSaved?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The settings weren’t saved.");
     } finally {
@@ -218,7 +221,7 @@ function SettingsEditor({
   );
 }
 
-export function AppSettingsTab({ data }: { data: AppWindowData }) {
+export function AppSettingsTab({ data, onSaved }: { data: AppWindowData; onSaved?: () => void }) {
   const composeQuery = useAppCompose(data.appId, true, "installed");
   const compose = composeQuery.data?.compose;
   const primaryServiceName = composeQuery.data?.primaryServiceName;
@@ -271,6 +274,7 @@ export function AppSettingsTab({ data }: { data: AppWindowData }) {
       initialCompose={compose}
       initialState={initialState}
       primaryServiceName={primaryServiceName}
+      onSaved={onSaved}
     />
   );
 }

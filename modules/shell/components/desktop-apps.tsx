@@ -159,6 +159,22 @@ export function DesktopApps({
                         fallback={<Fallback className="size-10 text-fg-2" />}
                       />
                     )}
+                    {!lifted && app.busyAction ? (
+                      // Installing, redeploying after Settings, updating…: the icon carries its progress.
+                      <span
+                        role="progressbar"
+                        aria-label={view.label}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={app.busyProgress ?? 0}
+                        className="absolute inset-x-[10px] bottom-[9px] h-[5px] overflow-hidden rounded-full bg-black/30"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-white transition-[width] duration-500"
+                          style={{ width: `${Math.max(4, Math.min(100, app.busyProgress ?? 0))}%` }}
+                        />
+                      </span>
+                    ) : null}
                     {!lifted && view.attention ? (
                       <span
                         aria-hidden
@@ -172,7 +188,7 @@ export function DesktopApps({
                       lifted ? "invisible" : "bg-glass-strong backdrop-blur-md",
                     )}
                   >
-                    {app.name}
+                    {app.busyAction ? view.label : app.name}
                   </span>
                 </button>
               </ContextMenuTrigger>
