@@ -71,6 +71,22 @@ export function ComposeForm({
 }) {
   const image = splitImage(state.dockerImage);
   const set = (patch: Partial<ClassicConfigState>) => onChange({ ...state, ...patch });
+  const host = state.network.trim().toLowerCase() === "host";
+
+  // On the server's network the app listens on its own container port, so the
+  // web page moves there; back on its own network, that port gets mapped again.
+  function changeNetwork(network: string) {
+    if (network === "host") {
+      const web = state.ports.find((row) => row.host.trim() === state.webUi.port.trim()) ?? state.ports[0];
+      set({ network, webUi: { ...state.webUi, port: web?.container.trim() || state.webUi.port } });
+      return;
+    }
+    const port = state.webUi.port.trim();
+    set({
+      network,
+      ports: state.ports.length > 0 || !port ? state.ports : [{ id: rowId("port"), host: port, container: port, protocol: "TCP" }],
+    });
+  }
 
   return (
     <div className="grid grid-cols-1 items-start gap-3 @3xl:grid-cols-2">
@@ -121,68 +137,99 @@ export function ComposeForm({
               </select>
             </Label>
           </div>
+          <Label text="Network">
+            <select className={FIELD} value={host ? "host" : state.network} onChange={(event) => changeNetwork(event.target.value)}>
+              <option value="bridge">Own network</option>
+              <option value="host">Server’s network</option>
+              {host || state.network === "bridge" ? null : <option value={state.network}>{state.network}</option>}
+            </select>
+            <span className="text-[12.5px] font-semibold text-fg-2">
+              {host
+                ? "The app uses Homeio’s address and ports directly. Needed to find devices on your network, like Home Assistant, Matter or speakers."
+                : "The app gets its own address; only the ports below reach it."}
+            </span>
+          </Label>
         </section>
 
-        <section aria-label="Ports" className={CARD}>
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-extrabold">Ports</h2>
-            <button
-              type="button"
-              className={SMALL_BUTTON}
-              onClick={() => set({ ports: [...state.ports, { id: rowId("port"), host: "", container: "", protocol: "TCP" }] })}
-            >
-              Add port
-            </button>
-          </div>
-          {state.ports.length > 0 ? (
-            <div className="grid grid-cols-[1fr_18px_1fr_96px_32px] items-center gap-2">
-              <span className="text-xs font-bold text-fg-2">On Homeio</span>
-              <span />
-              <span className="text-xs font-bold text-fg-2">In the container</span>
-              <span className="text-xs font-bold text-fg-2">Protocol</span>
-              <span />
-              {state.ports.map((port) => {
-                const update = (patch: Partial<typeof port>) =>
-                  set({ ports: state.ports.map((row) => (row.id === port.id ? { ...row, ...patch } : row)) });
-                return (
-                  <div key={port.id} className="contents">
-                    <input
-                      aria-label="Port on Homeio"
-                      inputMode="numeric"
-                      className={CELL}
-                      value={port.host}
-                      onChange={(event) => update({ host: event.target.value })}
-                    />
-                    <ArrowRight className="size-[18px] text-fg-3" />
-                    <input
-                      aria-label="Port in the container"
-                      inputMode="numeric"
-                      className={CELL}
-                      value={port.container}
-                      onChange={(event) => update({ container: event.target.value })}
-                    />
-                    <select
-                      aria-label="Protocol"
-                      className={cn(CELL, "font-sans font-bold")}
-                      value={port.protocol}
-                      onChange={(event) => update({ protocol: event.target.value as PortProtocol })}
-                    >
-                      <option value="TCP">TCP</option>
-                      <option value="UDP">UDP</option>
-                      <option value="TCP + UDP">Both</option>
-                    </select>
-                    <RemoveButton
-                      label={`Remove port ${port.host || port.container}`}
-                      onClick={() => set({ ports: state.ports.filter((row) => row.id !== port.id) })}
-                    />
-                  </div>
-                );
-              })}
-            </div>
+        {host ? (
+          <section aria-label="Ports" className={CARD}>
+              <h2 className="text-base font-extrabold">Ports</h2>
+              <p className="text-sm font-semibold text-fg-2">
+                On the server’s network the app opens its own ports on Homeio, so there is nothing to map. Homeio only needs
+                to know where its page is.
+              </p>
+              <label className="grid grid-cols-[1fr_160px] items-center gap-2.5 text-sm font-bold">
+                Web page port
+                <input
+                  inputMode="numeric"
+                  className={CELL}
+                  value={state.webUi.port}
+                  onChange={(event) => set({ webUi: { ...state.webUi, port: event.target.value } })}
+                />
+              </label>
+            </section>
           ) : (
-            <p className="text-[13px] font-semibold text-fg-2">No port published: the app has no web page.</p>
-          )}
-        </section>
+            <section aria-label="Ports" className={CARD}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-extrabold">Ports</h2>
+              <button
+                type="button"
+                className={SMALL_BUTTON}
+                onClick={() => set({ ports: [...state.ports, { id: rowId("port"), host: "", container: "", protocol: "TCP" }] })}
+              >
+                Add port
+              </button>
+            </div>
+            {state.ports.length > 0 ? (
+              <div className="grid grid-cols-[1fr_18px_1fr_96px_32px] items-center gap-2">
+                <span className="text-xs font-bold text-fg-2">On Homeio</span>
+                <span />
+                <span className="text-xs font-bold text-fg-2">In the container</span>
+                <span className="text-xs font-bold text-fg-2">Protocol</span>
+                <span />
+                {state.ports.map((port) => {
+                  const update = (patch: Partial<typeof port>) =>
+                    set({ ports: state.ports.map((row) => (row.id === port.id ? { ...row, ...patch } : row)) });
+                  return (
+                    <div key={port.id} className="contents">
+                      <input
+                        aria-label="Port on Homeio"
+                        inputMode="numeric"
+                        className={CELL}
+                        value={port.host}
+                        onChange={(event) => update({ host: event.target.value })}
+                      />
+                      <ArrowRight className="size-[18px] text-fg-3" />
+                      <input
+                        aria-label="Port in the container"
+                        inputMode="numeric"
+                        className={CELL}
+                        value={port.container}
+                        onChange={(event) => update({ container: event.target.value })}
+                      />
+                      <select
+                        aria-label="Protocol"
+                        className={cn(CELL, "font-sans font-bold")}
+                        value={port.protocol}
+                        onChange={(event) => update({ protocol: event.target.value as PortProtocol })}
+                      >
+                        <option value="TCP">TCP</option>
+                        <option value="UDP">UDP</option>
+                        <option value="TCP + UDP">Both</option>
+                      </select>
+                      <RemoveButton
+                        label={`Remove port ${port.host || port.container}`}
+                        onClick={() => set({ ports: state.ports.filter((row) => row.id !== port.id) })}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[13px] font-semibold text-fg-2">No port published: the app has no web page.</p>
+            )}
+          </section>
+        )}
 
         <section aria-label="Folders" className={CARD}>
           <div className="flex items-center justify-between">

@@ -240,10 +240,17 @@ describe("app window helpers", () => {
       ports: [{ id: "p", host: "80", container: "80", protocol: "TCP" as const }],
       volumes: [],
       envVars: [{ id: "e", key: "TZ", value: "UTC" }],
+      network: "bridge",
+      webUi: { protocol: "http", host: "", port: "80", path: "" },
     };
     const state = (patch: object) => ({ ...base, ...patch }) as unknown as Parameters<typeof countChanges>[0];
     expect(countChanges(state({}), state({ ports: [{ id: "other", host: "80", container: "80", protocol: "TCP" }] }))).toBe(0);
     expect(countChanges(state({}), state({ dockerImage: "x:2" }))).toBe(1);
     expect(countChanges(state({}), state({ dockerImage: "x:2", envVars: [] }))).toBe(2);
+    // Moving to the server's network drops the ports: still one change.
+    const onHost = { network: "host", ports: [] };
+    expect(countChanges(state({}), state(onHost))).toBe(1);
+    expect(countChanges(state(onHost), state({ ...onHost, webUi: { ...base.webUi, port: "8123" } }))).toBe(1);
+    expect(countChanges(state(onHost), state({ ...onHost, ports: [{ id: "p", host: "80", container: "80", protocol: "TCP" }] }))).toBe(0);
   });
 });

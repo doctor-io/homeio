@@ -17,13 +17,26 @@ import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext"
 import { useAppCompose } from "@/modules/apps/hooks/useAppCompose";
 import { useMemo, useState } from "react";
 
-/** The settings a person can tell apart, one string each. */
-function settingsOf(state: ClassicConfigState) {
+const isHost = (state: ClassicConfigState) => state.network.trim().toLowerCase() === "host";
+const networkOf = (state: ClassicConfigState) => (isHost(state) ? "host" : state.network);
+
+/**
+ * The settings a person can tell apart, one string each. On the server's network
+ * the ports give way to the one web page port; when the network itself changed,
+ * both are left out so the switch counts once.
+ */
+function settingsOf(state: ClassicConfigState, networkChanged: boolean) {
+  const ports = networkChanged
+    ? []
+    : isHost(state)
+      ? [`web ${state.webUi.port.trim()}`]
+      : state.ports.map((port) => `port ${port.host}:${port.container}/${port.protocol}`);
   return new Set([
     `image ${state.dockerImage}`,
     `restart ${state.restartPolicy}`,
     `memory ${state.memoryLimit}`,
-    ...state.ports.map((port) => `port ${port.host}:${port.container}/${port.protocol}`),
+    `network ${networkOf(state)}`,
+    ...ports,
     ...state.volumes.map((volume) => `folder ${volume.host}:${volume.container}:${volume.mode ?? ""}`),
     ...state.envVars.map((row) => `env ${row.key}=${row.value}`),
   ]);
@@ -34,8 +47,9 @@ function settingsOf(state: ClassicConfigState) {
  * change, not every line the form rewrote around it.
  */
 export function countChanges(before: ClassicConfigState, after: ClassicConfigState) {
-  const a = settingsOf(before);
-  const b = settingsOf(after);
+  const networkChanged = networkOf(before) !== networkOf(after);
+  const a = settingsOf(before, networkChanged);
+  const b = settingsOf(after, networkChanged);
   const removed = [...a].filter((item) => !b.has(item)).length;
   const added = [...b].filter((item) => !a.has(item)).length;
   return Math.max(removed, added);
@@ -73,7 +87,12 @@ function SettingsEditor({
       }).state,
     [data.appId, draft, initialState.iconUrl, initialState.title, initialState.webUiLink, primaryServiceName],
   );
-  const counted = parsedDraft ? countChanges(initialState, parsedDraft) : 0;
+  // On the server's network the compose has no ports, so the web page port lives
+  // only in the form: carry it over to what is counted and saved.
+  const withWebPort = (parsed: ClassicConfigState) =>
+    mode === "form" && isHost(parsed) ? { ...parsed, webUi: formState.webUi } : parsed;
+  const counted = parsedDraft ? countChanges(initialState, withWebPort(parsedDraft)) : 0;
+  const movesToHost = Boolean(parsedDraft && isHost(parsedDraft)) && !isHost(initialState);
   const changes = counted > 0 ? counted : fileEdited && draft.trim() !== initialCompose.trim() ? 1 : 0;
 
   function switchMode(next: "form" | "file") {
@@ -118,7 +137,7 @@ function SettingsEditor({
       await saveAppSettings(
         buildSettingsPayloadFromClassic({
           appId: data.appId,
-          current: parsed.state,
+          current: withWebPort(parsed.state),
           initial: initialState,
           composeSource: draft,
           initialComposeSource: initialCompose,
@@ -197,7 +216,7 @@ function SettingsEditor({
         <span className="min-w-0 flex-1 text-sm font-bold">
           {changes === 0
             ? "No changes"
-            : `${changes} ${changes === 1 ? "change" : "changes"} · saving recreates the container, so it is offline for a moment`}
+            : `${changes} ${changes === 1 ? "change" : "changes"} · ${movesToHost ? "the app moves to the server’s network; " : ""}saving recreates the container, so it is offline for a moment`}
         </span>
         <button
           type="button"
