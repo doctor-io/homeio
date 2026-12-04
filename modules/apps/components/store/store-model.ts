@@ -1,6 +1,7 @@
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import type { InstalledApp, StoreAppSummary, StoreCatalogSource } from "@/lib/shared/contracts/apps";
 import { isStoreOperationActiveStatus } from "@/lib/shared/store-operations";
+import { autoAppUrl } from "@/lib/shared/app-address";
 import type { AppOperationState } from "@/modules/apps/hooks/useStoreActions";
 
 /** Where the App Store window is. An open app page sits on top of any of these. */
@@ -59,16 +60,14 @@ export function imageTag(image: string | null | undefined): string | null {
  * browser's own location, which is wrong behind a reverse proxy or tunnel.
  */
 export function appWebUrl(
-  app: Pick<StoreAppSummary, "webUiPort">,
+  app: Pick<StoreAppSummary, "id" | "webUiPort">,
   installed?: Pick<InstalledApp, "webUiUrl" | "webUiPort"> | null,
 ) {
   const saved = installed?.webUiUrl?.trim();
   if (saved) return saved;
   const port = installed?.webUiPort ?? app.webUiPort;
   if (!port) return null;
-  const protocol = typeof window !== "undefined" ? window.location.protocol : "http:";
-  const hostname = typeof window !== "undefined" ? window.location.hostname : "localhost";
-  return `${protocol}//${hostname}:${port}`;
+  return autoAppUrl(app.id, port);
 }
 
 /** The address an app answers on, without the scheme, for reading. */

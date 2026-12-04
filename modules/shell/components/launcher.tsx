@@ -7,7 +7,7 @@ import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { RecentCommandAction } from "@/lib/desktop/recent-actions";
 import { cn } from "@/lib/utils";
-import type { AppActionTarget, AppItem } from "@/modules/apps/components/app-grid-presenters";
+import { appAddressLabel, type AppActionTarget, type AppItem } from "@/modules/apps/components/app-grid-presenters";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { appStatusView } from "@/modules/apps/lib/app-status";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
@@ -443,12 +443,7 @@ function SearchResults({
     .slice(0, 5);
 
   const actionIcon = (name: HomeioIconName) => <HomeioIcon name={name} size={40} />;
-  const address = (app: AppItem) =>
-    app.webUiUrl
-      ? app.webUiUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")
-      : app.webUiPort && typeof window !== "undefined"
-        ? `${window.location.hostname}:${app.webUiPort}`
-        : null;
+  const address = (app: AppItem) => appAddressLabel(app);
 
   return (
     <Command.List className="pointer-events-auto w-[min(720px,100%)] min-h-0 overflow-y-auto rounded-[28px] bg-glass-strong p-2 shadow-[var(--shadow-panel)] backdrop-blur-[30px]">

@@ -13,7 +13,7 @@ import {
   readRecentCommandActions,
   type RecentCommandAction,
 } from "@/lib/desktop/recent-actions";
-import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
+import { appOpenUrl, type AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import { AppStore } from "@/modules/apps/components/app-store";
 import { AppWindow } from "@/modules/apps/components/app-window/app-window";
 import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
@@ -871,9 +871,7 @@ function DesktopShellInner() {
           const app = installedApps.data?.find((entry) => entry.id === appId);
           if (!app) return;
           // Same link as the launcher's Open: the operator's own, else this host on the app's port.
-          const url =
-            app.webUiUrl?.trim() ||
-            (app.webUiPort ? `${window.location.protocol}//${window.location.hostname}:${app.webUiPort}` : "");
+          const url = appOpenUrl(app);
           if (url) {
             window.open(url, "_blank", "noopener,noreferrer");
             return;

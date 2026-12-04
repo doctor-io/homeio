@@ -2,7 +2,7 @@
 
 import { Search } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
-import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
+import { appAddressLabel, type AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { formatMemory, formatRate, upFor, type MonitorRow } from "@/modules/system/components/monitor/monitor-model";
@@ -44,7 +44,7 @@ function Details({
   const note = attentionNote(row);
   const facts = [
     { k: "Image", v: row.summary?.installedImage ?? row.summary?.image ?? null },
-    { k: "Web address", v: app?.webUiUrl?.replace(/^https?:\/\//, "") ?? (row.ports[0] && typeof window !== "undefined" ? `${window.location.hostname}:${row.ports[0]}` : null) },
+    { k: "Web address", v: (app ? appAddressLabel(app) : null) ?? (row.ports[0] && typeof window !== "undefined" ? `${window.location.hostname}:${row.ports[0]}` : null) },
     { k: "Containers", v: row.kind === "app" ? String(row.containerCount) : null },
     { k: "Up for", v: upFor(row.statusLine) },
   ].filter((fact): fact is { k: string; v: string } => Boolean(fact.v));

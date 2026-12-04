@@ -23,7 +23,7 @@ import { queryKeys } from "@/lib/shared/query-keys";
 import { useQueryClient } from "@tanstack/react-query";
 import { runBackupNowRequest } from "@/modules/settings/hooks/backend/api";
 import { type AppGridMenuAction, useAppGridController } from "@/modules/apps/components/app-grid-controller";
-import { resolveAppActionTarget, type AppActionTarget, type AppItem } from "@/modules/apps/components/app-grid-presenters";
+import { appAddressLabel, resolveAppActionTarget, type AppActionTarget, type AppItem } from "@/modules/apps/components/app-grid-presenters";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { ContainerCustomizeDialog } from "@/modules/apps/components/container-customize-dialog";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
@@ -170,11 +170,7 @@ export function AppMenuContent({
       )}
     </>
   );
-  const address = app.webUiUrl
-    ? app.webUiUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")
-    : app.webUiPort && typeof window !== "undefined"
-      ? `${window.location.hostname}:${app.webUiPort}`
-      : null;
+  const address = appAddressLabel(app);
   // "Right-click an app" on the canvas: who it is and how it is, then what to do.
   return (
     <ContextMenuContent aria-label={app.name} className="w-[300px]">

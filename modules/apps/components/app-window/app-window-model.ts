@@ -81,7 +81,7 @@ export function useAppWindowData(appId: string, fallbackName: string, onUninstal
   }, [composeQuery.data?.compose]);
 
   const port = installed?.webUiPort ?? summary?.webUiPort ?? null;
-  const openUrl = summary || installed ? appWebUrl({ webUiPort: port }, installed) : null;
+  const openUrl = summary || installed ? appWebUrl({ id: appId, webUiPort: port }, installed) : null;
   const localUrl = port && typeof window !== "undefined" ? `http://${window.location.hostname}:${port}` : null;
   const from = summary
     ? summary.sourceKind === "custom"

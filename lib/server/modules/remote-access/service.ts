@@ -5,7 +5,8 @@ import { logServerAction } from "@/lib/server/logging/logger";
 import { listInstalledStacksFromDb } from "@/lib/server/modules/apps/stacks-repository";
 import { clearAppGateCache } from "@/lib/server/modules/integrations/app-gate";
 import { HOMEIO_COMPONENT_LABEL } from "@/lib/server/modules/integrations/cloudflared-connectors";
-import { resolveHomeioOriginPort, resolveOriginHost, toSubdomain } from "@/lib/server/modules/integrations/cloudflare-tunnel-exposure";
+import { resolveHomeioOriginPort, resolveOriginHost } from "@/lib/server/modules/integrations/cloudflare-tunnel-exposure";
+import { REMOTE_ACCESS_ZONE, toSubdomain } from "@/lib/shared/app-address";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
 import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
@@ -26,7 +27,7 @@ import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } f
  */
 
 export const RELAY_API = process.env.HOMEIO_RELAY_API ?? "https://api.homeio.me";
-const ZONE = "homeio.me";
+const ZONE = REMOTE_ACCESS_ZONE;
 const COMPONENT = "remote-access";
 const FRPC = { name: "homeio-remote-frpc", image: "ghcr.io/fatedier/frpc:v0.72.0" };
 const CADDY = { name: "homeio-remote-caddy", image: "caddy:2.11.2-alpine", volume: "homeio-remote-caddy" };

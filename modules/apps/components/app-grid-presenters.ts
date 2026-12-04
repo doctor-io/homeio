@@ -35,6 +35,7 @@ import {
 } from "@/components/icons/platform-icons";
 import type { ComponentType } from "react";
 import { isStoreOperationActiveStatus } from "@/lib/shared/store-operations";
+import { autoAppUrl } from "@/lib/shared/app-address";
 
 export type AppGridStatus =
   | "running"
@@ -180,44 +181,34 @@ export function pickVisual(appName: string, appId: string) {
   };
 }
 
+type OpenableApp = { id: string; webUiUrl?: string | null; webUiPort?: number | null };
+
+/**
+ * Where an app opens: the operator's own link, else the automatic one for the
+ * page the user is on (see autoAppUrl). Empty when it has no web page.
+ */
+export function appOpenUrl(app: OpenableApp) {
+  const custom = app.webUiUrl?.trim() ?? "";
+  if (custom) return custom;
+  if (!app.webUiPort) return "";
+  return autoAppUrl(app.id.startsWith(UNMANAGED_APP_ID_PREFIX) ? null : app.id, app.webUiPort);
+}
+
+/** That address without the scheme, for a subtitle. */
+export function appAddressLabel(app: OpenableApp) {
+  return appOpenUrl(app).replace(/^https?:\/\//, "").replace(/\/$/, "") || null;
+}
+
 export function resolveAppActionTarget(app: AppItem): AppActionTarget {
   const fallbackContainerName = app.containerName?.trim() ?? "";
-  const customUrl = app.webUiUrl?.trim() ?? "";
   const kind = app.id.startsWith(UNMANAGED_APP_ID_PREFIX)
     ? { unmanaged: true as const }
     : {};
 
-  // An operator-set link wins: the automatic one is built from the browser's
-  // own location, which is wrong behind a reverse proxy or tunnel.
-  if (customUrl.length > 0) {
-    return {
-      appId: app.id,
-      appName: app.name,
-      dashboardUrl: customUrl,
-      containerName: fallbackContainerName,
-      ...kind,
-    };
-  }
-
-  if (app.webUiPort !== null) {
-    const protocol =
-      typeof window !== "undefined" ? window.location.protocol : "http:";
-    const hostname =
-      typeof window !== "undefined" ? window.location.hostname : "localhost";
-
-    return {
-      appId: app.id,
-      appName: app.name,
-      dashboardUrl: `${protocol}//${hostname}:${app.webUiPort}`,
-      containerName: fallbackContainerName,
-      ...kind,
-    };
-  }
-
   return {
     appId: app.id,
     appName: app.name,
-    dashboardUrl: "",
+    dashboardUrl: appOpenUrl(app),
     containerName: fallbackContainerName,
     ...kind,
   };
