@@ -290,6 +290,9 @@ describe("backup-service", () => {
     expect(command).toContain("systemctl reboot");
     // A transient unit's command line is readable by every user.
     expect(command).not.toContain("postgres:postgres@");
+    // systemd-run expands ${…} itself before bash sees it (${t%.tar} became
+    // empty, so every restore with an app failed after wiping the data root).
+    expect(command).not.toContain("${");
   });
 
   it("restores without being able to destroy what it cannot replace", async () => {

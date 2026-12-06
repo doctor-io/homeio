@@ -671,7 +671,7 @@ export function buildRestoreShellCommand(
     // Apps archived while stopped, machines copied live: back into their folders.
     // A machine is defined again by Homeio at its next start (adoptRestoredMachines),
     // on this server's network card.
-    "for t in " + shellEscape(path.join(restoreRoot, "apps")) + "/*.tar; do [ -e \"$t\" ] || continue; d=$(cat \"${t%.tar}.path\"); rm -rf \"$d\"; mkdir -p \"$(dirname \"$d\")\"; tar -xf \"$t\" -C \"$(dirname \"$d\")\"; done",
+    "for t in " + shellEscape(path.join(restoreRoot, "apps")) + "/*.tar; do [ -e \"$t\" ] || continue; d=$(cat \"$(dirname \"$t\")/$(basename \"$t\" .tar).path\"); rm -rf \"$d\"; mkdir -p \"$(dirname \"$d\")\"; tar -xf \"$t\" -C \"$(dirname \"$d\")\"; done",
     "if [ -d " + shellEscape(path.join(restoreRoot, "machines")) + " ]; then mkdir -p " + shellEscape(MACHINES_DIR) + "; for m in " + shellEscape(path.join(restoreRoot, "machines")) + "/*/; do id=$(basename \"$m\"); rm -rf " + shellEscape(MACHINES_DIR) + "/\"$id\"; cp -a \"$m\" " + shellEscape(MACHINES_DIR) + "/\"$id\"; done; fi",
     // The server's name and clock; a name the network already uses elsewhere is the owner's call, as on the old server.
     "if [ -s " + shellEscape(path.join(restoreRoot, "host", "hostname")) + " ]; then hostnamectl set-hostname \"$(cat " + shellEscape(path.join(restoreRoot, "host", "hostname")) + ")\" || true; fi",
