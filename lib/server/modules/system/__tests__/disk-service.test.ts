@@ -249,4 +249,22 @@ describe("getDiskInventory on Ubuntu's LVM layout", () => {
     expect(disk!.partitions.map((p) => p.mountpoint)).toEqual(["/boot/efi", "/boot", null, "/"]);
     expect(disk!.partitions.map((p) => p.parent)).toEqual([null, null, null, "nvme0n1p3"]);
   });
+
+  it("shows / for a partition that also has bind mounts", async () => {
+    execFileMock.mockImplementation((...args: unknown[]) =>
+      (args.at(-1) as (...a: unknown[]) => void)(null, {
+        stdout: JSON.stringify({
+          blockdevices: [{
+            name: "vdb", type: "disk", size: 64e9, children: [
+              { name: "vdb1", type: "part", size: 64e9, mountpoint: "/mnt/machines/x", mountpoints: ["/mnt/machines/x", "/opt/data", "/"] },
+            ],
+          }],
+        }),
+        stderr: "",
+      }),
+    );
+
+    const [disk] = (await getDiskInventory()).disks;
+    expect(disk!.partitions[0]!.mountpoint).toBe("/");
+  });
 });

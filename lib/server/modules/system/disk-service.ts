@@ -76,6 +76,9 @@ type LsblkChild = {
   label: string | null;
   uuid: string | null;
   mountpoint: string | null;
+  // lsblk ≥ 2.37: every mount of the device. `mountpoint` alone is one of them
+  // at random (a bind mount, not /), which put app data outside /DATA.
+  mountpoints?: (string | null)[];
   ro: boolean | string;
   parttype: string | null;
   children?: LsblkChild[];
@@ -119,11 +122,25 @@ function mediaTypeFromDevice(dev: LsblkDevice): DiskMediaType {
 // ─── list ─────────────────────────────────────────────────────────────────────
 
 async function readLsblk(): Promise<LsblkOutput> {
-  const stdout = await storage.listBlockDevices([
+  const columns = [
     "NAME", "MODEL", "VENDOR", "SERIAL", "SIZE", "TYPE", "FSTYPE",
     "LABEL", "UUID", "MOUNTPOINT", "TRAN", "RM", "RO", "ROTA", "PARTTYPE",
-  ]);
+  ];
+  let stdout: string;
+  try {
+    stdout = await storage.listBlockDevices([...columns, "MOUNTPOINTS"]);
+  } catch (error) {
+    // util-linux before 2.37 (Raspberry Pi OS bullseye) has no MOUNTPOINTS column.
+    if (isCommandMissing(error)) throw error;
+    stdout = await storage.listBlockDevices(columns);
+  }
   return JSON.parse(stdout) as LsblkOutput;
+}
+
+/** The mount to show for a device: / or /DATA when it holds them, else lsblk's pick. */
+function primaryMountpoint(c: LsblkChild): string | null {
+  const all = (c.mountpoints ?? []).filter((m): m is string => !!m);
+  return all.find((m) => m === "/") ?? all.find((m) => m === "/DATA") ?? c.mountpoint ?? all[0] ?? null;
 }
 
 const cachedLsblk = memoizeAsync(readLsblk, DISK_LIST_TTL_MS);
@@ -200,7 +217,7 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
           label: c.label ?? null,
           uuid: c.uuid ?? null,
           sizeBytes: c.size ?? null,
-          mountpoint: c.mountpoint ?? null,
+          mountpoint: primaryMountpoint(c),
           type: c.type,
           parent,
           ro: c.ro === true || c.ro === "1",
