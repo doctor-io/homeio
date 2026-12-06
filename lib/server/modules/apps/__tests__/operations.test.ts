@@ -803,6 +803,61 @@ describe("store operations", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("puts the previous compose back when a redeploy fails", async () => {
+    const stackDir = await mkdtemp(path.join(os.tmpdir(), "store-rollback-"));
+    const composePath = path.join(stackDir, "docker-compose.yml");
+    const envPath = path.join(stackDir, ".env");
+    const working = `services:\n  vaultwarden:\n    image: vaultwarden/server\n    ports:\n      - "8085:80"\n`;
+    await writeFile(composePath, working, "utf8");
+    await writeFile(envPath, "A=1\n", "utf8");
+
+    vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", name: "Vaultwarden", description: "", platform: "Docker",
+      note: "", categories: [], logoUrl: null, port: 8085, repositoryUrl: "", stackFile: "", composePath,
+      env: [], screenshots: [], image: "vaultwarden/server", volumes: [], scheme: "http", index: "/",
+      mainServiceName: "vaultwarden",
+    });
+    vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", stackName: "vaultwarden", composePath, status: "installed",
+      webUiPort: 8085, env: {}, installedAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z",
+    });
+    vi.mocked(findStackByWebUiPort).mockResolvedValue(null);
+    const hostService = { image: "vaultwarden/server", networkMode: "host" };
+    vi.mocked(parseComposeFile).mockReturnValue({ services: { vaultwarden: hostService } } as never);
+    vi.mocked(extractPrimaryServiceWithName).mockReturnValue({ name: "vaultwarden", service: hostService } as never);
+    vi.mocked(materializeInlineStackFiles).mockImplementation(async () => {
+      await writeFile(composePath, "services:\n  vaultwarden:\n    network_mode: host\n", "utf8");
+      await writeFile(envPath, "A=2\n", "utf8");
+      return { stackDir, composePath, envPath, stackName: "vaultwarden", webUiPort: 80 };
+    });
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+    vi.mocked(updateStackUpdateStatus).mockResolvedValue(undefined);
+    vi.mocked(runComposeUp)
+      .mockRejectedValueOnce(new Error("containers are restarting"))
+      .mockResolvedValue(undefined);
+
+    const failed = new Promise<void>((resolve) => {
+      vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
+        if (patch.status === "error") resolve();
+      });
+    });
+
+    await startStoreOperation({
+      appId: "vaultwarden",
+      action: "redeploy",
+      composeSource: "services:\n  vaultwarden:\n    image: vaultwarden/server\n    network_mode: host\n",
+      webUiPort: 80,
+    });
+    await failed;
+
+    expect(await readFile(composePath, "utf8")).toBe(working);
+    expect(await readFile(envPath, "utf8")).toBe("A=1\n");
+    expect(runComposeUp).toHaveBeenLastCalledWith(expect.objectContaining({ composePath, envPath, stackName: "vaultwarden" }));
+    expect(upsertInstalledStack).not.toHaveBeenCalled();
+    await rm(stackDir, { recursive: true, force: true });
+  });
+
   it("uses composeSource for install materialization and bypasses template env whitelist", async () => {
     const composeSource = `services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v2.5.6\n    ports:\n      - \"2283:2283\"\n    environment:\n      DB_HOSTNAME: immich-postgres\n      CUSTOM_ENV: yes\n`;
 

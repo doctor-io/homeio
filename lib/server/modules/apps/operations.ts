@@ -653,121 +653,165 @@ async function runInstallOrRedeployOperation(
     ? await chooseNewAppDataRoot()
     : (existingStack?.appDataRoot ?? undefined);
 
-  const materialized = await materializeInlineStackFiles({
-    appId: params.appId,
-    stackName,
-    composeContent: hasComposeSource ? (composeSourceInput as string) : (templateComposeSource as string),
-    env: effectiveEnv,
-    webUiPort: requestedPort,
-    storageMappingStrategy,
-    appDataRoot,
-  });
+  // A redeploy that fails puts back the files that worked, so the app runs as
+  // before and Settings doesn't show the failed file against the old port.
+  const previous = params.action === "redeploy" && existingStack ? await snapshotStackFiles(existingStack) : null;
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 15,
-    step: "pull-images",
-    message: "Pulling images",
-  });
+  try {
+    const materialized = await materializeInlineStackFiles({
+      appId: params.appId,
+      stackName,
+      composeContent: hasComposeSource ? (composeSourceInput as string) : (templateComposeSource as string),
+      env: effectiveEnv,
+      webUiPort: requestedPort,
+      storageMappingStrategy,
+      appDataRoot,
+    });
 
-  await pullImagesWithProgress(
-    {
+    await patchOperationAndEmit({
+      operationId,
+      appId: params.appId,
+      action: params.action,
+      status: "running",
+      eventType: "operation.step",
+      progressPercent: 15,
+      step: "pull-images",
+      message: "Pulling images",
+    });
+
+    await pullImagesWithProgress(
+      {
+        composePath: materialized.composePath,
+        envPath: materialized.envPath,
+        stackName: materialized.stackName,
+      },
+      {
+        startPercent: 15,
+        endPercent: 80,
+        onProgress: async (percent) => {
+          await patchOperationAndEmit({
+            operationId,
+            appId: params.appId,
+            action: params.action,
+            status: "running",
+            eventType: "operation.step",
+            progressPercent: percent,
+            step: "pull-images",
+            message: "Pulling images",
+          });
+        },
+      },
+    );
+
+    await patchOperationAndEmit({
+      operationId,
+      appId: params.appId,
+      action: params.action,
+      status: "running",
+      eventType: "operation.step",
+      progressPercent: 85,
+      step: "compose-up",
+      message: "Applying docker compose up -d",
+    });
+
+    await runComposeUp({
       composePath: materialized.composePath,
       envPath: materialized.envPath,
       stackName: materialized.stackName,
-    },
-    {
-      startPercent: 15,
-      endPercent: 80,
-      onProgress: async (percent) => {
-        await patchOperationAndEmit({
+    });
+
+    await patchOperationAndEmit({
+      operationId,
+      appId: params.appId,
+      action: params.action,
+      status: "running",
+      eventType: "operation.step",
+      progressPercent: 95,
+      step: "health-check",
+      message: "Finalizing deployment",
+    });
+
+    const deploymentHealth = await waitForDeploymentHealth({
+      operationId,
+      appId: params.appId,
+      action: params.action,
+      composePath: materialized.composePath,
+      envPath: materialized.envPath,
+      stackName: materialized.stackName,
+      webUiUrl: buildLocalWebUiUrl({
+        webUiPort: materialized.webUiPort,
+        scheme: template.scheme,
+        index: template.index,
+      }),
+    });
+
+    if (deploymentHealth.webUiReachable === false) {
+      logServerAction({
+        level: "warn",
+        layer: "service",
+        action: "store.apps.operation.health-check",
+        status: "error",
+        message: "Web UI probe did not respond before deployment completed",
+        meta: {
           operationId,
           appId: params.appId,
           action: params.action,
-          status: "running",
-          eventType: "operation.step",
-          progressPercent: percent,
-          step: "pull-images",
-          message: "Pulling images",
-        });
-      },
-    },
-  );
+        },
+      });
+    }
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 85,
-    step: "compose-up",
-    message: "Applying docker compose up -d",
-  });
-
-  await runComposeUp({
-    composePath: materialized.composePath,
-    envPath: materialized.envPath,
-    stackName: materialized.stackName,
-  });
-
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 95,
-    step: "health-check",
-    message: "Finalizing deployment",
-  });
-
-  const deploymentHealth = await waitForDeploymentHealth({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    composePath: materialized.composePath,
-    envPath: materialized.envPath,
-    stackName: materialized.stackName,
-    webUiUrl: buildLocalWebUiUrl({
+    await upsertInstalledStack({
+      appId: params.appId,
+      templateName: template.templateName,
+      stackName: materialized.stackName,
+      composePath: materialized.composePath,
+      status: "installed",
       webUiPort: materialized.webUiPort,
-      scheme: template.scheme,
-      index: template.index,
-    }),
-  });
+      env: effectiveEnv,
+      markInstalledAt: true,
+      ...(isFreshInstall ? { appDataRoot } : {}),
+      displayName: params.displayName ?? template.name,
+      iconUrl: template.logoUrl,
+    });
+  } catch (error) {
+    if (previous) await restoreStackFiles(previous, operationId, params.appId);
+    throw error;
+  }
+}
 
-  if (deploymentHealth.webUiReachable === false) {
+type StackFilesSnapshot = { composePath: string; envPath: string; stackName: string; compose: string; env: string };
+
+async function snapshotStackFiles(stack: InstalledStackConfig): Promise<StackFilesSnapshot | null> {
+  const composePath = resolveInstalledComposePath({
+    appId: stack.appId,
+    composePath: stack.composePath,
+    stackName: stack.stackName,
+  });
+  const envPath = path.join(path.dirname(composePath), ".env");
+  try {
+    const [compose, env] = await Promise.all([readFile(composePath, "utf8"), readFile(envPath, "utf8").catch(() => "")]);
+    return { composePath, envPath, stackName: stack.stackName, compose, env };
+  } catch {
+    return null;
+  }
+}
+
+async function restoreStackFiles(previous: StackFilesSnapshot, operationId: string, appId: string) {
+  try {
+    await writeFile(previous.composePath, previous.compose, "utf8");
+    await writeFile(previous.envPath, previous.env, "utf8");
+    await runComposeUp(previous);
+  } catch (recoveryError) {
     logServerAction({
-      level: "warn",
+      level: "error",
       layer: "service",
-      action: "store.apps.operation.health-check",
+      action: "store.apps.operation.rollback",
       status: "error",
-      message: "Web UI probe did not respond before deployment completed",
-      meta: {
-        operationId,
-        appId: params.appId,
-        action: params.action,
-      },
+      message: "Failed to restore previous compose after redeploy error",
+      error: recoveryError,
+      meta: { operationId, appId },
     });
   }
-
-  await upsertInstalledStack({
-    appId: params.appId,
-    templateName: template.templateName,
-    stackName: materialized.stackName,
-    composePath: materialized.composePath,
-    status: "installed",
-    webUiPort: materialized.webUiPort,
-    env: effectiveEnv,
-    markInstalledAt: true,
-    ...(isFreshInstall ? { appDataRoot } : {}),
-    displayName: params.displayName ?? template.name,
-    iconUrl: template.logoUrl,
-  });
 }
 
 /** The first-run folder when it can be written to, else the default one. */
