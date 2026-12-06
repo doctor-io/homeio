@@ -24,7 +24,25 @@ vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
 
 vi.mock("@/lib/server/modules/apps/operations", () => ({
   startStoreOperation: vi.fn(),
+  StoreOperationError: class StoreOperationError extends Error {
+    constructor(message: string, public code: string, public statusCode: number) {
+      super(message);
+    }
+  },
 }));
+
+// /proc/net/tcp with nginx listening on 0.0.0.0:80 (0x0050).
+const procNetTcp = vi.hoisted(() => ({ value: "" }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    readFile: vi.fn((file: unknown, ...rest: unknown[]) =>
+      file === "/proc/net/tcp"
+        ? Promise.resolve(procNetTcp.value)
+        : (actual.readFile as (...a: unknown[]) => Promise<unknown>)(file, ...rest)),
+  };
+});
 
 import {
   findStoreCatalogTemplateByAppId,
@@ -38,10 +56,12 @@ import { startStoreOperation } from "@/lib/server/modules/apps/operations";
 import {
   findInstalledStackByAppId,
   listInstalledStacksFromDb,
+  patchInstalledStackMeta,
 } from "@/lib/server/modules/apps/stacks-repository";
 import {
   getStoreAppDetail,
   getStoreCatalogView,
+  saveAppSettings,
   startAppLifecycleAction,
 } from "@/lib/server/modules/store/service";
 
@@ -225,6 +245,25 @@ describe("store service", () => {
     vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValueOnce(null);
     const missing = await getStoreAppDetail("missing");
     expect(missing).toBeNull();
+  });
+
+  it("refuses to move an app onto the server's network on a port the server already uses", async () => {
+    procNetTcp.value = [
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1",
+    ].join("\n");
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    const compose = "services:\n  vaultwarden:\n    image: vaultwarden/server\n    network_mode: host\n";
+
+    await expect(
+      saveAppSettings({ appId: "vaultwarden", displayName: "Vault", composeSource: compose, webUiPort: 80 }),
+    ).rejects.toThrow("Port 80 is already in use on this server");
+    expect(patchInstalledStackMeta).not.toHaveBeenCalled();
+    expect(startStoreOperation).not.toHaveBeenCalled();
+
+    vi.mocked(startStoreOperation).mockResolvedValueOnce({ operationId: "op" });
+    await saveAppSettings({ appId: "vaultwarden", composeSource: compose, webUiPort: 8080 });
+    expect(startStoreOperation).toHaveBeenCalled();
   });
 
   it("proxies lifecycle action start", async () => {

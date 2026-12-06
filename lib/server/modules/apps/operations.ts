@@ -115,7 +115,7 @@ function runWhenSlotFree(task: () => Promise<void>) {
 export class StoreOperationError extends Error {
   constructor(
     message: string,
-    public readonly code: "operation_conflict" | "operation_limit_reached",
+    public readonly code: "operation_conflict" | "operation_limit_reached" | "port_in_use",
     public readonly statusCode: number,
   ) {
     super(message);
