@@ -56,6 +56,8 @@ export function streamDockerContainerLogs(
     );
 
     req.on("error", reject);
+    // A one-off read must not hang forever on a stuck Docker; live streams stay open.
+    if (!follow) req.setTimeout(5_000, () => req.destroy(new Error("Docker logs timed out")));
     req.end();
   });
 }
