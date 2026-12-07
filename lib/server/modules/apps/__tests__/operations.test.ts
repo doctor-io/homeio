@@ -40,6 +40,11 @@ vi.mock("@/lib/server/modules/docker/engine", () => ({
   dockerFailed: (response: { statusCode: number }) => response.statusCode >= 400,
 }));
 
+const containerLogs = vi.hoisted(() => ({ lines: [] as { timestamp: string; stream: "stderr"; message: string }[] }));
+vi.mock("@/lib/server/modules/docker/logs", () => ({
+  readDockerContainerLogs: vi.fn(async () => containerLogs.lines),
+}));
+
 vi.mock("@/lib/server/modules/onboarding/repository", () => ({
   findOnboardingRow: vi.fn().mockResolvedValue(null),
 }));
@@ -154,6 +159,7 @@ describe("store operations", () => {
       condition: { condition: "running", exitCode: null },
     });
     restartCount.next = () => 0;
+    containerLogs.lines = [];
   });
 
   it("rejects a second active operation for the same app", async () => {
@@ -845,6 +851,10 @@ describe("store operations", () => {
     vi.mocked(runComposeUp).mockResolvedValue(undefined);
     let restarts = 0;
     restartCount.next = () => restarts++;
+    containerLogs.lines = [
+      { timestamp: "", stream: "stderr", message: "[2026-12-06 10:00:01.123][rocket::launch][ERROR] Rocket failed to bind 0.0.0.0:80" },
+      { timestamp: "", stream: "stderr", message: "Error: listen tcp 0.0.0.0:80: bind: address already in use" },
+    ];
 
     const failed = new Promise<void>((resolve) => {
       vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
@@ -862,7 +872,7 @@ describe("store operations", () => {
 
     expect(updateStoreOperation).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ errorMessage: "Deployment failed because containers are restarting" }),
+      expect.objectContaining({ errorMessage: expect.stringMatching(/^Port 80 is already in use on this server/) }),
     );
     expect(await readFile(composePath, "utf8")).toBe(working);
     expect(await readFile(envPath, "utf8")).toBe("A=1\n");

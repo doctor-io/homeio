@@ -22,6 +22,7 @@ import {
 import { parseEnvFileContent } from "@/lib/shared/env-file";
 import * as dockerPlatform from "@/lib/server/platform/docker";
 import { ProcessError } from "@/lib/server/platform/process";
+import { portConflictMessage } from "@/lib/server/modules/docker/port-conflict";
 
 
 type ComposeCommandInput = {
@@ -1132,6 +1133,11 @@ async function runComposeCommand(input: ComposeCommandInput) {
               `The app template is designed for specific hardware (e.g. Raspberry Pi). ` +
               `You can edit the app's compose file to remove the device requirement if it is optional.`,
           );
+        }
+
+        const portConflict = portConflictMessage(stderr);
+        if (portConflict) {
+          throw new Error(portConflict);
         }
 
         // For all other failures, surface Docker's stderr so the user sees

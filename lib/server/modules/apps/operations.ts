@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dockerCall, dockerFailed } from "@/lib/server/modules/docker/engine";
+import { readDockerContainerLogs } from "@/lib/server/modules/docker/logs";
+import { portConflictMessage } from "@/lib/server/modules/docker/port-conflict";
 import {
   cleanupComposeDataOnUninstall,
   getComposeRuntimeInfo,
@@ -390,6 +392,20 @@ async function countRestarts(containerNames: string[]) {
   return counts.reduce((sum, count) => sum + count, 0);
 }
 
+/** Why a crash-looping app could not start, when its logs say a port was taken. */
+async function readPortConflict(containerNames: string[]) {
+  for (const name of containerNames) {
+    try {
+      const lines = await readDockerContainerLogs(name, 50);
+      const message = portConflictMessage(lines.map((line) => line.message).join("\n"));
+      if (message) return message;
+    } catch {
+      // No logs to read: fall back to the generic message.
+    }
+  }
+  return null;
+}
+
 async function waitForDeploymentHealth(input: {
   operationId: string;
   appId: string;
@@ -402,6 +418,7 @@ async function waitForDeploymentHealth(input: {
   const deadline = Date.now() + DEPLOYMENT_HEALTH_TIMEOUT_MS;
   let lastLifecycleStatus: "running" | "paused" | "restarting" | "stopped" | "unknown" = "unknown";
   let lastMessage: string | null = null;
+  let lastContainerNames: string[] = [];
 
   while (Date.now() < deadline) {
     const runtime = await getComposeRuntimeInfo({
@@ -410,6 +427,7 @@ async function waitForDeploymentHealth(input: {
       stackName: input.stackName,
     });
     lastLifecycleStatus = runtime.lifecycleStatus;
+    lastContainerNames = runtime.containerNames;
 
     const statusMessage =
       runtime.lifecycleStatus === "restarting"
@@ -477,7 +495,7 @@ async function waitForDeploymentHealth(input: {
   }
 
   if (lastLifecycleStatus === "restarting") {
-    throw new Error("Deployment failed because containers are restarting");
+    throw new Error((await readPortConflict(lastContainerNames)) ?? "Deployment failed because containers are restarting");
   }
 
   if (lastLifecycleStatus === "paused") {
