@@ -33,6 +33,13 @@ vi.mock("@/lib/server/modules/store/custom-apps", () => ({
 
 vi.mock("@/lib/server/modules/store/docker-client", () => ({}));
 
+// RestartCount per container, read by the deployment health check.
+const restartCount = vi.hoisted(() => ({ next: () => 0 }));
+vi.mock("@/lib/server/modules/docker/engine", () => ({
+  dockerCall: vi.fn(async () => ({ statusCode: 200, body: JSON.stringify({ RestartCount: restartCount.next() }) })),
+  dockerFailed: (response: { statusCode: number }) => response.statusCode >= 400,
+}));
+
 vi.mock("@/lib/server/modules/onboarding/repository", () => ({
   findOnboardingRow: vi.fn().mockResolvedValue(null),
 }));
@@ -146,6 +153,7 @@ describe("store operations", () => {
       primaryContainerName: "app",
       condition: { condition: "running", exitCode: null },
     });
+    restartCount.next = () => 0;
   });
 
   it("rejects a second active operation for the same app", async () => {
@@ -803,7 +811,7 @@ describe("store operations", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  it("puts the previous compose back when a redeploy fails", async () => {
+  it("puts the previous compose back when a redeployed app keeps restarting", async () => {
     const stackDir = await mkdtemp(path.join(os.tmpdir(), "store-rollback-"));
     const composePath = path.join(stackDir, "docker-compose.yml");
     const envPath = path.join(stackDir, ".env");
@@ -833,9 +841,10 @@ describe("store operations", () => {
     });
     vi.mocked(createStoreOperation).mockResolvedValue(undefined);
     vi.mocked(updateStackUpdateStatus).mockResolvedValue(undefined);
-    vi.mocked(runComposeUp)
-      .mockRejectedValueOnce(new Error("containers are restarting"))
-      .mockResolvedValue(undefined);
+    // compose up succeeds, but Docker keeps restarting the container (port taken).
+    vi.mocked(runComposeUp).mockResolvedValue(undefined);
+    let restarts = 0;
+    restartCount.next = () => restarts++;
 
     const failed = new Promise<void>((resolve) => {
       vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
@@ -851,6 +860,10 @@ describe("store operations", () => {
     });
     await failed;
 
+    expect(updateStoreOperation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ errorMessage: "Deployment failed because containers are restarting" }),
+    );
     expect(await readFile(composePath, "utf8")).toBe(working);
     expect(await readFile(envPath, "utf8")).toBe("A=1\n");
     expect(runComposeUp).toHaveBeenLastCalledWith(expect.objectContaining({ composePath, envPath, stackName: "vaultwarden" }));
@@ -1345,6 +1358,8 @@ describe("store operations", () => {
     vi.mocked(runComposeUp).mockResolvedValue();
     vi.mocked(getComposeRuntimeInfo).mockResolvedValue({
       status: "running",
+      lifecycleStatus: "running",
+      containerNames: ["example"],
       primaryContainerName: "example",
       condition: { condition: "running", exitCode: null },
     });

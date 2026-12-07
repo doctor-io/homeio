@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { dockerCall, dockerFailed } from "@/lib/server/modules/docker/engine";
 import {
   cleanupComposeDataOnUninstall,
   getComposeRuntimeInfo,
@@ -141,6 +142,9 @@ export function _resetActiveOperationsForTesting() {
 
 const DEPLOYMENT_HEALTH_TIMEOUT_MS = IS_TEST_ENV ? 25 : 25_000;
 const DEPLOYMENT_HEALTH_POLL_MS = IS_TEST_ENV ? 1 : 2_000;
+// Right after `up` a container that crashes a second later still reads as
+// running, so it has to stay up this long without Docker restarting it.
+const DEPLOYMENT_SETTLE_MS = IS_TEST_ENV ? 0 : 6_000;
 const WEB_UI_PROBE_TIMEOUT_MS = IS_TEST_ENV ? 25 : 2_000;
 const WEB_UI_PROBE_ATTEMPTS = 3;
 const WEB_UI_PROBE_DELAY_MS = IS_TEST_ENV ? 1 : 750;
@@ -369,6 +373,23 @@ async function probeWebUiReachability(url: string) {
   return false;
 }
 
+/** How many times Docker has restarted these containers, from the Engine API. */
+async function countRestarts(containerNames: string[]) {
+  const counts = await Promise.all(
+    containerNames.map(async (name) => {
+      try {
+        const response = await dockerCall(`/containers/${encodeURIComponent(name)}/json`, { timeoutMs: 2_000 });
+        if (dockerFailed(response)) return 0;
+        const restarts = (JSON.parse(response.body) as { RestartCount?: unknown }).RestartCount;
+        return typeof restarts === "number" ? restarts : 0;
+      } catch {
+        return 0;
+      }
+    }),
+  );
+  return counts.reduce((sum, count) => sum + count, 0);
+}
+
 async function waitForDeploymentHealth(input: {
   operationId: string;
   appId: string;
@@ -400,6 +421,19 @@ async function waitForDeploymentHealth(input: {
             : "Waiting for containers to become healthy";
 
     if (runtime.status === "running") {
+      const restartsBefore = await countRestarts(runtime.containerNames);
+      await sleep(DEPLOYMENT_SETTLE_MS);
+      const settled = await getComposeRuntimeInfo({
+        composePath: input.composePath,
+        envPath: input.envPath,
+        stackName: input.stackName,
+      });
+      if (settled.status !== "running" || (await countRestarts(settled.containerNames)) > restartsBefore) {
+        lastLifecycleStatus = "restarting";
+        await sleep(DEPLOYMENT_HEALTH_POLL_MS);
+        continue;
+      }
+
       if (!input.webUiUrl) {
         return {
           webUiReachable: null,
