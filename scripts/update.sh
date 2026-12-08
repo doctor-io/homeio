@@ -175,6 +175,16 @@ ensure_disk_health_tool() {
 	fi
 }
 
+# Files downloads a folder as a zip by streaming `zip -r -`; older installs
+# never got the binary.
+ensure_zip_tool() {
+	command_exists zip && return 0
+	print_status "Installing zip (folder downloads)..."
+	apt-get update -qq >/dev/null 2>&1 || true
+	apt-get install -y -qq --no-install-recommends zip >/dev/null 2>&1 ||
+		print_warn "Could not install zip; downloading a folder will fail."
+}
+
 # Machines (virtual machines) run on libvirt + QEMU. Only where the server can
 # actually run them: hardware virtualization present, not inside a container.
 # Without recommends: those pull in a desktop's worth of packages.
@@ -818,6 +828,7 @@ system_only() {
 	ensure_service_shutdown_behavior
 	ensure_security_dependencies
 	ensure_disk_health_tool
+	ensure_zip_tool
 	ensure_machines_tools
 	configure_reverse_proxy
 	restart_dbus_helper_service
@@ -853,6 +864,7 @@ main() {
 
 	ensure_security_dependencies
 	ensure_disk_health_tool
+	ensure_zip_tool
 	ensure_machines_tools
 	install_go
 	install_dependencies_if_needed
