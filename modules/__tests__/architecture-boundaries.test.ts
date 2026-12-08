@@ -135,6 +135,16 @@ describe("module boundaries", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("keeps app api routes off the database: queries live in a module's repository", () => {
+    const files = listSourceFiles(join(REPO_ROOT, "app")).filter((filePath) => !isTestFile(filePath));
+
+    const offenders = files.filter((filePath) =>
+      /from "(drizzle-orm|@\/lib\/server\/db\/)/.test(readImports(filePath)),
+    );
+
+    expect(offenders).toEqual([]);
+  });
+
   it("keeps components/desktop limited to tests during the migration", () => {
     const desktopRoot = join(REPO_ROOT, "components", "desktop");
     const offenders = listSourceFiles(desktopRoot).filter(

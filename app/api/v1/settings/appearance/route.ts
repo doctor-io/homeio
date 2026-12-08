@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/server/db/drizzle";
-import { settings } from "@/lib/server/db/schema";
 import { sanitizeAppearanceSettings } from "@/lib/desktop/appearance";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
-import { readAppearanceSettings } from "@/lib/server/modules/settings/appearance-repository";
+import { readAppearanceSettings, saveAppearanceSettings } from "@/lib/server/modules/settings/appearance-repository";
 
 export const runtime = "nodejs";
 
@@ -20,13 +18,7 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const appearance = sanitizeAppearanceSettings(body);
 
-    await db
-      .insert(settings)
-      .values({ id: "singleton", appearanceJson: appearance })
-      .onConflictDoUpdate({
-        target: settings.id,
-        set: { appearanceJson: appearance, updatedAt: new Date() },
-      });
+    await saveAppearanceSettings(appearance);
 
     return NextResponse.json({ data: appearance });
   } catch (err) {

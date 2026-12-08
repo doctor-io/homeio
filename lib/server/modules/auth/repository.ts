@@ -302,3 +302,11 @@ export async function setSessionLocked(sessionId: string, locked: boolean) {
 export async function markTourSeen(userId: string) {
   await db.update(users).set({ tourSeenAt: new Date() }).where(eq(users.id, userId));
 }
+
+export async function findPasswordChangedAt(userId: string): Promise<Date | null> {
+  const [user] = await db
+    .select({ passwordChangedAt: users.passwordChangedAt })
+    .from(users)
+    .where(eq(users.id, userId));
+  return user?.passwordChangedAt ?? null;
+}
