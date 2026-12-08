@@ -117,7 +117,8 @@ export function AccountStep({
           </span>
           <WizardField
             label="Your name, shown on the lock screen"
-            hint={name && !nameOk ? "3 to 32 lowercase letters, digits, - or _." : undefined}
+            // Also say why Continue stays grey once the password is filled and the name is not.
+            hint={name && !nameOk ? "3 to 32 lowercase letters, digits, - or _." : !name && password ? "Choose a name to continue." : undefined}
           >
             <input
               autoFocus

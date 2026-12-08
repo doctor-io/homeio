@@ -431,7 +431,7 @@ export function SignInScreen(props: SignInScreenProps) {
                   onChange={(event) => setCode(event.target.value)}
                   autoComplete="one-time-code"
                   spellCheck={false}
-                  placeholder="XXXX-XXXX"
+                  placeholder="XXXXXXXXXX"
                   className="min-w-0 flex-1 bg-transparent font-mono text-[17px] font-medium tracking-[0.08em] text-[var(--lock-text)] uppercase outline-none placeholder:text-[var(--lock-text)]/45"
                 />
                 <button

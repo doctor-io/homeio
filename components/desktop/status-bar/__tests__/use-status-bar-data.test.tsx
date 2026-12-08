@@ -241,7 +241,7 @@ describe("useStatusBarData", () => {
 
     await waitFor(() => {
       const alert = result.current.notifications.find(
-        (notification) => notification.title === "Apps Attention",
+        (notification) => notification.title === "An app needs attention",
       );
       expect(alert?.time).toMatch(/min ago/);
     });
@@ -253,7 +253,7 @@ describe("useStatusBarData", () => {
     rerender();
 
     const refreshedAlert = result.current.notifications.find(
-      (notification) => notification.title === "Apps Attention",
+      (notification) => notification.title === "An app needs attention",
     );
     expect(refreshedAlert?.time).not.toBe("0s ago");
   });

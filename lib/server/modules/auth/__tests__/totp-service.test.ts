@@ -594,6 +594,20 @@ describe("completeTotpLogin", () => {
     expect(vi.mocked(markPartialAuthTokenConsumed)).not.toHaveBeenCalled();
   });
 
+  it("says a wrong backup code is a backup code, and still counts the failure", async () => {
+    vi.mocked(verifyPartialAuthToken).mockReturnValueOnce({
+      userId: "user-1",
+      expiresAtEpochSeconds: Math.floor(Date.now() / 1000) + 60,
+    });
+    vi.mocked(findUserWithTotpById).mockResolvedValueOnce({ ...ENROLLED_USER });
+    vi.mocked(verifyBackupCode).mockResolvedValueOnce({ matchedHash: null });
+
+    await expect(
+      completeTotpLogin({ partialAuthToken: "partial.user-1.99999999.sig", code: "ABCDE23456" }),
+    ).rejects.toMatchObject({ code: "invalid_backup_code", statusCode: 401 });
+    expect(vi.mocked(recordPartialAuthFailure)).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a backup code whose hash was consumed concurrently (CAS loss)", async () => {
     // Two concurrent /login/totp calls with different backup codes both read
     // the same blob; the first one already wrote the pruned version, so our

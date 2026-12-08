@@ -1472,7 +1472,7 @@ async function executeStoreOperation(operationId: string, params: OperationParam
 
     const appLabel = params.displayName ?? params.appId;
     if (params.action === "install" || params.action === "update" || params.action === "uninstall" || params.action === "redeploy") {
-      void createNotification({ title: "Operation Failed", body: `Failed to ${params.action} ${appLabel}: ${message}`, kind: "error", category: "apps" }).catch(() => undefined);
+      void createNotification({ title: "App action failed", body: `Failed to ${params.action} ${appLabel}: ${message}`, kind: "error", category: "apps" }).catch(() => undefined);
     }
   } finally {
     // Always release the guard so future operations on this app can proceed.

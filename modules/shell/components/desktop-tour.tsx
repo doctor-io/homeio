@@ -26,7 +26,7 @@ const STOPS: Stop[] = [
     id: "app-store",
     selector: "[aria-label='App Store']",
     title: "Install from the store",
-    body: "Hundreds of apps, plus any CasaOS-compatible store you point Homeio at. Or paste your own compose file.",
+    body: "A catalog of ready-to-run apps, plus any CasaOS-compatible store you point Homeio at. Or paste your own compose file.",
   },
   {
     id: "files",
@@ -38,7 +38,7 @@ const STOPS: Stop[] = [
     id: "settings",
     selector: "[aria-label='Settings']",
     title: "The rest lives in Settings",
-    body: "Remote access, backups, scheduled tasks and users. Anything setup skipped is waiting there.",
+    body: "Remote access, backups, scheduled tasks and your account. Anything setup skipped is waiting there.",
   },
 ];
 

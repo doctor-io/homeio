@@ -197,7 +197,8 @@ export function nextFreePort(port: number, taken: Iterable<number>) {
   return next;
 }
 
-const STARTERS = ["jellyfin", "immich", "nextcloud", "homeassistant", "vaultwarden", "adguardhome"];
+// All in the Homeio store: a starter it lacks (AdGuard Home) let the alphabet pick "13ft Ladder".
+const STARTERS = ["jellyfin", "immich", "nextcloud", "homeassistant", "vaultwarden", "uptime-kuma"];
 const TILES = 6;
 
 /** Well-known starters first, as on the canvas, then the catalog's own picks, then anything. */

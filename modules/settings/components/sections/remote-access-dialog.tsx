@@ -160,7 +160,7 @@ export function RemoteAccessDialog({
                   <DialogTitle>Remote access</DialogTitle>
                   <span className={cn(TAG, "bg-ok-soft text-ok-ink")}>Free for 30 days</span>
                 </span>
-                <DialogDescription>Your own address, like ahmed.homeio.me. It needs a homeio.me account: you sign in with a code sent by email, no password.</DialogDescription>
+                <DialogDescription>Your own address, like yourname.homeio.me. It needs a homeio.me account: you sign in with a code sent by email, no password.</DialogDescription>
               </span>
             </DialogHeader>
             <label className="flex flex-col gap-2 text-[14px] font-extrabold">

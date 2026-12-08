@@ -190,7 +190,7 @@ export function RemoteStep({
                   <span className="text-lg font-extrabold">Remote access · homeio.me</span>
                   <span className="flex h-6 items-center rounded-full bg-ok-soft px-2.5 text-xs font-extrabold text-ok-ink">Free for 30 days</span>
                 </span>
-                <span className="font-mono text-sm text-fg-2">{account ? `Signed in as ${account.email}` : "ahmed.homeio.me"}</span>
+                <span className="font-mono text-sm text-fg-2">{account ? `Signed in as ${account.email}` : "yourname.homeio.me"}</span>
               </span>
             </div>
             <ul className="flex flex-col gap-2.5">
@@ -218,7 +218,7 @@ export function RemoteStep({
   }
 
   if (view === "email") {
-    const perks = ["Your address, like ahmed.homeio.me", "Your 30-day trial, then your plan", "Sign in with a code, no password to keep"];
+    const perks = ["Your address, like yourname.homeio.me", "Your 30-day trial, then your plan", "Sign in with a code, no password to keep"];
     return (
       <>
         <div className={cn("flex flex-col gap-3.5", RISE_340)}>

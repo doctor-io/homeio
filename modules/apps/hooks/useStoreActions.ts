@@ -284,6 +284,9 @@ export function useStoreActions(): StoreActionsHandle {
   // An operation's outcome arrives twice — once over SSE, once from the
   // snapshot poll — and whichever lands first should be the one that speaks.
   const reportedOutcomes = useRef(new Set<string>());
+  // The app's name when its operation started: by the outcome an uninstalled app
+  // may already be gone from the list, and the toast fell back to its id.
+  const appNamesAtStart = useRef(new Map<string, string>());
 
   /**
    * Install, update, uninstall and redeploy only return "accepted" to the
@@ -302,7 +305,8 @@ export function useStoreActions(): StoreActionsHandle {
     const installed = queryClient.getQueryData<Array<{ id: string; name?: string }>>(
       queryKeys.installedApps,
     );
-    const name = installed?.find((app) => app.id === state.appId)?.name ?? state.appId;
+    const name =
+      installed?.find((app) => app.id === state.appId)?.name ?? appNamesAtStart.current.get(state.appId) ?? state.appId;
 
     if (state.status === "success") {
       toast.success(`${name} ${ACTION_SUCCESS_LABEL[state.action]}`);
@@ -347,6 +351,10 @@ export function useStoreActions(): StoreActionsHandle {
 
   const attachOperationTracking = useCallback(
     async ({ appId, operationId, action }: StartActionResult) => {
+      const startName = queryClient
+        .getQueryData<Array<{ id: string; name?: string }>>(queryKeys.installedApps)
+        ?.find((app) => app.id === appId)?.name;
+      if (startName) appNamesAtStart.current.set(appId, startName);
       const existingStreamCleanup = streamCleanups.current.get(operationId);
       if (existingStreamCleanup) {
         existingStreamCleanup();

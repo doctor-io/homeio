@@ -103,7 +103,7 @@ export function useStatusNotifications({
           next,
           {
             id: "apps-stopped",
-            title: "Apps Attention",
+            title: "An app needs attention",
             message: `${stoppedAppsCount} app(s) are stopped`,
             read: false,
             createdAt: eventTimestamp,

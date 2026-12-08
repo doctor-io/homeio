@@ -178,7 +178,7 @@ export function copyFor(step: FirstRunStep, version: string, numbered: TrackStep
       return {
         kicker,
         title: "Back up Homeio",
-        lead: "Settings, users, apps and their data. Your files, such as photos and videos, aren’t included: keep a copy on another disk.",
+        lead: "Settings, your account, apps and their data. Your files, such as photos and videos, aren’t included: keep a copy on another disk.",
         next: "Finish",
         eta: "Last step",
       };
@@ -335,5 +335,5 @@ export function remoteAppHost(appId: string, domain: string) {
 
 export const INSTALLING_COPY = {
   title: "Installing your apps",
-  lead: "They keep going in the background, so you can finish setup now. Each app lands on the taskbar when it is ready.",
+  lead: "They keep going in the background, so you can finish setup now. Each app shows up in the launcher when it is ready.",
 };
