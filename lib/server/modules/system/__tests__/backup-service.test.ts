@@ -142,6 +142,21 @@ describe("backup-service", () => {
     expect((await left).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
   });
 
+  it("leaves the user's files out of the archive", async () => {
+    mockExecFileForBackup();
+
+    await runSystemBackupNow();
+
+    const tarCall = execFileMock.mock.calls.find(([command]) => command === "tar");
+    const args = tarCall?.[1] as string[];
+    const excluded = args.filter((_, index) => args[index - 1] === "--exclude");
+    const dataRootName = path.basename(tempRoots.dataRoot);
+    for (const folder of ["Documents", "Download", "Media", "Pictures", "Removable", ".Trash"]) {
+      expect(excluded).toContain(`${dataRootName}/${folder}`);
+    }
+    expect(excluded).not.toContain(`${dataRootName}/AppData`);
+  });
+
   it("creates an archive manifest and prunes old backups beyond retention", async () => {
     mockExecFileForBackup();
 
@@ -391,8 +406,9 @@ describe("backup-service", () => {
       status: "completed",
     });
 
+    // FILES_ROOT is /DATA/data-root, so that folder holds the user's files and the restore keeps it.
     expect(command).toContain(
-      "find '/DATA' -mindepth 1 -maxdepth 1 -exec rm -rf {} +",
+      "find '/DATA' -mindepth 1 -maxdepth 1 ! -name 'data-root' -exec rm -rf {} +",
     );
     expect(command).toContain(`cp -a '${restoreRoot}/data-root/.' '/DATA/'`);
   });
@@ -540,6 +556,8 @@ describe("backup-service", () => {
       // runs under a project name its file does not carry, and one with no row.
       await mkdir(path.join(tempRoots.dataRoot, "Documents"), { recursive: true });
       await writeFile(path.join(tempRoots.dataRoot, "Documents", "today.txt"), "today");
+      await mkdir(path.join(tempRoots.dataRoot, "AppData", "memos"), { recursive: true });
+      await writeFile(path.join(tempRoots.dataRoot, "AppData", "memos", "today.db"), "today");
       await mkdir(path.dirname(composePath), { recursive: true });
       await writeFile(composePath, "name: uptimekuma\n");
       await mkdir(path.join(tempRoots.stacksRoot, "unlisted"), { recursive: true });
@@ -551,6 +569,8 @@ describe("backup-service", () => {
       }
       await mkdir(path.join(archiveSource, "data-root", "Documents"), { recursive: true });
       await writeFile(path.join(archiveSource, "data-root", "Documents", "archived.txt"), "archived");
+      await mkdir(path.join(archiveSource, "data-root", "AppData", "memos"), { recursive: true });
+      await writeFile(path.join(archiveSource, "data-root", "AppData", "memos", "archived.db"), "archived");
 
       const backupRoot = resolveManagedBackupRoot();
       await mkdir(backupRoot, { recursive: true });
@@ -682,7 +702,12 @@ describe("backup-service", () => {
       const run = await runRestore({ dump: "CREATE TABLE t ();\n", knownStacks: () => [] });
 
       expect(run.status).toBe(0);
-      expect(await exists(path.join(run.dataRoot, "Documents", "today.txt"))).toBe(false);
+      // App data is replaced by the archive's...
+      expect(await exists(path.join(run.dataRoot, "AppData", "memos", "today.db"))).toBe(false);
+      expect(await exists(path.join(run.dataRoot, "AppData", "memos", "archived.db"))).toBe(true);
+      // ...but the user's files are not in a system backup, so they stay; an older
+      // archive that still holds them adds its copies back beside them.
+      expect(await exists(path.join(run.dataRoot, "Documents", "today.txt"))).toBe(true);
       expect(await exists(path.join(run.dataRoot, "Documents", "archived.txt"))).toBe(true);
       // The rehearsal comes first and loads nothing; the real load comes after
       // the files, as one transaction.

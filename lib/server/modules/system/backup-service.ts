@@ -10,6 +10,7 @@ import { resolveDataRootDirectory, resolveStoreStacksRoot } from "@/lib/server/s
 import * as systemd from "@/lib/server/platform/systemd";
 import * as backup from "@/lib/server/platform/backup";
 import { MACHINES_DIR } from "@/lib/server/modules/machines/libvirt";
+import { DEFAULT_USER_FOLDERS } from "@/lib/server/modules/files/path-resolver";
 import { stageMachines } from "@/lib/server/modules/machines/backup";
 import { stageApps, stageHost } from "@/lib/server/modules/system/backup-stages";
 import {
@@ -178,6 +179,19 @@ function getBackupManifestPath(backupRoot: string, backupId: string) {
 
 function getBackupArchivePath(backupRoot: string, backupId: string) {
   return path.join(backupRoot, `${backupId}.tar.gz`);
+}
+
+/**
+ * The user's own files: the Files folders, USB drives and network shares mounted
+ * there, shared files and the trash. A system backup leaves them out (QA 2.0 #7):
+ * seven full copies of photos and videos on the same disk filled it, and a
+ * restore must not delete them either.
+ */
+function resolveUserFileFolders(dataRoot: string) {
+  const filesRoot = resolveConfiguredPath(serverEnv.FILES_ROOT);
+  return [...DEFAULT_USER_FOLDERS, "Removable", ".Shared", ".Network", ".Trash"]
+    .map((name) => path.join(filesRoot, name))
+    .filter((dir) => !isOutsideDataRoot(dir, dataRoot));
 }
 
 export function resolveManagedBackupRoot() {
@@ -514,7 +528,12 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
     const appDirs = await stageApps(path.join(workRoot, "apps"));
     const machineIds = await stageMachines(path.join(workRoot, "machines"));
     await stageHost(path.join(workRoot, "host"));
-    const skipped = [...appDirs, ...machineIds.map((id) => path.join(MACHINES_DIR, id)), path.join(MACHINES_DIR, ".downloads")]
+    const skipped = [
+      ...appDirs,
+      ...machineIds.map((id) => path.join(MACHINES_DIR, id)),
+      path.join(MACHINES_DIR, ".downloads"),
+      ...resolveUserFileFolders(dataRoot),
+    ]
       .filter((dir) => !isOutsideDataRoot(dir, dataRoot))
       .map((dir) => normalizeTarPath(path.relative(dataRootParent, dir)));
     tarArgs.splice(2, 0, ...skipped.flatMap((dir) => ["--exclude", dir]));
@@ -598,8 +617,13 @@ export function buildRestoreShellCommand(
     !path.isAbsolute(backupRootRelativeToData)
       ? backupRootRelativeToData.split(path.sep)[0]
       : null;
-  // Nothing to spare when the backups live outside the data root.
-  const keepBackups = backupDirName ? `! -name ${shellEscape(backupDirName)} ` : "";
+  // Nothing to spare when the backups live outside the data root. The user's
+  // files are not in a system backup, so wiping them here would lose them.
+  const kept = new Set([
+    ...(backupDirName ? [backupDirName] : []),
+    ...resolveUserFileFolders(dataRoot).map((dir) => path.relative(dataRoot, dir).split(path.sep)[0]),
+  ]);
+  const keepBackups = [...kept].map((name) => `! -name ${shellEscape(name)} `).join("");
 
   // Homeio runs every stack as `-p <stack_name>`, and that name is not always
   // the one compose derives from the file: an app whose file says

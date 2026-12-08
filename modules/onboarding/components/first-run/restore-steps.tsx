@@ -20,7 +20,7 @@ const RESTORES: { text: string; ok: boolean }[] = [
   { text: "Account and password", ok: true },
   { text: "Settings and scheduled tasks", ok: true },
   { text: "Apps and their data", ok: true },
-  { text: "Files on the data disk: replaced", ok: false },
+  { text: "Your files: not in the backup, copy them back", ok: false },
 ];
 
 /** "30 September 2026, 03:00", as on the canvas. */

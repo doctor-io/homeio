@@ -104,7 +104,7 @@ function ScheduleDialog({ backend, onOpenChange }: { backend: SettingsBackend; o
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Backup schedule</DialogTitle>
-          <DialogDescription>Homeio’s database, settings, app stacks and your files, in one archive.</DialogDescription>
+          <DialogDescription>Homeio’s database, settings, apps and their data, in one archive. Your files (Documents, Media, Pictures, Downloads) aren’t included: copy them to another disk.</DialogDescription>
         </DialogHeader>
         <label className="flex items-center justify-between gap-3 text-[15px] font-bold">
           Back up by itself
@@ -286,7 +286,7 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
             <AlertDialogTitle>Restore this backup?</AlertDialogTitle>
             <AlertDialogDescription>
               {restoreTarget
-                ? `Everything goes back to ${formatWhen(restoreTarget.createdAt)}: the database and /DATA are replaced, then the server restarts.`
+                ? `Everything goes back to ${formatWhen(restoreTarget.createdAt)}: the database, apps and their data are replaced, your files stay as they are, then the server restarts.`
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>

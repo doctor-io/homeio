@@ -178,7 +178,7 @@ export function copyFor(step: FirstRunStep, version: string, numbered: TrackStep
       return {
         kicker,
         title: "Back up Homeio",
-        lead: "Settings, users and app configuration. App data such as photos is backed up by each app.",
+        lead: "Settings, users, apps and their data. Your files, such as photos and videos, aren’t included: keep a copy on another disk.",
         next: "Finish",
         eta: "Last step",
       };
