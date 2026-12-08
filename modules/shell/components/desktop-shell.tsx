@@ -1,15 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
-import { queryKeys } from "@/lib/shared/query-keys";
 import { CurrentUserError, useCurrentUser } from "@/hooks/useCurrentUser";
-import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
-import { readLockState, writeLockState } from "@/lib/desktop/lock-state";
-import { dispatchDesktopNotificationEvent } from "@/lib/desktop/notification-events";
-import {
-  clearPersistedPowerActionCompletion,
-  readPersistedPowerActionCompletion,
-} from "@/lib/desktop/reboot-state";
 import {
   pushRecentCommandAction,
   readRecentCommandActions,
@@ -31,7 +22,6 @@ import { SETTINGS_SECTIONS } from "@/modules/settings/components/settings-model"
 import {
   DESKTOP_WINDOWS,
   DESKTOP_WINDOWS_BY_ID,
-  TASKBAR_PINNED,
   type DesktopWindowId,
 } from "@/modules/shell/app-catalog";
 import { SettingsPanel } from "@/modules/settings/components/settings";
@@ -56,15 +46,18 @@ import {
 } from "@/modules/shell/components/desktop-tour";
 import { UpdateReminder } from "@/modules/system/components/update-reminder";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { resolveWallpaperSrc } from "@/lib/desktop/appearance";
 import {
   EMPTY_WINDOWS,
-  topWindow,
   windowManagerReducer,
   type WindowManagerState,
 } from "@/modules/shell/window-manager/window-manager";
 import { useExitTransition } from "@/modules/shell/hooks/useExitTransition";
+import { useDesktopLock } from "@/modules/shell/hooks/useDesktopLock";
+import { useDesktopShortcuts } from "@/modules/shell/hooks/useDesktopShortcuts";
+import { usePowerActionCompletionNotice } from "@/modules/shell/hooks/usePowerActionCompletionNotice";
+import { useTaskbarEntries } from "@/modules/shell/hooks/useTaskbarEntries";
 import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
 import { SnapLayer } from "@/modules/shell/components/snap-layer";
 import { snapStore } from "@/modules/shell/window-manager/snap";
@@ -95,6 +88,54 @@ const WINDOW_CLOSE_FALLBACK_MS = 260;
 /** Window stacking starts above the desktop and widgets, below the taskbar. */
 const WINDOW_Z_BASE = 100;
 
+function windowState(windows: WindowManagerState<DesktopWindowId>, id: DesktopWindowId) {
+  if (windows.closing.includes(id)) return "closing";
+  if (windows.minimized.includes(id)) return "minimized";
+  return "open";
+}
+
+/** An unmanaged container only has logs to show; an installed app gets the full window. */
+function AppWindowContent({
+  target,
+  tab,
+  onTabChange,
+  onOpenTerminal,
+  onClose,
+}: {
+  target: AppActionTarget;
+  tab: AppWindowTab;
+  onTabChange: (tab: AppWindowTab) => void;
+  onOpenTerminal: (containerName: string) => void;
+  onClose: () => void;
+}) {
+  if (target.unmanaged) {
+    return (
+      <div className="flex h-full min-h-0 flex-col font-sans text-fg">
+        <AppLogsTab
+          key={target.appId}
+          data={{
+            appId: target.appId,
+            containerName: target.containerName,
+            logoUrl: null,
+            name: target.appName,
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <AppWindow
+      key={target.appId}
+      appId={target.appId}
+      appName={target.appName}
+      tab={tab}
+      onTabChange={onTabChange}
+      onOpenTerminal={onOpenTerminal}
+      onClose={onClose}
+    />
+  );
+}
+
 export function DesktopShell() {
   return (
     <StoreActionsProvider>
@@ -105,7 +146,6 @@ export function DesktopShell() {
 
 function DesktopShellInner() {
   const router = useRouter();
-  const queryClient = useQueryClient();
   const {
     data: currentUser,
     error: currentUserError,
@@ -126,8 +166,6 @@ function DesktopShellInner() {
   // "Edit home screen", from the desktop's right-click menu.
   const [editingHome, setEditingHome] = useState(false);
   const [addingLink, setAddingLink] = useState(false);
-  const [isLocked, setIsLocked] = useState(false);
-  const [isLockStateHydrated, setIsLockStateHydrated] = useState(false);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<
     string | null
   >(null);
@@ -170,6 +208,14 @@ function DesktopShellInner() {
   const installedApps = useInstalledApps();
   useNetworkEventsSse(true);
 
+  const closePanel = useCallback(() => setPanel(null), []);
+  const lock = useDesktopLock(currentUser?.locked, closePanel);
+  const setLockState = lock.setLockState;
+  useDesktopShortcuts(setPanel, setLockState);
+  usePowerActionCompletionNotice(rebootRecovery);
+  const taskbar = useTaskbarEntries(windows, appWindowTarget?.target ?? null, consoleMachine);
+  const focusedWindow = taskbar.focusedWindow;
+
   const launcher = useExitTransition(panel === "launcher");
   const calendar = useExitTransition(panel === "calendar");
   const notificationCenter = useExitTransition(panel === "notifications");
@@ -178,64 +224,6 @@ function DesktopShellInner() {
     if (typeof window === "undefined") return;
     setRecentActions(readRecentCommandActions(window.localStorage));
   }, []);
-
-  const setLockState = useCallback((value: boolean) => {
-    setIsLocked(value);
-    if (value) setPanel(null);
-    // The server holds the lock too, so clearing the browser's storage cannot skip it.
-    if (value) void fetch("/api/auth/lock", { method: "POST" }).catch(() => undefined);
-    if (typeof window !== "undefined") {
-      writeLockState(window.localStorage, value);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    setIsLocked(readLockState(window.localStorage));
-    setIsLockStateHydrated(true);
-  }, []);
-
-  // A reload after the browser's storage was cleared: the server still says locked.
-  useEffect(() => {
-    if (currentUser?.locked) setIsLocked(true);
-  }, [currentUser?.locked]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (!rebootRecovery.isHydrated || rebootRecovery.isActive) return;
-
-    const completion = readPersistedPowerActionCompletion(window.localStorage);
-    if (!completion) return;
-
-    clearPersistedPowerActionCompletion(window.localStorage);
-
-    if (completion.action === "update") {
-      toast.success("Homeio update completed.");
-      return;
-    }
-
-    if (completion.tone === "error" || completion.tone === "warning") {
-      const title = completion.tone === "error" ? "Restore Failed" : "Restore Outcome Unknown";
-      const message = completion.message ?? "The system action did not complete.";
-      // Kept on screen until dismissed, and in the notification centre after:
-      // this is the one place the person learns their machine is not in the
-      // state they asked for.
-      (completion.tone === "error" ? toast.error : toast.warning)(title, {
-        description: message,
-        duration: Infinity,
-      });
-      dispatchDesktopNotificationEvent({
-        id: `power-action-${completion.action}-${completion.completedAt}`,
-        title,
-        message,
-        kind: "backup-report",
-      });
-      return;
-    }
-
-    toast.success(completion.message ?? "System action completed.");
-  }, [rebootRecovery.isActive, rebootRecovery.isHydrated]);
 
   useEffect(() => {
     if (rebootRecovery.isActive || !rebootRecovery.isHydrated) return;
@@ -356,6 +344,14 @@ function DesktopShellInner() {
     [openWindow, rememberAction],
   );
 
+  const openApp = useCallback(
+    (target: AppActionTarget, tab: AppWindowTab) => {
+      setAppWindowTarget({ target, tab });
+      openWindow("app");
+    },
+    [openWindow],
+  );
+
   const openContainerTerminal = useCallback(
     (container: string) => {
       terminalAttachIdRef.current += 1;
@@ -415,158 +411,7 @@ function DesktopShellInner() {
     setPanel((current) => (current === next ? null : next));
   }, []);
 
-  // Shortcuts. The Super key on its own (⊞ on Windows and Linux, ⌘ on a Mac)
-  // opens the launcher, as on every desktop: pressed and released with no
-  // other key in between, so ⌘C and friends never trigger it. Ctrl/⌘ K is
-  // kept as a second way in, Ctrl/⌘ L locks, Escape closes a panel.
-  useEffect(() => {
-    // When ⌘ went down: 0 when it doesn't count. ⌘ Tab back into the browser
-    // ends with a ⌘ press and release the page sees as soon as it has focus,
-    // so a press right after focus, or a long hold, is not the Super key.
-    let superDownAt = 0;
-    let focusedAt = 0;
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Meta" || event.key === "OS") {
-        const now = performance.now();
-        superDownAt = !event.repeat && now - focusedAt > 300 ? now : 0;
-        return;
-      }
-      superDownAt = 0;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "l") {
-        event.preventDefault();
-        setLockState(true);
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPanel((current) => (current === "launcher" ? null : "launcher"));
-        return;
-      }
-      if (event.key === "Escape") {
-        setPanel(null);
-      }
-    }
-
-    function handleKeyUp(event: KeyboardEvent) {
-      if ((event.key === "Meta" || event.key === "OS") && superDownAt) {
-        const held = performance.now() - superDownAt;
-        superDownAt = 0;
-        if (held < 700) setPanel((current) => (current === "launcher" ? null : "launcher"));
-      }
-    }
-
-    function cancelSuper() {
-      superDownAt = 0;
-    }
-
-    function handleFocus() {
-      superDownAt = 0;
-      focusedAt = performance.now();
-    }
-
-    window.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("keyup", handleKeyUp, true);
-    window.addEventListener("pointerdown", cancelSuper, true);
-    window.addEventListener("blur", cancelSuper);
-    window.addEventListener("focus", handleFocus);
-    document.addEventListener("visibilitychange", handleFocus);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("keyup", handleKeyUp, true);
-      window.removeEventListener("pointerdown", cancelSuper, true);
-      window.removeEventListener("blur", cancelSuper);
-      window.removeEventListener("focus", handleFocus);
-      document.removeEventListener("visibilitychange", handleFocus);
-    };
-  }, [setLockState]);
-
-  const handleLogout = useCallback(async () => {
-    try {
-      await fetch("/api/auth/logout", {
-        method: "POST",
-      });
-    } finally {
-      setLockState(false);
-      router.replace("/login");
-      router.refresh();
-    }
-  }, [router, setLockState]);
-
-  const handleUnlock = useCallback(
-    async (password: string) => {
-      const response = await fetch("/api/auth/unlock", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ password }),
-      });
-
-      if (!response.ok) {
-        const json = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(json.error ?? "That password didn't work.");
-      }
-      // The cached user still says locked; refetch so it cannot lock the desktop again.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser });
-      // The lock screen plays its hand-off animation, then calls onUnlocked.
-    },
-    [queryClient],
-  );
-
-  const focusedWindow = topWindow(windows);
-  const taskbarEntry = useCallback(
-    (id: DesktopWindowId) => {
-      const spec = DESKTOP_WINDOWS_BY_ID.get(id)!;
-      // The app window stands for one app: its name and logo, not "App".
-      const app =
-        id === "app" && appWindowTarget
-          ? installedApps.data?.find((entry) => entry.id === appWindowTarget.target.appId)
-          : undefined;
-      return {
-        id,
-        title: id === "app" && appWindowTarget ? appWindowTarget.target.appName : id === "machine-console" && consoleMachine ? consoleMachine.name : spec.title,
-        icon: spec.icon,
-        logoUrl: app?.logoUrl ?? null,
-        running: windows.order.includes(id) && !windows.closing.includes(id),
-        active: focusedWindow === id,
-        minimized: windows.minimized.includes(id),
-      };
-    },
-    [appWindowTarget, consoleMachine, focusedWindow, installedApps.data, windows.closing, windows.minimized, windows.order],
-  );
-  const pinnedEntries = useMemo(() => TASKBAR_PINNED.map(taskbarEntry), [taskbarEntry]);
-  const { pinnedApps } = useDesktopPreferences().preferences;
-  const pinnedAppEntries = useMemo(
-    () =>
-      pinnedApps.flatMap((appId) => {
-        const app = installedApps.data?.find((entry) => entry.id === appId);
-        if (!app) return [];
-        return [
-          {
-            id: app.id,
-            title: app.name,
-            icon: "apps" as const,
-            logoUrl: app.logoUrl ?? null,
-            running: app.status === "running" || app.status === "partial",
-            active: false,
-            minimized: false,
-          },
-        ];
-      }),
-    [installedApps.data, pinnedApps],
-  );
-  const otherEntries = useMemo(
-    () =>
-      windows.order
-        .filter((id) => !TASKBAR_PINNED.includes(id) && !windows.closing.includes(id))
-        .map(taskbarEntry),
-    [taskbarEntry, windows.closing, windows.order],
-  );
-
-  if (!isLockStateHydrated || !rebootRecovery.isHydrated) {
+  if (!lock.isHydrated || !rebootRecovery.isHydrated) {
     return <SessionLoadingScreen />;
   }
 
@@ -629,10 +474,7 @@ function DesktopShellInner() {
       content: (
         <Monitor
           onOpenDiskManager={() => openWindow("disk-manager")}
-          onOpenApp={(target, tab) => {
-            setAppWindowTarget({ target, tab });
-            openWindow("app");
-          }}
+          onOpenApp={openApp}
           onOpenTerminal={(containerName) =>
             openContainerTerminal(containerName)
           }
@@ -653,32 +495,14 @@ function DesktopShellInner() {
     app: {
       enabled: appWindowTarget !== null,
       title: appWindowTarget?.target.appName,
-      content:
-        appWindowTarget?.target.unmanaged ? (
-          <div className="flex h-full min-h-0 flex-col font-sans text-fg">
-            <AppLogsTab
-              key={appWindowTarget.target.appId}
-              data={{
-                appId: appWindowTarget.target.appId,
-                containerName: appWindowTarget.target.containerName,
-                logoUrl: null,
-                name: appWindowTarget.target.appName,
-              }}
-            />
-          </div>
-        ) : appWindowTarget ? (
-          <AppWindow
-            key={appWindowTarget.target.appId}
-            appId={appWindowTarget.target.appId}
-            appName={appWindowTarget.target.appName}
-            tab={appWindowTarget.tab}
-            onTabChange={(tab) => setAppWindowTarget((current) => (current ? { ...current, tab } : current))}
-            onOpenTerminal={(containerName) =>
-              openContainerTerminal(containerName)
-            }
-            onClose={() => closeWindow("app")}
-          />
-        ) : null,
+      content: appWindowTarget ? (
+        <AppWindowContent
+          {...appWindowTarget}
+          onTabChange={(tab) => setAppWindowTarget((current) => (current ? { ...current, tab } : current))}
+          onOpenTerminal={openContainerTerminal}
+          onClose={() => closeWindow("app")}
+        />
+      ) : null,
     },
     terminal: {
       content: <Terminal attachRequest={terminalAttachRequest} />,
@@ -738,10 +562,7 @@ function DesktopShellInner() {
               editing={editingHome}
               order={appearance.desktopAppOrder}
               onReorder={(desktopAppOrder) => updateAppearance({ desktopAppOrder })}
-              onOpenApp={(target, tab) => {
-                setAppWindowTarget({ target, tab });
-                openWindow("app");
-              }}
+              onOpenApp={openApp}
               onOpenTerminal={({ containerName }) => openContainerTerminal(containerName)}
             />
           ) : null}
@@ -784,13 +605,7 @@ function DesktopShellInner() {
             id={spec.id}
             title={body.title ?? spec.title}
             icon={spec.icon}
-            state={
-              windows.closing.includes(spec.id)
-                ? "closing"
-                : windows.minimized.includes(spec.id)
-                  ? "minimized"
-                  : "open"
-            }
+            state={windowState(windows, spec.id)}
             isFocused={focusedWindow === spec.id}
             zIndex={WINDOW_Z_BASE + index}
             onFocus={() => dispatchWindows({ type: "focus", id: spec.id })}
@@ -853,10 +668,7 @@ function DesktopShellInner() {
             onOpenSettingsSection={openSettingsSection}
             onOpenAppStoreSearch={openAppStoreSearch}
             onSelectRecentAction={handleSelectRecentAction}
-            onOpenApp={(target, tab) => {
-              setAppWindowTarget({ target, tab });
-              openWindow("app");
-            }}
+            onOpenApp={openApp}
             onOpenFilesAt={(path) => {
               setFilesOpenRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, path }));
               openWindow("files");
@@ -869,11 +681,11 @@ function DesktopShellInner() {
       ) : null}
 
       {/* Not over the lock screen: whoever is at a locked screen may not be the owner. */}
-      {isLocked ? null : <AiApprovalDialog />}
+      {lock.isLocked ? null : <AiApprovalDialog />}
       <Taskbar
-        pinned={pinnedEntries}
-        apps={pinnedAppEntries}
-        others={otherEntries}
+        pinned={taskbar.pinned}
+        apps={taskbar.apps}
+        others={taskbar.others}
         panel={panel}
         unreadCount={doNotDisturb ? 0 : statusBar.unreadCount}
         serverName={currentUser?.isDemoMode ? "homeio" : statusBar.serverName}
@@ -888,11 +700,7 @@ function DesktopShellInner() {
             window.open(url, "_blank", "noopener,noreferrer");
             return;
           }
-          setAppWindowTarget({
-            target: { appId: app.id, appName: app.name, dashboardUrl: "", containerName: app.containerName ?? "" },
-            tab: "overview",
-          });
-          openWindow("app");
+          openApp({ appId: app.id, appName: app.name, dashboardUrl: "", containerName: app.containerName ?? "" }, "overview");
         }}
         onWindowClick={(id) => {
           setPanel(null);
@@ -906,18 +714,18 @@ function DesktopShellInner() {
       />
 
       <UpdateReminder
-        enabled={!isLocked && !currentUser?.isDemoMode}
+        enabled={!lock.isLocked && !currentUser?.isDemoMode}
         onOpenDetails={() => openSettingsSection("updates")}
       />
 
-      {isLocked && (
+      {lock.isLocked && (
         <SignInScreen
           mode="unlock"
           wallpaper={appearance.wallpaper}
           username={currentUser?.username ?? null}
-          onUnlock={handleUnlock}
+          onUnlock={lock.unlock}
           onUnlocked={() => setLockState(false)}
-          onSignOut={handleLogout}
+          onSignOut={lock.logout}
         />
       )}
 
