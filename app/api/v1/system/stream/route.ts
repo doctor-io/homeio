@@ -6,7 +6,7 @@ import {
 } from "@/lib/server/logging/logger";
 import { subscribeToPowerActions } from "@/lib/server/modules/system/power-action-events";
 import { getSystemMetricsSnapshot } from "@/lib/server/modules/system/service";
-import { toSseChunk } from "@/lib/server/realtime/sse";
+import { toSseChunk, SSE_HEADERS } from "@/lib/server/realtime/sse";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
@@ -101,12 +101,7 @@ export async function GET(request: Request) {
       });
 
       return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache, no-transform",
-          Connection: "keep-alive",
-          "X-Accel-Buffering": "no",
-        },
+        headers: SSE_HEADERS,
       });
     },
   );
