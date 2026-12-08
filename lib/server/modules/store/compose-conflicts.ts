@@ -1,8 +1,12 @@
 import "server-only";
 
+import { readFile } from "node:fs/promises";
 import yaml from "js-yaml";
 
 export type ComposeConflictCode = "port_in_use" | "container_name_taken";
+
+/** Owner given to a port the server itself listens on (nginx, SSH, Homeio...). */
+const SERVER_ITSELF = "this server";
 
 export type ComposeConflict = {
   code: ComposeConflictCode;
@@ -130,7 +134,9 @@ export function detectComposeConflicts(input: {
           code: "port_in_use",
           service: serviceName,
           value: String(port),
-          detail: `Port ${port} is already published by "${owner}"`,
+          detail: owner === SERVER_ITSELF
+            ? `Port ${port} is already in use on this server`
+            : `Port ${port} is already published by "${owner}"`,
         });
       }
     }
@@ -151,8 +157,8 @@ export function detectComposeConflicts(input: {
 }
 
 /**
- * What Docker currently holds: container names, and published host ports with
- * the container holding each.
+ * What Docker and the server currently hold: container names, and host ports with
+ * the container holding each (or "this server" for its own listeners).
  *
  * Separate from `detectComposeConflicts` so that stays pure and testable; this
  * is the impure half, and it is deliberately forgiving. Docker being
@@ -168,7 +174,8 @@ export async function collectDockerConflictSources(): Promise<{
   const containers = await listContainers();
 
   const usedContainerNames: string[] = [];
-  const usedHostPorts: { port: number; owner: string }[] = [];
+  // Listed first so a container that publishes the port is named instead.
+  const usedHostPorts = [...(await listListeningTcpPorts())].map((port) => ({ port, owner: SERVER_ITSELF }));
 
   for (const container of containers) {
     const raw = container.Names?.[0]?.trim() ?? "";
@@ -185,4 +192,17 @@ export async function collectDockerConflictSources(): Promise<{
   }
 
   return { usedContainerNames, usedHostPorts };
+}
+
+/** Ports something listens on in this network namespace (the host's, on a script install). */
+export async function listListeningTcpPorts(): Promise<Set<number>> {
+  const ports = new Set<number>();
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    const table = await readFile(file, "utf8").catch(() => "");
+    for (const line of table.split("\n").slice(1)) {
+      const [, local, , state] = line.trim().split(/\s+/);
+      if (state === "0A" && local) ports.add(parseInt(local.split(":").at(-1)!, 16)); // 0A = LISTEN
+    }
+  }
+  return ports;
 }

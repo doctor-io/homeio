@@ -22,7 +22,12 @@ import {
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
 import { isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
-import { publishedHostPorts } from "@/lib/server/modules/store/compose-conflicts";
+import {
+  collectDockerConflictSources,
+  detectComposeConflicts,
+  listListeningTcpPorts,
+  publishedHostPorts,
+} from "@/lib/server/modules/store/compose-conflicts";
 import { CUSTOM_STORE_SOURCE_ID } from "@/lib/shared/contracts/apps";
 import type {
   InstalledStackConfig,
@@ -112,19 +117,6 @@ async function resolveInstalledImage(installed: InstalledStackConfig | null | un
   return (await readInstalledPrimaryService(installed))?.image ?? null;
 }
 
-/** Ports something listens on in this network namespace (the host's, on a script install). */
-export async function listListeningTcpPorts(): Promise<Set<number>> {
-  const ports = new Set<number>();
-  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
-    const table = await readFile(file, "utf8").catch(() => "");
-    for (const line of table.split("\n").slice(1)) {
-      const [, local, , state] = line.trim().split(/\s+/);
-      if (state === "0A" && local) ports.add(parseInt(local.split(":").at(-1)!, 16)); // 0A = LISTEN
-    }
-  }
-  return ports;
-}
-
 /**
  * On the server's network the app binds its port on the host itself, so a port
  * Homeio's nginx (80, 443), SSH or another app holds makes it restart forever,
@@ -148,6 +140,40 @@ async function assertServerNetworkPortFree(appId: string, composeSource: string,
       "port_in_use",
       409,
     );
+  }
+}
+
+/**
+ * A fresh install whose ports are taken used to be accepted, then fail in the
+ * background. Refuse it before it is queued, in a sentence that names the port.
+ */
+async function assertInstallPortsFree(appId: string, composeSource: string, webUiPort?: number) {
+  // A reinstall's own containers hold its ports; the run checks those.
+  if (await findInstalledStackByAppId(appId)) return;
+
+  const parsed = parseComposeFile(composeSource);
+  const primary = parsed ? extractPrimaryServiceWithName(parsed, appId)?.service : null;
+  const hostNetwork = primary?.networkMode === "host";
+  const port = webUiPort ?? (primary ? publishedHostPorts(primary)[0] : undefined);
+  if (!hostNetwork && typeof port === "number" && port < 1024) {
+    throw new StoreOperationError(
+      `Port ${port} is below 1024, and Homeio keeps those for the server. Choose a port from 1024 up.`,
+      "port_in_use",
+      409,
+    );
+  }
+  if (hostNetwork && typeof port === "number" && (await listListeningTcpPorts()).has(port)) {
+    throw new StoreOperationError(`Port ${port} is already in use on this server. Choose another port.`, "port_in_use", 409);
+  }
+
+  const [conflict] = detectComposeConflicts({
+    composeContent: composeSource,
+    appId,
+    installedStacks: await listInstalledStacksFromDb(),
+    ...(await collectDockerConflictSources()),
+  });
+  if (conflict) {
+    throw new StoreOperationError(`${conflict.detail}. Choose another one.`, conflict.code, 409);
   }
 }
 
@@ -325,8 +351,11 @@ export async function startAppLifecycleAction(input: {
         action: input.action,
       },
     },
-    async () =>
-      startStoreOperation({
+    async () => {
+      if (input.action === "install" && input.composeSource !== undefined) {
+        await assertInstallPortsFree(input.appId, input.composeSource, input.webUiPort);
+      }
+      return startStoreOperation({
         appId: input.appId,
         action: input.action,
         displayName: input.displayName,
@@ -335,7 +364,8 @@ export async function startAppLifecycleAction(input: {
         composeSource: input.composeSource,
         removeVolumes: input.removeVolumes,
         resetToCatalog: input.resetToCatalog,
-      }),
+      });
+    },
   );
 }
 
