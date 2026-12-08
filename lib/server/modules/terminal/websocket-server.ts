@@ -470,7 +470,7 @@ export function initializeWebSocketServer(server: Server): void {
         const cookies = parseCookies(request.headers.cookie);
         const sessionToken = cookies[getAuthCookieName()] ?? null;
         const session = await authenticateSession(sessionToken);
-        if (!session) {
+        if (!session || session.locked) {
           closeUpgradeSocket(socket, 401, "Unauthorized");
           return;
         }

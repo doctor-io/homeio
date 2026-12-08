@@ -134,7 +134,8 @@ function withoutGateCookie(header: string | undefined) {
 }
 
 async function isSignedIn(req: IncomingMessage) {
-  return Boolean(await authenticateSession(readCookie(req.headers.cookie, GATE_COOKIE)));
+  const session = await authenticateSession(readCookie(req.headers.cookie, GATE_COOKIE));
+  return Boolean(session && !session.locked);
 }
 
 function isSecure(req: IncomingMessage) {

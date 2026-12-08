@@ -281,6 +281,13 @@
       "when": 1794000000000,
       "tag": "0040_desktop_links",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1794100000000,
+      "tag": "0041_session_lock",
+      "breakpoints": true
     }
   ]
 }

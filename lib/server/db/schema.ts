@@ -56,6 +56,8 @@ export const sessions = pgTable(
     userAgent: text("user_agent"),
     ip: text("ip"),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    /** Set while this session sits behind the lock screen; only the password clears it. */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
   },
   (table) => [
     index("sessions_user_id_idx").on(table.userId),

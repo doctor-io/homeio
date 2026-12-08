@@ -9,6 +9,7 @@ import {
   findSessionWithUser,
   findUserByUsername,
   findUserWithTotpByUsername,
+  setSessionLocked,
 } from "@/lib/server/modules/auth/repository";
 import { hashPassword, verifyPassword } from "@/lib/server/modules/auth/password";
 import { createPartialAuthToken } from "@/lib/server/modules/auth/partial-auth-token";
@@ -208,7 +209,15 @@ export async function authenticateSession(sessionToken: string | null | undefine
     username: session.username,
     passwordHash: session.passwordHash,
     expiresAt: session.expiresAt,
+    locked: session.locked,
   };
+}
+
+/** Puts this session behind the lock screen until the password is given again. */
+export async function lockSession(sessionToken: string | null | undefined) {
+  const session = await authenticateSession(sessionToken);
+  if (!session) throw new AuthError("Unauthorized", 401);
+  await setSessionLocked(session.sessionId, true);
 }
 
 export async function verifyUnlockPassword(params: {
@@ -228,6 +237,8 @@ export async function verifyUnlockPassword(params: {
   if (!isPasswordValid) {
     throw new AuthError("Invalid password", 401);
   }
+
+  if (session.locked) await setSessionLocked(session.sessionId, false);
 
   return {
     userId: session.userId,

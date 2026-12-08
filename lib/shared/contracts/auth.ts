@@ -86,6 +86,8 @@ export type CurrentUserData = {
   twoFactor: TwoFactorStatus;
   /** False until this account has been shown the desktop tour. */
   hasSeenTour: boolean;
+  /** This session is behind the lock screen, on the server's side. */
+  locked?: boolean;
 };
 
 /** A session as Settings › Users › Signed-in devices shows it. */

@@ -1,5 +1,7 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/shared/query-keys";
 import { CurrentUserError, useCurrentUser } from "@/hooks/useCurrentUser";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
 import { readLockState, writeLockState } from "@/lib/desktop/lock-state";
@@ -103,6 +105,7 @@ export function DesktopShell() {
 
 function DesktopShellInner() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const {
     data: currentUser,
     error: currentUserError,
@@ -179,6 +182,8 @@ function DesktopShellInner() {
   const setLockState = useCallback((value: boolean) => {
     setIsLocked(value);
     if (value) setPanel(null);
+    // The server holds the lock too, so clearing the browser's storage cannot skip it.
+    if (value) void fetch("/api/auth/lock", { method: "POST" }).catch(() => undefined);
     if (typeof window !== "undefined") {
       writeLockState(window.localStorage, value);
     }
@@ -190,6 +195,11 @@ function DesktopShellInner() {
     setIsLocked(readLockState(window.localStorage));
     setIsLockStateHydrated(true);
   }, []);
+
+  // A reload after the browser's storage was cleared: the server still says locked.
+  useEffect(() => {
+    if (currentUser?.locked) setIsLocked(true);
+  }, [currentUser?.locked]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -499,9 +509,11 @@ function DesktopShellInner() {
         };
         throw new Error(json.error ?? "That password didn't work.");
       }
+      // The cached user still says locked; refetch so it cannot lock the desktop again.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.currentUser });
       // The lock screen plays its hand-off animation, then calls onUnlocked.
     },
-    [],
+    [queryClient],
   );
 
   const focusedWindow = topWindow(windows);

@@ -30,7 +30,7 @@ export function initializeMachineConsole(server: Server) {
 
     void (async () => {
       const session = await authenticateSession(parseCookies(request.headers.cookie)[getAuthCookieName()] ?? null);
-      if (!session) return closeUpgradeSocket(socket, 401, "Unauthorized");
+      if (!session || session.locked) return closeUpgradeSocket(socket, 401, "Unauthorized");
       if (!(await knownIds()).includes(id)) return closeUpgradeSocket(socket, 404, "No such machine");
       const port = await vncPort(id);
       if (!port) return closeUpgradeSocket(socket, 409, "The machine is off");

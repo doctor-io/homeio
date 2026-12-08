@@ -24,6 +24,7 @@ export type AuthSessionWithUser = {
   username: string;
   passwordHash: string;
   expiresAt: Date;
+  locked: boolean;
 };
 
 export async function findUserByUsername(username: string) {
@@ -273,6 +274,7 @@ export async function findSessionWithUser(sessionId: string) {
       expiresAt: sessions.expiresAt,
       username: users.username,
       passwordHash: users.passwordHash,
+      lockedAt: sessions.lockedAt,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -288,7 +290,12 @@ export async function findSessionWithUser(sessionId: string) {
     username: row.username,
     passwordHash: row.passwordHash,
     expiresAt: row.expiresAt instanceof Date ? row.expiresAt : new Date(row.expiresAt),
+    locked: row.lockedAt != null,
   } satisfies AuthSessionWithUser;
+}
+
+export async function setSessionLocked(sessionId: string, locked: boolean) {
+  await db.update(sessions).set({ lockedAt: locked ? new Date() : null }).where(eq(sessions.id, sessionId));
 }
 
 /** Record that this account has been shown the desktop tour. */

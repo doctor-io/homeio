@@ -52,6 +52,13 @@ function unauthorized() {
 /** Authenticates a request by its session cookie. */
 export async function requireApiSession(request: Request): Promise<ApiSessionResult> {
   const session = await authenticateSession(getSessionTokenFromRequest(request));
+  if (session?.locked) {
+    // The lock screen is up: nothing answers until /api/auth/unlock gets the password.
+    return {
+      session: null,
+      response: NextResponse.json({ error: "Homeio is locked", code: "session_locked" }, { status: 423 }),
+    };
+  }
   if (session) {
     touchSession(session.sessionId, request);
     return { session, response: null };

@@ -49,6 +49,7 @@ export async function GET(request: NextRequest) {
         enrolledAt: userRow?.totpEnrolledAt?.toISOString() ?? null,
       },
       hasSeenTour: userRow?.tourSeenAt != null,
+      locked: session.locked,
     },
   });
 }
