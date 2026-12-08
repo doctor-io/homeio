@@ -21,6 +21,8 @@ export function useUnmanagedContainers() {
     queryKey: ["docker", "unmanaged-containers"] as const,
     queryFn: fetchUnmanagedContainers,
     staleTime: 30_000,
+    // Nothing else refreshes these: a container started or stopped outside Homeio would stay stale.
+    refetchInterval: 30_000,
     refetchOnWindowFocus: false,
     placeholderData: (previousData) => previousData,
   });

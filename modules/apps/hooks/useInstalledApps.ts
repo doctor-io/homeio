@@ -10,6 +10,21 @@ type InstalledAppsResponse = {
 
 const STATUS_VERIFY_POLL_INTERVAL_MS = 5_000;
 const STATUS_VERIFY_WINDOW_MS = 30_000;
+// Health checks and changes made outside Homeio never trigger a refetch, so keep a slow poll.
+const STATUS_BACKGROUND_POLL_MS = 30_000;
+
+/** Poll fast while an app is settling (just changed, starting, restarting), slowly otherwise. */
+export function installedAppsPollInterval(apps: InstalledApp[] | undefined, now = Date.now()) {
+  if (!apps || apps.length === 0) return false;
+  const settling = apps.some((app) => {
+    const condition = app.condition?.condition;
+    if (condition === "starting" || condition === "restarting") return true;
+    if (app.status === "running") return false;
+    const updatedAtMs = Date.parse(app.updatedAt);
+    return Number.isFinite(updatedAtMs) && now - updatedAtMs <= STATUS_VERIFY_WINDOW_MS;
+  });
+  return settling ? STATUS_VERIFY_POLL_INTERVAL_MS : STATUS_BACKGROUND_POLL_MS;
+}
 
 async function fetchInstalledApps() {
   const response = await fetch("/api/v1/apps", {
@@ -32,27 +47,6 @@ export function useInstalledApps() {
     refetchOnMount: false,
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => {
-      const apps = query.state.data;
-      if (!apps || apps.length === 0) {
-        return false;
-      }
-
-      const now = Date.now();
-      const shouldPollForVerification = apps.some((app) => {
-        if (app.status === "running") {
-          return false;
-        }
-
-        const updatedAtMs = Date.parse(app.updatedAt);
-        if (!Number.isFinite(updatedAtMs)) {
-          return false;
-        }
-
-        return now - updatedAtMs <= STATUS_VERIFY_WINDOW_MS;
-      });
-
-      return shouldPollForVerification ? STATUS_VERIFY_POLL_INTERVAL_MS : false;
-    },
+    refetchInterval: (query) => installedAppsPollInterval(query.state.data),
   });
 }
