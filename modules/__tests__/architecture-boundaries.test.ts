@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -145,16 +145,8 @@ describe("module boundaries", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("keeps components/desktop limited to tests during the migration", () => {
-    const desktopRoot = join(REPO_ROOT, "components", "desktop");
-    const offenders = listSourceFiles(desktopRoot).filter(
-      (filePath) =>
-        !filePath.includes("/__tests__/") &&
-        !filePath.endsWith(".test.ts") &&
-        !filePath.endsWith(".test.tsx"),
-    );
-
-    expect(offenders).toEqual([]);
+  it("keeps the legacy components/desktop bucket gone: tests sit next to their module", () => {
+    expect(existsSync(join(REPO_ROOT, "components", "desktop"))).toBe(false);
   });
 
   /**
