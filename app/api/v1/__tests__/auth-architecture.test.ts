@@ -41,10 +41,12 @@ describe("api v1 auth architecture", () => {
         // `requireElevatedSession` is `requireApiSession` plus a re-auth check,
         // so a route using it is authenticated by a stricter rule, not a
         // different one. See elevation-architecture.test.ts for which routes
-        // are expected to reach for it.
+        // are expected to reach for it. `handleApiAction` calls
+        // `requireApiSession` before anything else.
         return (
           !content.includes("requireApiSession") &&
-          !content.includes("requireElevatedSession")
+          !content.includes("requireElevatedSession") &&
+          !content.includes("handleApiAction")
         );
       });
 

@@ -1,58 +1,34 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import type { NextRequest } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { pruneDockerImages } from "@/lib/server/modules/docker/maintenance-service";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "docker.prune.images.post",
+      failure: "Failed to prune Docker images",
+    },
+    async ({ session, requestId }) => {
+      const result = await pruneDockerImages();
 
-  try {
-    return await withServerTiming(
-      {
+      logServerAction({
         layer: "api",
-        action: "docker.prune.images.post",
+        action: "docker.prune.images.post.completed",
+        status: "success",
         requestId,
-      },
-      async () => {
-        const session = apiSession.session;
+        message: "Completed Docker image prune",
+        meta: {
+          userId: session.userId,
+          username: session.username,
+        },
+      });
 
-        const result = await pruneDockerImages();
-
-        logServerAction({
-          layer: "api",
-          action: "docker.prune.images.post.completed",
-          status: "success",
-          requestId,
-          message: "Completed Docker image prune",
-          meta: {
-            userId: session.userId,
-            username: session.username,
-          },
-        });
-
-        return NextResponse.json({ data: result });
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "docker.prune.images.post.response",
-      status: "error",
-      requestId,
-      message: "Failed to prune Docker images",
-      error,
-    });
-
-    return NextResponse.json({ error: "Failed to prune Docker images" }, { status: 500 });
-  }
+      return NextResponse.json({ data: result });
+    },
+  );
 }

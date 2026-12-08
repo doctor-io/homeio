@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { listUnmanagedContainers } from "@/lib/server/modules/docker/unmanaged-containers";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
@@ -16,43 +11,20 @@ export const runtime = "nodejs";
  * Response shape: { data: UnmanagedContainer[] }
  */
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "docker.containers.list.get",
+      failure: "Failed to list Docker containers",
+      failureCode: "internal_error",
+    },
+    async () => {
+      const containers = await listUnmanagedContainers();
 
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "docker.containers.list.get",
-        requestId,
-      },
-      async () => {
-        const containers = await listUnmanagedContainers();
-
-        return NextResponse.json(
-          { data: containers },
-          { headers: { "Cache-Control": "no-store" } },
-        );
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "docker.containers.list.get.response",
-      status: "error",
-      requestId,
-      message: "Failed to list Docker containers",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Failed to list Docker containers",
-        code: "internal_error",
-      },
-      { status: 500 },
-    );
-  }
+      return NextResponse.json(
+        { data: containers },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    },
+  );
 }

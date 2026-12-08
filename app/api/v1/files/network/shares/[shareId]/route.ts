@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   NetworkStorageError,
   removeShare,
@@ -22,70 +17,32 @@ type Context = {
 startNetworkStorageWatcher();
 
 export async function DELETE(request: Request, context: Context) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
   const { shareId } = await context.params;
 
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "files.network.shares.delete",
-        requestId,
-        meta: {
-          shareId,
-        },
-      },
-      async () => {
-        const data = await removeShare(shareId);
+  return handleApiAction(
+    request,
+    {
+      action: "files.network.shares.delete",
+      failure: "Unable to remove network share",
+      failureCode: "internal_error",
+      meta: {
+      shareId,
+    },
+      knownErrors: [NetworkStorageError],
+    },
+    async () => {
+      const data = await removeShare(shareId);
 
-        return NextResponse.json(
-          {
-            data,
-          },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
-        );
-      },
-    );
-  } catch (error) {
-    if (error instanceof NetworkStorageError) {
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data,
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "files.network.shares.delete.response",
-      status: "error",
-      requestId,
-      message: "Unable to remove network share",
-      error,
-      meta: {
-        shareId,
-      },
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to remove network share",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }

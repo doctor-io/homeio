@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   NetworkServiceError,
   getWifiNetworks,
@@ -13,70 +8,34 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
-
-  try {
-    return await withServerTiming(
-      {
-        level: "debug",
-        layer: "api",
-        action: "network.networks.get",
+  return handleApiAction(
+    request,
+    {
+      action: "network.networks.get",
+      level: "debug",
+      failure: "Unable to load Wi-Fi networks",
+      failureCode: "internal_error",
+      knownErrors: [NetworkServiceError],
+    },
+    async ({ requestId }) => {
+      const result = await getWifiNetworks({
         requestId,
-      },
-      async () => {
-        const result = await getWifiNetworks({
-          requestId,
-        });
+      });
 
-        return NextResponse.json(
-          {
-            data: result.data,
-            meta: {
-              source: result.source,
-              count: result.data.length,
-            },
-          },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
-        );
-      },
-    );
-  } catch (error) {
-    if (error instanceof NetworkServiceError) {
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data: result.data,
+          meta: {
+            source: result.source,
+            count: result.data.length,
+          },
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "network.networks.get.response",
-      status: "error",
-      requestId,
-      message: "Unable to load Wi-Fi networks",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to load Wi-Fi networks",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }

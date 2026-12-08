@@ -1,58 +1,34 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import type { NextRequest } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { pruneDockerBuildCache } from "@/lib/server/modules/docker/maintenance-service";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "docker.prune.build-cache.post",
+      failure: "Failed to clear the Docker build cache",
+    },
+    async ({ session, requestId }) => {
+      const result = await pruneDockerBuildCache();
 
-  try {
-    return await withServerTiming(
-      {
+      logServerAction({
         layer: "api",
-        action: "docker.prune.build-cache.post",
+        action: "docker.prune.build-cache.post.completed",
+        status: "success",
         requestId,
-      },
-      async () => {
-        const session = apiSession.session;
+        message: "Completed Docker build cache prune",
+        meta: {
+          userId: session.userId,
+          username: session.username,
+        },
+      });
 
-        const result = await pruneDockerBuildCache();
-
-        logServerAction({
-          layer: "api",
-          action: "docker.prune.build-cache.post.completed",
-          status: "success",
-          requestId,
-          message: "Completed Docker build cache prune",
-          meta: {
-            userId: session.userId,
-            username: session.username,
-          },
-        });
-
-        return NextResponse.json({ data: result });
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "docker.prune.build-cache.post.response",
-      status: "error",
-      requestId,
-      message: "Failed to clear the Docker build cache",
-      error,
-    });
-
-    return NextResponse.json({ error: "Failed to clear the Docker build cache" }, { status: 500 });
-  }
+      return NextResponse.json({ data: result });
+    },
+  );
 }

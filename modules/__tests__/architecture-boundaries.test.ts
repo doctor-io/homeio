@@ -189,10 +189,12 @@ describe("module boundaries", () => {
       const relativePath = filePath.slice(REPO_ROOT.length + 1);
       // `requireElevatedSession` wraps `requireApiSession` and adds a
       // re-authentication check on top, so a route using it satisfies this
-      // rule by a stricter standard rather than escaping it.
+      // rule by a stricter standard rather than escaping it. `handleApiAction`
+      // calls `requireApiSession` before anything else.
       const hasAuth =
         source.includes("requireApiSession") ||
-        source.includes("requireElevatedSession");
+        source.includes("requireElevatedSession") ||
+        source.includes("handleApiAction");
       const allowlisted = V1_AUTH_ALLOWLIST.has(relativePath);
 
       if (!hasAuth && !allowlisted) {
