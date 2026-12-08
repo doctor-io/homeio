@@ -6,7 +6,7 @@ import {
   withServerTiming,
 } from "@/lib/server/logging/logger";
 import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { requireApiSession, requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { StoreOperationError } from "@/lib/server/modules/apps/operations";
 
 export const runtime = "nodejs";
@@ -47,6 +47,12 @@ export async function POST(request: Request, context: Context) {
             },
             { status: 400 },
           );
+        }
+
+        // Deleting the app's data cannot be undone: ask for the password again, like a restore.
+        if (parsed.data.removeVolumes) {
+          const elevated = await requireElevatedSession(request);
+          if (elevated.response) return elevated.response;
         }
 
         const result = await startAppLifecycleAction({

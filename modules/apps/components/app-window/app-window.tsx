@@ -1,5 +1,6 @@
 "use client";
 
+import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import { useWindowHeaderSlots } from "@/components/ui/window-leading-slot";
 import { cn } from "@/lib/utils";
@@ -136,7 +137,8 @@ export function AppWindow({
             await uninstallApp({ appId, removeVolumes: deleteData });
             setUninstalling(false);
           } catch (failure) {
-            setUninstallError(failure instanceof Error ? failure.message : "The uninstall didn’t start.");
+            // Closing the password prompt is a "no", not a failure.
+            if (!isElevationCancelled(failure)) setUninstallError(failure instanceof Error ? failure.message : "The uninstall didn’t start.");
           } finally {
             setUninstallPending(false);
           }

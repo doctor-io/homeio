@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { StoreOperation, StoreOperationAction, StoreOperationEvent } from "@/lib/shared/contracts/apps";
 import { queryKeys } from "@/lib/shared/query-keys";
+import { useElevation } from "@/modules/auth/elevation/elevation-provider";
+import { ELEVATION_REQUIRED_CODE, ElevationRequiredError } from "@/modules/auth/elevation/elevation-error";
 import {
   fetchStoreOperationSnapshot,
   subscribeToStoreOperationEvents,
@@ -261,6 +263,9 @@ async function startLifecycleRequest(
 
   if (!response.ok) {
     const errorPayload = await parseErrorPayload(response);
+    if (response.status === 403 && errorPayload?.code === ELEVATION_REQUIRED_CODE) {
+      throw new ElevationRequiredError(errorPayload.error);
+    }
     throw new Error(
       toStoreActionErrorMessage(endpoint, response.status, errorPayload),
     );
@@ -271,6 +276,7 @@ async function startLifecycleRequest(
 
 export function useStoreActions(): StoreActionsHandle {
   const queryClient = useQueryClient();
+  const { runElevated } = useElevation();
   const [operationsByApp, setOperationsByApp] = useState<Record<string, AppOperationState>>({});
   const streamCleanups = useRef<Map<string, () => void>>(new Map());
   const pollCleanups = useRef<Map<string, () => void>>(new Map());
@@ -634,12 +640,15 @@ export function useStoreActions(): StoreActionsHandle {
       appId: string;
       removeVolumes?: boolean;
     }) => {
-      const response = await startLifecycleRequest(
-        `/api/v1/store/apps/${encodeURIComponent(input.appId)}/uninstall`,
-        {
-          removeVolumes: input.removeVolumes,
-        },
-        "hooks.useStoreActions.uninstall",
+      // Deleting the app's data asks for the password again; the prompt retries once.
+      const response = await runElevated(() =>
+        startLifecycleRequest(
+          `/api/v1/store/apps/${encodeURIComponent(input.appId)}/uninstall`,
+          {
+            removeVolumes: input.removeVolumes,
+          },
+          "hooks.useStoreActions.uninstall",
+        ),
       );
 
       return {

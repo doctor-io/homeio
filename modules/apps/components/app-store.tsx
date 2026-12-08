@@ -1,5 +1,6 @@
 "use client";
 
+import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
 import { ChevronLeft, Plus, Search, X } from "@/components/icons/platform-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import type { StoreAppDetail, StoreAppSummary } from "@/lib/shared/contracts/apps";
@@ -321,7 +322,8 @@ export function AppStore({
       await uninstallApp({ appId: uninstallTarget.id, removeVolumes: input.deleteData });
       setUninstallTarget(null);
     } catch (error) {
-      setUninstallError(error instanceof Error ? error.message : "The uninstall didn’t start.");
+      // Closing the password prompt is a "no", not a failure.
+      if (!isElevationCancelled(error)) setUninstallError(error instanceof Error ? error.message : "The uninstall didn’t start.");
     } finally {
       setUninstallPending(false);
     }
