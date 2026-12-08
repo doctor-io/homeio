@@ -2,12 +2,14 @@ import { parseComposeFile } from "@/lib/server/modules/docker/compose-parser";
 import {
     applyWebUiPortOverride,
     cleanupComposeDataOnUninstall,
+    sanitizeStackName,
+} from "@/lib/server/modules/docker/compose-runner";
+import {
     collectComposeBindMountOwnershipOverrides,
     collectMaterializationDirectories,
     normalizeComposeStorageBindings,
     resolveComposeBindMountOwnershipOverrides,
-    sanitizeStackName,
-} from "@/lib/server/modules/docker/compose-runner";
+} from "@/lib/server/modules/docker/compose-volumes";
 import {
     resolveStoreAppDataRoot,
     resolveStoreStacksRoot,
