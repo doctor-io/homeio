@@ -50,8 +50,12 @@ This reference is generated from the current `app/api/**/route.ts` tree and veri
 | `PATCH` | `/api/v1/store/sources/[sourceId]` | Y | Update catalog source |
 | `DELETE` | `/api/v1/store/sources/[sourceId]` | Y | Delete catalog source |
 | `POST` | `/api/v1/store/sources/[sourceId]/refresh` | Y | Refresh catalog source |
+| `GET` | `/api/v1/shortcuts` | Y | List desktop shortcuts |
+| `POST` | `/api/v1/shortcuts` | Y | Add a desktop shortcut (`{ name, url }` or `{ name, port }`, optional `iconUrl`) |
+| `PUT` | `/api/v1/shortcuts/[id]` | Y | Edit a desktop shortcut |
+| `DELETE` | `/api/v1/shortcuts/[id]` | Y | Remove a desktop shortcut |
 
-Contracts: `lib/shared/contracts/apps.ts`, `lib/shared/contracts/docker.ts`. Operation SSE events: `operation.step`, `operation.completed`, `operation.failed`, `heartbeat`.
+Contracts: `lib/shared/contracts/apps.ts`, `lib/shared/contracts/docker.ts`, `lib/shared/contracts/shortcuts.ts`. Operation SSE events: `operation.step`, `operation.completed`, `operation.failed`, `heartbeat`.
 
 Store operation mutation routes can return `409` with `code: "operation_conflict"` when the same app already has an active operation, or `429` with `code: "operation_limit_reached"` when `serverEnv.STORE_MAX_CONCURRENT_OPERATIONS` is reached.
 

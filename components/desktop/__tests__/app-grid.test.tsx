@@ -10,7 +10,13 @@ const {
   useInstalledAppsMock,
   useStoreCatalogMock,
   useUnmanagedContainersMock,
+  useDesktopShortcutsMock,
+  removeShortcutMock,
+  saveShortcutMock,
 } = vi.hoisted(() => ({
+  useDesktopShortcutsMock: vi.fn(),
+  removeShortcutMock: vi.fn(),
+  saveShortcutMock: vi.fn(),
   useStoreActionsMock: vi.fn(),
   useInstalledAppsMock: vi.fn(),
   useStoreCatalogMock: vi.fn(),
@@ -28,6 +34,17 @@ vi.mock("@/modules/apps/hooks/useStoreCatalog", () => ({
 }));
 vi.mock("@/modules/apps/hooks/useUnmanagedContainers", () => ({
   useUnmanagedContainers: (...args: unknown[]) => useUnmanagedContainersMock(...args),
+}));
+
+vi.mock("@/modules/apps/hooks/useDesktopShortcuts", () => ({
+  useDesktopShortcuts: (...args: unknown[]) => useDesktopShortcutsMock(...args),
+  useRemoveDesktopShortcut: () => ({ mutateAsync: removeShortcutMock }),
+  useSaveDesktopShortcut: () => ({
+    mutateAsync: saveShortcutMock,
+    reset: vi.fn(),
+    isPending: false,
+    error: null,
+  }),
 }));
 
 import { AppGrid } from "@/modules/apps/components/app-grid";
@@ -52,6 +69,11 @@ describe("AppGrid context menu", () => {
     useInstalledAppsMock.mockReset();
     useStoreCatalogMock.mockReset();
     useUnmanagedContainersMock.mockReset();
+    useDesktopShortcutsMock.mockReset();
+    useDesktopShortcutsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+    removeShortcutMock.mockReset();
+    removeShortcutMock.mockResolvedValue(undefined);
+    saveShortcutMock.mockReset();
     useUnmanagedContainersMock.mockReturnValue({
       data: [],
       isLoading: false,
@@ -651,4 +673,118 @@ describe("AppGrid context menu", () => {
     expect(openSpy).not.toHaveBeenCalled();
   });
 
+  describe("desktop shortcuts", () => {
+    const routerShortcut = {
+      id: "0b6f1c2e-0000-4000-8000-000000000001",
+      name: "Router",
+      url: "http://192.168.1.1",
+      port: null,
+      iconUrl: null,
+      createdAt: "2026-12-09T00:00:00.000Z",
+    };
+    const haShortcut = {
+      id: "0b6f1c2e-0000-4000-8000-000000000002",
+      name: "Home Assistant",
+      url: null,
+      port: 8123,
+      iconUrl: null,
+      createdAt: "2026-12-09T00:00:01.000Z",
+    };
+
+    beforeEach(() => {
+      useDesktopShortcutsMock.mockReturnValue({
+        data: [routerShortcut, haShortcut],
+        isLoading: false,
+        isError: false,
+      });
+    });
+
+    it("opens a URL shortcut and a port shortcut on the current host", async () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<AppGrid animationsEnabled={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Open Router" }));
+      fireEvent.click(screen.getByRole("button", { name: "Open Home Assistant" }));
+
+      await waitFor(() => {
+        expect(openSpy).toHaveBeenCalledWith("http://192.168.1.1", "_blank", "noopener,noreferrer");
+        expect(openSpy).toHaveBeenCalledWith("http://localhost:8123", "_blank", "noopener,noreferrer");
+      });
+    });
+
+    it("shows only link actions in a shortcut's menu", () => {
+      render(<AppGrid animationsEnabled={false} />);
+      openContextMenuFor("Router");
+
+      expect(screen.getByRole("button", { name: "Edit Shortcut" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Remove Shortcut" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Stop Container" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "View Logs" })).toBeNull();
+    });
+
+    it("removes a shortcut without the uninstall dialog", async () => {
+      render(<AppGrid animationsEnabled={false} />);
+      openContextMenuFor("Router");
+      fireEvent.click(screen.getByRole("button", { name: "Remove Shortcut" }));
+
+      await waitFor(() => {
+        expect(removeShortcutMock).toHaveBeenCalledWith(routerShortcut.id);
+      });
+      expect(screen.queryByText(/Uninstall/)).toBeNull();
+    });
+
+    it("adds a shortcut from the Add Shortcut tile", async () => {
+      saveShortcutMock.mockResolvedValue({ ...routerShortcut, id: "new", name: "NAS" });
+      render(<AppGrid animationsEnabled={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Add Shortcut" }));
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NAS" } });
+      fireEvent.change(screen.getByLabelText("URL"), { target: { value: "http://nas.local:5000" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+      await waitFor(() => {
+        expect(saveShortcutMock).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "NAS", url: "http://nas.local:5000", port: null }),
+        );
+      });
+    });
+
+    it("does not save a shortcut without a target", async () => {
+      render(<AppGrid animationsEnabled={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Add Shortcut" }));
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NAS" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+      expect(await screen.findByText("Give either a URL or a port")).toBeTruthy();
+      expect(saveShortcutMock).not.toHaveBeenCalled();
+    });
+
+    it("offers Add Shortcut on an empty desktop", () => {
+      useDesktopShortcutsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+      useInstalledAppsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+      useStoreCatalogMock.mockReturnValue({ data: { apps: [] }, isLoading: false, isError: false });
+
+      render(<AppGrid animationsEnabled={false} />);
+      expect(screen.getByRole("button", { name: "Add Shortcut" })).toBeTruthy();
+    });
+
+    it("offers Add Shortcut on an empty phone launcher", () => {
+      useDesktopShortcutsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+      useInstalledAppsMock.mockReturnValue({ data: [], isLoading: false, isError: false });
+      useStoreCatalogMock.mockReturnValue({ data: { apps: [] }, isLoading: false, isError: false });
+
+      render(<AppGrid animationsEnabled={false} mobile />);
+      expect(screen.getByRole("button", { name: "Add Shortcut" })).toBeTruthy();
+    });
+
+    it("edits a port shortcut with its values filled in", () => {
+      render(<AppGrid animationsEnabled={false} />);
+      openContextMenuFor("Home Assistant");
+      fireEvent.click(screen.getByRole("button", { name: "Edit Shortcut" }));
+
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Home Assistant");
+      expect((screen.getByLabelText("Port") as HTMLInputElement).value).toBe("8123");
+    });
+  });
 });

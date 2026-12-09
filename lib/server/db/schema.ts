@@ -129,6 +129,17 @@ export const containerCustomizations = pgTable("container_customizations", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Desktop tiles that open a link or a port on this server, with no container behind them. */
+export const desktopShortcuts = pgTable("desktop_shortcuts", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url"),
+  port: integer("port"),
+  iconUrl: text("icon_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const filesNetworkShares = pgTable(
   "files_network_shares",
   {

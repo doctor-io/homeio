@@ -99,6 +99,13 @@
       "when": 1795644000000,
       "tag": "0014_update_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0015_desktop_shortcuts",
+      "breakpoints": true
     }
   ]
 }

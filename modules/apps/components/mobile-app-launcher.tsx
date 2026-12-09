@@ -1,7 +1,7 @@
 "use client";
 
 import { MoreHorizontal } from "@/components/icons/platform-icons";
-import { GridRegular, ListRegular, PulseRegular } from "@fluentui/react-icons";
+import { AddRegular, GridRegular, ListRegular, PulseRegular } from "@fluentui/react-icons";
 import { getAppVisualState, type AppItem } from "@/modules/apps/components/app-grid-presenters";
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 
@@ -13,17 +13,19 @@ type Props = {
   onAppContextMenu: (event: MouseEvent, app: AppItem) => void;
   onBrowseStore?: () => void;
   onOpenApp: (app: AppItem) => void;
+  onAddShortcut?: () => void;
 };
 
 const VIEW_KEY = "homeio.mobile-launcher.view.v1";
 
 function isAppRunning(app: AppItem) {
+  if (app.status === "shortcut") return false;
   return app.status === "unmanaged"
     ? app.condition?.condition === "running"
     : app.status === "running";
 }
 
-export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoading, onAppContextMenu, onBrowseStore, onOpenApp }: Props) {
+export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoading, onAppContextMenu, onBrowseStore, onOpenApp, onAddShortcut }: Props) {
   const [view, setView] = useState<"grid" | "list">("grid");
   const [size, setSize] = useState({ columns: 4, rows: 3, showWidget: false });
   const [pageAnchor, setPageAnchor] = useState(0);
@@ -67,6 +69,8 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
   const pageStart = currentPage === 0 ? 0 : firstCapacity + (currentPage - 1) * capacity;
   const pageSize = currentPage === 0 ? firstCapacity : capacity;
   const runningCount = apps.filter(isAppRunning).length;
+  // Shortcuts never run, so they are left out of "Apps running … of …".
+  const runnableCount = apps.filter((app) => app.status !== "shortcut").length;
 
   function goToPage(next: number) {
     setPageAnchor(next === 0 ? 0 : firstCapacity + (next - 1) * capacity);
@@ -103,7 +107,10 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
       ) : apps.length === 0 ? (
         <div className="py-5 text-sm">
           <p className="mobile-wallpaper-label">No apps installed yet.</p>
-          {onBrowseStore && <button type="button" onClick={onBrowseStore} className="mt-3 min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground focus-visible:ring-2 focus-visible:ring-primary">Browse Store</button>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {onBrowseStore && <button type="button" onClick={onBrowseStore} className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground focus-visible:ring-2 focus-visible:ring-primary">Browse Store</button>}
+            {onAddShortcut && <button type="button" onClick={onAddShortcut} className="mobile-glass min-h-11 rounded-lg px-4 font-medium focus-visible:ring-2 focus-visible:ring-primary">Add Shortcut</button>}
+          </div>
         </div>
       ) : view === "list" ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-[var(--system-radius-panel)] border border-[var(--mobile-divider)] bg-[var(--mobile-panel)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -122,7 +129,7 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
                       <p className="text-xs font-medium text-foreground/80">Apps running</p>
                       <p className="mt-1 flex items-baseline gap-1.5 tabular-nums">
                         <strong className="text-[1.65rem] leading-none tracking-tight">{runningCount}</strong>
-                        <span className="text-xs font-medium text-foreground/75">of {apps.length}</span>
+                        <span className="text-xs font-medium text-foreground/75">of {runnableCount}</span>
                       </p>
                     </div>
                     <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full p-[2px] text-[var(--mobile-accent-text)]" style={{ background: `conic-gradient(currentColor ${runningCount / apps.length}turn, var(--mobile-divider) 0)` }}>
@@ -150,6 +157,11 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
                 </button>
               ))}
             </div>
+          )}
+          {onAddShortcut && (
+            <button type="button" aria-label="Add Shortcut" title="Add a shortcut to a URL or a port" onClick={onAddShortcut} className="mobile-glass absolute left-0 flex size-12 cursor-pointer items-center justify-center rounded-full text-foreground/75 focus-visible:outline-2 focus-visible:outline-primary">
+              <AddRegular aria-hidden="true" className="size-[1.1rem]" />
+            </button>
           )}
           <div role="group" aria-label="App view" className="mobile-glass absolute right-0 flex rounded-full p-0.5">
             {(["grid", "list"] as const).map((option) => (

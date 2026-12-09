@@ -3,7 +3,10 @@
 import {
   buildActiveAppOperations,
   buildAppItems,
+  buildShortcutAppItems,
   buildUnmanagedAppItems,
+  isShortcutAppId,
+  shortcutIdOf,
   requireAppActionTarget,
   resolveAppActionTarget,
   type AppActionTarget,
@@ -14,6 +17,11 @@ import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
 import { useUnmanagedContainers } from "@/modules/apps/hooks/useUnmanagedContainers";
+import {
+  useDesktopShortcuts,
+  useRemoveDesktopShortcut,
+} from "@/modules/apps/hooks/useDesktopShortcuts";
+import type { DesktopShortcut } from "@/lib/shared/contracts/shortcuts";
 import { useEffect, useMemo, useState } from "react";
 import { isStoreOperationActiveStatus } from "@/lib/shared/store-operations";
 import { toast } from "sonner";
@@ -47,6 +55,11 @@ export function useAppGridController({
 }: UseAppGridControllerOptions) {
   const installedAppsQuery = useInstalledApps();
   const unmanagedContainersQuery = useUnmanagedContainers();
+  const shortcutsQuery = useDesktopShortcuts();
+  const removeShortcutMutation = useRemoveDesktopShortcut();
+  const [shortcutDialog, setShortcutDialog] = useState<{
+    shortcut: DesktopShortcut | null;
+  } | null>(null);
   const installedCatalogQuery = useStoreCatalog({
     installedOnly: true,
   });
@@ -88,6 +101,11 @@ export function useAppGridController({
     [unmanagedContainersQuery.data],
   );
 
+  const shortcuts = useMemo(
+    () => shortcutsQuery.data ?? [],
+    [shortcutsQuery.data],
+  );
+
   const apps = useMemo(
     () => [
       ...buildAppItems({
@@ -96,6 +114,7 @@ export function useAppGridController({
         operationsByApp,
         statusByAppId,
       }),
+      ...buildShortcutAppItems(shortcuts),
       // Appended, so Homeio's own apps keep the front of the grid.
       ...buildUnmanagedAppItems(unmanagedContainers),
     ],
@@ -103,6 +122,7 @@ export function useAppGridController({
       installedApps,
       installedCatalogApps,
       operationsByApp,
+      shortcuts,
       statusByAppId,
       unmanagedContainers,
     ],
@@ -207,13 +227,29 @@ export function useAppGridController({
     } catch {}
   }
 
+  async function handleShortcutMenuAction(app: AppItem, action: AppGridMenuAction) {
+    const id = shortcutIdOf(app.id);
+    if (action === "settings") {
+      const shortcut = shortcuts.find((entry) => entry.id === id) ?? null;
+      if (shortcut) setShortcutDialog({ shortcut });
+    } else if (action === "remove") {
+      await removeShortcutMutation.mutateAsync(id);
+      toast.success(`${app.name} removed from the desktop`);
+    }
+  }
+
   async function handleMenuAction(action: AppGridMenuAction) {
     if (!menuApp) return;
 
     try {
       setActionError(null);
 
-      if (action === "open") {
+      if (
+        isShortcutAppId(menuApp.id) &&
+        (action === "settings" || action === "remove")
+      ) {
+        await handleShortcutMenuAction(menuApp, action);
+      } else if (action === "open") {
         await openDashboardForApp(menuApp);
       } else if (action === "start") {
         updateAppStatus(menuApp.id, "running");
@@ -339,6 +375,9 @@ export function useAppGridController({
     confirmUninstall,
     contextMenu,
     handleMenuAction,
+    shortcutDialog,
+    openAddShortcut: () => setShortcutDialog({ shortcut: null }),
+    closeShortcutDialog: () => setShortcutDialog(null),
     handleUninstallDialogOpenChange,
     isAppsError,
     isAppsLoading,

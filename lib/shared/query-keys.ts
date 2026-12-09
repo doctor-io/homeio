@@ -11,6 +11,7 @@ export const queryKeys = {
   diskActivity: ["system", "disks", "activity"] as const,
   networkNetworks: ["network", "networks"] as const,
   installedApps: ["apps", "installed"] as const,
+  desktopShortcuts: ["apps", "shortcuts"] as const,
   currentUser: ["auth", "current-user"] as const,
   storeCatalog: ["store", "catalog"] as const,
   storeSources: ["store", "sources"] as const,

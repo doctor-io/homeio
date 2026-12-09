@@ -7,6 +7,7 @@ import type {
   StoreOperationStatus,
 } from "@/lib/shared/contracts/apps";
 import type { UnmanagedContainer } from "@/lib/shared/contracts/docker";
+import type { DesktopShortcut } from "@/lib/shared/contracts/shortcuts";
 import type { AppCondition, AppConditionSummary } from "@/lib/shared/app-condition";
 import {
   AlertTriangle,
@@ -23,6 +24,7 @@ import {
   Gamepad2,
   Globe,
   Home,
+  Link2,
   Lock,
   Mail,
   MessageSquare,
@@ -44,7 +46,9 @@ export type AppGridStatus =
   | "unknown"
   | "updating"
   /** Running on this host, but not deployed by Homeio. */
-  | "unmanaged";
+  | "unmanaged"
+  /** A link or a port, with no container behind it. */
+  | "shortcut";
 
 export type AppItem = {
   id: string;
@@ -70,9 +74,21 @@ export type AppActionTarget = {
   containerName: string;
   /** A container Homeio did not deploy: its settings are name, icon and link only. */
   unmanaged?: true;
+  /** A desktop shortcut: no container, only a link to open. */
+  shortcut?: true;
 };
 
 export const UNMANAGED_APP_ID_PREFIX = "container:";
+export const SHORTCUT_APP_ID_PREFIX = "shortcut:";
+
+export function isShortcutAppId(appId: string) {
+  return appId.startsWith(SHORTCUT_APP_ID_PREFIX);
+}
+
+/** The shortcut's own id, from the id its tile has on the desktop. */
+export function shortcutIdOf(appId: string) {
+  return appId.slice(SHORTCUT_APP_ID_PREFIX.length);
+}
 
 export type AppOperationStateLike = {
   appId: string;
@@ -179,7 +195,9 @@ export function resolveAppActionTarget(app: AppItem): AppActionTarget {
   const customUrl = app.webUiUrl?.trim() ?? "";
   const kind = app.id.startsWith(UNMANAGED_APP_ID_PREFIX)
     ? { unmanaged: true as const }
-    : {};
+    : isShortcutAppId(app.id)
+      ? { shortcut: true as const }
+      : {};
 
   // An operator-set link wins: the automatic one is built from the browser's
   // own location, which is wrong behind a reverse proxy or tunnel.
@@ -330,6 +348,11 @@ export function getAppVisualState(app: AppItem): AppVisualState {
     };
   }
 
+  if (app.status === "shortcut") {
+    // Nothing runs behind a shortcut, so it has no state to show.
+    return { ...PLAIN, title: "Shortcut" };
+  }
+
   if (app.status === "unmanaged") {
     const condition = app.condition ?? { condition: "unknown" as const, exitCode: null };
     const visual = conditionVisual(condition.condition, condition.exitCode);
@@ -371,6 +394,28 @@ export function buildUnmanagedAppItems(
       webUiPort: null,
       webUiUrl: container.dashboardUrl,
       containerName: container.name,
+      updateAvailable: false,
+    } satisfies AppItem;
+  });
+}
+
+export function buildShortcutAppItems(shortcuts: DesktopShortcut[]): AppItem[] {
+  return shortcuts.map((shortcut) => {
+    const visual = pickVisual(shortcut.name, shortcut.id);
+
+    return {
+      id: `${SHORTCUT_APP_ID_PREFIX}${shortcut.id}`,
+      name: shortcut.name,
+      // A known name keeps its glyph (a "Plex" shortcut still shows a film); anything else is a link.
+      icon: visual.category === "Apps" ? Link2 : visual.icon,
+      logoUrl: shortcut.iconUrl,
+      color: visual.color,
+      bgColor: visual.bgColor,
+      status: "shortcut" as const,
+      category: "Shortcuts",
+      webUiPort: shortcut.port,
+      webUiUrl: shortcut.url,
+      containerName: null,
       updateAvailable: false,
     } satisfies AppItem;
   });

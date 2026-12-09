@@ -5,6 +5,7 @@ import { useAppGridController } from "@/modules/apps/components/app-grid-control
 import { AppGridContextMenu } from "@/modules/apps/components/app-grid-menu";
 import type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
+import { ShortcutDialog } from "@/modules/apps/components/shortcut-dialog";
 import { X } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 export type { AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
@@ -73,6 +74,7 @@ export function AppGrid({
         onOpenApp={(app) => {
           void controller.openDashboardForApp(app);
         }}
+        onAddShortcut={controller.openAddShortcut}
         primaryOperation={controller.primaryOperation}
       />
 
@@ -98,6 +100,12 @@ export function AppGrid({
           }}
         />
       ) : null}
+
+      <ShortcutDialog
+        open={controller.shortcutDialog !== null}
+        shortcut={controller.shortcutDialog?.shortcut ?? null}
+        onClose={controller.closeShortcutDialog}
+      />
 
       <UninstallAppDialog
         open={controller.uninstallDialogOpen}

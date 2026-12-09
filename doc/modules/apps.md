@@ -24,6 +24,9 @@ The App Store groups catalog results by source. The **Source** filter works alon
 | `modules/apps/components/app-grid.tsx` | Installed apps window |
 | `modules/apps/components/app-store.tsx` | App Store window |
 | `modules/apps/hooks/useStoreOperation.ts` | Operation snapshot and SSE subscription |
+| `lib/server/modules/apps/shortcuts-repository.ts` | `desktop_shortcuts` persistence |
+| `modules/apps/components/shortcut-dialog.tsx` | Add/edit dialog for desktop shortcuts |
+| `modules/apps/hooks/useDesktopShortcuts.ts` | Shortcut list and mutations |
 
 ## Public API
 
@@ -35,6 +38,7 @@ The App Store groups catalog results by source. The **Source** filter works alon
 
 - `lib/shared/contracts/apps.ts`
 - `lib/shared/contracts/docker.ts`
+- `lib/shared/contracts/shortcuts.ts` (input validation in `lib/shared/shortcut-input.ts`)
 
 ## Database Tables
 
@@ -42,6 +46,7 @@ The App Store groups catalog results by source. The **Source** filter works alon
 - `app_stacks`
 - `app_operations`
 - `custom_store_apps`
+- `desktop_shortcuts`: desktop tiles that open a URL or a port on the server, with no container behind them
 
 ## API Routes Owned
 
@@ -64,6 +69,7 @@ The App Store groups catalog results by source. The **Source** filter works alon
 - `GET/POST/PATCH/DELETE /api/v1/store/sources*`
 - `POST /api/v1/store/custom-apps/install`
 - `POST /api/v1/store/check-updates`
+- `GET/POST /api/v1/shortcuts`, `PUT/DELETE /api/v1/shortcuts/[id]`
 
 ## Known Issues
 

@@ -6,7 +6,7 @@ import {
   type ActiveAppOperation,
   type AppItem,
 } from "@/modules/apps/components/app-grid-presenters";
-import { MoreHorizontal } from "@/components/icons/platform-icons";
+import { MoreHorizontal, Plus } from "@/components/icons/platform-icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useState, type MouseEvent } from "react";
 import { MobileAppLauncher } from "@/modules/apps/components/mobile-app-launcher";
@@ -23,6 +23,8 @@ type AppGridContentProps = {
   isAppsLoading: boolean;
   onAppContextMenu: (event: MouseEvent, app: AppItem) => void;
   onOpenApp: (app: AppItem) => void;
+  /** Adds a desktop shortcut; the grid shows an "Add Shortcut" tile when set. */
+  onAddShortcut?: () => void;
   primaryOperation: ActiveAppOperation | null;
 };
 
@@ -38,6 +40,7 @@ export function AppGridContent({
   isAppsLoading,
   onAppContextMenu,
   onOpenApp,
+  onAddShortcut,
   primaryOperation,
 }: AppGridContentProps) {
   const [loadedImages, setLoadedImages] = useState<Set<string>>(new Set());
@@ -94,6 +97,7 @@ export function AppGridContent({
           onAppContextMenu={onAppContextMenu}
           onBrowseStore={onBrowseStore}
           onOpenApp={onOpenApp}
+          onAddShortcut={onAddShortcut}
         />
       ) : isAppsLoading && apps.length === 0 ? (
         <div className="mt-24" role="status" aria-live="polite">
@@ -124,7 +128,7 @@ export function AppGridContent({
             Connection failed
           </p>
         </div>
-      ) : apps.length === 0 ? (
+      ) : apps.length === 0 && !onAddShortcut ? (
         <div className="mt-24 min-h-[12rem]" aria-hidden="true" />
       ) : (
         <div className="mt-24 grid grid-cols-[repeat(3,minmax(0,5.5rem))] justify-center gap-x-1 gap-y-6 sm:grid-cols-[repeat(5,minmax(0,5.5rem))] md:grid-cols-[repeat(6,minmax(0,5.5rem))] lg:grid-cols-[repeat(8,minmax(0,5.5rem))] xl:grid-cols-[repeat(10,minmax(0,5.5rem))]">
@@ -246,6 +250,33 @@ export function AppGridContent({
               </div>
             );
           })}
+          {onAddShortcut ? (
+            <div className="flex min-w-0 flex-col items-center">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAddShortcut();
+                }}
+                className={`group flex flex-col items-center gap-2 rounded-xl p-2 cursor-pointer hover:bg-foreground/5 ${
+                  animationsEnabled ? "transition-all duration-200" : ""
+                }`}
+                aria-label="Add Shortcut"
+                title="Add a shortcut to a URL or a port"
+              >
+                <div
+                  className={`${iconContainerClass} flex items-center justify-center border border-dashed border-foreground/25 bg-foreground/5 text-foreground/60 ${
+                    animationsEnabled ? "transition-transform duration-200 group-hover:scale-110" : ""
+                  }`}
+                >
+                  <Plus className={iconGlyphClass} aria-hidden="true" />
+                </div>
+                <span className="max-w-[4.5rem] truncate text-center text-2xs font-medium leading-tight tracking-tight text-foreground/60 group-hover:text-foreground">
+                  Add Shortcut
+                </span>
+              </button>
+            </div>
+          ) : null}
         </div>
       )}
     </>

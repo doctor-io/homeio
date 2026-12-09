@@ -58,7 +58,34 @@ export function AppGridContextMenu({
   const mobile = Boolean(onClose);
   const mobileIcon = (Icon: typeof Open24Regular, desktopIcon: ReactNode) =>
     mobile ? <Icon className="size-5 shrink-0" aria-hidden="true" /> : desktopIcon;
-  const actions = (
+  const actions = app.status === "shortcut" ? (
+    <>
+      <AppGridContextMenuItem
+        icon={mobileIcon(Open24Regular, <ExternalLink className="size-3.5" />)}
+        label="Open"
+        disabled={!hasDashboardUrl}
+        onClick={() => onAction("open")}
+      />
+      <AppGridContextMenuItem
+        icon={mobileIcon(Copy24Regular, <Copy className="size-3.5" />)}
+        label="Copy URL"
+        disabled={!hasDashboardUrl}
+        onClick={() => onAction("copy-url")}
+      />
+      <div className="mx-2 my-1 h-px bg-border" />
+      <AppGridContextMenuItem
+        icon={mobileIcon(Settings24Regular, <Settings2 className="size-3.5" />)}
+        label="Edit Shortcut"
+        onClick={() => onAction("settings")}
+      />
+      <AppGridContextMenuItem
+        icon={mobileIcon(Delete24Regular, <Trash2 className="size-3.5 text-status-red" />)}
+        label="Remove Shortcut"
+        danger
+        onClick={() => onAction("remove")}
+      />
+    </>
+  ) : (
     <>
       <AppGridContextMenuItem
         icon={mobileIcon(Open24Regular, <ExternalLink className="size-3.5" />)}
