@@ -102,7 +102,11 @@ export function evaluateDiskHealth(
 
     if (hot) {
       const lastSent = previous["too-hot"];
-      if (lastSent === undefined || now - lastSent >= DISK_ALERT_REPEAT_MS) {
+      // Inside the hysteresis band the disk is still "hot" (no new alert when
+      // it crosses the limit again), but it is not over its rating, so the
+      // daily reminder waits until it is: the message says "above".
+      const overLimit = (disk.temperatureCelsius ?? 0) >= maxTemperatureFor(disk);
+      if (lastSent === undefined || (now - lastSent >= DISK_ALERT_REPEAT_MS && overLimit)) {
         alerts.push({
           device: disk.device,
           issue: "too-hot",

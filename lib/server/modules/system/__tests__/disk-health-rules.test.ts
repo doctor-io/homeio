@@ -78,6 +78,22 @@ describe("evaluateDiskHealth", () => {
     expect(hotOnceMore.alerts.map((a) => a.issue)).toEqual(["too-hot"]);
   });
 
+  it("repeats the daily heat reminder only while the disk is over its limit", () => {
+    const first = evaluateDiskHealth([disk({ temperatureCelsius: 57 })], empty, 0);
+    expect(first.alerts).toHaveLength(1);
+
+    // A day later at 52 °C: still inside the hysteresis band, but not above
+    // the 55 °C rating, so no "above the rated" reminder yet.
+    const inBand = evaluateDiskHealth([disk({ temperatureCelsius: 52 })], first.state, DISK_ALERT_REPEAT_MS + 1);
+    expect(inBand.alerts).toEqual([]);
+    expect(inBand.state.get("/dev/sda")?.["too-hot"]).toBe(0);
+
+    // Back over the limit: the reminder is due and accurate.
+    const over = evaluateDiskHealth([disk({ temperatureCelsius: 56 })], inBand.state, DISK_ALERT_REPEAT_MS + 2);
+    expect(over.alerts).toHaveLength(1);
+    expect(over.alerts[0]?.body).toContain("56 °C, above the 55 °C");
+  });
+
   it("keeps the history of a disk that disappeared", () => {
     const first = evaluateDiskHealth([disk({ status: "degraded" })], empty, 0);
     const unplugged = evaluateDiskHealth([], first.state, 60_000);
