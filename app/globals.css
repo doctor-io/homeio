@@ -562,6 +562,39 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  /* The glass of a widget is drawn by a layer behind its content, not by
+     the widget itself: Safari on iPad offset the blurred backdrop of the
+     widget box (a lighter rectangle shifted down and right) once its
+     children (rings, meter) got their own compositing layers. */
+  .springboard-widget.springboard-glass {
+    position: relative;
+    z-index: 0;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .springboard-widget.springboard-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    corner-shape: inherit;
+    background: var(--springboard-fill);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(28px) saturate(170%);
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .springboard-widget.springboard-glass::before {
+      background: var(--mobile-panel);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
   .springboard-widget:active {
     opacity: 0.85;
   }
