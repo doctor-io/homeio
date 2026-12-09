@@ -768,6 +768,38 @@ describe("AppGrid context menu", () => {
       expect(document.activeElement).toBe(urlRadio);
     });
 
+    it("says when shortcuts could not be loaded and retries", () => {
+      const refetch = vi.fn();
+      useDesktopShortcutsMock.mockReturnValue({ data: undefined, isLoading: false, isError: true, isFetching: false, refetch });
+      render(<AppGrid animationsEnabled={false} />);
+
+      expect(screen.getByRole("alert").textContent).toContain("Shortcuts could not be loaded.");
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(refetch).toHaveBeenCalled();
+    });
+
+    it("does not let an earlier save close a dialog opened since", async () => {
+      let finishSave: (value: unknown) => void = () => {};
+      saveShortcutMock.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+      render(<AppGrid animationsEnabled={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Add Shortcut" }));
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "NAS" } });
+      fireEvent.change(screen.getByLabelText("URL"), { target: { value: "http://nas.local:5000" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      fireEvent.click(screen.getByRole("button", { name: "Add Shortcut" }));
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Printer" } });
+      finishSave({ ...routerShortcut, id: "new", name: "NAS" });
+      await waitFor(() => expect(saveShortcutMock).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Printer");
+    });
+
     it("does not save a shortcut without a target", async () => {
       render(<AppGrid animationsEnabled={false} />);
 

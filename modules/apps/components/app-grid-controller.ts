@@ -376,6 +376,11 @@ export function useAppGridController({
     contextMenu,
     handleMenuAction,
     shortcutDialog,
+    // A failed read keeps the cached tiles (if any) and says so, with a retry.
+    shortcutsError: shortcutsQuery.isError && !shortcutsQuery.isFetching,
+    retryShortcuts: () => {
+      void shortcutsQuery.refetch();
+    },
     openAddShortcut: () => setShortcutDialog({ shortcut: null }),
     closeShortcutDialog: () => setShortcutDialog(null),
     handleUninstallDialogOpenChange,

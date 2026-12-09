@@ -11,7 +11,7 @@ import {
 import type { DesktopShortcut } from "@/lib/shared/contracts/shortcuts";
 import { desktopShortcutInputSchema } from "@/lib/shared/shortcut-input";
 import { useSaveDesktopShortcut } from "@/modules/apps/hooks/useDesktopShortcuts";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 type TargetKind = "url" | "port";
@@ -66,9 +66,13 @@ export function ShortcutDialog({
   const [form, setForm] = useState<FormState>(() => formFrom(shortcut));
   const [touched, setTouched] = useState(false);
   const formId = useId();
+  // Bumped each time the dialog opens or switches shortcut, so a save still
+  // pending from an earlier opening cannot close the one on screen now.
+  const sessionRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
+    sessionRef.current += 1;
     setForm(formFrom(shortcut));
     setTouched(false);
     saveMutation.reset();
@@ -87,10 +91,11 @@ export function ShortcutDialog({
   async function submit() {
     setTouched(true);
     if (!parsed.success) return;
+    const session = sessionRef.current;
     try {
       await saveMutation.mutateAsync({ ...parsed.data, id: shortcut?.id });
       toast.success(shortcut ? `${parsed.data.name} saved` : `${parsed.data.name} added to the desktop`);
-      onClose();
+      if (sessionRef.current === session) onClose();
     } catch {
       // The error is shown under the form.
     }
