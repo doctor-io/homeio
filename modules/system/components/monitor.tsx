@@ -50,13 +50,24 @@ import {
   Thermometer,
 } from "@/components/icons/platform-icons";
 import { PANEL_INSET } from "@/lib/ui/surface-tokens";
-import { useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
+import { OverlayActivityContext } from "@/components/ui/overlay-activity";
+import { useMobileWindowPage } from "@/components/ui/mobile-window-page";
+import { containerNamesById } from "@/lib/client/process-list";
+import {
+  DesktopProcessesPanel,
+  MobileProcessesPage,
+  MobileTopProcesses,
+} from "@/modules/system/components/process-list";
+import { useHandheldLayout } from "@/modules/system/hooks/useHandheldLayout";
+import { useProcessList } from "@/modules/system/hooks/useProcessList";
 import { cn } from "@/lib/utils";
 
-type MonitorTab = "processes" | "network" | "disks";
+type MonitorTab = "overview" | "processes" | "network" | "disks";
 type SortKey = "cpu" | "memory" | "network" | "disk";
 
 const TABS: { id: MonitorTab; label: string }[] = [
+  { id: "overview", label: "Overview" },
   { id: "processes", label: "Processes" },
   { id: "network", label: "Network" },
   { id: "disks", label: "Disks" },
@@ -239,8 +250,14 @@ type MonitorProps = {
 };
 
 export function Monitor({ onOpenDiskManager }: MonitorProps = {}) {
-  const [tab, setTab] = useState<MonitorTab>("processes");
+  const [tab, setTab] = useState<MonitorTab>("overview");
   const [query, setQuery] = useState("");
+  const [processQuery, setProcessQuery] = useState("");
+  const [mobileProcessesOpen, setMobileProcessesOpen] = useState(false);
+  const closeMobileProcesses = useCallback(() => setMobileProcessesOpen(false), []);
+  const handheld = useHandheldLayout();
+  // A hidden window (another tab on a phone, a minimized window) stops polling.
+  const windowActive = useContext(OverlayActivityContext);
   const [sortBy, setSortBy] = useState<SortKey>("cpu");
   const [range, setRange] = useState<MetricsHistoryRange>("15m");
 
@@ -333,6 +350,22 @@ export function Monitor({ onOpenDiskManager }: MonitorProps = {}) {
     );
   }, [dockerStats, installedApps.data, installedCatalog.data]);
 
+  const processList = useProcessList(windowActive && (handheld || tab === "processes"));
+  const processState = {
+    data: processList.data,
+    isLoading: processList.isLoading,
+    error: processList.error,
+  };
+  const processContainers = useMemo(
+    () => ({
+      names: containerNamesById(dockerStats),
+      logos: new Map(dockerStats.map((c) => [c.id, logoByContainer.get(c.name) ?? null] as const)),
+    }),
+    [dockerStats, logoByContainer],
+  );
+  const showMobileProcesses = handheld && mobileProcessesOpen;
+  useMobileWindowPage(showMobileProcesses ? "Processes" : null, closeMobileProcesses);
+
   const filteredProcesses = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = q ? dockerProcesses.filter((p) => p.name.toLowerCase().includes(q)) : dockerProcesses;
@@ -341,7 +374,12 @@ export function Monitor({ onOpenDiskManager }: MonitorProps = {}) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <section aria-label="System overview" className="@container/mobile-monitor hidden min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--mobile-canvas)] px-[var(--mobile-gutter)] py-3 text-foreground [scrollbar-width:none] handheld:block">
+      {showMobileProcesses ? (
+        <div className="hidden min-h-0 flex-1 flex-col handheld:flex">
+          <MobileProcessesPage state={processState} containers={processContainers} />
+        </div>
+      ) : null}
+      <section aria-label="System overview" className={cn("@container/mobile-monitor hidden min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--mobile-canvas)] px-[var(--mobile-gutter)] py-3 text-foreground [scrollbar-width:none] handheld:block", showMobileProcesses && "handheld:hidden")}>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <h2 className="min-w-0 [overflow-wrap:anywhere] text-lg font-semibold tracking-tight">{systemMetrics?.hostname ?? "System overview"}</h2>
           {systemMetrics && <span className="text-xs text-muted-foreground">Latest reading</span>}
@@ -385,6 +423,7 @@ export function Monitor({ onOpenDiskManager }: MonitorProps = {}) {
             </section>
           )}
         </div>
+        <MobileTopProcesses state={processState} containers={processContainers} onOpenAll={() => setMobileProcessesOpen(true)} />
         <details className="mt-3 rounded-2xl border border-[var(--mobile-divider)] bg-[var(--mobile-panel)]">
           <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-primary">System details</summary>
           <div className="divide-y divide-[var(--mobile-divider)] px-4">
@@ -418,21 +457,22 @@ export function Monitor({ onOpenDiskManager }: MonitorProps = {}) {
 
         <div className="flex-1" />
 
-        {tab === "processes" && (
+        {(tab === "overview" || tab === "processes") && (
           <div className="relative w-full md:w-52">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
             <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search containers…"
+              value={tab === "processes" ? processQuery : query}
+              onChange={(e) => (tab === "processes" ? setProcessQuery : setQuery)(e.target.value)}
+              placeholder={tab === "processes" ? "Search processes…" : "Search containers…"}
+              aria-label={tab === "processes" ? "Search processes" : "Search containers"}
               className="w-full rounded-lg border border-glass-border bg-background/55 py-1.5 pl-8 pr-3 text-xs text-foreground outline-none placeholder:text-muted-foreground/50 focus:border-primary/40"
             />
           </div>
         )}
       </div>
 
-      {/* ── Processes tab ── */}
-      {tab === "processes" && (
+      {/* ── Overview tab ── */}
+      {tab === "overview" && (
         <div className="flex-1 overflow-y-auto p-3">
           {/* Metric summary */}
           <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
@@ -626,6 +666,11 @@ export function Monitor({ onOpenDiskManager }: MonitorProps = {}) {
             </div></div>
           </div>
         </div>
+      )}
+
+      {/* ── Processes tab ── */}
+      {tab === "processes" && (
+        <DesktopProcessesPanel state={processState} query={processQuery} containers={processContainers} />
       )}
 
       {/* ── Disks tab ── */}

@@ -24,6 +24,8 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 | `lib/server/modules/system/backup-service.ts` | Backup settings/list/run |
 | `lib/server/modules/system/power-service.ts` | Shutdown/reboot/factory reset |
 | `lib/server/modules/system/disk-service.ts` | Disk and partition operations |
+| `lib/server/modules/system/process-monitor.ts` | Process list with CPU and memory per process, read from `/proc` |
+| `modules/system/components/process-list.tsx` | Monitor's Processes tab (desktop table, phone and tablet list) |
 | `modules/system/hooks/useSystemSse.ts` | Metrics SSE client |
 | `modules/system/components/monitor.tsx` | System monitor UI |
 | `modules/system/components/disk-manager.tsx` | Disk manager UI |
@@ -36,15 +38,23 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 - `getSystemBackupsSnapshot()`, `runSystemBackupNow()`
 - `scheduleSystemReboot()`, `scheduleSystemShutdown()`, `scheduleFactoryReset()`
 - `getServerInfo()`
+- `getProcessList()`
 - `listDisks()`, `formatPartition()`, `mountPartition()`, `unmountPartition()`, `createPartition()`, `deletePartition()`, `wipeDisk()`
-- Client hooks: `useSystemMetrics()`, `useSystemSse()`, `useDockerInfo()`, `useDockerStats()`, `useDisks()`, `useServerInfo()`
+- Client hooks: `useSystemMetrics()`, `useSystemSse()`, `useDockerInfo()`, `useDockerStats()`, `useDisks()`, `useServerInfo()`, `useProcessList()`
 
 ## Contracts
 
 - `lib/shared/contracts/system.ts`
 - `lib/shared/contracts/disks.ts`
+- `lib/shared/contracts/processes.ts`
 - `lib/shared/contracts/server-info.ts`
 - `lib/shared/contracts/weather.ts`
+
+## Processes
+
+The Monitor's **Processes** tab lists every process on the server, like `top`: CPU, resident memory (RSS), threads, owner, state and the command line, with totals at the top. CPU is each process's share of all the CPU time that passed between two readings, so the shares add up to the server's load. `/proc` is read directly, without spawning `ps`; command lines, owners and containers are cached per process. The list is polled every 3 s only while it is on screen. Processes that run in a Docker container show the container's name and the app's icon. Kernel threads are hidden unless asked for. When Homeio itself runs in Docker it sees only its own container's processes unless the container shares the host PID namespace (`pid: host`). In demo mode the list is made up, so a public demo never shows its host's processes.
+
+On a phone or tablet the Monitor's first screen shows the top five processes by CPU or memory, and **All processes** opens a searchable list with its own title and Back; a tap on a row shows its details.
 
 ## Database Tables
 
@@ -56,6 +66,7 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 - `GET /api/v1/system/metrics`
 - `GET /api/v1/system/stream`
 - `GET /api/v1/system/info`
+- `GET /api/v1/system/processes`
 - `GET/PUT /api/v1/system/preferences`
 - `GET/PUT /api/v1/system/security`
 - `GET /api/v1/system/updates`

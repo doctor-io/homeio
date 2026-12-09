@@ -9,6 +9,7 @@ export const queryKeys = {
   networkStatus: ["network", "status"] as const,
   networkOverview: ["network", "overview"] as const,
   diskActivity: ["system", "disks", "activity"] as const,
+  systemProcesses: ["system", "processes"] as const,
   networkNetworks: ["network", "networks"] as const,
   installedApps: ["apps", "installed"] as const,
   currentUser: ["auth", "current-user"] as const,
