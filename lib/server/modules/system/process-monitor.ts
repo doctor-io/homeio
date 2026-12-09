@@ -201,6 +201,22 @@ export function seesOnlyItsContainer(inContainer: boolean, stats: ProcStat[]): b
 // ── Reading /proc ─────────────────────────────────────────────────────────────
 
 const PROC = "/proc";
+/** Files open at once while reading /proc, so a busy server never runs out of descriptors. */
+const READ_CONCURRENCY = 32;
+
+/** Like Promise.all over items.map(fn), with at most `limit` calls in flight. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
 
 async function readText(path: string): Promise<string | null> {
   try {
@@ -219,13 +235,11 @@ async function readSample(): Promise<ProcSample | null> {
   if (totalCpuTicks === null || !entries) return null;
 
   const pids = entries.filter((entry) => /^\d+$/.test(entry));
-  const stats = await Promise.all(
-    pids.map(async (pid) => {
-      // A process can exit between readdir and here; it is simply left out.
-      const text = await readText(`${PROC}/${pid}/stat`);
-      return text ? parseProcStat(text) : null;
-    }),
-  );
+  const stats = await mapLimit(pids, READ_CONCURRENCY, async (pid) => {
+    // A process can exit between readdir and here; it is simply left out.
+    const text = await readText(`${PROC}/${pid}/stat`);
+    return text ? parseProcStat(text) : null;
+  });
 
   return { at: Date.now(), totalCpuTicks, stats: stats.filter((s): s is ProcStat => s !== null) };
 }
@@ -239,24 +253,22 @@ async function readDetails(stats: ProcStat[]): Promise<Map<number, ProcessDetail
   const alive = new Set(stats.map((s) => s.pid));
   for (const pid of detailsCache.keys()) if (!alive.has(pid)) detailsCache.delete(pid);
 
-  await Promise.all(
-    stats.map(async (s) => {
-      const cached = detailsCache.get(s.pid);
-      if (cached && cached.startTicks === s.startTicks && Date.now() - cached.readAt < DETAILS_TTL_MS) return;
-      const [cmdline, cgroup, owner] = await Promise.all([
-        readText(`${PROC}/${s.pid}/cmdline`),
-        readText(`${PROC}/${s.pid}/cgroup`),
-        stat(`${PROC}/${s.pid}`).catch(() => null),
-      ]);
-      detailsCache.set(s.pid, {
-        startTicks: s.startTicks,
-        readAt: Date.now(),
-        command: cmdline ? formatCommandLine(cmdline) : "",
-        uid: owner?.uid ?? -1,
-        containerId: cgroup ? parseContainerId(cgroup) : null,
-      });
-    }),
-  );
+  await mapLimit(stats, READ_CONCURRENCY, async (s) => {
+    const cached = detailsCache.get(s.pid);
+    if (cached && cached.startTicks === s.startTicks && Date.now() - cached.readAt < DETAILS_TTL_MS) return;
+    const [cmdline, cgroup, owner] = await Promise.all([
+      readText(`${PROC}/${s.pid}/cmdline`),
+      readText(`${PROC}/${s.pid}/cgroup`),
+      stat(`${PROC}/${s.pid}`).catch(() => null),
+    ]);
+    detailsCache.set(s.pid, {
+      startTicks: s.startTicks,
+      readAt: Date.now(),
+      command: cmdline ? formatCommandLine(cmdline) : "",
+      uid: owner?.uid ?? -1,
+      containerId: cgroup ? parseContainerId(cgroup) : null,
+    });
+  });
 
   return detailsCache;
 }

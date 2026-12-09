@@ -98,6 +98,13 @@ describe("mobile process views", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Memory" }));
     expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("node");
 
+    const cpu = screen.getByRole("radio", { name: "CPU" });
+    expect(cpu.getAttribute("tabindex")).toBe("-1");
+    fireEvent.keyDown(screen.getByRole("radio", { name: "Memory" }), { key: "ArrowRight" });
+    expect(cpu.getAttribute("aria-checked")).toBe("true");
+    expect(cpu.getAttribute("tabindex")).toBe("0");
+    expect(document.activeElement).toBe(cpu);
+
     fireEvent.click(screen.getByRole("button", { name: /All processes/ }));
     expect(onOpenAll).toHaveBeenCalled();
   });

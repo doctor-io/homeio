@@ -356,15 +356,30 @@ function SegmentedControl<T extends string>({
   value: T;
   onChange: (value: T) => void;
 }) {
+  // A radio group: one tab stop, and the arrow keys move focus and selection together.
+  function onKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    const target = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : step ? (index + step + options.length) % options.length : -1;
+    if (target < 0) return;
+    event.preventDefault();
+    const option = options[target];
+    if (!option) return;
+    onChange(option.key);
+    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    buttons?.[target]?.focus();
+  }
+
   return (
     <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-[0.7rem] bg-foreground/[0.07] p-0.5">
-      {options.map((option) => (
+      {options.map((option, index) => (
         <button
           key={option.key}
           type="button"
           role="radio"
           aria-checked={value === option.key}
+          tabIndex={value === option.key ? 0 : -1}
           onClick={() => onChange(option.key)}
+          onKeyDown={(event) => onKeyDown(event, index)}
           className={cn(
             "min-h-9 cursor-pointer rounded-[0.55rem] px-3 text-[13px] font-medium transition-[background-color,box-shadow,color] focus-visible:outline-2 focus-visible:outline-primary",
             value === option.key
