@@ -68,6 +68,10 @@ describe("DesktopProcessesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Memory/ }));
     expect(screen.getByRole("columnheader", { name: /Memory/ }).getAttribute("aria-sort")).toBe("ascending");
 
+    fireEvent.click(screen.getByRole("button", { name: /State/ }));
+    expect(bodyNames()[0]).toBe("postgres");
+    expect(screen.getByRole("columnheader", { name: /State/ }).getAttribute("aria-sort")).toBe("ascending");
+
     fireEvent.click(screen.getByRole("checkbox", { name: "Show kernel threads" }));
     expect(bodyNames()).toContain("kworker/0:1");
   });

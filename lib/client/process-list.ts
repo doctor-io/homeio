@@ -1,11 +1,11 @@
 import type { ProcessInfo } from "@/lib/shared/contracts/processes";
 
-export type ProcessSortKey = "name" | "pid" | "user" | "cpu" | "memory" | "threads";
+export type ProcessSortKey = "name" | "pid" | "user" | "cpu" | "memory" | "threads" | "state";
 export type SortDirection = "asc" | "desc";
 
 /** Numbers start high-to-low (the busiest first); words start A-Z. */
 export function defaultSortDirection(key: ProcessSortKey): SortDirection {
-  return key === "name" || key === "user" || key === "pid" ? "asc" : "desc";
+  return key === "name" || key === "user" || key === "pid" || key === "state" ? "asc" : "desc";
 }
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
@@ -24,6 +24,8 @@ function compare(a: ProcessInfo, b: ProcessInfo, key: ProcessSortKey): number {
       return a.memoryBytes - b.memoryBytes;
     case "threads":
       return a.threads - b.threads;
+    case "state":
+      return collator.compare(processStateLabel(a.state), processStateLabel(b.state));
   }
 }
 

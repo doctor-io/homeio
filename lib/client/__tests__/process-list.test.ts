@@ -40,6 +40,8 @@ describe("process list helpers", () => {
     expect(sortProcesses(list, "memory", "desc").map((p) => p.pid)).toEqual([1, 7, 3, 20]);
     expect(sortProcesses(list, "name", "asc").map((p) => p.name)).toEqual(["kworker/0:1", "node", "postgres", "systemd"]);
     expect(sortProcesses(list, "pid", "desc").map((p) => p.pid)).toEqual([20, 7, 3, 1]);
+    const states = [proc(1, { state: "S" }), proc(2, { state: "R" }), proc(3, { state: "D" })];
+    expect(sortProcesses(states, "state", "asc").map((p) => p.state)).toEqual(["R", "S", "D"]);
   });
 
   it("starts numbers high-to-low and words A-Z", () => {

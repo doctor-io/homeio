@@ -127,7 +127,7 @@ const COLUMNS: { key: ProcessSortKey | null; label: string; className: string }[
   { key: "cpu", label: "CPU", className: "w-32 text-right" },
   { key: "memory", label: "Memory", className: "w-36 text-right" },
   { key: "threads", label: "Threads", className: "w-20 text-right" },
-  { key: null, label: "State", className: "w-28 text-left" },
+  { key: "state", label: "State", className: "w-28 text-left" },
 ];
 
 export function DesktopProcessesPanel({
