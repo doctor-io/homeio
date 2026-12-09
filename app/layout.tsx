@@ -29,6 +29,12 @@ export const metadata: Metadata = {
     ],
     apple: "/apple-touch-icon.png",
   },
+  // Next only emits mobile-web-app-capable now, but iOS still reads the
+  // Apple name to honour black-translucent: without it a Home Screen app
+  // gets an opaque status bar strip instead of the wallpaper under it.
+  other: {
+    "apple-mobile-web-app-capable": "yes",
+  },
 };
 
 export const viewport: Viewport = {

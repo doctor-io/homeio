@@ -64,7 +64,9 @@ export function LockScreen({
   }
 
   return (
-    <div className="fixed inset-0 z-[500] overflow-y-auto">
+    // The iOS app does not resize the WebView for the keyboard: the bottom
+    // padding is the keyboard's height, so the form can scroll above it.
+    <div className="fixed inset-0 z-[500] overflow-y-auto" style={{ paddingBlockEnd: "var(--keyboard-inset, 0px)" }}>
       <FullScreenShell
         compactOnMobile
         wallpaper={wallpaper}
@@ -119,6 +121,12 @@ export function LockScreen({
                     aria-label="Password"
                     autoComplete="current-password"
                     autoFocus
+                    onFocus={(event) => {
+                      // Once the keyboard is up (landscape leaves little room),
+                      // bring the field and the Unlock button above it.
+                      const form = event.currentTarget.form;
+                      window.setTimeout(() => form?.scrollIntoView?.({ block: "end", behavior: "smooth" }), 350);
+                    }}
                   />
 
                   <button
