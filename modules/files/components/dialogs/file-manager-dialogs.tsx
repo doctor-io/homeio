@@ -399,7 +399,9 @@ export function PasteConflictDialog({
         className={cn("w-full max-w-sm p-4", FILES_MENU_SHELL)}
         role="dialog"
         data-mobile-overlay=""
-        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onSkip(); } }}
+        // Escape and Android Back cancel the whole paste (like Skip All): the
+        // remaining items stay where they are and nothing more is moved.
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onSkipAll(); } }}
         aria-modal="true"
         aria-label="File conflict"
       >

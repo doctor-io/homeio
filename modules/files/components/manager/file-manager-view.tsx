@@ -247,6 +247,7 @@ export function FileManagerView({
           globalSearchIsFetching={globalSearchIsFetching}
           includeHidden={includeHidden}
           isTrashView={isTrashView}
+          localControls={!activeDriveConnection}
           locationsOpen={showLocations}
           pasteDisabled={!clipboardState || isTrashView || pastePending}
           searchQuery={searchQuery}

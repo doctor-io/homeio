@@ -361,14 +361,17 @@ function DesktopShellInner() {
   // top, coming back to the app refreshes live data, the status bar text
   // follows what is under it, and the Terminal keeps the screen awake.
   const queryClient = useQueryClient();
-  const nativeState = useRef({ focusedWindow, closeWindow, queryClient });
+  const nativeState = useRef({ focusedWindow, closeWindow, queryClient, isLocked });
   useEffect(() => {
-    nativeState.current = { focusedWindow, closeWindow, queryClient };
-  }, [focusedWindow, closeWindow, queryClient]);
+    nativeState.current = { focusedWindow, closeWindow, queryClient, isLocked };
+  }, [focusedWindow, closeWindow, queryClient, isLocked]);
   useEffect(() => {
     if (!isMobile) return;
     return connectNativeShell({
       onBack: () => {
+        // The lock screen covers everything: Back leaves the app (Android
+        // minimizes it) and never reaches the tools hidden behind it.
+        if (nativeState.current.isLocked) return false;
         // An open dialog, sheet or menu is on top of everything: Back
         // dismisses it first (as Escape does), so a draft is not lost with
         // the tool under it.

@@ -172,6 +172,19 @@ describe("native shell bridge", () => {
     expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
   });
 
+  it("leaves the app on Android Back while the lock screen is up", () => {
+    mobile = true;
+    window.localStorage.setItem("desktop.locked.v1", "1");
+    try {
+      const { handlers, minimizeApp } = stubCapacitor();
+      render(<DesktopShell />);
+      act(() => { handlers.backButton?.(); });
+      expect(minimizeApp).toHaveBeenCalledTimes(1);
+    } finally {
+      window.localStorage.removeItem("desktop.locked.v1");
+    }
+  });
+
   it("refetches the active queries when the app comes back", () => {
     mobile = true;
     const { handlers } = stubCapacitor();

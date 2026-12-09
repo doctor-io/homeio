@@ -43,6 +43,7 @@ export function FileManagerMobileBar({
   globalSearchIsFetching,
   includeHidden,
   isTrashView,
+  localControls = true,
   locationsOpen,
   pasteDisabled,
   searchQuery,
@@ -72,6 +73,8 @@ export function FileManagerMobileBar({
   globalSearchIsFetching: boolean;
   includeHidden: boolean;
   isTrashView: boolean;
+  /** False in a cloud view (Google Drive), which has its own controls. */
+  localControls?: boolean;
   locationsOpen: boolean;
   pasteDisabled: boolean;
   searchQuery: string;
@@ -95,6 +98,7 @@ export function FileManagerMobileBar({
   onUpload: (files: File[]) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuMaxHeight, setMenuMaxHeight] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
 
@@ -132,6 +136,7 @@ export function FileManagerMobileBar({
         <PanelLeft24Regular aria-hidden="true" />
       </button>
 
+      {localControls ? (
       <label className="files-search relative flex min-w-0 flex-1 items-center">
         <Search20Regular aria-hidden="true" className={cn("pointer-events-none absolute left-2.5 size-5 text-muted-foreground", globalSearchIsFetching && "animate-pulse text-primary")} />
         <input
@@ -159,7 +164,11 @@ export function FileManagerMobileBar({
         </button>
       </label>
 
-      {selecting ? (
+      ) : (
+        <span className="min-w-0 flex-1" />
+      )}
+
+      {!localControls ? null : selecting ? (
         <button type="button" onClick={onToggleSelecting} className="files-bar-text">Done</button>
       ) : (
         <div ref={menuRef} className="relative">
@@ -168,7 +177,12 @@ export function FileManagerMobileBar({
             aria-label="More"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            onClick={() => {
+            onClick={(event) => {
+              // Keep the menu inside the Files area, so on a short screen it
+              // scrolls instead of running past the window.
+              const area = event.currentTarget.closest(".files-root")?.getBoundingClientRect();
+              const button = event.currentTarget.getBoundingClientRect();
+              setMenuMaxHeight(area ? Math.max(160, area.bottom - button.bottom - 14) : null);
               setMenuOpen((open) => !open);
               haptic("selection");
             }}
@@ -180,7 +194,7 @@ export function FileManagerMobileBar({
             <div
               role="menu"
               data-mobile-overlay=""
-              style={{ ["--ios-menu-origin" as string]: "top right" }}
+              style={{ ["--ios-menu-origin" as string]: "top right", maxHeight: menuMaxHeight ?? undefined }}
               className={cn("ios-menu absolute right-0 top-full z-[200] mt-1.5 max-h-[min(70dvh,32rem)] w-60 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
             >
               {canCreate && (
