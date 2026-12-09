@@ -94,12 +94,13 @@ const SETTINGS_SEARCH_SECTIONS = [
 ] as const;
 
 /**
- * The open Radix layer on top (dialog, alert, sheet or menu), if any. Radix
- * closes it on an Escape keydown, which is what Android Back should do.
+ * The open layer on top (a Radix dialog, alert, sheet or menu, or one of the
+ * Files context menus marked data-dismiss-on-back), if any. Each closes on an
+ * Escape keydown, which is what Android Back should do.
  */
 function topmostDismissableLayer(): HTMLElement | null {
   const layers = document.querySelectorAll<HTMLElement>(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]',
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [data-dismiss-on-back]',
   );
   return layers.length > 0 ? (layers[layers.length - 1] ?? null) : null;
 }

@@ -854,8 +854,8 @@
   }
 
   .springboard[data-layout="tablet"] .springboard-ring {
-    width: 3.25rem;
-    height: 3.25rem;
+    width: min(3.25rem, 100%);
+    height: auto;
   }
 
   /* iPad held sideways: widgets in a column on the right, like the desktop.
@@ -1331,6 +1331,14 @@
     animation: ios-menu-in 380ms var(--ease-spring);
   }
 
+  @media (prefers-reduced-transparency: reduce) {
+    .ios-menu {
+      background: var(--popover);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
   .ios-menu button {
     min-height: 2.75rem;
     flex-direction: row-reverse;
@@ -1577,11 +1585,15 @@ html[data-vt="page-prev"]::view-transition-new(app-page) { animation: vt-page-in
   --mobile-dialog-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--mobile-safe-top) - 16px);
 }
 
-[data-keyboard-open] [data-mobile-sheet] {
-  bottom: var(--keyboard-inset, 0px) !important;
-  max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--mobile-safe-top) - 8px) !important;
-  padding-bottom: 0.75rem !important;
-  overflow-y: auto;
+/* Only where the sheet is a bottom sheet: a handheld screen in portrait. In
+   landscape it is a centred dialog and follows the variables above. */
+@media (orientation: portrait) and ((width < 48rem) or ((pointer: coarse) and (hover: none))) {
+  [data-keyboard-open] [data-mobile-sheet] {
+    bottom: var(--keyboard-inset, 0px) !important;
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--mobile-safe-top) - 8px) !important;
+    padding-bottom: 0.75rem !important;
+    overflow-y: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -22,6 +22,7 @@ type PluginMap = {
   Keyboard?: {
     addListener?: (event: string, handler: (info: { keyboardHeight?: number }) => void) => Promise<Listener> | Listener;
     setAccessoryBarVisible?: (options: { isVisible: boolean }) => Promise<void>;
+    setResizeMode?: (options: { mode: "native" | "body" | "ionic" | "none" }) => Promise<void>;
   };
   App?: {
     addListener?: (event: string, handler: (state: { isActive?: boolean; canGoBack?: boolean }) => void) => Promise<Listener> | Listener;
@@ -33,6 +34,12 @@ type PluginMap = {
 function plugins(): PluginMap {
   if (typeof window === "undefined") return {};
   return (window as unknown as { Capacitor?: { Plugins?: PluginMap } }).Capacitor?.Plugins ?? {};
+}
+
+function nativePlatform(): string | null {
+  if (typeof window === "undefined") return null;
+  const capacitor = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+  return capacitor?.getPlatform?.() ?? null;
 }
 
 export function isNativeApp() {
@@ -101,6 +108,12 @@ type NativeShellOptions = {
  * Wires the app shell to the platform: draws under the status bar, hides the
  * splash screen, exposes the on-screen keyboard height as --keyboard-inset,
  * and forwards back and resume. Returns a cleanup.
+ *
+ * Keyboard: only on iOS does the shell take over. While it is mounted the
+ * WebView stops resizing (setResizeMode "none") and the shell lifts content
+ * by --keyboard-inset; the app's own screens (Connect, sign-in) keep the
+ * native resize, which is restored on cleanup. Android keeps adjustResize,
+ * so the WebView already shrinks and no inset is added on top of it.
  */
 export function connectNativeShell({ onBack, onResume }: NativeShellOptions) {
   const { StatusBar, SplashScreen, Keyboard, App } = plugins();
@@ -110,13 +123,17 @@ export function connectNativeShell({ onBack, onResume }: NativeShellOptions) {
   quiet(StatusBar?.setOverlaysWebView?.({ overlay: true }));
   quiet(SplashScreen?.hide?.({ fadeOutDuration: 250 }));
   quiet(Keyboard?.setAccessoryBarVisible?.({ isVisible: false }));
+  const ownsKeyboard = nativePlatform() === "ios";
+  if (ownsKeyboard) quiet(Keyboard?.setResizeMode?.({ mode: "none" }));
 
   const setKeyboard = (height: number) => {
     root.style.setProperty("--keyboard-inset", `${Math.max(0, Math.round(height))}px`);
     root.toggleAttribute("data-keyboard-open", height > 0);
   };
-  listeners.push(Keyboard?.addListener?.("keyboardWillShow", (info) => setKeyboard(info.keyboardHeight ?? 0)));
-  listeners.push(Keyboard?.addListener?.("keyboardWillHide", () => setKeyboard(0)));
+  if (ownsKeyboard) {
+    listeners.push(Keyboard?.addListener?.("keyboardWillShow", (info) => setKeyboard(info.keyboardHeight ?? 0)));
+    listeners.push(Keyboard?.addListener?.("keyboardWillHide", () => setKeyboard(0)));
+  }
   listeners.push(App?.addListener?.("appStateChange", (state) => { if (state.isActive) onResume(); }));
   listeners.push(App?.addListener?.("backButton", () => {
     if (!onBack()) quiet(App?.minimizeApp?.());
@@ -140,6 +157,7 @@ export function connectNativeShell({ onBack, onResume }: NativeShellOptions) {
     }
     root.style.removeProperty("--keyboard-inset");
     root.removeAttribute("data-keyboard-open");
+    if (ownsKeyboard) quiet(Keyboard?.setResizeMode?.({ mode: "native" }));
   };
 }
 

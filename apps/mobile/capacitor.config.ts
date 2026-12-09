@@ -29,8 +29,10 @@ const config: CapacitorConfig = {
     // The server's shell hides it once Home is ready; the cap is a fallback
     // for a server that is not reachable.
     SplashScreen: { launchAutoHide: true, launchShowDuration: 1500, showSpinner: false },
-    // Keep the layout still and let the shell lift content by --keyboard-inset.
-    Keyboard: { resize: KeyboardResize.None, resizeOnFullScreen: true },
+    // Native resize by default, so the app's own screens (Connect, sign-in)
+    // keep their fields above the keyboard. The server's shell switches iOS
+    // to "none" while it is mounted and lifts content by --keyboard-inset.
+    Keyboard: { resize: KeyboardResize.Native, resizeOnFullScreen: true },
   },
 };
 

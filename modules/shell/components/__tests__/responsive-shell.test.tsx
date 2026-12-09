@@ -182,3 +182,23 @@ describe("native shell bridge", () => {
     expect(invalidate).toHaveBeenCalledWith({ refetchType: "active" });
   });
 });
+
+describe("Android Back over a Files context menu", () => {
+  it("closes the menu before going back", () => {
+    mobile = true;
+    const handlers: Record<string, () => void> = {};
+    vi.stubGlobal("Capacitor", { Plugins: { App: { addListener: (name: string, cb: () => void) => { handlers[name] = cb; return { remove: vi.fn() }; }, minimizeApp: vi.fn() } } });
+    render(<DesktopShell />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Dock" })).getByRole("button", { name: "Settings" }));
+
+    const menu = document.createElement("div");
+    menu.setAttribute("data-dismiss-on-back", "");
+    const closed = vi.fn();
+    menu.addEventListener("keydown", (event) => { if (event.key === "Escape") { closed(); menu.remove(); } });
+    document.body.appendChild(menu);
+
+    act(() => { handlers.backButton?.(); });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+  });
+});
