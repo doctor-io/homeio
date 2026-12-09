@@ -108,7 +108,12 @@ export function FileManagerMobileBar({
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key !== "Escape") return;
+      // Consumed here, so closing the menu (or Android Back, which sends
+      // Escape) leaves the selection and search underneath unchanged.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setMenuOpen(false);
     };
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);

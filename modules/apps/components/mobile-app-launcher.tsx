@@ -207,7 +207,7 @@ function MobileApp({ app, active, index = 0, list = false, onOpenApp, onAppConte
     }
   }
   const icon = <span className={`relative flex shrink-0 ${list ? "size-11" : "size-[var(--mobile-app-tile)] springboard-tile-shadow"}`}>
-    <span className={`springboard-tile squircle-tile size-full ${app.logoUrl && !imageFailed ? "" : `${app.bgColor} ${app.color}`}`}>
+    <span className={`springboard-tile squircle-tile size-full ${app.logoUrl && !imageFailed ? "" : "text-zinc-700"}`}>
       {app.logoUrl && !imageFailed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={app.logoUrl} alt="" width={64} height={64} className={`${fullBleed ? "size-full object-cover" : "size-[74%] object-contain"} ${visual.imageClass}`} onError={() => setImageFailed(true)} />) : <app.icon className={`size-[55%] ${visual.imageClass}`} aria-hidden="true" />}

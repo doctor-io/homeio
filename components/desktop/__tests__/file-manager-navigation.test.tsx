@@ -17,6 +17,20 @@ import {
 describe("FileManager navigation", () => {
   beforeEach(resetFileManagerMocks);
 
+  it("closes the More menu and Locations on Escape without clearing the search", async () => {
+    await renderFileManager();
+    const search = screen.getByRole("textbox", { name: "Search files" });
+    fireEvent.change(search, { target: { value: "notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Locations" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Locations" }).getAttribute("aria-expanded")).toBe("false");
+    expect((screen.getByRole("textbox", { name: "Search files" }) as HTMLInputElement).value).toBe("notes");
+  });
+
   it("navigates to /Shared from sidebar Shared button", async () => {
     await renderFileManager();
     fireEvent.click(screen.getByRole("button", { name: "Shared" }));

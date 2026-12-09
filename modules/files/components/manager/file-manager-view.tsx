@@ -9,7 +9,7 @@ import { validateEntryName } from "@/modules/files/components/manager/file-manag
 import { GoogleDrivePanel } from "@/modules/files/components/panels/google-drive-panel";
 import { buildAssetUrl, toFilePath } from "@/modules/files/hooks/useFiles";
 import { useMobileWindowPage } from "@/components/ui/mobile-window-page";
-import { useCallback, useState, type MouseEvent, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useState, type MouseEvent, type RefObject, type SetStateAction } from "react";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
 import type { ClipboardState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
@@ -208,6 +208,19 @@ export function FileManagerView({
   const goUp = useCallback(() => dispatch({ type: "NAVIGATE_UP" }), [dispatch]);
   const folderTitle = activeDriveConnection ? null : (currentPathForDisplay.at(-1) ?? currentPath.at(-1) ?? null);
   const usesWindowBack = useMobileWindowPage(folderTitle, goUp, currentPath.join("/"));
+  // Escape, and Android Back (which sends it to the open overlay), closes the
+  // Locations sheet first, without touching the selection or search below.
+  useEffect(() => {
+    if (!showLocations) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setShowLocations(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [showLocations]);
   return (
     <div
       ref={rootRef}
@@ -217,7 +230,7 @@ export function FileManagerView({
         dispatch({ type: "HIDE_BACKGROUND_CONTEXT_MENU" });
       }}
     >
-      {showLocations && <button type="button" aria-label="Close locations" tabIndex={-1} onClick={() => setShowLocations(false)} className="files-locations-scrim absolute inset-0 z-40 hidden bg-black/20 handheld:block" />}
+      {showLocations && <button type="button" aria-label="Close locations" tabIndex={-1} onClick={() => setShowLocations(false)} data-mobile-overlay="" className="files-locations-scrim absolute inset-0 z-40 hidden bg-black/20 handheld:block" />}
       <div id="file-locations" data-open={showLocations || undefined} className={`files-sidebar-slot ${showLocations ? "flex handheld:flex" : "hidden handheld:hidden"} absolute inset-y-0 left-0 z-50 max-w-[85%] md:static md:flex md:max-w-none handheld:absolute handheld:max-w-[85%]`}>
       <FileManagerSidebar
         currentPath={currentPath}

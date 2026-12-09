@@ -267,7 +267,7 @@ export function SpringboardDock({ openIds, onSelect, vertical = false }: DockPro
         return (
           <button key={id} type="button" aria-label={open ? `${label}, open` : label} onClick={() => onSelect(id)} className="springboard-dock-item">
             <span className="springboard-tile squircle-tile">
-              <OsIcon src={APP_ICONS[id]} alt="" className="size-[80%] object-contain" fallback={<Icon className="size-[60%] text-foreground" />} />
+              <OsIcon src={APP_ICONS[id]} alt="" className="size-[80%] object-contain" fallback={<Icon className="size-[60%] text-zinc-700" />} />
             </span>
             <span aria-hidden="true" className={`springboard-open-mark ${open ? "" : "invisible"}`} />
           </button>
