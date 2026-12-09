@@ -107,20 +107,8 @@ export function FileManagerMobileBar({
     const onPointerDown = (event: PointerEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Consumed here, so closing the menu (or Android Back, which sends
-      // Escape) leaves the selection and search underneath unchanged.
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setMenuOpen(false);
-    };
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [menuOpen]);
 
   const run = (action: () => void) => () => {
@@ -176,7 +164,20 @@ export function FileManagerMobileBar({
       {!localControls ? null : selecting ? (
         <button type="button" onClick={onToggleSelecting} className="files-bar-text">Done</button>
       ) : (
-        <div ref={menuRef} className="relative">
+        <div
+          ref={menuRef}
+          className="relative"
+          // Escape from inside the menu, or Android Back (sent to the menu
+          // when it is the top overlay), closes only the menu: stopping it
+          // here keeps the selection and search underneath unchanged, and a
+          // dialog above the menu still gets its own Escape.
+          onKeyDown={(event) => {
+            if (!menuOpen || event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setMenuOpen(false);
+          }}
+        >
           <button
             type="button"
             aria-label="More"

@@ -22,11 +22,19 @@ describe("FileManager navigation", () => {
     const search = screen.getByRole("textbox", { name: "Search files" });
     fireEvent.change(search, { target: { value: "notes" } });
     fireEvent.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.getByRole("menu")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Locations" }));
-    fireEvent.keyDown(window, { key: "Escape" });
+    // Another layer above Files keeps its own Escape.
+    const dialog = document.createElement("div");
+    const dialogEscape = vi.fn((event: KeyboardEvent) => event.stopPropagation());
+    dialog.addEventListener("keydown", dialogEscape);
+    document.body.appendChild(dialog);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialogEscape).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Close locations", expanded: true })).toBeTruthy();
+    dialog.remove();
+    fireEvent.keyDown(screen.getAllByRole("button", { name: "Close locations" })[0], { key: "Escape" });
     expect(screen.getByRole("button", { name: "Locations" }).getAttribute("aria-expanded")).toBe("false");
     expect((screen.getByRole("textbox", { name: "Search files" }) as HTMLInputElement).value).toBe("notes");
   });
