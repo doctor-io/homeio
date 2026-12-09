@@ -591,8 +591,11 @@
 
   .springboard-ring {
     display: grid;
-    width: 2.75rem;
-    height: 2.75rem;
+    /* Three rings share the widget's width: shrink on a narrow phone rather
+       than overflow the glass. */
+    width: min(2.75rem, 100%);
+    height: auto;
+    aspect-ratio: 1;
     place-items: center;
     border-radius: 999px;
   }
@@ -605,7 +608,7 @@
     border-radius: 999px;
     background: rgb(24 20 24 / 0.78);
     color: #fff;
-    font-size: 0.6875rem;
+    font-size: clamp(0.5625rem, 2.6vw, 0.6875rem);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -1566,6 +1569,21 @@ html[data-vt="page-prev"]::view-transition-new(app-page) { animation: vt-page-in
   padding-block-end: var(--keyboard-inset, 0px);
 }
 
+/* Dialogs and sheets are portaled outside the window, and the WebView no
+   longer resizes for the keyboard: centre dialogs in the space above it, and
+   sit sheets on top of it, so their footer and buttons stay reachable. */
+:root[data-keyboard-open] {
+  --mobile-dialog-center: calc((100dvh - var(--keyboard-inset, 0px) + var(--mobile-safe-top)) / 2);
+  --mobile-dialog-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--mobile-safe-top) - 16px);
+}
+
+[data-keyboard-open] [data-mobile-sheet] {
+  bottom: var(--keyboard-inset, 0px) !important;
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--mobile-safe-top) - 8px) !important;
+  padding-bottom: 0.75rem !important;
+  overflow-y: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .springboard-ring,
   .springboard-meter,
@@ -1573,8 +1591,18 @@ html[data-vt="page-prev"]::view-transition-new(app-page) { animation: vt-page-in
   .springboard-dock-item .springboard-tile,
   .springboard > :not(.springboard-wallpaper),
   .mobile-window-header-large,
-  .mobile-window-header-large .mobile-large-title {
+  .mobile-window-header-large .mobile-large-title,
+  .springboard-round,
+  .mobile-close > span,
+  .launcher-toolbar button {
     transition: none;
+  }
+
+  /* No spring "press" on the round controls either: the state still shows
+     through the background colour. */
+  .springboard-round:active,
+  .launcher-toolbar button:active {
+    transform: none;
   }
 
   .springboard-widget,

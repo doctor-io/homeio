@@ -48,7 +48,7 @@ import { SystemWidgets } from "@/modules/system/components/system-widgets";
 import { UpdateReminder } from "@/modules/system/components/update-reminder";
 import { connectNativeShell, haptic, keepScreenOn, setStatusBarContent } from "@/lib/client/native";
 import { withViewTransition } from "@/lib/client/motion";
-import { focusManager } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -92,6 +92,17 @@ const SETTINGS_SEARCH_SECTIONS = [
   { id: "appearance", label: "Appearance" },
   { id: "power", label: "Power" },
 ] as const;
+
+/**
+ * The open Radix layer on top (dialog, alert, sheet or menu), if any. Radix
+ * closes it on an Escape keydown, which is what Android Back should do.
+ */
+function topmostDismissableLayer(): HTMLElement | null {
+  const layers = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]',
+  );
+  return layers.length > 0 ? (layers[layers.length - 1] ?? null) : null;
+}
 
 export function DesktopShell() {
   return (
@@ -345,14 +356,23 @@ function DesktopShellInner() {
   // The platform around the handheld shell: Android back closes the screen on
   // top, coming back to the app refreshes live data, the status bar text
   // follows what is under it, and the Terminal keeps the screen awake.
-  const nativeState = useRef({ focusedWindow, closeWindow });
+  const queryClient = useQueryClient();
+  const nativeState = useRef({ focusedWindow, closeWindow, queryClient });
   useEffect(() => {
-    nativeState.current = { focusedWindow, closeWindow };
-  }, [focusedWindow, closeWindow]);
+    nativeState.current = { focusedWindow, closeWindow, queryClient };
+  }, [focusedWindow, closeWindow, queryClient]);
   useEffect(() => {
     if (!isMobile) return;
     return connectNativeShell({
       onBack: () => {
+        // An open dialog, sheet or menu is on top of everything: Back
+        // dismisses it first (as Escape does), so a draft is not lost with
+        // the tool under it.
+        const layer = topmostDismissableLayer();
+        if (layer) {
+          layer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          return true;
+        }
         const { focusedWindow: top, closeWindow: close } = nativeState.current;
         if (!top) return false;
         // A tool inside a folder or section goes back one level first.
@@ -360,11 +380,10 @@ function DesktopShellInner() {
         if (!stepped) close(top);
         return true;
       },
-      // Treat a return to the app like a window refocus, which refetches the
-      // live data on screen.
+      // Coming back from the background: everything on screen may be
+      // stale, whatever its staleTime, so refetch the active queries.
       onResume: () => {
-        focusManager.setFocused(false);
-        focusManager.setFocused(undefined);
+        void nativeState.current.queryClient.invalidateQueries({ refetchType: "active" });
       },
     });
   }, [isMobile]);

@@ -159,9 +159,9 @@ export function ServerWidget({ onOpen }: { onOpen: () => void }) {
         </span>
       </span>
       {details && <span className="springboard-widget-detail">{details}</span>}
-      <span className="mt-auto flex justify-around gap-1">
+      <span className="mt-auto grid grid-cols-3 gap-1">
         {metrics.map((metric) => (
-          <span key={metric.id} className="flex flex-col items-center gap-1">
+          <span key={metric.id} className="flex min-w-0 flex-col items-center gap-1">
             <span
               aria-hidden="true"
               className="springboard-ring"

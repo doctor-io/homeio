@@ -1,7 +1,14 @@
 /* @vitest-environment jsdom */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+import { createTestQueryClient } from "@/test/query-client-wrapper";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopShell } from "@/modules/shell/components/desktop-shell";
+
+function render(ui: ReactElement) {
+  return rtlRender(<QueryClientProvider client={createTestQueryClient()}>{ui}</QueryClientProvider>);
+}
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("@/hooks/useCurrentUser", () => ({ useCurrentUser: () => ({ data: { username: "test" }, isLoading: false, isError: false }), CurrentUserError: class extends Error {} }));
@@ -121,5 +128,57 @@ describe("responsive shell", () => {
     expect(screen.getByText("Installed apps")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Minimize window" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
+  });
+});
+
+describe("native shell bridge", () => {
+  function stubCapacitor() {
+    const handlers: Record<string, (state?: { isActive: boolean }) => void> = {};
+    const minimizeApp = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("Capacitor", {
+      Plugins: {
+        App: {
+          addListener: (name: string, callback: (state?: { isActive: boolean }) => void) => {
+            handlers[name] = callback;
+            return { remove: vi.fn() };
+          },
+          minimizeApp,
+        },
+      },
+    });
+    return { handlers, minimizeApp };
+  }
+
+  it("lets Android Back dismiss an open dialog before the tool under it", () => {
+    mobile = true;
+    const { handlers } = stubCapacitor();
+    render(<DesktopShell />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Dock" })).getByRole("button", { name: "Settings" }));
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("data-state", "open");
+    const escapes = vi.fn();
+    dialog.addEventListener("keydown", (event) => { if (event.key === "Escape") escapes(); });
+    document.body.appendChild(dialog);
+
+    act(() => { handlers.backButton?.(); });
+    expect(escapes).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+
+    dialog.remove();
+    act(() => { handlers.backButton?.(); });
+    expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
+  });
+
+  it("refetches the active queries when the app comes back", () => {
+    mobile = true;
+    const { handlers } = stubCapacitor();
+    const client = createTestQueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    rtlRender(<QueryClientProvider client={client}><DesktopShell /></QueryClientProvider>);
+
+    act(() => { handlers.appStateChange?.({ isActive: true }); });
+    expect(invalidate).toHaveBeenCalledWith({ refetchType: "active" });
   });
 });
