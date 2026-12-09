@@ -334,8 +334,10 @@
     min-height: calc(var(--mobile-safe-top) + max(48px, var(--mobile-touch-target) + 4px));
     padding-block-start: var(--mobile-safe-top);
     padding-inline: calc(var(--mobile-safe-left) + var(--mobile-gutter) - 8px) calc(var(--mobile-window-end-padding, var(--mobile-safe-right)) + var(--mobile-gutter));
-    background: var(--mobile-panel);
-    box-shadow: inset 0 1px rgb(255 255 255 / 0.12);
+    /* Same surface as the window, up through the status bar: the safe area
+       is only spacing, never a band of another colour. */
+    background: var(--mobile-canvas);
+    box-shadow: inset 0 -0.5px var(--mobile-divider);
   }
 
   .mobile-close {
@@ -1839,4 +1841,27 @@ html[data-handheld] body {
 
 @media (prefers-reduced-motion: reduce) {
   #file-locations[data-open] .files-sidebar { animation: none; }
+}
+
+/* Continuous corners inside the tools on phones and tablets, like Home.
+   Where the browser draws them (Chromium), radii grow to keep the same
+   visual size, since a squircle of radius r reads like a circle of ~0.62r.
+   WebKit keeps ordinary corners, as Home's containers do there. */
+@supports (corner-shape: squircle) {
+  html[data-handheld] .mobile-window,
+  html[data-handheld] [role="dialog"],
+  html[data-handheld] [role="alertdialog"] {
+    --radius: 1.375rem;
+    --radius-2xl: 1.625rem;
+    --radius-3xl: 2.375rem;
+  }
+
+  html[data-handheld] .mobile-window :is([class*="rounded"]:not([class*="rounded-full"]), .mobile-list-group, .files-list, .ios-menu),
+  html[data-handheld] :is([role="dialog"], [role="alertdialog"], [role="dialog"] [class*="rounded"]:not([class*="rounded-full"])) {
+    corner-shape: squircle;
+  }
+
+  html[data-handheld] .mobile-window .files-list {
+    border-radius: 1.25rem;
+  }
 }

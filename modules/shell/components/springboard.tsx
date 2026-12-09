@@ -344,6 +344,13 @@ export function SpringboardWallpaper({ url }: { url: string | null }) {
     const root = document.documentElement;
     const previousBackground = root.style.backgroundColor;
     const previousBodyBackground = document.body.style.backgroundColor;
+    const previousBodyImage = document.body.style.background;
+    // The wallpaper itself also paints the page background, so anything the
+    // browser shows around the app (safe areas, toolbars, overscroll) is the
+    // picture and not a flat strip.
+    document.body.style.backgroundImage = `url('${url}')`;
+    document.body.style.backgroundSize = "cover";
+    document.body.style.backgroundPosition = "center";
     let cancelled = false;
     const image = new Image();
     image.crossOrigin = "anonymous";
@@ -363,6 +370,7 @@ export function SpringboardWallpaper({ url }: { url: string | null }) {
       cancelled = true;
       metas.forEach((meta, index) => { meta.content = previous[index]; });
       root.style.backgroundColor = previousBackground;
+      document.body.style.background = previousBodyImage;
       document.body.style.backgroundColor = previousBodyBackground;
     };
   }, [url]);
