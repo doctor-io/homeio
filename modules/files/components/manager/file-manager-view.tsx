@@ -206,7 +206,7 @@ export function FileManagerView({
   const [selectingFiles, setSelectingFiles] = useState(false);
   const goUp = useCallback(() => dispatch({ type: "NAVIGATE_UP" }), [dispatch]);
   const folderTitle = activeDriveConnection ? null : (currentPathForDisplay.at(-1) ?? currentPath.at(-1) ?? null);
-  const usesWindowBack = useMobileWindowPage(folderTitle, goUp);
+  const usesWindowBack = useMobileWindowPage(folderTitle, goUp, currentPath.join("/"));
   return (
     <div
       ref={rootRef}

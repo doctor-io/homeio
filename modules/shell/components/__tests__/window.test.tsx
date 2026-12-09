@@ -27,6 +27,19 @@ describe("Window", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("keeps stepping back through folders that share a name", () => {
+    function Files() {
+      const [path, setPath] = useState(["foo", "foo"]);
+      const up = useCallback(() => setPath((current) => current.slice(0, -1)), []);
+      useMobileWindowPage(path.at(-1) ?? null, up, path.join("/"));
+      return <div>{`Path /${path.join("/")}`}</div>;
+    }
+
+    const { rerender } = render(<Window mobile mobileRoot mobileResetRequest={0} title="Files" onClose={vi.fn()}><Files /></Window>);
+    rerender(<Window mobile mobileRoot mobileResetRequest={1} title="Files" onClose={vi.fn()}><Files /></Window>);
+    expect(screen.getByText("Path /")).toBeTruthy();
+  });
+
   it("returns from a child page without closing the mobile window", () => {
     const onClose = vi.fn();
     function Store() {
