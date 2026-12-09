@@ -15,6 +15,10 @@ const MAX_SAMPLE_GAP_MS = 60_000;
 const WARMUP_MS = 500;
 /** Readings closer than this are served from the last result. */
 const REUSE_MS = 1_000;
+/** A process can exec, rename itself, change user or move cgroup: re-read its details this often. */
+const DETAILS_TTL_MS = 30_000;
+/** PF_KTHREAD in the flags field of /proc/<pid>/stat. */
+const PF_KTHREAD = 0x00200000;
 
 export type ProcStat = {
   pid: number;
@@ -27,6 +31,8 @@ export type ProcStat = {
   /** Start time after boot, in clock ticks; with pid it names one process for good. */
   startTicks: number;
   rssPages: number;
+  /** A kernel thread (PF_KTHREAD), whatever its pid inside a namespace. */
+  kernelThread: boolean;
 };
 
 /**
@@ -44,6 +50,7 @@ export function parseProcStat(text: string): ProcStat | null {
   const field = (n: number) => Number(rest[n - 3]);
   const values = {
     ppid: field(4),
+    flags: field(9),
     utime: field(14),
     stime: field(15),
     threads: field(20),
@@ -61,6 +68,8 @@ export function parseProcStat(text: string): ProcStat | null {
     threads: values.threads,
     startTicks: values.startTicks,
     rssPages: Math.max(0, values.rssPages),
+    // flags is an unsigned 32-bit value; bitwise ops in JS are 32-bit signed.
+    kernelThread: (values.flags & PF_KTHREAD) !== 0,
   };
 }
 
@@ -161,8 +170,7 @@ export function buildProcessList(input: {
       memoryPercent:
         memoryTotalBytes > 0 ? Math.round((memoryBytes / memoryTotalBytes) * 10_000) / 100 : 0,
       containerId: info?.containerId ?? null,
-      // Kernel threads are children of kthreadd (pid 2) and have no command line.
-      kernelThread: s.pid === 2 || s.ppid === 2,
+      kernelThread: s.kernelThread,
     };
   });
 
@@ -179,6 +187,15 @@ export function buildProcessList(input: {
   totals.cpuPercent = Math.min(100, Math.round(totals.cpuPercent * 100) / 100);
 
   return { processes, totals };
+}
+
+/**
+ * Whether the list is limited to Homeio's own container. Kernel threads are
+ * visible only from the host's PID namespace, so a container that shares it
+ * (`pid: host`) sees them and is not limited.
+ */
+export function seesOnlyItsContainer(inContainer: boolean, stats: ProcStat[]): boolean {
+  return inContainer && !stats.some((s) => s.kernelThread);
 }
 
 // ── Reading /proc ─────────────────────────────────────────────────────────────
@@ -213,9 +230,9 @@ async function readSample(): Promise<ProcSample | null> {
   return { at: Date.now(), totalCpuTicks, stats: stats.filter((s): s is ProcStat => s !== null) };
 }
 
-type DetailsCacheEntry = ProcessDetails & { startTicks: number };
+type DetailsCacheEntry = ProcessDetails & { startTicks: number; readAt: number };
 
-/** Command line, owner and container never change for a process, so each is read once. */
+/** Command line, owner and container rarely change, so each is re-read only every DETAILS_TTL_MS. */
 const detailsCache = new Map<number, DetailsCacheEntry>();
 
 async function readDetails(stats: ProcStat[]): Promise<Map<number, ProcessDetails>> {
@@ -225,7 +242,7 @@ async function readDetails(stats: ProcStat[]): Promise<Map<number, ProcessDetail
   await Promise.all(
     stats.map(async (s) => {
       const cached = detailsCache.get(s.pid);
-      if (cached && cached.startTicks === s.startTicks) return;
+      if (cached && cached.startTicks === s.startTicks && Date.now() - cached.readAt < DETAILS_TTL_MS) return;
       const [cmdline, cgroup, owner] = await Promise.all([
         readText(`${PROC}/${s.pid}/cmdline`),
         readText(`${PROC}/${s.pid}/cgroup`),
@@ -233,6 +250,7 @@ async function readDetails(stats: ProcStat[]): Promise<Map<number, ProcessDetail
       ]);
       detailsCache.set(s.pid, {
         startTicks: s.startTicks,
+        readAt: Date.now(),
         command: cmdline ? formatCommandLine(cmdline) : "",
         uid: owner?.uid ?? -1,
         containerId: cgroup ? parseContainerId(cgroup) : null,
@@ -314,7 +332,7 @@ async function collect(): Promise<ProcessListResponse> {
   return {
     available: true,
     unavailableReason: null,
-    inContainer: isContainerRuntime(),
+    inContainer: seesOnlyItsContainer(isContainerRuntime(), current.stats),
     sampledAt: new Date(current.at).toISOString(),
     cpuCount: os.cpus().length,
     memoryTotalBytes,

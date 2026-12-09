@@ -7,18 +7,19 @@ import {
   parsePasswd,
   parseProcStat,
   parseTotalCpuTicks,
+  seesOnlyItsContainer,
   type ProcStat,
 } from "@/lib/server/modules/system/process-monitor";
 
 // Field 3 onward of a real /proc/<pid>/stat line, with utime 100, stime 50,
 // 4 threads, start time 5000 and 250 resident pages.
-function statLine(pid: number, name: string, overrides: { state?: string; ppid?: number; utime?: number; stime?: number; start?: number } = {}) {
-  const { state = "S", ppid = 1, utime = 100, stime = 50, start = 5000 } = overrides;
-  return `${pid} (${name}) ${state} ${ppid} ${pid} ${pid} 0 -1 4194560 2000 0 10 0 ${utime} ${stime} 0 0 20 0 4 0 ${start} 104857600 250 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 2 0 0 0 0 0`;
+function statLine(pid: number, name: string, overrides: { state?: string; ppid?: number; utime?: number; stime?: number; start?: number; flags?: number } = {}) {
+  const { state = "S", ppid = 1, utime = 100, stime = 50, start = 5000, flags = 4194560 } = overrides;
+  return `${pid} (${name}) ${state} ${ppid} ${pid} ${pid} 0 -1 ${flags} 2000 0 10 0 ${utime} ${stime} 0 0 20 0 4 0 ${start} 104857600 250 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 2 0 0 0 0 0`;
 }
 
 function proc(pid: number, overrides: Partial<ProcStat> = {}): ProcStat {
-  return { pid, name: `p${pid}`, state: "S", ppid: 1, cpuTicks: 0, threads: 1, startTicks: 100, rssPages: 0, ...overrides };
+  return { pid, name: `p${pid}`, state: "S", ppid: 1, cpuTicks: 0, threads: 1, startTicks: 100, rssPages: 0, kernelThread: false, ...overrides };
 }
 
 describe("process monitor parsing", () => {
@@ -32,7 +33,21 @@ describe("process monitor parsing", () => {
       threads: 4,
       startTicks: 5000,
       rssPages: 250,
+      kernelThread: false,
     });
+  });
+
+  it("tells kernel threads by PF_KTHREAD, not by pid", () => {
+    // kthreadd's real flags: PF_KTHREAD | PF_NOFREEZE | PF_FORKNOEXEC.
+    expect(parseProcStat(statLine(2, "kthreadd", { ppid: 0, flags: 2129984 }))?.kernelThread).toBe(true);
+    // pid 2 inside a container is an ordinary process.
+    expect(parseProcStat(statLine(2, "node", { ppid: 1 }))?.kernelThread).toBe(false);
+  });
+
+  it("knows the list is limited only when no kernel thread is visible", () => {
+    expect(seesOnlyItsContainer(true, [proc(1), proc(2)])).toBe(true);
+    expect(seesOnlyItsContainer(true, [proc(1), proc(2, { kernelThread: true })])).toBe(false);
+    expect(seesOnlyItsContainer(false, [proc(1)])).toBe(false);
   });
 
   it("keeps a name with spaces and parentheses whole", () => {
@@ -126,7 +141,7 @@ describe("buildProcessList", () => {
     const { processes } = buildProcessList({
       ...base,
       previous: null,
-      current: { at: 0, totalCpuTicks: 1000, stats: [proc(2, { ppid: 0, cpuTicks: 50 }), proc(30, { ppid: 2 })] },
+      current: { at: 0, totalCpuTicks: 1000, stats: [proc(2, { ppid: 0, cpuTicks: 50, kernelThread: true }), proc(30, { ppid: 2, kernelThread: true })] },
     });
 
     expect(processes.map((p) => p.cpuPercent)).toEqual([0, 0]);
