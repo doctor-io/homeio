@@ -2,6 +2,7 @@
 
 import { FileManagerSidebar, FileManagerStatusBar, FileManagerToolbar, type FileManagerSidebarItem, type FileManagerSidebarSection, type RemovableSidebarItem, type CloudSidebarItem } from "@/modules/files/components/file-manager-chrome";
 import { FileManagerFileArea } from "@/modules/files/components/content/file-manager-content";
+import { FileManagerMobileBar } from "@/modules/files/components/chrome/file-manager-mobile-bar";
 import { FILES_PANEL_SHELL } from "@/modules/files/components/file-manager-surface";
 import { FileManagerDialogLayer } from "@/modules/files/components/manager/file-manager-dialog-layer";
 import { validateEntryName } from "@/modules/files/components/manager/file-manager-derived";
@@ -210,22 +211,14 @@ export function FileManagerView({
   return (
     <div
       ref={rootRef}
-      className="relative flex h-full min-h-0 min-w-0 flex-col md:flex-row handheld:flex-col"
+      className="files-root relative flex h-full min-h-0 min-w-0 flex-row"
       onClick={() => {
         dispatch({ type: "HIDE_CONTEXT_MENU" });
         dispatch({ type: "HIDE_BACKGROUND_CONTEXT_MENU" });
       }}
     >
-      <div className="flex shrink-0 items-center gap-1 px-[var(--mobile-gutter)] pt-1 md:hidden handheld:flex">
-        <button type="button" onClick={() => setShowLocations((shown) => !shown)} aria-expanded={showLocations} aria-controls="file-locations" className="min-h-[var(--mobile-touch-target)] rounded-lg px-2.5 text-sm font-medium text-[var(--mobile-accent-text)] focus-visible:outline-2 focus-visible:outline-primary active:bg-primary/15">{showLocations ? "Close locations" : "Locations"}</button>
-        {!activeDriveConnection && !isTrashView && !isStarredView && <button type="button" onClick={onPositionBackgroundContextMenu} className="min-h-[var(--mobile-touch-target)] rounded-lg px-2.5 text-sm font-medium text-[var(--mobile-accent-text)] focus-visible:outline-2 focus-visible:outline-primary active:bg-primary/15">New / Paste</button>}
-        {!activeDriveConnection && !showLocations && (sortedEntries.length > 0 || selectingFiles) && (
-          <button type="button" aria-label={selectingFiles ? "Done selecting" : "Select"} aria-pressed={selectingFiles} onClick={() => setSelectingFiles((value) => !value)} className="ml-auto min-h-[var(--mobile-touch-target)] min-w-[var(--mobile-touch-target)] shrink-0 rounded-lg px-2 text-sm font-medium text-[var(--mobile-accent-text)] active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary">
-            {selectingFiles ? "Done" : "Select"}
-          </button>
-        )}
-      </div>
-      <div id="file-locations" className={`${showLocations ? "flex handheld:flex" : "hidden handheld:hidden"} absolute inset-y-12 left-0 z-50 max-w-[85%] md:static md:flex md:max-w-none handheld:absolute handheld:max-w-[85%]`}>
+      {showLocations && <button type="button" aria-label="Close locations" tabIndex={-1} onClick={() => setShowLocations(false)} className="files-locations-scrim absolute inset-0 z-40 hidden bg-black/20 handheld:block" />}
+      <div id="file-locations" data-open={showLocations || undefined} className={`files-sidebar-slot ${showLocations ? "flex handheld:flex" : "hidden handheld:hidden"} absolute inset-y-0 left-0 z-50 max-w-[85%] md:static md:flex md:max-w-none handheld:absolute handheld:max-w-[85%]`}>
       <FileManagerSidebar
         currentPath={currentPath}
         isSharedView={isSharedView}
@@ -244,6 +237,39 @@ export function FileManagerView({
         onEjectDrive={onEjectDrive}
       />
       </div>
+      <div className="files-main flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="hidden shrink-0 handheld:block">
+        <FileManagerMobileBar
+          canCreate={!activeDriveConnection && !isTrashView && !isStarredView}
+          canEmptyTrash={!isEmptyingTrash && !emptyTrashPending && currentEntriesCount > 0}
+          canSelect={!activeDriveConnection && sortedEntries.length > 0}
+          globalSearch={globalSearch}
+          globalSearchIsFetching={globalSearchIsFetching}
+          includeHidden={includeHidden}
+          isTrashView={isTrashView}
+          locationsOpen={showLocations}
+          pasteDisabled={!clipboardState || isTrashView || pastePending}
+          searchQuery={searchQuery}
+          selecting={selectingFiles}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          uploadPending={uploadPending}
+          viewMode={viewMode}
+          onEmptyTrash={actions.handleEmptyTrash}
+          onNewFile={() => dispatch({ type: "OPEN_CREATE_ENTRY_DIALOG", kind: "file" })}
+          onNewFolder={() => dispatch({ type: "OPEN_CREATE_ENTRY_DIALOG", kind: "folder" })}
+          onPaste={() => void actions.handlePasteToDestination(toFilePath(currentPath))}
+          onSearchQueryChange={(query) => dispatch({ type: "SET_SEARCH_QUERY", query })}
+          onSetSortBy={(by) => dispatch({ type: "SET_SORT_BY", by })}
+          onSetViewMode={(mode) => dispatch({ type: "SET_VIEW_MODE", mode })}
+          onToggleGlobalSearch={() => dispatch({ type: "TOGGLE_GLOBAL_SEARCH" })}
+          onToggleIncludeHidden={() => dispatch({ type: "TOGGLE_INCLUDE_HIDDEN" })}
+          onToggleLocations={() => setShowLocations((shown) => !shown)}
+          onToggleSelecting={() => setSelectingFiles((value) => !value)}
+          onToggleSortDir={() => dispatch({ type: "TOGGLE_SORT_DIR" })}
+          onUpload={(files) => void actions.handleUploadFiles(files)}
+        />
+      </div>
       {activeDriveConnection ? (
         <div className={`mx-4 mb-2 mt-2 min-w-0 flex-1 overflow-hidden max-[360px]:mx-3 md:m-2 handheld:mx-[var(--mobile-gutter)] ${FILES_PANEL_SHELL}`}>
           <GoogleDrivePanel
@@ -252,7 +278,7 @@ export function FileManagerView({
           />
         </div>
       ) : (
-      <div className={`mx-4 mb-2 mt-2 flex min-h-0 min-w-0 flex-1 flex-col max-[360px]:mx-3 md:m-2 handheld:@container/mobile-files handheld:mx-[var(--mobile-gutter)] handheld:mt-0 ${FILES_PANEL_SHELL}`}>
+      <div className={`files-panel mx-4 mb-2 mt-2 flex min-h-0 min-w-0 flex-1 flex-col max-[360px]:mx-3 md:m-2 handheld:@container/mobile-files handheld:mx-[var(--mobile-gutter)] handheld:mt-0 ${FILES_PANEL_SHELL}`}>
         <FileManagerToolbar
           canNavigateUp={currentPath.length > 0}
           hasWindowBack={usesWindowBack}
@@ -371,6 +397,7 @@ export function FileManagerView({
         />
       </div>
       )}
+      </div>
       <FileManagerDialogLayer
         active={keyboardEnabled}
         clipboardState={clipboardState}

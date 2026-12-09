@@ -85,7 +85,7 @@ export function FileManagerSidebar({
   }, [addMenuOpen]);
 
   return (
-    <aside className={cn("m-2 flex w-60 shrink-0 flex-col handheld:bg-[var(--mobile-panel)] handheld:backdrop-blur-none", FILES_PANEL_SHELL)}>
+    <aside className={cn("files-sidebar m-2 flex w-60 shrink-0 flex-col handheld:bg-[var(--mobile-panel)] handheld:backdrop-blur-none", FILES_PANEL_SHELL)}>
       <div className="flex-1 overflow-y-auto px-3 py-3.5">
         {sidebarSections.map((section) => {
           const isCloud = section.title === "Cloud";
@@ -95,7 +95,7 @@ export function FileManagerSidebar({
           return (
             <div key={section.title} className="mb-3">
               <div className="mb-1.5 flex items-center justify-between px-3">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/65">
+                <span className="text-[11px] font-semibold text-muted-foreground/75">
                   {section.title}
                 </span>
                 {section.title === "Locations" && !isDemoMode && (
@@ -161,7 +161,7 @@ export function FileManagerSidebar({
                       className={cn(
                         "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
                         isActive
-                          ? "bg-primary/15 text-foreground"
+                          ? "bg-foreground/[0.08] text-foreground"
                           : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
                       )}
                     >
@@ -175,7 +175,7 @@ export function FileManagerSidebar({
 
                 {section.title === "Locations" && removableItems.length > 0 && (
                   <>
-                    <div className="mb-1 mt-2.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/55">
+                    <div className="mb-1 mt-2.5 px-3 text-[11px] font-semibold text-muted-foreground/70">
                       Removable
                     </div>
                     {removableItems.map((item) => {
@@ -187,7 +187,7 @@ export function FileManagerSidebar({
                             className={cn(
                               "flex flex-1 items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
                               isActive
-                                ? "bg-primary/15 text-foreground"
+                                ? "bg-foreground/[0.08] text-foreground"
                                 : item.isMounted
                                   ? "text-muted-foreground hover:bg-background/50 hover:text-foreground"
                                   : "text-muted-foreground/40 hover:text-muted-foreground",
@@ -228,7 +228,7 @@ export function FileManagerSidebar({
             className={cn(
               "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
               isSharedView
-                ? "bg-primary/15 text-foreground"
+                ? "bg-foreground/[0.08] text-foreground"
                 : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
             )}
           >
@@ -244,7 +244,7 @@ export function FileManagerSidebar({
             className={cn(
               "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
               isTrashView
-                ? "bg-primary/15 text-foreground"
+                ? "bg-foreground/[0.08] text-foreground"
                 : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
             )}
           >

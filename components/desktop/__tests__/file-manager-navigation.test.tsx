@@ -114,12 +114,13 @@ describe("FileManager navigation", () => {
 
     try {
       await renderFileManager();
-      fireEvent.click(screen.getByRole("button", { name: "Search everywhere" }));
+      fireEvent.click(screen.getAllByRole("button", { name: "Search everywhere" })[0]);
       fireEvent.change(screen.getByRole("textbox", { name: "Search files" }), { target: { value: "notes" } });
       const secondNotes = await screen.findByRole("button", { name: "notes.txt, B" });
       const firstNotes = screen.getByRole("button", { name: "notes.txt, A" });
       const thirdNotes = screen.getByRole("button", { name: "notes.txt, C" });
       expect(secondNotes.textContent).toContain("B");
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
       fireEvent.click(screen.getByRole("button", { name: "Select" }));
       fireEvent.click(secondNotes);
       expect(firstNotes.getAttribute("aria-pressed")).toBe("false");

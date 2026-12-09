@@ -1,6 +1,8 @@
 "use client";
 
 import { Loader2, Star } from "@/components/icons/platform-icons";
+import { CheckmarkCircle24Filled, Circle24Regular, MoreHorizontal24Filled } from "@fluentui/react-icons";
+import { haptic } from "@/lib/client/native";
 import { cn } from "@/lib/utils";
 import { buildAssetUrl } from "@/modules/files/hooks/files-api";
 import {
@@ -97,6 +99,60 @@ function GridThumbnail({ entry }: { entry: FileEntry }) {
   );
 }
 
+
+const TOUCH_QUERY = "(width < 48rem), (pointer: coarse) and (hover: none)";
+const LONG_PRESS_MS = 500;
+
+/** Long press opens the entry's menu on touch, as iOS Safari sends no contextmenu. */
+function useLongPress(onLongPress: (event: MouseEvent, entry: FileEntry) => void) {
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  const clear = () => {
+    if (press.current) window.clearTimeout(press.current.timer);
+  };
+  useEffect(() => clear, []);
+  return (entry: FileEntry) => ({
+    onTouchStart: (event: React.TouchEvent) => {
+      clear();
+      const touch = event.touches[0];
+      if (!touch || event.touches.length > 1) return;
+      const state = { x: touch.clientX, y: touch.clientY, fired: false, timer: 0 };
+      state.timer = window.setTimeout(() => {
+        state.fired = true;
+        haptic("medium");
+        const synthetic = { clientX: state.x, clientY: state.y, preventDefault() {}, stopPropagation() {} } as unknown as MouseEvent;
+        onLongPress(synthetic, entry);
+      }, LONG_PRESS_MS);
+      press.current = state;
+    },
+    onTouchMove: (event: React.TouchEvent) => {
+      const touch = event.touches[0];
+      if (press.current && touch && Math.hypot(touch.clientX - press.current.x, touch.clientY - press.current.y) > 10) clear();
+    },
+    onTouchEnd: (event: React.TouchEvent) => {
+      clear();
+      if (press.current?.fired) event.preventDefault();
+    },
+    onTouchCancel: clear,
+    consumeLongPress: () => {
+      const fired = press.current?.fired ?? false;
+      if (fired) press.current = null;
+      return fired;
+    },
+  });
+}
+
+function SelectionMark({ selected, className }: { selected: boolean; className?: string }) {
+  return selected ? (
+    <CheckmarkCircle24Filled aria-hidden="true" className={cn("files-select-mark text-primary", className)} />
+  ) : (
+    <Circle24Regular aria-hidden="true" className={cn("files-select-mark text-muted-foreground/60", className)} />
+  );
+}
+
+function entryMeta(entry: FileEntry) {
+  return [entry.type === "folder" ? null : entry.size, entry.modified].filter(Boolean).join(" · ");
+}
+
 function entryLocation(path: string) {
   const separator = path.lastIndexOf("/");
   return separator > 0 ? path.slice(0, separator) : "/";
@@ -125,30 +181,33 @@ export function FileGrid({
 }) {
   const [limit, sentinelRef] = useVirtualLimit(entries.length);
   const visible = entries.slice(0, limit);
+  const longPress = useLongPress(onEntryContextMenu);
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-0 md:grid-cols-4 md:gap-3 lg:grid-cols-5 handheld:grid-cols-1 handheld:gap-0 handheld:@lg/mobile-files:grid-cols-2 handheld:@lg/mobile-files:gap-x-3">
+      <div className="files-grid grid grid-cols-4 gap-3 lg:grid-cols-5 handheld:grid-cols-[repeat(auto-fill,minmax(6.25rem,1fr))] handheld:gap-x-1 handheld:gap-y-2">
         {visible.map((entry) => {
           const isImage = entry.type === "file" && IMAGE_EXTS.has((entry.ext ?? "").toLowerCase());
           const isSelected = selectedFiles.has(entry.path);
+          const { consumeLongPress, ...touch } = longPress(entry);
           return (
-            <div key={entry.path} className="flex min-w-0 items-center border-b border-[var(--mobile-divider)] md:block md:border-0 handheld:flex handheld:border-b">
+            <div key={entry.path} className="files-grid-item relative min-w-0">
             <button
               aria-label={showLocation ? `${entry.name}, ${entryLocation(entry.path)}` : entry.name}
               aria-pressed={selecting ? isSelected : undefined}
               title={showLocation ? entry.path : entry.name}
-              onClick={(event) => { if (window.matchMedia?.("(width < 48rem), (pointer: coarse) and (hover: none)").matches) { if (selecting) onToggleSelection(entry); else onOpenEntry(entry); } else onEntryClick(event, entry); }}
+              {...touch}
+              onClick={(event) => { if (consumeLongPress()) return; if (window.matchMedia?.(TOUCH_QUERY).matches) { if (selecting) onToggleSelection(entry); else onOpenEntry(entry); } else onEntryClick(event, entry); }}
               onDoubleClick={() => onOpenEntry(entry)}
               onContextMenu={(event) => onEntryContextMenu(event, entry)}
               className={cn(
-                "flex min-h-14 min-w-0 flex-1 cursor-pointer flex-row items-center gap-3 rounded-xl border p-2 text-left transition-colors md:w-full md:flex-col md:p-4 handheld:flex-row handheld:p-2",
+                "files-tile flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-xl border p-4 text-center transition-colors handheld:gap-1.5 handheld:border-0 handheld:px-1 handheld:py-2",
                 isSelected
                   ? "border-primary/30 bg-primary/15"
                   : "border-transparent hover:bg-background/50 active:bg-foreground/10",
               )}
             >
-              <div className="relative scale-75 md:scale-100 handheld:scale-75">
+              <div className="files-tile-icon relative">
                 {pendingEntryPath === entry.path ? (
                   <div className="flex size-14 items-center justify-center">
                     <Loader2 className="size-7 animate-spin text-primary" />
@@ -161,18 +220,18 @@ export function FileGrid({
                 {entry.starred && pendingEntryPath !== entry.path && (
                   <Star className="absolute -right-1 -top-1 size-3.5 fill-amber-400 text-amber-400" />
                 )}
+                {selecting && <SelectionMark selected={isSelected} className="absolute -bottom-1 -right-1.5 size-5 rounded-full bg-[var(--mobile-panel)] md:hidden handheld:block" />}
               </div>
-              <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5 md:w-full md:items-center handheld:items-start">
-                <span className="line-clamp-2 break-words text-sm font-medium leading-tight md:break-all handheld:break-words text-foreground md:text-center handheld:text-left">
+              <div className="flex w-full min-w-0 flex-col items-center gap-0.5">
+                <span className="line-clamp-2 w-full break-all text-sm font-medium leading-tight text-foreground handheld:break-words handheld:text-[13px] handheld:font-normal">
                   {entry.name}
                 </span>
-                <span className="max-w-full truncate font-mono text-xs text-muted-foreground md:hidden handheld:block">
-                  {showLocation ? entryLocation(entry.path) : [entry.type === "folder" ? "Folder" : entry.size, entry.modified].filter(Boolean).join(" · ")}
+                <span className="hidden w-full truncate text-[11px] leading-tight text-muted-foreground handheld:block">
+                  {showLocation ? entryLocation(entry.path) : entry.modified}
                 </span>
-                {entry.size && <span className="hidden text-2xs text-muted-foreground/60 md:block handheld:hidden">{entry.size}</span>}
+                {entry.size && <span className="w-full truncate text-2xs text-muted-foreground/60 handheld:text-[11px] handheld:leading-tight handheld:text-muted-foreground">{entry.size}</span>}
               </div>
             </button>
-            {selecting ? <span aria-hidden="true" className="px-4 text-primary md:hidden handheld:flex">{isSelected ? "✓" : "○"}</span> : <button type="button" onClick={(event) => onEntryContextMenu(event, entry)} aria-label={`Actions for ${entry.name}`} className="min-h-11 min-w-11 rounded-lg text-xl text-muted-foreground transition-colors hover:bg-foreground/10 active:bg-foreground/15 md:hidden handheld:inline-flex handheld:items-center handheld:justify-center">⋯</button>}
             </div>
           );
         })}
@@ -211,10 +270,11 @@ export function FileList({
 }) {
   const [limit, sentinelRef] = useVirtualLimit(entries.length);
   const visible = entries.slice(0, limit);
+  const longPress = useLongPress(onEntryContextMenu);
 
   return (
-    <div className="flex flex-col">
-      <div className="hidden items-center gap-3 border-b md:flex border-glass-border/60 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/50">
+    <div className="files-list flex flex-col">
+      <div className="files-list-header hidden items-center gap-3 border-b md:flex border-glass-border/60 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/50">
         <span className="min-w-0 flex-1">Name</span>
         {isTrashView && <span className="hidden w-48 text-right lg:block">Original Location</span>}
         {showLocation && <span className="hidden w-48 text-right lg:block">Location</span>}
@@ -224,29 +284,34 @@ export function FileList({
         </span>
       </div>
 
-      {visible.map((entry) => (
-        <div key={entry.path} className="flex items-center border-b border-[var(--mobile-divider)] md:border-0 handheld:border-b">
+      {visible.map((entry) => {
+        const { consumeLongPress, ...touch } = longPress(entry);
+        return (
+        <div key={entry.path} className="files-row flex items-center">
         <button
+          {...touch}
           aria-label={showLocation ? `${entry.name}, ${entryLocation(entry.path)}` : entry.name}
           aria-pressed={selecting ? selectedFiles.has(entry.path) : undefined}
-          onClick={(event) => { if (window.matchMedia?.("(width < 48rem), (pointer: coarse) and (hover: none)").matches) { if (selecting) onToggleSelection(entry); else onOpenEntry(entry); } else onEntryClick(event, entry); }}
+          onClick={(event) => { if (consumeLongPress()) return; if (window.matchMedia?.(TOUCH_QUERY).matches) { if (selecting) onToggleSelection(entry); else onOpenEntry(entry); } else onEntryClick(event, entry); }}
           onDoubleClick={() => onOpenEntry(entry)}
           onContextMenu={(event) => onEntryContextMenu(event, entry)}
           className={cn(
-            "flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors active:bg-foreground/10 md:min-h-0 handheld:min-h-14",
+            "files-row-button flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors active:bg-foreground/10 md:min-h-0 handheld:min-h-14",
             selectedFiles.has(entry.path) ? "bg-primary/15" : "hover:bg-background/50",
           )}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            {pendingEntryPath === entry.path ? (
-              <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
-            ) : (
-              getFileIcon(entry)
-            )}
+            <span className="files-row-icon inline-flex shrink-0 items-center justify-center">
+              {pendingEntryPath === entry.path ? (
+                <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+              ) : (
+                getFileIcon(entry)
+              )}
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-foreground">{entry.name}</span>
-              <span className="block max-w-full truncate font-mono text-xs text-muted-foreground md:hidden handheld:block">
-                {showLocation ? entryLocation(entry.path) : [entry.type === "folder" ? "Folder" : entry.size, entry.modified].filter(Boolean).join(" · ")}
+              <span className="files-meta hidden max-w-full truncate text-xs text-muted-foreground handheld:block">
+                {showLocation ? entryLocation(entry.path) : entryMeta(entry)}
               </span>
             </span>
             {entry.starred && pendingEntryPath !== entry.path && (
@@ -287,9 +352,10 @@ export function FileList({
               : entry.modified}
           </span>
         </button>
-        {selecting ? <span aria-hidden="true" className="px-4 text-primary md:hidden handheld:flex">{selectedFiles.has(entry.path) ? "✓" : "○"}</span> : <button type="button" onClick={(event) => onEntryContextMenu(event, entry)} aria-label={`Actions for ${entry.name}`} className="min-h-11 min-w-11 rounded-lg text-xl text-muted-foreground transition-colors hover:bg-foreground/10 active:bg-foreground/15 md:hidden handheld:inline-flex handheld:items-center handheld:justify-center">⋯</button>}
+        {selecting ? <span className="hidden px-3 handheld:flex"><SelectionMark selected={selectedFiles.has(entry.path)} className="size-6" /></span> : <button type="button" onClick={(event) => onEntryContextMenu(event, entry)} aria-label={`Actions for ${entry.name}`} className="hidden min-h-11 min-w-11 rounded-full text-muted-foreground transition-colors active:bg-foreground/10 handheld:inline-flex handheld:items-center handheld:justify-center"><MoreHorizontal24Filled aria-hidden="true" className="size-5" /></button>}
         </div>
-      ))}
+        );
+      })}
 
       {limit < entries.length && (
         <div ref={sentinelRef} className="flex items-center justify-center py-4">

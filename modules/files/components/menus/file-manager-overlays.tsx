@@ -170,11 +170,11 @@ export function FileManagerBackgroundContextMenu({
   );
 }
 
-function Divider() {
+export function Divider() {
   return <div className="menu-separator mx-2 my-1 h-px bg-glass-border/60" />;
 }
 
-function MenuItem({
+export function MenuItem({
   danger,
   disabled,
   icon,

@@ -44,6 +44,7 @@ describe("FileManager sharing and actions", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
       await renderFileManager();
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
       fireEvent.click(screen.getByRole("button", { name: "Select" }));
       fireEvent.click(screen.getByRole("button", { name: "notes.txt" }));
       fireEvent.click(screen.getByRole("button", { name: "notes.txt" }));

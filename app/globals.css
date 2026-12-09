@@ -1676,3 +1676,167 @@ html[data-handheld] body {
 .springboard {
   overscroll-behavior: none;
 }
+
+/* Files on phones and tablets, laid out like the iOS Files app: no card
+   inside the window, an icon grid or an inset-grouped list on the window's
+   own background, a quiet caption for the counts, and the locations as a
+   slide-over sheet (a fixed column on wide tablets). */
+@media (width < 48rem), (pointer: coarse) and (hover: none) {
+  .files-panel {
+    margin-inline: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .files-panel > .relative.overflow-y-auto {
+    padding: 0.25rem var(--mobile-gutter) 1rem;
+  }
+
+  .files-bar-button {
+    display: inline-flex;
+    flex: none;
+    width: 2.25rem;
+    height: 2.25rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    color: var(--mobile-accent-text);
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .files-bar-button > svg {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .files-bar-button:active {
+    background: color-mix(in srgb, var(--foreground) 14%, transparent);
+  }
+
+  .files-bar-text {
+    flex: none;
+    min-height: 2.75rem;
+    padding-inline: 0.5rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    color: var(--mobile-accent-text);
+  }
+
+  .files-tile {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .files-tile:active:not([aria-pressed="true"]) {
+    background: transparent;
+  }
+
+  .files-tile:active .files-tile-icon {
+    transform: scale(0.94);
+  }
+
+  .files-tile-icon {
+    transition: transform 220ms var(--ease-spring, ease);
+  }
+
+  .files-list {
+    overflow: hidden;
+    border-radius: 0.75rem;
+    background: var(--mobile-panel);
+  }
+
+  .files-row {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .files-row + .files-row {
+    position: relative;
+  }
+
+  .files-row + .files-row::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 3.375rem 0;
+    height: 0.5px;
+    background: var(--mobile-divider);
+  }
+
+  .files-row:has(.files-row-button[aria-pressed="true"]) {
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+  }
+
+  .files-row .files-row-button[aria-pressed] {
+    background: transparent;
+  }
+
+  .files-row-icon > :first-child {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .files-list-header {
+    display: none !important;
+  }
+
+  .files-status {
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    padding-block: 0.375rem 0.5rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+  }
+
+  #file-locations {
+    padding: 0.5rem;
+  }
+
+  #file-locations .files-sidebar {
+    margin: 0;
+    width: min(18rem, 80vw);
+    border-radius: 1rem;
+    box-shadow: 0 18px 48px rgb(0 0 0 / 0.28);
+  }
+
+  #file-locations[data-open] .files-sidebar {
+    animation: files-sheet-in 320ms var(--ease-spring, ease-out);
+  }
+}
+
+/* Wide tablets keep the locations as a column, like iPad Files. */
+@media (min-width: 56rem) and (pointer: coarse) and (hover: none) {
+  #file-locations {
+    position: static;
+    display: flex;
+    max-width: none;
+    padding: 0 0 0.75rem var(--mobile-gutter);
+  }
+
+  #file-locations .files-sidebar {
+    width: 16rem;
+    box-shadow: none;
+    animation: none;
+  }
+
+  .files-locations-toggle,
+  .files-locations-scrim {
+    display: none;
+  }
+}
+
+@keyframes files-sheet-in {
+  from { opacity: 0; transform: translateX(-1.5rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #file-locations[data-open] .files-sidebar { animation: none; }
+}

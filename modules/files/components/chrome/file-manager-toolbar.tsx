@@ -18,7 +18,7 @@ import {
 } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 import { FILES_PANEL_SHELL } from "@/modules/files/components/file-manager-surface";
-import { type RefObject, useId, useState } from "react";
+import type { RefObject } from "react";
 
 type ToolbarProps = {
   canNavigateUp: boolean;
@@ -86,11 +86,8 @@ export function FileManagerToolbar({
   onToggleSortDir,
   onUploadInputChange,
 }: ToolbarProps) {
-  const [searchExpanded, setSearchExpanded] = useState(false);
-  const searchId = useId();
-
   return (
-    <div className={cn("flex flex-wrap items-center gap-2 md:flex-nowrap md:overflow-x-auto border-b border-glass-border/60 px-2 py-2 md:px-3 handheld:!px-2 handheld:!flex-wrap handheld:!overflow-x-visible handheld:@lg/mobile-files:!flex-nowrap", FILES_PANEL_SHELL)}>
+    <div className={cn("files-toolbar flex flex-wrap items-center gap-2 md:flex-nowrap md:overflow-x-auto border-b border-glass-border/60 px-2 py-2 md:px-3 handheld:!hidden", FILES_PANEL_SHELL)}>
 
       {/* Back / up */}
       <button
@@ -109,10 +106,7 @@ export function FileManagerToolbar({
           className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-background/50 hover:text-foreground handheld:min-h-11"
         >
           <HardDrive className="size-4" />
-          <span className="md:hidden 2xl:inline handheld:!hidden">{rootLabel}</span>
-          <span className="hidden handheld:!inline">
-            {rootLabel.includes("/") || rootLabel.includes("\\") ? "Storage" : rootLabel}
-          </span>
+          <span className="font-medium">{rootLabel.includes("/") || rootLabel.includes("\\") ? "Storage" : rootLabel}</span>
         </button>
         {currentPath.map((segment, index) => (
           <div key={segment + index} className="flex min-w-0 items-center gap-0.5">
@@ -156,20 +150,9 @@ export function FileManagerToolbar({
         </div>
       )}
 
-      <button
-        type="button"
-        aria-label={searchExpanded ? "Hide file search" : "Show file search"}
-        aria-controls={searchId}
-        aria-expanded={searchExpanded}
-        onClick={() => setSearchExpanded((expanded) => !expanded)}
-        className={cn(iconBtn, "hidden shrink-0 handheld:inline-flex", searchQuery || searchExpanded ? "bg-primary/15 text-[var(--mobile-accent-text)]" : iconBtnIdle)}
-      >
-        <Search className="size-4" aria-hidden="true" />
-      </button>
-
       {/* Search */}
-      <div id={searchId} className={cn("order-first flex w-full items-center gap-1 md:order-none md:w-auto md:shrink-0 handheld:!order-first handheld:!w-full handheld:@lg/mobile-files:!order-none handheld:@lg/mobile-files:!w-[42%] handheld:@lg/mobile-files:max-w-72", !searchExpanded && "handheld:!hidden")}>
-        <div className="relative min-w-0 flex-1 md:w-36 md:flex-none handheld:flex-1">
+      <div className="order-first flex w-full items-center gap-1 md:order-none md:w-auto md:shrink-0">
+        <div className="relative min-w-0 flex-1 md:w-44 md:flex-none lg:w-56">
           {globalSearchIsFetching ? (
             <Loader2 className="absolute left-2 top-1/2 size-3 -translate-y-1/2 animate-spin text-primary" />
           ) : (
@@ -183,7 +166,7 @@ export function FileManagerToolbar({
             onChange={(e) => onSearchQueryChange(e.target.value)}
             placeholder={globalSearch ? "Search everywhere…" : "Search…"}
             className={cn(
-              "h-11 w-full rounded-lg border pl-7 pr-2 text-sm md:h-7 md:text-xs handheld:!h-[var(--mobile-touch-target)] handheld:!text-[length:max(16px,1rem)] text-foreground placeholder:text-muted-foreground/50 outline-none transition-colors",
+              "h-11 w-full rounded-lg border pl-7 pr-2 text-sm md:h-7 md:text-xs text-foreground placeholder:text-muted-foreground/50 outline-none transition-colors",
               globalSearch
                 ? "border-primary/40 bg-background/60 focus:border-primary/60"
                 : "border-glass-border bg-background/55 focus:border-primary/40",
@@ -203,17 +186,8 @@ export function FileManagerToolbar({
         </button>
       </div>
 
-      <details className="relative md:hidden handheld:block">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-lg border border-[var(--mobile-divider)] bg-[var(--mobile-panel)] px-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors active:bg-foreground/10">Options</summary>
-        <div className="absolute right-0 z-50 mt-1 flex w-48 flex-col rounded-xl border border-[var(--mobile-divider)] bg-[var(--mobile-panel)] p-1 shadow-xl">
-          <button type="button" onClick={onCycleSortBy} className="min-h-11 rounded-lg px-3 text-left text-sm transition-colors active:bg-foreground/10">Sort by {sortBy}</button>
-          <button type="button" onClick={onToggleSortDir} className="min-h-11 rounded-lg px-3 text-left text-sm transition-colors active:bg-foreground/10">{sortDir === "asc" ? "Ascending" : "Descending"}</button>
-          <button type="button" onClick={onToggleIncludeHidden} className="min-h-11 rounded-lg px-3 text-left text-sm transition-colors active:bg-foreground/10">{includeHidden ? "Hide hidden files" : "Show hidden files"}</button>
-          {isTrashView && <button type="button" aria-label="Permanently remove trashed items" onClick={onEmptyTrash} disabled={isEmptyingTrash || emptyTrashPending || currentEntriesCount === 0} className="min-h-11 rounded-lg px-3 text-left text-sm transition-colors active:bg-foreground/10 text-status-red disabled:opacity-40">Empty Trash</button>}
-        </div>
-      </details>
       {/* Sort + visibility */}
-      <div className="hidden shrink-0 items-center gap-1 md:flex handheld:hidden">
+      <div className="hidden shrink-0 items-center gap-1 md:flex">
         {isTrashView && (
           <button
             onClick={onEmptyTrash}
@@ -238,7 +212,7 @@ export function FileManagerToolbar({
           title={`Sort by: ${sortBy} (click to change)`}
           className="rounded-lg px-2 py-1 text-xs capitalize text-muted-foreground transition-colors hover:bg-background/50 hover:text-foreground"
         >
-          <span>{sortBy}</span>
+          <span className="text-muted-foreground/70">Sort:</span> <span className="text-foreground/90">{sortBy === "modified" ? "Date" : sortBy}</span>
         </button>
         <button
           onClick={onToggleSortDir}
@@ -251,7 +225,7 @@ export function FileManagerToolbar({
       </div>
 
       {/* View mode toggle */}
-      <div className="hidden shrink-0 items-center rounded-lg border border-glass-border/60 bg-background/40 p-0.5 md:flex handheld:hidden">
+      <div className="hidden shrink-0 items-center rounded-lg border border-glass-border/60 bg-background/40 p-0.5 md:flex">
         <button
           onClick={() => onSetViewMode("grid")}
           aria-label="Grid view"
