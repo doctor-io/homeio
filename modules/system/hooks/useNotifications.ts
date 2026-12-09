@@ -19,14 +19,25 @@ function sortByNewest(records: NotificationRecord[]) {
   );
 }
 
-export function useNotifications() {
-  const queryClient = useQueryClient();
-
+/**
+ * The notifications in the shared cache, without opening a live stream. For a
+ * view shown beside one that already calls useNotifications.
+ */
+export function useNotificationList() {
   const { data: notifications = [] } = useQuery({
     queryKey: queryKeys.notifications,
     queryFn: fetchNotifications,
     staleTime: 30_000,
+    // Home's bell holds the live stream only while Home is shown, so catch
+    // up on whatever arrived while a tool was open.
+    refetchOnMount: "always",
   });
+  return notifications;
+}
+
+export function useNotifications() {
+  const queryClient = useQueryClient();
+  const notifications = useNotificationList();
 
   useEffect(() => {
     const source = new EventSource("/api/v1/notifications/stream");

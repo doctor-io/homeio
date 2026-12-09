@@ -29,17 +29,19 @@
   --mobile-glass-fill: color-mix(in srgb, var(--mobile-panel) 73%, transparent);
   --mobile-glass-rim: rgb(255 255 255 / 0.44);
   --mobile-nav-height: 3.5rem;
-  --mobile-safe-top: env(safe-area-inset-top, 0px);
-  --mobile-safe-right: env(safe-area-inset-right, 0px);
-  --mobile-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --mobile-safe-left: env(safe-area-inset-left, 0px);
+  --mobile-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --mobile-safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --mobile-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --mobile-safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
   --mobile-touch-target: max(44px, 2.75rem);
   --mobile-gutter: clamp(0.75rem, 4vw, 1.25rem);
   --mobile-header-height: 3.75rem;
-  --mobile-dock-bottom: max(0.625rem, var(--mobile-safe-bottom));
+  --mobile-dock-bottom: max(0.375rem, var(--mobile-safe-bottom));
+  /* Dock tile plus its padding and the open mark: what toasts keep clear of. */
+  --mobile-dock-height: 5.75rem;
   --mobile-home-width: 44rem;
   --mobile-launcher-controls: 3rem;
-  --mobile-grid-min-row: 108px;
+  --mobile-grid-min-row: 100px;
   --mobile-app-tile: clamp(3.25rem, 15.4vw, 4rem);
   --mobile-app-inset: 0.5rem;
   --mobile-app-gap: 0.375rem;
@@ -231,11 +233,10 @@
   }
 
   .mobile-workspace {
-    --mobile-dock-clearance: calc(max(var(--mobile-nav-height), var(--mobile-touch-target)) + var(--mobile-dock-bottom) + 18px);
-  }
-
-  .mobile-workspace[data-tool-open] {
-    --mobile-nav-height: var(--mobile-touch-target);
+    /* An open tool runs to the bottom edge; the home indicator floats over
+       the safe area below its content. */
+    --mobile-dock-clearance: 0px;
+    --mobile-window-bottom-padding: max(var(--mobile-safe-bottom), var(--mobile-touch-target));
   }
 
   .mobile-window {
@@ -250,26 +251,43 @@
     padding-inline: var(--mobile-safe-left) var(--mobile-window-end-padding, var(--mobile-safe-right));
   }
 
-  @media (orientation: landscape) and (height <= 32rem) and (width >= 500px) {
-    .mobile-workspace[data-tool-open] {
-      --mobile-window-end: calc(var(--mobile-safe-right) + var(--mobile-touch-target) + 26px);
-      --mobile-window-end-padding: 0px;
-      --mobile-window-bottom: 0px;
-      --mobile-window-bottom-padding: var(--mobile-safe-bottom);
-    }
+  .mobile-large-title {
+    margin: 0;
+    font-size: 2.125rem;
+    line-height: 2.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
 
-    .mobile-workspace[data-tool-open] .mobile-dock {
-      inset: max(8px, var(--mobile-safe-top)) calc(var(--mobile-safe-right) + 8px) max(8px, var(--mobile-safe-bottom)) auto;
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      height: max-content;
-      max-height: calc(100% - max(8px, var(--mobile-safe-top)) - max(8px, var(--mobile-safe-bottom)));
-      width: calc(var(--mobile-touch-target) + 10px);
-      margin: auto 0;
-      overflow-y: auto;
-      scrollbar-width: none;
+  @media (height <= 42rem) {
+    .mobile-large-title {
+      font-size: 1.75rem;
+      line-height: 2.125rem;
     }
+  }
+
+  .mobile-round-tool {
+    display: grid;
+    place-items: center;
+    width: var(--mobile-touch-target);
+    height: var(--mobile-touch-target);
+    flex-shrink: 0;
+    border: 1px solid var(--mobile-divider);
+    border-radius: 999px;
+    background: var(--mobile-panel);
+    color: var(--foreground);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-round-tool:active {
+    background: color-mix(in srgb, var(--primary) 14%, var(--mobile-panel));
+  }
+
+  .mobile-round-tool:focus-visible {
+    outline: 2px solid var(--mobile-accent-text);
+    outline-offset: 2px;
   }
 
   .mobile-glass {
@@ -283,12 +301,12 @@
       0 6px 22px rgb(15 10 14 / 0.20);
   }
 
-  .mobile-glass[data-mobile-app-menu] {
+  [data-mobile-app-menu] {
     --mobile-glass-fill: color-mix(in srgb, var(--mobile-panel) 92%, transparent);
-    --mobile-menu-safe-left: max(0.75rem, env(safe-area-inset-left));
-    --mobile-menu-safe-right: max(0.75rem, env(safe-area-inset-right));
-    --mobile-menu-safe-top: max(0.75rem, env(safe-area-inset-top));
-    --mobile-menu-safe-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    --mobile-menu-safe-left: max(0.75rem, var(--mobile-safe-left));
+    --mobile-menu-safe-right: max(0.75rem, var(--mobile-safe-right));
+    --mobile-menu-safe-top: max(0.75rem, var(--mobile-safe-top));
+    --mobile-menu-safe-bottom: max(0.75rem, var(--mobile-safe-bottom));
     --mobile-menu-width: min(16rem, calc(100vw - var(--mobile-menu-safe-left) - var(--mobile-menu-safe-right)));
     --mobile-menu-height: min(var(--mobile-menu-height-limit), calc(100dvh - var(--mobile-menu-safe-top) - var(--mobile-menu-safe-bottom)));
     --mobile-menu-left: clamp(var(--mobile-menu-safe-left), var(--mobile-menu-anchor-left), calc(100vw - var(--mobile-menu-safe-right) - var(--mobile-menu-width)));
@@ -312,29 +330,55 @@
     }
   }
 
-  .mobile-wallpaper {
-    background-position: center;
-    background-size: cover;
-  }
-
-  .mobile-wallpaper::after {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, rgb(13 10 22 / 0.46), rgb(14 9 25 / 0.39) 40%, rgb(13 10 22 / 0.18) 74%, rgb(9 7 18 / 0.48));
-    content: "";
-  }
-
-  .mobile-wallpaper-label {
-    color: white;
-    text-shadow: 0 1px 2px rgb(0 0 0 / 0.92), 0 2px 7px rgb(0 0 0 / 0.72);
-  }
-
   .mobile-window-header {
     min-height: calc(var(--mobile-safe-top) + max(48px, var(--mobile-touch-target) + 4px));
     padding-block-start: var(--mobile-safe-top);
     padding-inline: calc(var(--mobile-safe-left) + var(--mobile-gutter) - 8px) calc(var(--mobile-window-end-padding, var(--mobile-safe-right)) + var(--mobile-gutter));
     background: var(--mobile-panel);
     box-shadow: inset 0 1px rgb(255 255 255 / 0.12);
+  }
+
+  .mobile-close {
+    display: grid;
+    flex: none;
+    width: max(44px, var(--mobile-touch-target));
+    height: max(44px, var(--mobile-touch-target));
+    margin-inline-end: -0.5rem;
+    place-items: center;
+    color: color-mix(in srgb, var(--foreground) 62%, transparent);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-close > span {
+    display: grid;
+    width: 1.875rem;
+    height: 1.875rem;
+    place-items: center;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    transition: transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1.2), background-color 160ms;
+  }
+
+  .mobile-close:active > span {
+    transform: scale(0.88);
+    background: color-mix(in srgb, var(--foreground) 18%, transparent);
+  }
+
+  .mobile-close:focus-visible {
+    outline: none;
+  }
+
+  .mobile-close:focus-visible > span {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  .mobile-window-header-large {
+    min-height: calc(var(--mobile-safe-top) + 3.5rem);
+    padding-block-end: 0.375rem;
+    padding-inline-start: calc(var(--mobile-safe-left) + var(--mobile-gutter));
+    background: var(--mobile-canvas);
+    box-shadow: none;
   }
 
   .mobile-window-header .mobile-tool {
@@ -355,17 +399,17 @@
 
   @media (prefers-reduced-motion: no-preference) {
     :root:not([data-desktop-animations="off"]) .mobile-window-opening {
-      animation: mobile-window-opening 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
+      animation: mobile-window-opening 420ms var(--ease-spring);
     }
   }
 
   @keyframes mobile-window-opening {
-    from { opacity: 0.88; }
-    to { opacity: 1; }
+    from { opacity: 0.6; transform: translateY(1.5rem) scale(0.96); }
+    to { opacity: 1; transform: none; }
   }
 
-  .mobile-tool,
-  .mobile-dock-button {
+
+  .mobile-tool {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
@@ -384,77 +428,560 @@
     cursor: pointer;
   }
 
-  .mobile-tool:active,
-  .mobile-dock-button:active {
+  .mobile-tool:active {
     background: color-mix(in srgb, var(--primary) 14%, var(--mobile-panel));
   }
 
-  .mobile-tool:focus-visible,
-  .mobile-dock-button:focus-visible {
+  .mobile-tool:focus-visible {
     outline: 2px solid var(--mobile-accent-text);
     outline-offset: -3px;
   }
 
-  .mobile-dock {
-    position: absolute;
-    inset: auto max(var(--mobile-gutter), var(--mobile-safe-right)) var(--mobile-dock-bottom) max(var(--mobile-gutter), var(--mobile-safe-left));
+  /* Handheld Home: wallpaper, widgets, app grid, search and a glass Dock, in
+     the shape of an iOS / iPadOS springboard. */
+  .springboard {
+    --springboard-gutter: max(var(--mobile-gutter), 1.25rem);
+    --springboard-tile: clamp(3.25rem, 15.4vw, 4rem);
+    --springboard-ring-track: rgb(255 255 255 / 0.18);
+    --springboard-fill: rgb(22 20 26 / 0.40);
+    --springboard-rim: rgb(255 255 255 / 0.16);
+    --mobile-app-tile: var(--springboard-tile);
+    /* A tile plus room for a one-line label, in px: the launcher reads it
+       with getComputedStyle, which does not resolve calc() in a custom
+       property. */
+    --mobile-grid-min-col: 86px;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
-    max-width: 24rem;
-    margin-inline: auto;
-    padding: 4px;
-    border-radius: 1.75rem;
-    box-shadow:
-      inset 0 1px 1px rgb(255 255 255 / 0.22),
-      inset 0 -1px rgb(0 0 0 / 0.12),
-      0 9px 30px rgb(10 6 15 / 0.21);
+    grid-template:
+      "status" auto
+      "widgets" auto
+      "apps" minmax(0, 1fr)
+      "dock" auto / minmax(0, 1fr);
+    padding:
+      var(--mobile-safe-top)
+      max(var(--mobile-safe-right), var(--springboard-gutter))
+      max(var(--mobile-safe-bottom), 0.5rem)
+      max(var(--mobile-safe-left), var(--springboard-gutter));
+    color: #fff;
   }
 
-  .mobile-dock-button {
-    display: grid;
-    position: relative;
-    min-width: 0;
-    min-height: max(var(--mobile-nav-height), var(--mobile-touch-target));
-    place-items: center;
-    border-radius: 1.35rem;
-    color: var(--foreground);
-    cursor: pointer;
-    transition: color 140ms ease, background-color 140ms ease;
+  .light .springboard,
+  :root:not(.dark) .springboard {
+    --springboard-ring-track: rgb(0 0 0 / 0.10);
+    --springboard-fill: rgb(255 255 255 / 0.46);
+    --springboard-rim: rgb(255 255 255 / 0.62);
   }
 
-  .mobile-dock-button[aria-current="page"] {
-    background: color-mix(in srgb, var(--primary) 9%, transparent);
-  }
-
-  .mobile-dock-button[aria-current="page"]::after {
+  .springboard-wallpaper {
     position: absolute;
-    inset: auto auto 0.15rem;
-    width: 0.25rem;
-    height: 0.25rem;
-    border-radius: 999px;
-    background: var(--mobile-accent-text);
+    inset: 0;
+    z-index: -1;
+    background-position: center;
+    background-size: cover;
+  }
+
+  /* A light veil top and bottom so white labels and the Dock stay readable. */
+  .springboard-wallpaper::after {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgb(0 0 0 / 0.28), transparent 28%, transparent 62%, rgb(0 0 0 / 0.35));
     content: "";
   }
 
-  .mobile-dock-icon {
-    transition: transform 150ms cubic-bezier(0.2, 0.8, 0.3, 1);
+  .springboard-label {
+    color: #fff;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.75);
   }
 
-  .mobile-dock-button:active .mobile-dock-icon {
-    transform: scale(0.90);
+  .springboard-glass {
+    border: 1px solid var(--springboard-rim);
+    background: var(--springboard-fill);
+    color: var(--foreground);
+    box-shadow: inset 0 1px rgb(255 255 255 / 0.14), 0 10px 30px rgb(0 0 0 / 0.22);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(28px) saturate(170%);
   }
 
-  :root[data-desktop-animations="off"] .mobile-dock-icon {
-    transition: none;
+  .dark .springboard-glass {
+    color: #fff;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .mobile-dock-button,
-    .mobile-dock-icon {
-      transition: none;
+  @media (prefers-reduced-transparency: reduce) {
+    .springboard-glass {
+      background: var(--mobile-panel);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
     }
   }
+
+  .springboard-status {
+    grid-area: status;
+    display: flex;
+    min-height: calc(var(--mobile-touch-target) + 0.75rem);
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .springboard-status > p {
+    color: #fff;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  }
+
+  .springboard-round {
+    width: var(--mobile-touch-target);
+    height: var(--mobile-touch-target);
+    border-radius: 999px;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .springboard-widgets {
+    grid-area: widgets;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: 1rem;
+    padding-block: 0.25rem 1rem;
+  }
+
+  .springboard-widget {
+    --sq-r: 2.5rem;
+    display: flex;
+    min-width: 0;
+    /* A fixed height, not aspect-ratio: Safari on iPad offset the glass blur
+       of a square widget whose width was capped by max-height. */
+    height: 10.5rem;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.875rem;
+    text-align: start;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .springboard-widget:active {
+    opacity: 0.85;
+  }
+
+  /* A third widget only where a row of three keeps the rings legible. */
+  @media (width < 36rem) {
+    .springboard[data-layout="phone"] .springboard-widget:nth-child(n + 3) {
+      display: none;
+    }
+  }
+
+  .springboard-widget-title {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    opacity: 0.8;
+  }
+
+  .springboard-widget-detail {
+    font-size: 0.75rem;
+    font-weight: 600;
+    opacity: 0.72;
+  }
+
+  .springboard-ring {
+    display: grid;
+    width: 2.75rem;
+    height: 2.75rem;
+    place-items: center;
+    border-radius: 999px;
+  }
+
+  .springboard-ring > span {
+    display: grid;
+    width: calc(100% - 0.625rem);
+    height: calc(100% - 0.625rem);
+    place-items: center;
+    border-radius: 999px;
+    background: rgb(24 20 24 / 0.78);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :root:not(.dark) .springboard-ring > span {
+    background: rgb(255 255 255 / 0.92);
+    color: #1b1612;
+  }
+
+  .springboard-apps {
+    grid-area: apps;
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  .springboard-apps > * {
+    min-height: 0;
+    flex: 1;
+  }
+
+  /* Widgets and the status row share the icon grid's outer edges. */
+  .springboard-status,
+  .springboard-widgets {
+    padding-inline: var(--springboard-grid-inset, 0px);
+  }
+
+  /* Room between the page capsule and the Dock. */
+  .springboard .launcher-controls {
+    margin-block-end: 0.75rem;
+  }
+
+  .springboard-dock-row {
+    grid-area: dock;
+    display: flex;
+    justify-content: center;
+  }
+
+  /* The Dock is clear glass over the wallpaper in both themes, like the
+     iPadOS Dock: a light tint, a bright rim and a strong blur. */
+  .springboard-dock.springboard-glass {
+    border-color: rgb(255 255 255 / 0.34);
+    background: rgb(255 255 255 / 0.14);
+    box-shadow:
+      inset 0 1px rgb(255 255 255 / 0.32),
+      inset 0 -1px rgb(255 255 255 / 0.08),
+      0 12px 32px rgb(0 0 0 / 0.20);
+    -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(1.06);
+    backdrop-filter: blur(24px) saturate(180%) brightness(1.06);
+  }
+
+  /* Page dots, view switch and Add sit together in one glass capsule. */
+  .springboard .launcher-toolbar {
+    border-color: var(--springboard-rim);
+    background: var(--springboard-fill);
+    color: var(--foreground);
+    -webkit-backdrop-filter: blur(20px) saturate(170%);
+    backdrop-filter: blur(20px) saturate(170%);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .springboard-dock.springboard-glass,
+    .springboard .launcher-toolbar {
+      background: var(--mobile-panel);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  .springboard-dock {
+    --dock-pad: 0.75rem;
+    --sq-r: calc(var(--dock-tile, var(--springboard-tile)) * 0.38 + var(--dock-pad));
+    display: flex;
+    max-width: 100%;
+    gap: clamp(0.5rem, 3vw, 1rem);
+    padding: var(--dock-pad) var(--dock-pad) 0.25rem;
+  }
+
+  .springboard-dock[data-vertical] {
+    flex-direction: column;
+    padding: var(--dock-pad) 0.25rem var(--dock-pad) var(--dock-pad);
+  }
+
+  .springboard-dock-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .springboard-dock-item:active .springboard-tile {
+    filter: brightness(0.85);
+  }
+
+  .springboard-dock-item .springboard-tile {
+    width: var(--dock-tile, var(--springboard-tile));
+    height: var(--dock-tile, var(--springboard-tile));
+    filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.25));
+  }
+
+  .springboard-open-mark {
+    width: 0.625rem;
+    height: 3px;
+    margin-block: 0.3rem;
+    border-radius: 2px;
+    background: rgb(255 255 255 / 0.6);
+  }
+
+  :root:not(.dark) .springboard-open-mark {
+    background: rgb(0 0 0 / 0.45);
+  }
+
+  /* Icon tiles: a white continuous-corner square, the art centred at an
+     optical size, like iOS app icons. */
+  .springboard-tile {
+    --sq-r: 38%;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: linear-gradient(180deg, #fff, #ece8e3);
+  }
+
+  .springboard-tile-shadow {
+    filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.28));
+  }
+
+  .springboard-tile img {
+    display: block;
+  }
+
+  .springboard-status-mark {
+    position: absolute;
+    top: calc(var(--mark-size) * -0.5 + var(--springboard-tile) * 0.07);
+    right: calc(var(--mark-size) * -0.5 + var(--springboard-tile) * 0.07);
+    --mark-size: max(1.125rem, calc(var(--springboard-tile) * 0.32));
+    display: grid;
+    width: var(--mark-size);
+    height: var(--mark-size);
+    place-items: center;
+    border-radius: 999px;
+    background: #55525c;
+    color: #fff;
+    box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.9), 0 2px 6px rgb(0 0 0 / 0.35);
+  }
+
+  .springboard-status-mark[data-tone="amber"] {
+    background: #f59e0b;
+    color: #2a1700;
+  }
+
+  .springboard-status-mark[data-tone="red"] {
+    background: #e5484d;
+  }
+
+  .springboard-status-mark > svg {
+    width: 64%;
+    height: 64%;
+  }
+
+  /* Never started, or run outside Homeio: a dashed outline around the tile. */
+  .springboard-dashed {
+    --sq-r: 40%;
+    position: absolute;
+    inset: -5px;
+    border: 2px dashed rgb(255 255 255 / 0.55);
+    pointer-events: none;
+  }
+
+  /* Continuous corners. Chromium draws them with corner-shape; WebKit (Safari
+     and the iOS app) does not yet, so tiles fall back to a superellipse mask
+     and containers to ordinary, slightly tighter corners. */
+  .squircle,
+  .squircle-tile {
+    border-radius: var(--sq-r);
+  }
+
+  @supports (corner-shape: squircle) {
+    .squircle,
+    .squircle-tile {
+      corner-shape: squircle;
+    }
+  }
+
+  @supports not (corner-shape: squircle) {
+    .squircle {
+      border-radius: calc(var(--sq-r) * 0.62);
+    }
+
+    .squircle-tile {
+      border-radius: 0;
+      -webkit-mask: url("/images/squircle-mask.svg") center / 100% 100% no-repeat;
+      mask: url("/images/squircle-mask.svg") center / 100% 100% no-repeat;
+    }
+  }
+
+  /* The bar at the bottom of an open tool: tap or swipe up to go Home. */
+  .springboard-home-indicator {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 130;
+    display: flex;
+    height: max(var(--mobile-safe-bottom), var(--mobile-touch-target));
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .springboard-home-indicator > span {
+    width: min(8.5rem, 36vw);
+    height: 5px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--foreground) 80%, transparent);
+  }
+
+  .springboard-home-indicator:focus-visible > span {
+    outline: 2px solid var(--mobile-accent-text);
+    outline-offset: 3px;
+  }
+
+  /* Tablet: three widgets in a row and larger tiles. */
+  .springboard[data-layout="tablet"] {
+    --springboard-gutter: 2.5rem;
+    --mobile-grid-min-col: 124px;
+    /* A 76px tile, its padding and a 13px label need about 106px. */
+    --mobile-grid-min-row: 112px;
+    --springboard-tile: 4.75rem;
+    --mobile-app-label: 0.8125rem;
+    --mobile-home-width: 60rem;
+  }
+
+  .springboard[data-layout="tablet"] .springboard-widgets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.25rem;
+  }
+
+  .springboard[data-layout="tablet"] .springboard-widget {
+    height: auto;
+    min-height: 10.5rem;
+  }
+
+  .springboard[data-layout="tablet"] .springboard-ring {
+    width: 3.25rem;
+    height: 3.25rem;
+  }
+
+  /* iPad held sideways: widgets in a column on the right, like the desktop.
+     A narrower tablet window keeps them above the apps, so tiles do not
+     crowd into a thin column. */
+  @media (orientation: landscape) and (width >= 64rem) {
+    .springboard[data-layout="tablet"] {
+      grid-template:
+        "status status" auto
+        "apps widgets" minmax(0, 1fr)
+        "dock widgets" auto / minmax(0, 1fr) 19rem;
+      column-gap: 2rem;
+    }
+
+    .springboard[data-layout="tablet"] .springboard-widgets {
+      padding-inline: 0;
+    }
+
+    /* The column shares its height among the widgets, so none is cut off. */
+    .springboard[data-layout="tablet"] .springboard-widgets {
+      display: flex;
+      min-height: 0;
+      flex-direction: column;
+      padding-block-end: 0.5rem;
+    }
+
+    .springboard[data-layout="tablet"] .springboard-widget {
+      min-height: 8.5rem;
+      max-height: none;
+      flex: 0 1 auto;
+      overflow: hidden;
+    }
+
+    /* Notifications take what is left. */
+    .springboard[data-layout="tablet"] .springboard-widget:last-child {
+      min-height: 0;
+      flex: 1 1 0;
+    }
+  }
+
+  /* Phone held sideways: server widget and search on the left, the Dock as a
+     column on the right, the apps in between. */
+  @media (orientation: landscape) and (height <= 32rem) {
+    .springboard[data-layout="phone"] {
+      --springboard-tile: 3rem;
+      grid-template:
+        "status apps dock" auto
+        "widgets apps dock" minmax(0, 1fr) / 12.5rem minmax(0, 1fr) auto;
+      column-gap: 1.25rem;
+      padding-block-start: max(var(--mobile-safe-top), 0.75rem);
+    }
+
+    .springboard[data-layout="phone"] .springboard-status,
+    .springboard[data-layout="phone"] .springboard-widgets {
+      padding-inline: 0;
+    }
+
+    .springboard[data-layout="phone"] .springboard-widgets {
+      grid-template-columns: minmax(0, 1fr);
+      padding-block-end: 0.5rem;
+    }
+
+    .springboard[data-layout="phone"] .springboard-widget:nth-child(n + 2) {
+      display: none;
+    }
+
+    .springboard[data-layout="phone"] .springboard-widget {
+      height: auto;
+    }
+
+    .springboard[data-layout="phone"] .springboard-dock-row {
+      min-height: 0;
+      align-items: center;
+    }
+
+    /* Five tiles must fit the short height, so they shrink with it. */
+    .springboard[data-layout="phone"] .springboard-dock {
+      --dock-pad: 0.625rem;
+      --dock-tile: min(3rem, calc((100dvh - var(--mobile-safe-top) - var(--mobile-safe-bottom) - 5rem) / 5));
+      flex-direction: column;
+      gap: 0.5rem;
+      max-height: 100%;
+      overflow-y: auto;
+      padding: var(--dock-pad) 0.25rem var(--dock-pad) var(--dock-pad);
+      scrollbar-width: none;
+    }
+
+    .springboard[data-layout="phone"] .springboard-dock-item {
+      flex-direction: row;
+    }
+
+    .springboard[data-layout="phone"] .springboard-open-mark {
+      width: 3px;
+      height: 0.625rem;
+      margin-inline: 0.3rem;
+      margin-block: 0;
+    }
+  }
+
+  /* Phone upright: the Dock nearly spans the screen and its five tiles shrink
+     to fit a narrow phone. */
+  @media (orientation: portrait) {
+    .springboard[data-layout="phone"] .springboard-dock-row {
+      margin-inline: calc(0.5rem - var(--springboard-gutter));
+    }
+
+    .springboard[data-layout="phone"] .springboard-dock {
+      --dock-tile: min(3.5rem, calc((100vw - 5.5rem) / 5));
+      gap: 0.75rem;
+    }
+  }
+
+  /* Small phones: widgets side by side would crush the rings. */
+  @media (width <= 22.5rem) {
+    .springboard[data-layout="phone"] .springboard-widget:nth-child(n + 2) {
+      display: none;
+    }
+
+    .springboard[data-layout="phone"] .springboard-widget {
+      height: auto;
+    }
+  }
+
+  @media (height <= 42rem) and (orientation: portrait) {
+    .springboard[data-layout="phone"] .springboard-widgets {
+      display: none;
+    }
+  }
+
 }
 
 @theme inline {
@@ -511,8 +1038,32 @@
   * {
     @apply border-border outline-ring/50;
   }
+  :root {
+    /* An iOS-like spring (slight overshoot), for things that appear. */
+    --ease-spring: linear(0.0, 0.0279, 0.0987, 0.1954, 0.3052, 0.4183, 0.5277, 0.6288, 0.7188, 0.7962, 0.8609, 0.9133, 0.9543, 0.9853, 1.0077, 1.0228, 1.0322, 1.037, 1.0384, 1.0374, 1.0347, 1.031, 1.0267, 1.0224, 1.0182, 1.0143, 1.0108, 1.0079, 1.0054, 1.0034, 1.0018, 1.0006, 0.9997, 0.9991, 0.9988, 0.9986, 0.9985, 0.9986, 0.9987, 0.9988, 1);
+  }
+
+  html {
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     @apply bg-background text-foreground;
+  }
+
+  /* iOS zooms into a focused field whose text is under 16px. On a touch
+     device the system font (SF Pro on iPhone and iPad) reads as native. */
+  @media (pointer: coarse) and (hover: none) {
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-inter), system-ui, sans-serif;
+    }
+
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    textarea,
+    select {
+      font-size: max(16px, 1em);
+    }
   }
 }
 
@@ -755,4 +1306,305 @@
       opacity: 0;
     }
   }
+}
+
+/* Outside the layers on purpose: it restyles menus that carry utility
+   classes for the desktop look. */
+/* iOS context menus and action menus on touch devices: thick material,
+   large rounded rows with the icon on the trailing side, thicker gaps
+   between groups, and a spring from where they were opened. */
+@media (pointer: coarse) and (hover: none) {
+  .ios-menu {
+    min-width: 15.5rem;
+    border: 0;
+    border-radius: 0.875rem;
+    padding: 0;
+    background: color-mix(in srgb, var(--popover) 90%, transparent);
+    color: var(--foreground);
+    box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 18px 48px rgb(0 0 0 / 0.28);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+    backdrop-filter: blur(40px) saturate(180%);
+    transform-origin: var(--ios-menu-origin, top left);
+    animation: ios-menu-in 380ms var(--ease-spring);
+  }
+
+  .ios-menu button {
+    min-height: 2.75rem;
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6875rem 1rem;
+    font-size: 1.0625rem;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    text-align: start;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .ios-menu button + button {
+    box-shadow: inset 0 0.5px var(--mobile-divider);
+  }
+
+  .ios-menu button > svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: none;
+  }
+
+  .ios-menu button:active:not(:disabled) {
+    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  }
+
+  .ios-menu .menu-separator {
+    height: 0.5rem;
+    margin: 0;
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  }
+
+  .ios-menu-title {
+    padding: 0.625rem 1rem 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--muted-foreground);
+    text-align: center;
+    box-shadow: inset 0 -0.5px var(--mobile-divider);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ios-menu { animation: none; }
+  }
+}
+
+@keyframes ios-menu-in {
+  from { opacity: 0; transform: scale(0.6); }
+  40% { opacity: 1; }
+  to { opacity: 1; transform: none; }
+}
+
+/* Motion for the handheld shell. Springs for things that appear or are
+   pressed, View Transitions for moving between Home and a tool and between
+   app pages, @starting-style for first values. Reduced motion turns all of it
+   off (see the end of this block). */
+@property --springboard-ring-progress {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.springboard-ring {
+  background: conic-gradient(var(--ring-color) calc(var(--springboard-ring-progress) * 1turn), var(--springboard-ring-track) 0);
+  transition: --springboard-ring-progress 900ms var(--ease-spring);
+}
+
+.springboard-meter {
+  transition: width 800ms var(--ease-spring);
+}
+
+@starting-style {
+  .springboard-ring { --springboard-ring-progress: 0 !important; }
+  .springboard-meter { width: 0 !important; }
+}
+
+/* Icons sink under the finger and spring back. */
+.springboard-app .springboard-tile,
+.springboard-dock-item .springboard-tile {
+  transition: transform 420ms var(--ease-spring), filter 200ms ease-out;
+}
+
+.springboard-app button:active .springboard-tile,
+.springboard-dock-item:active .springboard-tile {
+  transform: scale(0.88);
+  filter: brightness(0.86);
+  transition-duration: 140ms;
+}
+
+.springboard-round,
+.mobile-close > span,
+.launcher-toolbar button {
+  transition: transform 380ms var(--ease-spring), background-color 160ms;
+}
+
+.springboard-round:active,
+.launcher-toolbar button:active {
+  transform: scale(0.88);
+  transition-duration: 120ms;
+}
+
+/* Home comes in: widgets rise, icons pop in one after another. */
+.springboard-widget {
+  animation: springboard-rise 560ms var(--ease-spring) backwards;
+}
+
+.springboard-widget:nth-child(2) { animation-delay: 40ms; }
+.springboard-widget:nth-child(3) { animation-delay: 80ms; }
+
+.springboard-app {
+  animation: springboard-pop 520ms var(--ease-spring) backwards;
+  animation-delay: calc(min(var(--i, 0), 30) * 14ms + 60ms);
+}
+
+[data-status-mark],
+.springboard-badge,
+.springboard-open-mark {
+  animation: springboard-mark 480ms var(--ease-spring) backwards;
+}
+
+[data-status-mark] {
+  animation-delay: 380ms;
+}
+
+@keyframes springboard-rise {
+  from { opacity: 0; transform: translateY(0.75rem); }
+}
+
+@keyframes springboard-pop {
+  from { opacity: 0; transform: scale(0.6); }
+}
+
+@keyframes springboard-mark {
+  from { opacity: 0; transform: scale(0); }
+}
+
+/* Pull-down for search: Home follows the finger, then springs back. */
+.springboard > :not(.springboard-wallpaper) {
+  transition: transform 480ms var(--ease-spring);
+}
+
+.springboard[data-pulling] > :not(.springboard-wallpaper) {
+  transform: translateY(var(--pull, 0px));
+  transition: none;
+}
+
+/* The large title shrinks into the bar once content scrolls under it. */
+.mobile-window-header-large {
+  transition: min-height 260ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 200ms;
+}
+
+.mobile-window-header-large .mobile-large-title {
+  transform-origin: left bottom;
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.mobile-window-header-large[data-scrolled] {
+  min-height: calc(var(--mobile-safe-top) + 2.75rem);
+  box-shadow: inset 0 -0.5px var(--mobile-divider);
+}
+
+.mobile-window-header-large[data-scrolled] .mobile-large-title {
+  transform: scale(0.55);
+}
+
+/* Home ↔ tool and page ↔ page, with View Transitions. */
+.mobile-window {
+  view-transition-name: mobile-window;
+}
+
+/* Named only while pages change, so opening a tool does not lift the grid
+   out of the Home snapshot. */
+html[data-vt^="page"] .springboard-page {
+  view-transition-name: app-page;
+}
+
+@supports (view-transition-name: none) {
+  :root .mobile-window-opening {
+    animation: none;
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-group(mobile-window),
+::view-transition-group(app-page) {
+  animation: none;
+}
+
+/* Home stays underneath while a tool rises over it, and is already back
+   underneath while a tool falls away. */
+html[data-vt="open"]::view-transition-new(root),
+html[data-vt="close"]::view-transition-old(root) {
+  opacity: 0;
+}
+
+html[data-vt="open"]::view-transition-new(mobile-window) {
+  animation: vt-window-in 520ms var(--ease-spring) both;
+}
+
+html[data-vt="open"]::view-transition-old(mobile-window) {
+  animation: vt-fade-out 200ms ease-out both;
+}
+
+html[data-vt="close"]::view-transition-old(mobile-window) {
+  animation: vt-window-out 320ms cubic-bezier(0.4, 0, 0.7, 0.2) both;
+}
+
+html[data-vt="close"]::view-transition-new(mobile-window) {
+  animation: vt-fade-in 240ms ease-out both;
+}
+
+html[data-vt="page-next"]::view-transition-old(app-page) { animation: vt-page-out-left 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-vt="page-next"]::view-transition-new(app-page) { animation: vt-page-in-right 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-vt="page-prev"]::view-transition-old(app-page) { animation: vt-page-out-right 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-vt="page-prev"]::view-transition-new(app-page) { animation: vt-page-in-left 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+@keyframes vt-window-in {
+  from { opacity: 0; transform: translateY(8%) scale(0.88); border-radius: 2.5rem; }
+}
+
+@keyframes vt-window-out {
+  to { opacity: 0; transform: translateY(6%) scale(0.86); }
+}
+
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-page-out-left { to { opacity: 0; transform: translateX(-30%); } }
+@keyframes vt-page-in-right { from { opacity: 0; transform: translateX(30%); } }
+@keyframes vt-page-out-right { to { opacity: 0; transform: translateX(30%); } }
+@keyframes vt-page-in-left { from { opacity: 0; transform: translateX(-30%); } }
+
+/* Content above the on-screen keyboard (iOS app and Android). */
+[data-keyboard-open] .mobile-window {
+  padding-block-end: var(--keyboard-inset, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .springboard-ring,
+  .springboard-meter,
+  .springboard-app .springboard-tile,
+  .springboard-dock-item .springboard-tile,
+  .springboard > :not(.springboard-wallpaper),
+  .mobile-window-header-large,
+  .mobile-window-header-large .mobile-large-title {
+    transition: none;
+  }
+
+  .springboard-widget,
+  .springboard-app,
+  [data-status-mark],
+  .springboard-badge,
+  .springboard-open-mark {
+    animation: none;
+  }
+}
+
+/* The Animations switch in Settings turns them off too. */
+:root[data-desktop-animations="off"] .springboard-ring,
+:root[data-desktop-animations="off"] .springboard-meter,
+:root[data-desktop-animations="off"] .springboard-app .springboard-tile,
+:root[data-desktop-animations="off"] .springboard-dock-item .springboard-tile,
+:root[data-desktop-animations="off"] .springboard > :not(.springboard-wallpaper),
+:root[data-desktop-animations="off"] .mobile-window-header-large,
+:root[data-desktop-animations="off"] .mobile-window-header-large .mobile-large-title {
+  transition: none;
+}
+
+:root[data-desktop-animations="off"] .springboard-widget,
+:root[data-desktop-animations="off"] .springboard-app,
+:root[data-desktop-animations="off"] [data-status-mark],
+:root[data-desktop-animations="off"] .springboard-badge,
+:root[data-desktop-animations="off"] .springboard-open-mark {
+  animation: none;
+}
+
+:root[data-desktop-animations="off"] .ios-menu {
+  animation: none;
 }

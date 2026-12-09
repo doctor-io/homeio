@@ -19,8 +19,13 @@
     "@capacitor/android": "^7.6.9",
     "@capacitor/app": "^7.0.0",
     "@capacitor/core": "^7.0.0",
+    "@capacitor/haptics": "^7.0.5",
     "@capacitor/ios": "^8.5.3",
-    "@capacitor/preferences": "^7.0.0"
+    "@capacitor/keyboard": "^7.0.6",
+    "@capacitor/preferences": "^7.0.0",
+    "@capacitor/share": "^7.0.4",
+    "@capacitor/splash-screen": "^7.0.5",
+    "@capacitor/status-bar": "^7.0.6"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0",

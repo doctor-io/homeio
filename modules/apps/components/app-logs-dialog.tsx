@@ -200,7 +200,7 @@ export function AppLogsDialog({ target, onClose }: AppLogsDialogProps) {
     >
       <DialogContent
         showCloseButton={false}
-        className="flex flex-col gap-0 p-0 w-[92vw] sm:w-[92vw] sm:max-w-5xl h-[82vh] bg-popover/96 border-glass-border backdrop-blur-2xl overflow-hidden shadow-2xl shadow-black/45 handheld:top-[calc(env(safe-area-inset-top)+0.5rem)] handheld:h-[min(82dvh,calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem))] handheld:w-[calc(100%-var(--mobile-overlay-gutter)*2)] handheld:max-w-xl handheld:translate-y-0 handheld:rounded-2xl handheld:border-[var(--mobile-divider)] handheld:bg-[var(--mobile-panel)]"
+        className="flex flex-col gap-0 p-0 w-[92vw] sm:w-[92vw] sm:max-w-5xl h-[82vh] bg-popover/96 border-glass-border backdrop-blur-2xl overflow-hidden shadow-2xl shadow-black/45 handheld:top-[calc(var(--mobile-safe-top)+0.5rem)] handheld:h-[min(82dvh,calc(100dvh-var(--mobile-safe-top)-var(--mobile-safe-bottom)-1rem))] handheld:w-[calc(100%-var(--mobile-overlay-gutter)*2)] handheld:max-w-xl handheld:translate-y-0 handheld:rounded-2xl handheld:border-[var(--mobile-divider)] handheld:bg-[var(--mobile-panel)]"
       >
         <VisuallyHidden>
           <DialogTitle>{target?.appName ?? "App"} — Logs</DialogTitle>

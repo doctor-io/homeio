@@ -114,7 +114,7 @@ describe("AppGrid context menu", () => {
     const dialog = screen.getByRole("dialog", { name: "Plex" });
     expect(dialog.hasAttribute("data-mobile-app-menu")).toBe(true);
     expect(screen.getByRole("button", { name: "Open Dashboard" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 

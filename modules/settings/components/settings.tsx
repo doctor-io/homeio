@@ -46,6 +46,8 @@ export function SettingsPanel({
   wallpaperAccentColor,
   sectionRequest,
   onOpenDiskManager,
+  mobileIndexHeader,
+  mobileIndexFooter,
 }: SettingsPanelProps) {
   const [navigation, setNavigation] = useState(() => settingsNavigation(sectionRequest));
   if (navigation.request !== sectionRequest) setNavigation(settingsNavigation(sectionRequest));
@@ -99,6 +101,7 @@ export function SettingsPanel({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col md:flex-row handheld:@container/mobile-settings handheld:!flex-col">
       <nav aria-label="Settings sections" className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--mobile-gutter)] pb-5 pt-3 md:hidden handheld:!block handheld:@xl/mobile-settings:!grid handheld:@xl/mobile-settings:grid-cols-2 handheld:@xl/mobile-settings:content-start handheld:@xl/mobile-settings:gap-x-4", !showingIndex && "handheld:!hidden handheld:@xl/mobile-settings:!hidden hidden")}>
+        {mobileIndexHeader ? <div className="mb-4 handheld:@xl/mobile-settings:col-span-2">{mobileIndexHeader}</div> : null}
         {SIDEBAR_GROUPS.map((group) => {
           const sections = sectionDefinitions.filter((section) => group.ids.includes(section.id as SettingsSectionId));
           if (!sections.length) return null;
@@ -125,6 +128,7 @@ export function SettingsPanel({
             </section>
           );
         })}
+        {mobileIndexFooter ? <div className="handheld:@xl/mobile-settings:col-span-2">{mobileIndexFooter}</div> : null}
       </nav>
       <aside aria-label="Settings sidebar" className={cn("m-2 hidden w-52 shrink-0 flex-col md:flex handheld:!hidden", SETTINGS_PANEL_SHELL)}>
         <div className="flex-1 overflow-y-auto px-2 py-3">

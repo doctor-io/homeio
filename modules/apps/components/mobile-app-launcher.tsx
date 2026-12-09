@@ -1,9 +1,19 @@
 "use client";
 
 import { MoreHorizontal } from "@/components/icons/platform-icons";
-import { GridRegular, ListRegular, PulseRegular } from "@fluentui/react-icons";
-import { getAppVisualState, type AppItem } from "@/modules/apps/components/app-grid-presenters";
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import {
+  ArrowClockwise16Filled,
+  Dismiss16Filled,
+  GridRegular,
+  HeartBroken16Filled,
+  Important16Filled,
+  ListRegular,
+  Pause16Filled,
+} from "@fluentui/react-icons";
+import { getAppVisualState, type AppItem, type AppStatusMark } from "@/modules/apps/components/app-grid-presenters";
+import { haptic } from "@/lib/client/native";
+import { withViewTransition } from "@/lib/client/motion";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 
 type Props = {
   activeAppId: string | null;
@@ -17,15 +27,9 @@ type Props = {
 
 const VIEW_KEY = "homeio.mobile-launcher.view.v1";
 
-function isAppRunning(app: AppItem) {
-  return app.status === "unmanaged"
-    ? app.condition?.condition === "running"
-    : app.status === "running";
-}
-
 export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoading, onAppContextMenu, onBrowseStore, onOpenApp }: Props) {
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [size, setSize] = useState({ columns: 4, rows: 3, showWidget: false });
+  const [size, setSize] = useState({ columns: 4, rows: 3 });
   const [pageAnchor, setPageAnchor] = useState(0);
   const areaRef = useRef<HTMLDivElement>(null);
   const pagerRef = useRef<HTMLDivElement>(null);
@@ -45,37 +49,59 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       if (!width || !height) return;
-      const columns = width >= 432 ? Math.min(7, Math.floor(width / 86)) : Math.max(2, Math.min(4, Math.floor(width / 66)));
+      // A column holds a tile and its one-line label, so the minimum comes from
+      // the tile size the layout uses (larger on a tablet).
+      const minColumn = Number.parseFloat(getComputedStyle(element).getPropertyValue("--mobile-grid-min-col")) || 86;
+      const columns = width >= 432 ? Math.max(4, Math.min(8, Math.floor(width / minColumn))) : Math.max(2, Math.min(4, Math.floor(width / 66)));
       const minRowHeight = Number.parseFloat(getComputedStyle(element).getPropertyValue("--mobile-grid-min-row")) || 108;
       const rows = Math.max(1, Math.min(height >= 656 ? 6 : 5, Math.floor(height / minRowHeight)));
-      const showWidget = width >= 320 && columns >= 4 && rows >= 4 && height > width;
-      setSize((previous) => previous.columns === columns && previous.rows === rows && previous.showWidget === showWidget
+      setSize((previous) => previous.columns === columns && previous.rows === rows
         ? previous
-        : { columns, rows, showWidget });
+        : { columns, rows });
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, [view, apps.length, isAppsLoading, isAppsError]);
 
+  // Line the widgets and the status row up with the icon columns, as on iOS:
+  // tell the springboard how far the first tile sits from the grid's edge.
+  useLayoutEffect(() => {
+    const area = areaRef.current;
+    const board = area?.closest<HTMLElement>(".springboard");
+    if (!area || !board) return;
+    const tile = area.querySelector<HTMLElement>(".springboard-tile");
+    if (!tile || view !== "grid") {
+      board.style.removeProperty("--springboard-grid-inset");
+      return;
+    }
+    const inset = Math.max(0, (area.clientWidth / size.columns - tile.offsetWidth) / 2);
+    board.style.setProperty("--springboard-grid-inset", `${inset}px`);
+    return () => { board.style.removeProperty("--springboard-grid-inset"); };
+  }, [size.columns, view, apps.length]);
+
   const capacity = size.columns * size.rows;
-  const showWidget = size.showWidget && !isAppsLoading && !isAppsError && apps.length > 0;
-  const firstCapacity = capacity - (showWidget ? 2 : 0);
+  const firstCapacity = capacity;
   const pageCount = 1 + Math.ceil(Math.max(0, apps.length - firstCapacity) / capacity);
   const currentPage = pageAnchor < firstCapacity
     ? 0
     : Math.min(pageCount - 1, 1 + Math.floor((pageAnchor - firstCapacity) / capacity));
   const pageStart = currentPage === 0 ? 0 : firstCapacity + (currentPage - 1) * capacity;
   const pageSize = currentPage === 0 ? firstCapacity : capacity;
-  const runningCount = apps.filter(isAppRunning).length;
 
   function goToPage(next: number) {
-    setPageAnchor(next === 0 ? 0 : firstCapacity + (next - 1) * capacity);
+    if (next === currentPage) return;
+    haptic("selection");
+    // The next page slides in from the side it comes from, as on iOS.
+    withViewTransition(next > currentPage ? "page-next" : "page-prev", () => {
+      setPageAnchor(next === 0 ? 0 : firstCapacity + (next - 1) * capacity);
+    });
   }
 
   useEffect(() => {
     pagerRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [currentPage, pageCount, view]);
   function chooseView(next: "grid" | "list") {
+    if (next !== view) haptic("selection");
     setView(next);
     setPageAnchor(0);
     try { localStorage.setItem(VIEW_KEY, next); } catch { /* Keep the choice for this session. */ }
@@ -97,12 +123,12 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
   return (
     <div className="mx-auto flex w-full max-w-[var(--mobile-home-width)] min-h-0 flex-1 flex-col">
       {isAppsLoading && apps.length === 0 ? (
-        <p role="status" className="mobile-wallpaper-label py-4 text-sm">Loading apps…</p>
+        <p role="status" className="springboard-label py-4 text-sm">Loading apps…</p>
       ) : isAppsError && apps.length === 0 ? (
-        <p role="alert" className="mobile-wallpaper-label py-4 text-sm">Could not load apps. Check your connection and try again.</p>
+        <p role="alert" className="springboard-label py-4 text-sm">Could not load apps. Check your connection and try again.</p>
       ) : apps.length === 0 ? (
         <div className="py-5 text-sm">
-          <p className="mobile-wallpaper-label">No apps installed yet.</p>
+          <p className="springboard-label">No apps installed yet.</p>
           {onBrowseStore && <button type="button" onClick={onBrowseStore} className="mt-3 min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground focus-visible:ring-2 focus-visible:ring-primary">Browse Store</button>}
         </div>
       ) : view === "list" ? (
@@ -113,50 +139,34 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
         </div>
       ) : (
         <>
-          <div ref={areaRef} className="min-h-0 flex-1 overflow-hidden [touch-action:pan-y_pinch-zoom]" onPointerDown={startSwipe} onPointerUp={endSwipe} onPointerCancel={() => { swipe.current = null; }}>
-            <ul aria-label="Apps" className="grid h-full content-start" style={{ gridTemplateColumns: `repeat(${size.columns}, minmax(0, 1fr))`, gridAutoRows: `minmax(0, min(${100 / size.rows}%, 7.75rem))` }}>
-              {showWidget && currentPage === 0 && (
-                <li className="col-span-2 flex px-1.5 pt-[var(--mobile-app-inset)]">
-                  <section aria-label="App activity" className="mobile-glass flex h-[min(5.5rem,calc(100%-0.5rem))] w-full min-w-0 items-center justify-between gap-2 rounded-[1.2rem] px-3">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium text-foreground/80">Apps running</p>
-                      <p className="mt-1 flex items-baseline gap-1.5 tabular-nums">
-                        <strong className="text-[1.65rem] leading-none tracking-tight">{runningCount}</strong>
-                        <span className="text-xs font-medium text-foreground/75">of {apps.length}</span>
-                      </p>
-                    </div>
-                    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full p-[2px] text-[var(--mobile-accent-text)]" style={{ background: `conic-gradient(currentColor ${runningCount / apps.length}turn, var(--mobile-divider) 0)` }}>
-                      <span className="grid size-full place-items-center rounded-full bg-[var(--mobile-panel)]">
-                        <PulseRegular className="size-4" />
-                      </span>
-                    </span>
-                  </section>
-                </li>
-              )}
-              {apps.slice(pageStart, pageStart + pageSize).map((app) => (
-                <MobileApp key={app.id} app={app} active={activeAppId === app.id} onOpenApp={onOpenApp} onAppContextMenu={onAppContextMenu} />
+          <div ref={areaRef} className="min-h-0 flex-1 overflow-hidden [touch-action:pan-y]" onPointerDown={startSwipe} onPointerUp={endSwipe} onPointerCancel={() => { swipe.current = null; }}>
+            <ul aria-label="Apps" className="springboard-page grid h-full content-start" style={{ gridTemplateColumns: `repeat(${size.columns}, minmax(0, 1fr))`, gridAutoRows: `minmax(0, min(${100 / size.rows}%, 7.75rem))` }}>
+              {apps.slice(pageStart, pageStart + pageSize).map((app, index) => (
+                <MobileApp key={app.id} index={index} app={app} active={activeAppId === app.id} onOpenApp={onOpenApp} onAppContextMenu={onAppContextMenu} />
               ))}
             </ul>
           </div>
         </>
       )}
       {!isAppsLoading && !isAppsError && apps.length > 0 && (
-        <div className="relative flex h-[var(--mobile-launcher-controls)] shrink-0 items-center justify-center px-[6rem]" aria-label="Launcher controls">
+        <div className="launcher-controls flex h-[var(--mobile-launcher-controls)] shrink-0 items-center justify-center" aria-label="Launcher controls">
+          <div className="launcher-toolbar mobile-glass flex max-w-full items-center gap-0.5 rounded-full p-0.5">
           {view === "grid" && pageCount > 1 && (
             <div ref={pagerRef} className="flex max-w-full snap-x items-center overflow-x-auto overscroll-x-contain rounded-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="App pages">
               {Array.from({ length: pageCount }, (_, index) => (
-                <button key={index} type="button" aria-label={`App page ${index + 1}`} aria-current={index === currentPage ? "page" : undefined} onClick={() => goToPage(index)} className="flex size-11 shrink-0 snap-center items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white">
-                  <span aria-hidden="true" className={`size-1.5 rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.5)] ${index === currentPage ? "bg-white" : "bg-white/45"}`} />
+                <button key={index} type="button" aria-label={`App page ${index + 1}`} aria-current={index === currentPage ? "page" : undefined} onClick={() => goToPage(index)} className="flex size-11 shrink-0 snap-center items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary">
+                  <span aria-hidden="true" className={`size-1.5 rounded-full ${index === currentPage ? "bg-white shadow-[0_0_3px_rgb(0_0_0/0.5)]" : "bg-white/45 shadow-[0_0_3px_rgb(0_0_0/0.35)]"}`} />
                 </button>
               ))}
             </div>
           )}
-          <div role="group" aria-label="App view" className="mobile-glass absolute right-0 flex rounded-full p-0.5">
+          <div role="group" aria-label="App view" className="flex rounded-full">
             {(["grid", "list"] as const).map((option) => (
               <button key={option} type="button" aria-label={option === "grid" ? "Grid" : "List"} aria-pressed={view === option} onClick={() => chooseView(option)} className={`flex size-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-primary ${view === option ? "bg-primary/14 text-[var(--mobile-accent-text)] shadow-sm" : "text-foreground/75"}`}>
                 {option === "grid" ? <GridRegular aria-hidden="true" className="size-[1.1rem]" /> : <ListRegular aria-hidden="true" className="size-[1.1rem]" />}
               </button>
             ))}
+          </div>
           </div>
         </div>
       )}
@@ -164,14 +174,14 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
   );
 }
 
-function MobileApp({ app, active, list = false, onOpenApp, onAppContextMenu }: { app: AppItem; active: boolean; list?: boolean; onOpenApp: Props["onOpenApp"]; onAppContextMenu: Props["onAppContextMenu"] }) {
+function MobileApp({ app, active, index = 0, list = false, onOpenApp, onAppContextMenu }: { app: AppItem; active: boolean; index?: number; list?: boolean; onOpenApp: Props["onOpenApp"]; onAppContextMenu: Props["onAppContextMenu"] }) {
   const [imageFailed, setImageFailed] = useState(false);
+  const fullBleed = useFullBleedLogo(app.logoUrl ?? null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const held = useRef(false);
   const visual = getAppVisualState(app);
-  const running = isAppRunning(app);
   function cancelHold() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -186,8 +196,9 @@ function MobileApp({ app, active, list = false, onOpenApp, onAppContextMenu }: {
     timer.current = setTimeout(() => {
       held.current = true;
       suppressClick.current = true;
+      haptic("medium");
       onAppContextMenu(event, app);
-    }, 550);
+    }, 500);
   }
   function pointerMove(event: PointerEvent<HTMLButtonElement>) {
     if (touch.current && Math.hypot(event.clientX - touch.current.x, event.clientY - touch.current.y) > 10) {
@@ -195,14 +206,17 @@ function MobileApp({ app, active, list = false, onOpenApp, onAppContextMenu }: {
       suppressClick.current = true;
     }
   }
-  const icon = <span className={`relative flex ${list ? "size-11 rounded-xl" : "size-[var(--mobile-app-tile)] rounded-[28%] shadow-[0_4px_12px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.55)]"} shrink-0 items-center justify-center border ${visual.ringClass} ${app.logoUrl && !imageFailed ? "bg-white/90" : `${app.bgColor} ${app.color}`}`}>
-    {app.logoUrl && !imageFailed ? (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={app.logoUrl} alt="" width={64} height={64} className={`size-full rounded-[inherit] object-contain ${list ? "p-0.5" : "p-[2px]"} ${visual.imageClass}`} onError={() => setImageFailed(true)} />) : <app.icon className={`size-7 ${visual.imageClass}`} aria-hidden="true" />}
-    {running ? <span data-running-indicator className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full border border-black/30 bg-emerald-400 shadow-[0_0_5px_rgba(52,211,153,0.7)]" aria-hidden="true" /> : null}
+  const icon = <span className={`relative flex shrink-0 ${list ? "size-11" : "size-[var(--mobile-app-tile)] springboard-tile-shadow"}`}>
+    <span className={`springboard-tile squircle-tile size-full ${app.logoUrl && !imageFailed ? "" : `${app.bgColor} ${app.color}`}`}>
+      {app.logoUrl && !imageFailed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={app.logoUrl} alt="" width={64} height={64} className={`${fullBleed ? "size-full object-cover" : "size-[74%] object-contain"} ${visual.imageClass}`} onError={() => setImageFailed(true)} />) : <app.icon className={`size-[55%] ${visual.imageClass}`} aria-hidden="true" />}
+    </span>
+    {visual.mark ? <StatusMark mark={visual.mark} /> : null}
+    {app.status === "unmanaged" || visual.ringClass.includes("dashed") ? <span aria-hidden="true" className="springboard-dashed squircle" /> : null}
   </span>;
   return (
-    <li className={list ? "flex min-w-0 items-center" : "relative flex min-w-0 flex-col items-center justify-start px-0.5"}>
+    <li className={list ? "flex min-w-0 items-center" : "springboard-app relative flex min-w-0 flex-col items-center justify-start px-0.5"} style={list ? undefined : { "--i": index } as CSSProperties}>
       <button
         type="button"
         aria-label={`Open ${app.name} (${visual.title})`}
@@ -234,7 +248,7 @@ function MobileApp({ app, active, list = false, onOpenApp, onAppContextMenu }: {
       >
         {icon}
         <span className={list ? "min-w-0 flex-1" : "w-full min-w-0 text-center"}>
-          <span className={list ? "block [overflow-wrap:anywhere] text-sm font-medium text-foreground" : `mobile-wallpaper-label text-[length:var(--mobile-app-label)] font-medium leading-tight ${app.name.includes(" ") ? "line-clamp-2 text-balance [overflow-wrap:anywhere]" : "block truncate"}`}>{app.name}</span>
+          <span className={list ? "block [overflow-wrap:anywhere] text-sm font-medium text-foreground" : "springboard-label block truncate text-[length:var(--mobile-app-label)] font-medium leading-tight"}>{app.name}</span>
           {list && <span className="block text-xs text-muted-foreground">{visual.title}{app.updateAvailable && app.status === "running" ? " · Update available" : ""}</span>}
         </span>
       </button>
@@ -249,4 +263,80 @@ function MobileApp({ app, active, list = false, onOpenApp, onAppContextMenu }: {
       </button>
     </li>
   );
+}
+
+const MARKS: Record<AppStatusMark, { tone: "amber" | "red" | "neutral"; Glyph: typeof Important16Filled; spin?: boolean }> = {
+  warning: { tone: "amber", Glyph: Important16Filled },
+  unhealthy: { tone: "red", Glyph: HeartBroken16Filled },
+  crashed: { tone: "red", Glyph: Dismiss16Filled },
+  restarting: { tone: "neutral", Glyph: ArrowClockwise16Filled, spin: true },
+  processing: { tone: "neutral", Glyph: ArrowClockwise16Filled, spin: true },
+  paused: { tone: "neutral", Glyph: Pause16Filled },
+};
+
+/** A filled glyph on a coloured disc at the icon's corner, like an iOS badge. */
+function StatusMark({ mark }: { mark: AppStatusMark }) {
+  const { tone, Glyph, spin } = MARKS[mark];
+  return (
+    <span aria-hidden="true" data-status-mark={mark} className="springboard-status-mark" data-tone={tone}>
+      <Glyph className={spin ? "motion-safe:animate-spin" : undefined} />
+    </span>
+  );
+}
+
+const fullBleedCache = new Map<string, boolean>();
+
+/**
+ * Whether a logo is already a filled square (opaque corners, like Home
+ * Assistant's or qBittorrent's), so it should fill the tile instead of sitting
+ * as a small square inside it. Probed on a separate CORS image, so a logo
+ * served without CORS still shows and simply keeps the padded look.
+ */
+function useFullBleedLogo(url: string | null) {
+  const [fullBleed, setFullBleed] = useState(() => (url ? fullBleedCache.get(url) ?? false : false));
+  useEffect(() => {
+    if (!url) {
+      setFullBleed(false);
+      return;
+    }
+    const cached = fullBleedCache.get(url);
+    if (cached !== undefined) {
+      setFullBleed(cached);
+      return;
+    }
+    // Unknown until probed: the padded look is the safe default.
+    setFullBleed(false);
+    if (typeof document === "undefined") return;
+    let cancelled = false;
+    const probe = new Image();
+    probe.crossOrigin = "anonymous";
+    probe.onload = () => {
+      let opaque = false;
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 16;
+        canvas.height = 16;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (context) {
+          context.drawImage(probe, 0, 0, 16, 16);
+          const { data } = context.getImageData(0, 0, 16, 16);
+          // A coloured square (Home Assistant's blue) fills the tile like an
+          // iOS icon. Opaque white corners are a logo on a white card
+          // (MySpeed), which keeps the padded look on the white tile.
+          const corner = (x: number, y: number) => data.slice((y * 16 + x) * 4, (y * 16 + x) * 4 + 4);
+          const corners = [corner(2, 2), corner(13, 2), corner(2, 13), corner(13, 13)];
+          const isOpaque = corners.every((pixel) => pixel[3] > 240);
+          const isWhite = corners.every((pixel) => pixel[0] > 230 && pixel[1] > 230 && pixel[2] > 230);
+          opaque = isOpaque && !isWhite;
+        }
+      } catch {
+        opaque = false;
+      }
+      fullBleedCache.set(url, opaque);
+      if (!cancelled) setFullBleed(opaque);
+    };
+    probe.src = url;
+    return () => { cancelled = true; };
+  }, [url]);
+  return fullBleed;
 }

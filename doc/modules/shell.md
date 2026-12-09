@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The shell renders Homeio as a desktop-style UI with a dock, windows, command palette, lock screen, status bar, reboot/update overlays, and terminal window.
+The shell renders Homeio as a desktop-style UI with a dock, windows, command palette, lock screen, status bar, reboot/update overlays, and terminal window. On phones and tablets it draws a springboard Home instead (see `MOBILE-UI.md`).
 
 ## Locations
 
@@ -21,6 +21,11 @@ The shell renders Homeio as a desktop-style UI with a dock, windows, command pal
 | `modules/shell/components/command-palette.tsx` | Command palette |
 | `modules/shell/components/terminal.tsx` | Terminal window: xterm.js on the `/api/terminal` PTY, falls back to the command terminal |
 | `modules/shell/components/command-terminal.tsx` | Command terminal (allowlisted one-off commands) |
+| `modules/shell/components/mobile-navigation.tsx` | `useShellLayout()`: desktop, phone or tablet |
+| `modules/shell/components/springboard.tsx` | Handheld Home: status row, widgets, glass Dock, Home indicator, wallpaper |
+| `modules/shell/lib/terminal-keys.ts` | Key bar above the on-screen keyboard (Esc, Tab, Ctrl, Alt, arrows) |
+| `lib/client/motion.ts` | `withViewTransition()` for opening/closing tools and paging |
+| `lib/client/native.ts` | Capacitor bridge (haptics, status bar, keyboard, share, Back) with Web API fallbacks |
 | `lib/server/modules/terminal/websocket-server.ts` | `/api/terminal` WebSocket PTY |
 | `lib/server/modules/terminal/service.ts` | Allowlisted command execution endpoint |
 | `lib/server/modules/terminal/availability.ts` | Whether the PTY loaded in this process |

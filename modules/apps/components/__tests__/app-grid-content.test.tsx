@@ -30,14 +30,14 @@ describe("AppGridContent", () => {
     expect(onOpenApp).toHaveBeenCalledWith(longNameApp);
   });
 
-  it("uses optimistic managed status for the running count and indicator", () => {
+  it("marks only the states worth a look, from the optimistic managed status", () => {
     const running = { condition: "running" as const, exitCode: null };
     const apps: AppItem[] = [
       app,
       { ...app, id: "stopped", name: "Stopped app", status: "stopped", condition: running },
       { ...app, id: "restarting", name: "Restarting app", status: "updating", condition: running },
       { ...app, id: "external", name: "External app", status: "unmanaged", condition: running },
-      { ...app, id: "unknown", name: "Unknown app", status: "unmanaged" },
+      { ...app, id: "crashed", name: "Crashed app", status: "stopped", condition: { condition: "crashed", exitCode: 137 } },
     ];
     vi.stubGlobal("ResizeObserver", class {
       constructor(private callback: ResizeObserverCallback) {}
@@ -50,17 +50,17 @@ describe("AppGridContent", () => {
       render(<AppGridContent mobile activeAppId={null} activeOperationsCount={0} animationsEnabled={false}
         apps={apps} iconSize="medium" isAppsError={false} isAppsLoading={false}
         onAppContextMenu={vi.fn()} onOpenApp={vi.fn()} primaryOperation={null} />);
-      const activity = screen.getByRole("region", { name: "App activity" });
-      expect(within(activity).getByText("of 5")).toBeTruthy();
-      expect(within(activity).getByText("2")).toBeTruthy();
-      expect(screen.getByRole("button", { name: /Open Stopped app/ }).querySelector("[data-running-indicator]")).toBeNull();
-      expect(screen.getByRole("button", { name: /Open Restarting app/ }).querySelector("[data-running-indicator]")).toBeNull();
-      expect(screen.getByRole("button", { name: /Open External app/ }).querySelector("[data-running-indicator]")).toBeTruthy();
+      const mark = (name: RegExp) => screen.getByRole("button", { name }).querySelector("[data-status-mark]")?.getAttribute("data-status-mark") ?? null;
+      // Stopped is grey with no mark, even while the server still says running.
+      expect(mark(/Open Stopped app/)).toBeNull();
+      expect(mark(/Open Restarting app/)).toBe("processing");
+      expect(mark(/Open External app/)).toBeNull();
+      expect(mark(/Open Crashed app/)).toBe("crashed");
+      expect(screen.queryByRole("region", { name: "App activity" })).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }
   });
-
 
   it("paginates the mobile grid and persists the optional list", () => {
     const apps = Array.from({ length: 14 }, (_, index) => ({ ...app, id: `${index}`, name: `App ${index}` }));

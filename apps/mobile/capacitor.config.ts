@@ -1,4 +1,5 @@
 import type { CapacitorConfig } from "@capacitor/cli";
+import { KeyboardResize } from "@capacitor/keyboard";
 
 /**
  * The launcher (Connect / server-picker UI) is bundled and served locally.
@@ -20,6 +21,16 @@ const config: CapacitorConfig = {
     // Tailnet hosts the WebView is allowed to navigate to in-app.
     // `*.ts.net` covers MagicDNS names; `100.*` covers raw tailnet IPs.
     allowNavigation: ["*.ts.net", "100.*"],
+  },
+  // Native plugins the Homeio web shell calls through the Capacitor bridge
+  // (lib/client/native.ts): haptics, status bar, keyboard, splash, share.
+  plugins: {
+    StatusBar: { overlaysWebView: true, style: "DARK" },
+    // The server's shell hides it once Home is ready; the cap is a fallback
+    // for a server that is not reachable.
+    SplashScreen: { launchAutoHide: true, launchShowDuration: 1500, showSpinner: false },
+    // Keep the layout still and let the shell lift content by --keyboard-inset.
+    Keyboard: { resize: KeyboardResize.None, resizeOnFullScreen: true },
   },
 };
 

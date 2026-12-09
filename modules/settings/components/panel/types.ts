@@ -99,6 +99,10 @@ export type SettingsPanelProps = {
   wallpaperAccentColor: string | null;
   sectionRequest?: { id: string } | null;
   onOpenDiskManager?: () => void;
+  /** Shown above the section list on a handheld, such as the signed-in account. */
+  mobileIndexHeader?: ReactNode;
+  /** Shown below the section list on a handheld, such as Lock and Sign out. */
+  mobileIndexFooter?: ReactNode;
 };
 
 export type SettingsSectionSaveConfig = {

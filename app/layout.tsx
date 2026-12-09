@@ -37,6 +37,10 @@ export const viewport: Viewport = {
     { media: "(prefers-color-scheme: dark)", color: "#171615" },
   ],
   viewportFit: "cover",
+  // Homeio is an app, not a page: no pinch or double-tap zoom, and no zoom
+  // into a focused field on iOS.
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export default function RootLayout({
@@ -49,7 +53,7 @@ export default function RootLayout({
       <body
         className={`${_inter.variable} ${_geistMono.variable} font-sans antialiased`}
       >
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{if(!localStorage.getItem('theme')&&matchMedia('(width < 48rem), (pointer: coarse) and (hover: none)').matches)localStorage.setItem('theme','system')}catch(e){}})()` }} />
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{if(!localStorage.getItem('theme')&&matchMedia('(width < 48rem), (pointer: coarse) and (hover: none)').matches)localStorage.setItem('theme','system')}catch(e){}})();document.addEventListener('gesturestart',function(e){e.preventDefault()},{passive:false})` }} />
         <AppProviders>{children}</AppProviders>
       </body>
     </html>

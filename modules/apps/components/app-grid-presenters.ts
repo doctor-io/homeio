@@ -245,14 +245,18 @@ type AppVisualState = {
   badgeIcon: ComponentType<{ className?: string }> | null;
   badgeClass: string;
   badgeIconClass: string;
+  /** Which status mark the handheld launcher draws on the icon, if any. */
+  mark: AppStatusMark | null;
   title: string;
 };
+
+export type AppStatusMark = "warning" | "unhealthy" | "crashed" | "restarting" | "paused" | "processing";
 
 // Running apps keep their colours, anything down turns grey; a bare glyph over
 // the icon marks the states worth a look. No status dot.
 const COLOUR = "";
 const GREY = "opacity-60 grayscale";
-const PLAIN = { imageClass: COLOUR, ringClass: "border-transparent", badgeIcon: null, badgeClass: "", badgeIconClass: "" };
+const PLAIN = { imageClass: COLOUR, ringClass: "border-transparent", badgeIcon: null, badgeClass: "", badgeIconClass: "", mark: null };
 
 function withCode(label: string, exitCode: number | null | undefined, skipZero = true) {
   if (exitCode === null || exitCode === undefined || (skipZero && exitCode === 0)) return label;
@@ -266,7 +270,7 @@ function conditionVisual(condition: AppCondition, exitCode: number | null): AppV
     case "starting":
       return { ...PLAIN, title: "Starting" };
     case "unhealthy":
-      return { ...PLAIN, badgeIcon: AlertTriangle, badgeClass: "text-status-red", title: "Running but unhealthy" };
+      return { ...PLAIN, badgeIcon: AlertTriangle, badgeClass: "text-status-red", mark: "unhealthy", title: "Running but unhealthy" };
     case "restarting":
       return {
         ...PLAIN,
@@ -274,6 +278,7 @@ function conditionVisual(condition: AppCondition, exitCode: number | null): AppV
         badgeIcon: RefreshCw,
         badgeClass: "text-white",
         badgeIconClass: "animate-spin",
+        mark: "restarting",
         title: withCode("Restarting", exitCode),
       };
     case "partial":
@@ -281,16 +286,18 @@ function conditionVisual(condition: AppCondition, exitCode: number | null): AppV
         ...PLAIN,
         badgeIcon: AlertTriangle,
         badgeClass: "text-status-amber",
+        mark: "warning",
         title: exitCode === null ? "Degraded: a service is not running" : `Degraded: a service exited (code ${exitCode})`,
       };
     case "paused":
-      return { ...PLAIN, imageClass: GREY, badgeIcon: Pause, badgeClass: "text-white", title: "Paused" };
+      return { ...PLAIN, imageClass: GREY, badgeIcon: Pause, badgeClass: "text-white", mark: "paused", title: "Paused" };
     case "crashed":
       return {
         ...PLAIN,
         imageClass: GREY,
         badgeIcon: AlertTriangle,
         badgeClass: "text-status-red",
+        mark: "crashed",
         title: withCode("Crashed", exitCode, false),
       };
     case "stopped":
@@ -326,6 +333,7 @@ export function getAppVisualState(app: AppItem): AppVisualState {
       badgeIcon: RefreshCw,
       badgeClass: "text-white",
       badgeIconClass: "animate-spin",
+      mark: "processing",
       title: "Processing",
     };
   }

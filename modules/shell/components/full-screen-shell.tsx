@@ -63,14 +63,14 @@ export function FullScreenShell({
 
       {topRight ? (
         <div className={cn(
-          "absolute top-[max(1.25rem,env(safe-area-inset-top))] right-[max(1.25rem,env(safe-area-inset-right))] z-10 sm:right-5 sm:top-5",
-          compactOnMobile && "handheld:top-[max(0.75rem,env(safe-area-inset-top))]! handheld:right-[max(0.75rem,env(safe-area-inset-right))]!",
+          "absolute top-[max(1.25rem,var(--mobile-safe-top))] right-[max(1.25rem,var(--mobile-safe-right))] z-10 sm:right-5 sm:top-5",
+          compactOnMobile && "handheld:top-[max(0.75rem,var(--mobile-safe-top))]! handheld:right-[max(0.75rem,var(--mobile-safe-right))]!",
         )}>{topRight}</div>
       ) : null}
 
       <div className={cn(
-        "relative flex min-h-dvh flex-col pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] pl-[max(1rem,env(safe-area-inset-left))] sm:min-h-screen sm:px-6 sm:py-0",
-        compactOnMobile && "handheld:min-h-dvh! handheld:pt-[env(safe-area-inset-top)]! handheld:pb-[env(safe-area-inset-bottom)]! handheld:px-[var(--mobile-overlay-gutter)]!",
+        "relative flex min-h-dvh flex-col pt-[var(--mobile-safe-top)] pr-[max(1rem,var(--mobile-safe-right))] pb-[var(--mobile-safe-bottom)] pl-[max(1rem,var(--mobile-safe-left))] sm:min-h-screen sm:px-6 sm:py-0",
+        compactOnMobile && "handheld:min-h-dvh! handheld:pt-[var(--mobile-safe-top)]! handheld:pb-[var(--mobile-safe-bottom)]! handheld:px-[var(--mobile-overlay-gutter)]!",
       )}>
         {showClock ? (
           <div

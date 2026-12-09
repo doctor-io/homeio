@@ -11,23 +11,6 @@ import {
   ShoppingBag,
   TerminalSquare,
 } from "@/components/icons/platform-icons";
-import { APP_ICONS, DEVICE_ICONS } from "@/components/icons/icon-assets";
-import { OsIcon } from "@/components/icons/OsIcon";
-import {
-  AlertRegular,
-  ChevronRightRegular,
-  FolderRegular,
-  GridRegular,
-  HardDriveRegular,
-  HomeRegular,
-  LockClosedRegular,
-  PulseRegular,
-  SearchRegular,
-  SettingsRegular,
-  ShoppingBagRegular,
-  SignOutRegular,
-  WindowConsoleRegular,
-} from "@fluentui/react-icons";
 import { CurrentUserError, useCurrentUser } from "@/hooks/useCurrentUser";
 import { readLockState, writeLockState } from "@/lib/desktop/lock-state";
 import {
@@ -63,27 +46,34 @@ import { NotificationsPanel } from "@/modules/system/components/notifications-pa
 import { StatusBar } from "@/modules/system/components/status-bar";
 import { SystemWidgets } from "@/modules/system/components/system-widgets";
 import { UpdateReminder } from "@/modules/system/components/update-reminder";
-import NextImage from "next/image";
+import { connectNativeShell, haptic, keepScreenOn, setStatusBarContent } from "@/lib/client/native";
+import { withViewTransition } from "@/lib/client/motion";
+import { focusManager } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useTheme } from "next-themes";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConnectionLostScreen } from "./connection-lost-screen";
 import { Dock } from "./dock";
 import { LockScreen } from "./lock-screen";
+import { MobileSettingsAccount, MobileSettingsTools } from "./mobile-home";
+import { useShellLayout } from "./mobile-navigation";
+import {
+  HomeIndicator,
+  NotificationsWidget,
+  ServerWidget,
+  SpringboardDock,
+  SpringboardStatusRow,
+  SpringboardWallpaper,
+  StorageWidget,
+  usePullDown,
+  type SpringboardDockId,
+} from "./springboard";
 import { RebootOverlay } from "./reboot-overlay";
 import { SessionLoadingScreen } from "./session-loading-screen";
 import { Terminal, type TerminalAttachRequest } from "./terminal";
 import { UpdateRecoveryScreen } from "./update-recovery-screen";
-import { Window } from "./window";
-
-const MOBILE_QUERY = "(width < 48rem), (pointer: coarse) and (hover: none)";
-const subscribeMobile = (callback: () => void) => {
-  const media = window.matchMedia(MOBILE_QUERY);
-  media.addEventListener("change", callback);
-  return () => media.removeEventListener("change", callback);
-};
-const getMobileSnapshot = () => window.matchMedia(MOBILE_QUERY).matches;
-const getServerMobileSnapshot = () => false;
+import { MOBILE_BACK_EVENT, Window } from "./window";
 
 const WINDOW_CLOSE_ANIMATION_MS = 180;
 // Long enough to read as a change rather than a flicker; the image is already
@@ -113,7 +103,8 @@ export function DesktopShell() {
 
 function DesktopShellInner() {
   const router = useRouter();
-  const isMobile = useSyncExternalStore(subscribeMobile, getMobileSnapshot, getServerMobileSnapshot);
+  const layout = useShellLayout();
+  const isMobile = layout !== "desktop";
   const {
     data: currentUser,
     error: currentUserError,
@@ -124,8 +115,10 @@ function DesktopShellInner() {
   const [closingWindows, setClosingWindows] = useState<string[]>([]);
   const [minimizedWindows, setMinimizedWindows] = useState<string[]>([]);
   const [focusedWindow, setFocusedWindow] = useState<string | null>(null);
-  const [mobilePage, setMobilePage] = useState<"home" | "more">("home");
-  const mobileParents = useRef<Record<string, string | null>>({});
+  // On a handheld, the window each window was opened from: Back returns
+  // there. null marks a tab or sidebar destination opened from navigation.
+  const [mobileParents, setMobileParents] = useState<Record<string, string | null>>({});
+  const [mobileResetRequests, setMobileResetRequests] = useState<Record<string, number>>({});
   const [isLocked, setIsLocked] = useState(false);
   const [isLockStateHydrated, setIsLockStateHydrated] = useState(false);
   const [isLogoutPending, setIsLogoutPending] = useState(false);
@@ -280,9 +273,11 @@ function DesktopShellInner() {
     [getNextFocusableWindow],
   );
 
-  const openWindow = useCallback((id: string) => {
-    if (isMobile && id !== focusedWindow) {
-      mobileParents.current[id] = focusedWindow ?? (mobilePage === "more" ? "__more" : null);
+  const openWindow = useCallback((id: string, options?: { root?: boolean }) => {
+    const apply = () => {
+    if (isMobile && (options?.root || id !== focusedWindow)) {
+      const parent = options?.root ? null : focusedWindow;
+      setMobileParents((prev) => (prev[id] === parent && id in prev ? prev : { ...prev, [id]: parent }));
     }
     if (closeTimersRef.current[id]) {
       window.clearTimeout(closeTimersRef.current[id]);
@@ -296,7 +291,11 @@ function DesktopShellInner() {
       return [...prev, id];
     });
     setFocusedWindow(id);
-  }, [focusedWindow, isMobile, mobilePage]);
+    };
+    // On a phone or tablet a tool rises from the Home screen, as on iOS.
+    if (isMobile && id !== focusedWindow) withViewTransition("open", apply);
+    else apply();
+  }, [focusedWindow, isMobile]);
 
   const minimizeWindow = useCallback(
     (id: string) => {
@@ -316,13 +315,17 @@ function DesktopShellInner() {
       }
 
       if (isMobile) {
-        const parent = mobileParents.current[id];
-        delete mobileParents.current[id];
+        const parent = mobileParents[id] ?? null;
+        withViewTransition("close", () => {
+        setMobileParents((prev) => {
+          const { [id]: _closed, ...rest } = prev;
+          return rest;
+        });
         setOpenWindows((prev) => prev.filter((windowId) => windowId !== id));
         setClosingWindows((prev) => prev.filter((windowId) => windowId !== id));
         setMinimizedWindows((prev) => prev.filter((windowId) => windowId !== id));
-        setMobilePage(parent === "__more" ? "more" : "home");
-        setFocusedWindow(parent && parent !== "__more" && openWindows.includes(parent) ? parent : null);
+        setFocusedWindow(parent && openWindows.includes(parent) ? parent : null);
+        });
         return;
       }
       if (!appearance.animationsEnabled) {
@@ -336,8 +339,44 @@ function DesktopShellInner() {
         finalizeCloseWindow(id);
       }, WINDOW_CLOSE_ANIMATION_MS);
     },
-    [appearance.animationsEnabled, finalizeCloseWindow, isMobile, openWindows],
+    [appearance.animationsEnabled, finalizeCloseWindow, isMobile, mobileParents, openWindows],
   );
+
+  // The platform around the handheld shell: Android back closes the screen on
+  // top, coming back to the app refreshes live data, the status bar text
+  // follows what is under it, and the Terminal keeps the screen awake.
+  const nativeState = useRef({ focusedWindow, closeWindow });
+  useEffect(() => {
+    nativeState.current = { focusedWindow, closeWindow };
+  }, [focusedWindow, closeWindow]);
+  useEffect(() => {
+    if (!isMobile) return;
+    return connectNativeShell({
+      onBack: () => {
+        const { focusedWindow: top, closeWindow: close } = nativeState.current;
+        if (!top) return false;
+        // A tool inside a folder or section goes back one level first.
+        const stepped = !window.dispatchEvent(new Event(MOBILE_BACK_EVENT, { cancelable: true }));
+        if (!stepped) close(top);
+        return true;
+      },
+      // Treat a return to the app like a window refocus, which refetches the
+      // live data on screen.
+      onResume: () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(undefined);
+      },
+    });
+  }, [isMobile]);
+  const { resolvedTheme } = useTheme();
+  useEffect(() => {
+    if (!isMobile) return;
+    setStatusBarContent(!focusedWindow || resolvedTheme === "dark" ? "light" : "dark");
+  }, [focusedWindow, isMobile, resolvedTheme]);
+  useEffect(() => {
+    if (!isMobile || focusedWindow !== "terminal") return;
+    return keepScreenOn();
+  }, [focusedWindow, isMobile]);
 
   // The first real wallpaper is assigned outright. Cross-fading into it would
   // animate a change the operator never made — and did, on every reload.
@@ -519,15 +558,31 @@ function DesktopShellInner() {
     openWindow(id);
   }
 
-  function selectMobileTab(id: "home" | "files" | "app-store" | "monitor" | "more") {
-    if (id === "home" || id === "more") {
-      setFocusedWindow(null);
-      setMobilePage(id);
+  const isMobileRoot = (id: string) => isMobile && !mobileParents[id];
+  const goHome = () => {
+    haptic("light");
+    withViewTransition("close", () => setFocusedWindow(null));
+  };
+  const openSearch = () => { setIsSettingsSearchOpen(true); setSettingsSearchQuery(""); };
+  // Pull down on Home opens search, as on iPhone and iPad.
+  const pullDownToSearch = usePullDown(openSearch);
+
+  // A tool picked from the Dock or a Home widget opens as a root screen. Picking
+  // the tool already on screen returns it to its first screen.
+  function selectMobileDestination(id: SpringboardDockId | "notifications" | "disk-manager") {
+    haptic("light");
+    if (id === focusedWindow && openWindows.includes(id)) {
+      // Choosing the current tab again returns to its first screen.
+      setMobileResetRequests((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
+      setFocusedWindow(id);
       return;
     }
-    openWindow(id);
-    mobileParents.current[id] = null;
-    setMobilePage("home");
+    if (id === "terminal" && currentUser?.isDemoMode) {
+      toast.info("Terminal is disabled in demo mode.");
+      return;
+    }
+    if (id === "settings" && !openWindows.includes(id)) setSettingsSectionRequest(null);
+    openWindow(id, { root: true });
   }
 
   function getWindowZ(id: string) {
@@ -755,7 +810,7 @@ function DesktopShellInner() {
       </div>}
 
       {/* Desktop Content */}
-      <div data-tool-open={isMobile && focusedWindow ? "" : undefined} className={`relative z-10 flex h-full flex-col ${isMobile ? "mobile-workspace bg-[var(--mobile-canvas)] text-foreground" : ""}`}>
+      <div data-tool-open={isMobile && focusedWindow ? "" : undefined} data-layout={isMobile ? layout : undefined} className={`relative z-10 flex h-full flex-col ${isMobile ? "mobile-workspace bg-[var(--mobile-canvas)] text-foreground" : ""}`}>
         {/* Demo mode floating badge — overlays the top of the widget column */}
         {currentUser?.isDemoMode && (
           <div className="fixed top-14 right-5 z-50 hidden xl:flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 backdrop-blur-md shadow-lg shadow-black/20">
@@ -791,51 +846,51 @@ function DesktopShellInner() {
           onOpenSettings={() => openWindow("settings")}
         />}
 
-        {/* Launcher and desktop area */}
-        {(!isMobile || !focusedWindow) && <div className={isMobile
-          ? "relative isolate flex min-h-0 flex-1 flex-col overflow-hidden pt-[var(--mobile-safe-top)] pr-[var(--mobile-safe-right)] pb-[var(--mobile-dock-clearance)] pl-[var(--mobile-safe-left)]"
-          : "m-12 flex min-h-0 flex-1 overflow-hidden"}>
-          {isMobile && mobilePage === "home" && (displayWallpaper || appearance.wallpaper) && (
-            <div
-              aria-hidden="true"
-              className="mobile-wallpaper pointer-events-none absolute inset-0 -z-10"
-              style={{ backgroundImage: `url('${displayWallpaper ?? appearance.wallpaper}')` }}
+        {/* Handheld Home: a springboard over the wallpaper, as on iPhone and iPad */}
+        {isMobile && !focusedWindow && (
+          <div
+            className="springboard relative min-h-0 flex-1"
+            data-layout={layout}
+            {...pullDownToSearch}
+          >
+            <SpringboardWallpaper url={displayWallpaper ?? appearance.wallpaper ?? null} />
+            <SpringboardStatusRow
+              onSearch={openSearch}
+              username={currentUser?.username ?? "admin"}
+              isDemoMode={Boolean(currentUser?.isDemoMode)}
+              onOpenNotifications={() => selectMobileDestination("notifications")}
+              onOpenAccount={() => selectMobileDestination("settings")}
             />
-          )}
-          {isMobile && <header className="mx-auto flex min-h-[var(--mobile-header-height)] w-full max-w-[calc(var(--mobile-home-width)+var(--mobile-gutter)*2)] shrink-0 items-center gap-2 px-[var(--mobile-gutter)]">
-            <NextImage src="/icon-192.png" alt="" width={28} height={28} className="size-7 rounded-lg shadow-md" />
-            <h1 className={`min-w-0 flex-1 truncate text-base font-semibold tracking-[-0.035em] ${mobilePage === "home" ? "mobile-wallpaper-label" : ""}`}>{mobilePage === "more" ? "More" : "Homeio"}</h1>
-            {currentUser?.isDemoMode && <span className={`text-xs ${mobilePage === "home" ? "mobile-wallpaper-label" : "text-muted-foreground"}`}>Demo</span>}
-            <div className="mobile-glass flex shrink-0 items-center rounded-full">
-              <button type="button" aria-label="Search" onClick={() => { setIsSettingsSearchOpen(true); setSettingsSearchQuery(""); }} className="grid size-11 cursor-pointer touch-manipulation place-items-center rounded-l-full active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary"><SearchRegular className="size-[1.15rem]" aria-hidden="true" /></button>
-              <button type="button" aria-label="Notifications" onClick={() => openWindow("notifications")} className="grid size-11 cursor-pointer touch-manipulation place-items-center rounded-r-full active:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary"><AlertRegular className="size-[1.15rem]" aria-hidden="true" /></button>
+            <div className="springboard-widgets">
+              <ServerWidget onOpen={() => selectMobileDestination("monitor")} />
+              <StorageWidget onOpen={() => selectMobileDestination("disk-manager")} />
+              <NotificationsWidget onOpen={() => selectMobileDestination("notifications")} />
             </div>
-          </header>}
-          {isMobile && mobilePage === "more" ? (
-            <div className="@container/mobile-more mx-auto min-h-0 w-full max-w-[calc(var(--mobile-home-width)+var(--mobile-gutter)*2)] flex-1 overflow-y-auto overscroll-contain px-[var(--mobile-gutter)] py-3">
-              <div className="grid items-start gap-4 @lg/mobile-more:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                <div className="mobile-list-group">
-                  {([
-                    ["settings", "Settings", SettingsRegular],
-                    ["disk-manager", "Disks", HardDriveRegular],
-                    ["terminal", "Terminal", WindowConsoleRegular],
-                  ] as const).map(([id, label, Icon]) => (
-                    <button key={id} type="button" onClick={() => handleDockClick(id)} className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-b border-[var(--mobile-divider)] px-3 text-left text-sm font-semibold last:border-b-0 active:bg-primary/10 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary">
-                      <span className="mobile-window-icon grid size-8 shrink-0 place-items-center rounded-lg" aria-hidden="true"><OsIcon src={id === "disk-manager" ? DEVICE_ICONS.drive : APP_ICONS[id]} className="size-6 object-contain" fallback={<Icon className="size-5 text-[var(--mobile-accent-text)]" />} /></span>
-                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
-                      <ChevronRightRegular aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                    </button>
-                  ))}
-                </div>
-                <div className="mobile-list-group">
-                  <button type="button" onClick={() => setLockState(true)} className="flex min-h-14 w-full cursor-pointer items-center gap-3 border-b border-[var(--mobile-divider)] px-3 text-left text-sm font-medium active:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary"><span className="grid size-8 shrink-0 place-items-center text-muted-foreground"><LockClosedRegular className="size-5" aria-hidden="true" /></span>Lock</button>
-                  <button type="button" disabled={isLogoutPending} onClick={handleLogout} className="flex min-h-14 w-full cursor-pointer items-center gap-3 px-3 text-left text-sm font-medium active:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary disabled:opacity-50"><span className="grid size-8 shrink-0 place-items-center text-muted-foreground"><SignOutRegular className="size-5" aria-hidden="true" /></span>{isLogoutPending ? "Signing out…" : "Sign out"}</button>
-                </div>
-              </div>
+            <div className="springboard-apps">
+              <AppGrid
+                mobile
+                onBrowseStore={() => selectMobileDestination("app-store")}
+                iconSize={appIconSize}
+                animationsEnabled={appearance.animationsEnabled}
+                onViewLogs={(target) => setLogsTarget(target)}
+                onOpenTerminal={({ containerName }) => openContainerTerminal(containerName)}
+                onOpenSettings={(target) => {
+                  setAppSettingsTarget(target);
+                  openWindow("app-settings");
+                }}
+              />
             </div>
-          ) : <AppGrid
-            mobile={isMobile}
-            onBrowseStore={() => selectMobileTab("app-store")}
+            <div className="springboard-dock-row">
+              <SpringboardDock openIds={openWindows} onSelect={selectMobileDestination} />
+            </div>
+          </div>
+        )}
+
+        {/* Launcher and desktop area */}
+        {!isMobile && <div className="m-12 flex min-h-0 flex-1 overflow-hidden">
+          <AppGrid
+            mobile={false}
+            onBrowseStore={() => openWindow("app-store")}
             iconSize={appIconSize}
             animationsEnabled={appearance.animationsEnabled}
             onViewLogs={(target) => setLogsTarget(target)}
@@ -844,14 +899,16 @@ function DesktopShellInner() {
               setAppSettingsTarget(target);
               openWindow("app-settings");
             }}
-          />}
-          {!isMobile && <SystemWidgets />}
+          />
+          <SystemWidgets />
         </div>}
 
         {/* Windows */}
         {openWindows.includes("files") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("files")}
+            mobileResetRequest={mobileResetRequests["files"]}
             inactive={isMobile && focusedWindow !== "files"}
             title="Files"
             icon={<FolderOpen className="size-4 text-sky-400" />}
@@ -879,6 +936,8 @@ function DesktopShellInner() {
         {openWindows.includes("settings") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("settings")}
+            mobileResetRequest={mobileResetRequests["settings"]}
             inactive={isMobile && focusedWindow !== "settings"}
             title="Settings"
             icon={<Settings className="size-4 text-muted-foreground" />}
@@ -901,6 +960,19 @@ function DesktopShellInner() {
               wallpaperAccentColor={wallpaperAccentColor}
               sectionRequest={settingsSectionRequest}
               onOpenDiskManager={() => openWindow("disk-manager")}
+              mobileIndexHeader={isMobile ? (
+                <MobileSettingsAccount username={currentUser?.username ?? "admin"} />
+              ) : undefined}
+              mobileIndexFooter={isMobile ? (
+                <MobileSettingsTools
+                  showTools
+                  isLogoutPending={isLogoutPending}
+                  onOpenTerminal={() => handleDockClick("terminal")}
+                  onOpenDisks={() => openWindow("disk-manager")}
+                  onLock={() => setLockState(true)}
+                  onLogout={handleLogout}
+                />
+              ) : undefined}
             />
           </Window>
         )}
@@ -908,6 +980,8 @@ function DesktopShellInner() {
         {openWindows.includes("monitor") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("monitor")}
+            mobileResetRequest={mobileResetRequests["monitor"]}
             inactive={isMobile && focusedWindow !== "monitor"}
             title="Monitor"
             icon={<Activity className="size-4 text-primary" />}
@@ -929,6 +1003,8 @@ function DesktopShellInner() {
         {openWindows.includes("notifications") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("notifications")}
+            mobileResetRequest={mobileResetRequests["notifications"]}
             inactive={isMobile && focusedWindow !== "notifications"}
             title="Notifications"
             icon={<Bell className="size-4 text-primary" />}
@@ -950,8 +1026,10 @@ function DesktopShellInner() {
         {openWindows.includes("app-store") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("app-store")}
+            mobileResetRequest={mobileResetRequests["app-store"]}
             inactive={isMobile && focusedWindow !== "app-store"}
-            title="App Store"
+            title={isMobile ? "Store" : "App Store"}
             icon={<ShoppingBag className="size-4 text-sky-400" />}
             onClose={() => closeWindow("app-store")}
             onMinimize={() => minimizeWindow("app-store")}
@@ -974,6 +1052,8 @@ function DesktopShellInner() {
         {openWindows.includes("custom-install") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("custom-install")}
+            mobileResetRequest={mobileResetRequests["custom-install"]}
             inactive={isMobile && focusedWindow !== "custom-install"}
             title="Install Custom App"
             icon={<Package className="size-4 text-primary" />}
@@ -999,6 +1079,8 @@ function DesktopShellInner() {
         {openWindows.includes("app-settings") && appSettingsTarget && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("app-settings")}
+            mobileResetRequest={mobileResetRequests["app-settings"]}
             inactive={isMobile && focusedWindow !== "app-settings"}
             title={`${appSettingsTarget.appName} Settings`}
             icon={<Settings className="size-4 text-primary" />}
@@ -1043,6 +1125,8 @@ function DesktopShellInner() {
         {openWindows.includes("terminal") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("terminal")}
+            mobileResetRequest={mobileResetRequests["terminal"]}
             inactive={isMobile && focusedWindow !== "terminal"}
             title="Terminal"
             icon={<TerminalSquare className="size-4 text-emerald-400" />}
@@ -1067,8 +1151,10 @@ function DesktopShellInner() {
         {openWindows.includes("disk-manager") && (
           <Window
             mobile={isMobile}
+            mobileRoot={isMobileRoot("disk-manager")}
+            mobileResetRequest={mobileResetRequests["disk-manager"]}
             inactive={isMobile && focusedWindow !== "disk-manager"}
-            title="Disk Manager"
+            title={isMobile ? "Disks" : "Disk Manager"}
             icon={<HardDrive className="size-4 text-amber-400" />}
             onClose={() => closeWindow("disk-manager")}
             onMinimize={() => minimizeWindow("disk-manager")}
@@ -1085,25 +1171,7 @@ function DesktopShellInner() {
           </Window>
         )}
 
-        {isMobile && <nav aria-label="Primary navigation" className="mobile-glass mobile-dock z-[120]">
-          {([
-            ["home", "Home", HomeRegular], ["files", "Files", FolderRegular],
-            ["app-store", "Store", ShoppingBagRegular], ["monitor", "Monitor", PulseRegular],
-            ["more", "More", GridRegular],
-          ] as const).map(([id, label, Icon]) => {
-            const active = focusedWindow === id || (!focusedWindow && mobilePage === id) ||
-              (id === "app-store" && focusedWindow === "custom-install") ||
-              (id === "more" && ["settings", "disk-manager", "terminal"].includes(focusedWindow ?? ""));
-            const iconSrc = id === "home" ? "/icon-192.png" : APP_ICONS[id];
-            return (
-              <button key={id} type="button" aria-label={label} aria-current={active ? "page" : undefined} onClick={() => selectMobileTab(id)} className="mobile-dock-button">
-                <span className="mobile-dock-icon grid size-10 place-items-center" aria-hidden="true">
-                  {iconSrc ? <OsIcon src={iconSrc} className="size-8 object-contain drop-shadow-sm" fallback={<Icon className="size-6" />} /> : <Icon className="size-6" />}
-                </span>
-              </button>
-            );
-          })}
-        </nav>}
+        {isMobile && focusedWindow && <HomeIndicator onHome={goHome} />}
 
         {/* Command Palette Badge — floats above the dock */}
         {!isMobile && <div className="fixed bottom-[5.75rem] left-1/2 z-40 -translate-x-1/2">

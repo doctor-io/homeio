@@ -74,7 +74,7 @@ export function OpenFileDialog({
         <DialogContent
           showCloseButton={false}
           aria-label={`Open file ${openFile.entry.name}`}
-          className={`h-[min(88vh,920px)] w-[min(96vw,76rem)] max-w-[min(96vw,76rem)] gap-0 overflow-hidden rounded-[calc(var(--radius)+0.5rem)] border-glass-border/70 bg-popover/90 p-0 shadow-[0_24px_64px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:max-w-[min(96vw,76rem)] lg:w-[min(92vw,84rem)] lg:max-w-[min(92vw,84rem)] handheld:top-[calc(env(safe-area-inset-top)+0.5rem)] handheld:flex handheld:h-[min(88dvh,calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem))] handheld:w-[calc(100%-var(--mobile-overlay-gutter)*2)] handheld:max-w-3xl handheld:translate-y-0 handheld:flex-col handheld:rounded-2xl handheld:bg-[var(--mobile-panel)] ${FILES_PANEL_INSET}`}
+          className={`h-[min(88vh,920px)] w-[min(96vw,76rem)] max-w-[min(96vw,76rem)] gap-0 overflow-hidden rounded-[calc(var(--radius)+0.5rem)] border-glass-border/70 bg-popover/90 p-0 shadow-[0_24px_64px_rgba(0,0,0,0.45)] backdrop-blur-2xl sm:max-w-[min(96vw,76rem)] lg:w-[min(92vw,84rem)] lg:max-w-[min(92vw,84rem)] handheld:top-[calc(var(--mobile-safe-top)+0.5rem)] handheld:flex handheld:h-[min(88dvh,calc(100dvh-var(--mobile-safe-top)-var(--mobile-safe-bottom)-1rem))] handheld:w-[calc(100%-var(--mobile-overlay-gutter)*2)] handheld:max-w-3xl handheld:translate-y-0 handheld:flex-col handheld:rounded-2xl handheld:bg-[var(--mobile-panel)] ${FILES_PANEL_INSET}`}
         >
           {/* Accessible title/description (visually hidden) */}
           <DialogTitle className="sr-only">{openFile.entry.name}</DialogTitle>

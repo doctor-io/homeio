@@ -4,7 +4,13 @@ import "xterm/css/xterm.css";
 
 import { CommandTerminal } from "@/modules/shell/components/command-terminal";
 import { useTerminalStatus } from "@/modules/shell/hooks/useTerminalStatus";
-import { useEffect, useMemo, useRef } from "react";
+import {
+  applyTerminalModifiers,
+  cursorKeyData,
+  TERMINAL_KEYS,
+  type TerminalModifiers,
+} from "@/modules/shell/lib/terminal-keys";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ITheme, Terminal as XTerm } from "xterm";
 
 export type TerminalAttachRequest = {
@@ -112,6 +118,14 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
   const attachRef = useRef<((container: string) => void) | null>(null);
   const pendingAttachRef = useRef<string | null>(attachRequest?.container ?? null);
   const lastAttachIdRef = useRef<number | null>(attachRequest?.id ?? null);
+  const sendRef = useRef<((data: string) => void) | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const keyboardOverlap = useKeyboardOverlap(rootRef);
+  const [modifiers, setModifiers] = useState<TerminalModifiers>({ ctrl: false, alt: false });
+  const modifiersRef = useRef(modifiers);
+  useEffect(() => {
+    modifiersRef.current = modifiers;
+  }, [modifiers]);
 
   useEffect(() => {
     const host = containerRef.current;
@@ -218,7 +232,11 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
         };
       };
 
-      const dataSubscription = term.onData((data) => {
+      const dataSubscription = term.onData((typed) => {
+        // Ctrl or Alt chosen on the key bar applies to the next keystroke.
+        const active = modifiersRef.current;
+        const data = active.ctrl || active.alt ? applyTerminalModifiers(typed, active) : typed;
+        if (active.ctrl || active.alt) setModifiers({ ctrl: false, alt: false });
         if (exited) {
           if (data === "\r") {
             term.reset();
@@ -236,7 +254,14 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
       fitAndResize();
       connect();
 
+      sendRef.current = (data: string) => {
+        if (!exited && socket?.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "input", data }));
+        }
+      };
+
       cleanup = () => {
+        sendRef.current = null;
         resizeObserver.disconnect();
         dataSubscription.dispose();
         socket?.close();
@@ -265,13 +290,85 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
     }
   }, [attachRequest]);
 
+  function pressKey(key: (typeof TERMINAL_KEYS)[number]) {
+    if (key.kind === "modifier") {
+      setModifiers((current) => ({ ...current, [key.id]: !current[key.id] }));
+    } else {
+      const data = cursorKeyData(key.data, termRef.current?.modes.applicationCursorKeysMode ?? false);
+      sendRef.current?.(applyTerminalModifiers(data, modifiersRef.current));
+      setModifiers({ ctrl: false, alt: false });
+    }
+    termRef.current?.focus();
+  }
+
   return (
-    <div
-      className="h-full w-full overflow-hidden px-2 pt-1.5"
-      style={{ background: UBUNTU_THEME.background }}
-      onClick={() => termRef.current?.focus()}
-    >
-      <div ref={containerRef} className="h-full w-full" />
+    <div ref={rootRef} className="flex h-full w-full flex-col" style={{ background: UBUNTU_THEME.background, paddingBottom: keyboardOverlap || undefined }}>
+      <div
+        className="min-h-0 w-full flex-1 overflow-hidden px-2 pt-1.5"
+        onClick={() => termRef.current?.focus()}
+      >
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
+      <div
+        role="toolbar"
+        aria-label="Terminal keys"
+        className="hidden shrink-0 gap-1.5 overflow-x-auto overscroll-x-contain border-t border-white/10 bg-[#24071b] px-[var(--mobile-gutter)] py-1.5 [scrollbar-width:none] handheld:flex"
+      >
+        {TERMINAL_KEYS.map((key) => {
+          const pressed = key.kind === "modifier" ? modifiers[key.id] : undefined;
+          return (
+            <button
+              key={key.id}
+              type="button"
+              aria-label={key.ariaLabel}
+              aria-pressed={pressed}
+              // Keep focus, and with it the on-screen keyboard, in the terminal.
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => pressKey(key)}
+              className={`grid h-11 min-w-11 shrink-0 cursor-pointer touch-manipulation place-items-center rounded-lg border px-2.5 font-mono text-sm focus-visible:outline-2 focus-visible:outline-white ${pressed ? "border-primary bg-primary text-primary-foreground" : "border-white/15 bg-white/10 text-white active:bg-white/25"}`}
+            >
+              {key.label}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
+}
+
+/**
+ * How far the on-screen keyboard covers the bottom of an element. iOS Safari
+ * keeps the layout viewport (and 100dvh) when the keyboard opens and only
+ * shrinks the visual viewport, so the overlap is measured against that.
+ */
+function useKeyboardOverlap(ref: RefObject<HTMLElement | null>) {
+  const [overlap, setOverlap] = useState(0);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const element = ref.current;
+        if (!element) return;
+        // Measure without the padding this hook adds.
+        const bottom = element.getBoundingClientRect().bottom;
+        const visibleBottom = viewport.offsetTop + viewport.height;
+        setOverlap((current) => {
+          const next = Math.max(0, Math.round(bottom - visibleBottom));
+          return Math.abs(next - current) < 2 ? current : next;
+        });
+      });
+    };
+    measure();
+    viewport.addEventListener("resize", measure);
+    viewport.addEventListener("scroll", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", measure);
+      viewport.removeEventListener("scroll", measure);
+    };
+  }, [ref]);
+  return overlap;
 }

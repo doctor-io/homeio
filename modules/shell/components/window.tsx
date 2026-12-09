@@ -1,6 +1,8 @@
 "use client";
 
 import { Maximize2, Minimize2, Minus, X } from "@/components/icons/platform-icons";
+import { Dismiss16Filled } from "@fluentui/react-icons";
+import { haptic } from "@/lib/client/native";
 import { ChevronLeftRegular } from "@fluentui/react-icons";
 import { OverlayActivityContext } from "@/components/ui/overlay-activity";
 import { MobileWindowPageContext, type MobileWindowPage } from "@/components/ui/mobile-window-page";
@@ -14,6 +16,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type WindowProps = {
   title: string;
   mobile?: boolean;
+  /**
+   * A handheld tab or sidebar destination: it shows a large title and no Back
+   * button until the tool opens a page of its own.
+   */
+  mobileRoot?: boolean;
+  /**
+   * Changes when the window's tab is chosen again: the tool steps Back through
+   * its own pages until it shows its first screen.
+   */
+  mobileResetRequest?: number;
   inactive?: boolean;
   icon?: React.ReactNode;
   children: React.ReactNode;
@@ -35,6 +47,8 @@ const SIDE_DOCK_CLEARANCE = 80;
 export function Window({
   title,
   mobile = false,
+  mobileRoot = false,
+  mobileResetRequest = 0,
   inactive = false,
   icon,
   children,
@@ -190,6 +204,46 @@ export function Window({
 
   const hidden = inactive || (isMinimized && !mobile);
   const back = mobilePage?.onBack ?? onClose;
+  const largeTitle = mobile && mobileRoot && !mobilePage;
+  // The platform Back (Android) steps back inside the tool first: the shell
+  // asks with a cancelable event, and the visible window answers when it has
+  // a page to go back from.
+  useEffect(() => {
+    if (!mobile || hidden || !mobilePage) return;
+    const onBack = (event: Event) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      mobilePage.onBack();
+    };
+    window.addEventListener(MOBILE_BACK_EVENT, onBack);
+    return () => window.removeEventListener(MOBILE_BACK_EVENT, onBack);
+  }, [hidden, mobile, mobilePage]);
+
+  // The large title shrinks once the content scrolls under it, as on iOS.
+  const [scrolled, setScrolled] = useState(false);
+
+  // Each Back registers the parent page, if any, so keep stepping until the
+  // tool reports none. The cap guards against a tool that never stops.
+  const [resetSteps, setResetSteps] = useState(0);
+  const [handledReset, setHandledReset] = useState(mobileResetRequest);
+  if (handledReset !== mobileResetRequest) {
+    setHandledReset(mobileResetRequest);
+    setResetSteps(32);
+  }
+  const steppedFrom = useRef<MobileWindowPage | null>(null);
+  useEffect(() => {
+    if (resetSteps === 0) return;
+    if (!mobilePage) {
+      steppedFrom.current = null;
+      setResetSteps(0);
+      return;
+    }
+    // Wait for the tool to report the page Back led to.
+    if (steppedFrom.current === mobilePage) return;
+    steppedFrom.current = mobilePage;
+    setResetSteps((steps) => steps - 1);
+    mobilePage.onBack();
+  }, [mobilePage, resetSteps]);
 
   return (
     <div
@@ -213,8 +267,18 @@ export function Window({
         left: position.x, top: position.y, width: size.w, height: size.h, zIndex,
       }}
       onMouseDown={mobile ? undefined : () => onFocus?.()}
+      onScrollCapture={largeTitle ? (event) => {
+        const next = (event.target as HTMLElement).scrollTop > 12;
+        if (next !== scrolled) setScrolled(next);
+      } : undefined}
     >
       {mobile ? (
+        largeTitle ? (
+        <header className="mobile-window-header mobile-window-header-large flex shrink-0 items-end" data-scrolled={scrolled || undefined}>
+          <h1 className="mobile-large-title min-w-0 flex-1 truncate">{title}</h1>
+          <MobileCloseButton title={title} onClose={onClose} />
+        </header>
+        ) : (
         <header
           className="mobile-window-header flex shrink-0 items-center gap-1 border-b border-[var(--mobile-divider)]"
           onTouchStart={(event) => {
@@ -238,7 +302,9 @@ export function Window({
             <ChevronLeftRegular className="size-5" aria-hidden="true" />
           </button>
           <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-[-0.025em]">{mobilePage?.title ?? title}</h1>
+          <MobileCloseButton title={title} onClose={onClose} />
         </header>
+        )
       ) : (
       <div
         className="flex items-center justify-between h-11 px-4 bg-popover/80 backdrop-blur-2xl border-b border-glass-border select-none shrink-0"
@@ -324,3 +390,19 @@ export function Window({
     </div>
   );
 }
+
+/**
+ * A visible way out of every handheld screen, like the close button of an
+ * iOS sheet: a grey disc with an X, in a 44px target at the top right.
+ */
+function MobileCloseButton({ title, onClose }: { title: string; onClose?: () => void }) {
+  if (!onClose) return null;
+  return (
+    <button type="button" onClick={() => { haptic("light"); onClose(); }} aria-label={`Close ${title}`} className="mobile-close">
+      <span aria-hidden="true"><Dismiss16Filled className="size-3.5" /></span>
+    </button>
+  );
+}
+
+/** Dispatched (cancelable) on window by the shell for the platform Back. */
+export const MOBILE_BACK_EVENT = "homeio:mobile-back";

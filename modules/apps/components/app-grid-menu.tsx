@@ -19,7 +19,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { CSSProperties, ReactNode } from "react";
-import { ArrowClockwise24Regular, ArrowRepeatAll24Regular, Code24Regular, Copy24Regular, DocumentText24Regular, Open24Regular, Play24Regular, Settings24Regular, Stop24Regular, Delete24Regular } from "@fluentui/react-icons";
+import { canShare } from "@/lib/client/native";
+import { ArrowClockwise24Regular, Share24Regular, ArrowRepeatAll24Regular, Code24Regular, Copy24Regular, DocumentText24Regular, Open24Regular, Play24Regular, Settings24Regular, Stop24Regular, Delete24Regular } from "@fluentui/react-icons";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 type AppGridAction =
@@ -32,6 +33,7 @@ type AppGridAction =
   | "settings"
   | "update"
   | "copy-url"
+  | "share"
   | "remove";
 
 export function AppGridContextMenu({
@@ -98,7 +100,7 @@ export function AppGridContextMenu({
         label="Open in Terminal"
         onClick={() => onAction("terminal")}
       />
-      <div className="mx-2 my-1 h-px bg-border" />
+      <div className="menu-separator mx-2 my-1 h-px bg-border" />
       <AppGridContextMenuItem
         icon={mobileIcon(Settings24Regular, <Settings2 className="size-3.5" />)}
         label="App Settings"
@@ -117,7 +119,14 @@ export function AppGridContextMenu({
         title={!hasDashboardUrl ? "No web port configured for this app." : undefined}
         onClick={() => onAction("copy-url")}
       />
-      <div className="mx-2 my-1 h-px bg-border" />
+      {mobile && hasDashboardUrl && canShare() && (
+        <AppGridContextMenuItem
+          icon={<Share24Regular className="size-5 shrink-0" aria-hidden="true" />}
+          label="Share…"
+          onClick={() => onAction("share")}
+        />
+      )}
+      <div className="menu-separator mx-2 my-1 h-px bg-border" />
       <AppGridContextMenuItem
         icon={mobileIcon(Delete24Regular, <Trash2 className="size-3.5 text-status-red" />)}
         label="Remove App"
@@ -144,11 +153,12 @@ export function AppGridContextMenu({
           aria-describedby={undefined}
           showCloseButton={false}
           data-mobile-app-menu
-          className="mobile-glass top-[var(--mobile-menu-top)] left-[var(--mobile-menu-left)] flex max-h-[var(--mobile-menu-height)] w-[var(--mobile-menu-width)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-[1.35rem] bg-[var(--mobile-glass-background)] p-0 shadow-2xl motion-reduce:animate-none handheld:top-[var(--mobile-menu-top)] handheld:max-h-[var(--mobile-menu-height)]"
+          className="mobile-glass ios-menu top-[var(--mobile-menu-top)] left-[var(--mobile-menu-left)] flex max-h-[var(--mobile-menu-height)] w-[var(--mobile-menu-width)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-[1.35rem] bg-[var(--mobile-glass-background)] p-0 shadow-2xl motion-reduce:animate-none handheld:top-[var(--mobile-menu-top)] handheld:max-h-[var(--mobile-menu-height)]"
           style={{
             "--mobile-menu-anchor-left": `${preferredLeft}px`,
             "--mobile-menu-anchor-top": `${preferredTop}px`,
             "--mobile-menu-height-limit": `${menuHeight}px`,
+            "--ios-menu-origin": anchor && preferredTop < anchor.top ? "bottom left" : "top left",
           } as CSSProperties}
           onClick={(event) => event.stopPropagation()}
           onCloseAutoFocus={(event) => {
@@ -157,13 +167,11 @@ export function AppGridContextMenu({
             opener.focus({ preventScroll: true });
           }}
         >
-          <div className="flex shrink-0 items-center gap-2 border-b border-[var(--mobile-divider)] px-4">
-            <DialogTitle className="min-w-0 flex-1 truncate text-sm font-semibold">{app.name}</DialogTitle>
-            <DialogClose className="min-h-11 rounded-full px-3 text-sm font-semibold text-[var(--mobile-accent-text)] hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-primary">Done</DialogClose>
-          </div>
-          <div className="min-h-0 overflow-y-auto overscroll-contain py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&_button]:min-h-11 [&_button]:px-4 [&_button]:text-sm [&_button]:active:bg-foreground/10">
+          <DialogTitle className="ios-menu-title shrink-0 truncate">{app.name}</DialogTitle>
+          <div className="min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {actions}
           </div>
+          <DialogClose className="sr-only">Close</DialogClose>
         </DialogContent>
       </Dialog>
     );

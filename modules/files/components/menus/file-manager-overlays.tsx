@@ -67,7 +67,7 @@ export function FileManagerContextMenu({
 }) {
   return (
     <div
-      className={cn("absolute z-[200] max-h-[min(70vh,28rem)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
+      className={cn("ios-menu absolute z-[200] max-h-[min(70vh,28rem)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
       style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)` }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -142,7 +142,7 @@ export function FileManagerBackgroundContextMenu({
 }) {
   return (
     <div
-      className={cn("absolute z-[200] max-h-[min(70vh,28rem)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
+      className={cn("ios-menu absolute z-[200] max-h-[min(70vh,28rem)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
       style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)` }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -155,7 +155,7 @@ export function FileManagerBackgroundContextMenu({
 }
 
 function Divider() {
-  return <div className="mx-2 my-1 h-px bg-glass-border/60" />;
+  return <div className="menu-separator mx-2 my-1 h-px bg-glass-border/60" />;
 }
 
 function MenuItem({

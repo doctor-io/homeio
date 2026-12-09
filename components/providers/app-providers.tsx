@@ -26,11 +26,11 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         {children}
         <Toaster
           position="bottom-center"
-          offset="max(5.75rem, calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 0.75rem))"
+          offset="max(5.75rem, calc(var(--mobile-dock-height) + var(--mobile-safe-bottom) + 0.75rem))"
           mobileOffset={{
-            bottom: "calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 0.75rem)",
-            left: "max(1rem, env(safe-area-inset-left))",
-            right: "max(1rem, env(safe-area-inset-right))",
+            bottom: "calc(var(--mobile-dock-height) + var(--mobile-safe-bottom) + 0.75rem)",
+            left: "max(1rem, var(--mobile-safe-left))",
+            right: "max(1rem, var(--mobile-safe-right))",
           }}
         />
       </QueryClientProvider>

@@ -392,14 +392,14 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
         if (viewFlags.isTrashView || viewFlags.isStarredView) return;
         event.preventDefault();
         event.stopPropagation();
-        const next = positionMenu(event, { width: 176, height: 112 });
+        const next = positionMenu(event, { width: menuWidth(176), height: 112 });
         if (!next) return;
         dispatch({ type: "SHOW_BACKGROUND_CONTEXT_MENU", ...next });
       }}
       onPositionEntryContextMenu={(event, entry) => {
         event.preventDefault();
         event.stopPropagation();
-        const next = positionMenu(event, { width: 220, height: 400 });
+        const next = positionMenu(event, { width: menuWidth(220), height: 400 });
         if (!next) return;
         dispatch({ type: "SHOW_CONTEXT_MENU", entry, ...next });
         dispatch({ type: "SELECT_FILE", path: entry.path });
@@ -441,4 +441,14 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
       viewMode={state.viewMode}
     />
   );
+}
+
+/**
+ * On a touch device the Files menus take the iOS menu look, which is wider
+ * (15.5rem, see .ios-menu), so place them by that width there.
+ */
+function menuWidth(desktopWidth: number) {
+  if (typeof window === "undefined" || !window.matchMedia("(pointer: coarse) and (hover: none)").matches) return desktopWidth;
+  const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  return Math.max(desktopWidth, Math.ceil(15.5 * rem));
 }
