@@ -261,6 +261,13 @@ async function readDetails(stats: ProcStat[]): Promise<Map<number, ProcessDetail
       readText(`${PROC}/${s.pid}/cgroup`),
       stat(`${PROC}/${s.pid}`).catch(() => null),
     ]);
+    // The pid may have been reused while we read: keep the details only if
+    // they still belong to the process we sampled.
+    const after = await readText(`${PROC}/${s.pid}/stat`);
+    if (!after || parseProcStat(after)?.startTicks !== s.startTicks) {
+      detailsCache.delete(s.pid);
+      return;
+    }
     detailsCache.set(s.pid, {
       startTicks: s.startTicks,
       readAt: Date.now(),
