@@ -10,7 +10,7 @@ import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
 describe("POST /api/v1/store/apps/:appId/update", () => {
   it("starts an update operation", async () => {
     vi.mocked(startAppLifecycleAction).mockResolvedValueOnce({
-      operationId: "op-update",
+      operationId: "00000000-0000-4000-8000-000000000004",
     });
 
     const response = await POST(
@@ -27,7 +27,7 @@ describe("POST /api/v1/store/apps/:appId/update", () => {
     const json = (await response.json()) as { operationId: string };
 
     expect(response.status).toBe(202);
-    expect(json.operationId).toBe("op-update");
+    expect(json.operationId).toBe("00000000-0000-4000-8000-000000000004");
     expect(startAppLifecycleAction).toHaveBeenCalledWith({
       appId: "homepage",
       action: "update",

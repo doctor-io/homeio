@@ -16,6 +16,7 @@ describe("GET /api/v1/system/updates", () => {
       latestVersion: "0.1.75",
       updateAvailable: true,
       checkedAt: "2026-03-08T10:00:00.000Z",
+      canSelfUpdate: true,
     });
 
     const response = await GET(

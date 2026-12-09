@@ -373,6 +373,7 @@ describe("SettingsPanel", () => {
   it("renders General with backend hostname and uptime", () => {
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -404,6 +405,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -423,6 +425,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -509,6 +512,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -556,6 +560,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -603,6 +608,7 @@ describe("SettingsPanel", () => {
     try {
       render(
         <SettingsPanel
+          wallpaperAccentColor={null}
           appearance={appearance}
           wallpaperOptions={[]}
           accentOptions={[]}
@@ -633,6 +639,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -656,6 +663,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -688,6 +696,7 @@ describe("SettingsPanel", () => {
   it("renders users section in single-user mode", () => {
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -719,6 +728,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -756,6 +766,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -840,6 +851,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -921,6 +933,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}
@@ -942,6 +955,7 @@ describe("SettingsPanel", () => {
   it("renders wallpapers in a horizontal responsive scroller", () => {
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[
           { id: "wallpaper-1", name: "Wallpaper 1", src: "/images/one.jpg" },
@@ -966,6 +980,7 @@ describe("SettingsPanel", () => {
   it("renders theme and accent color pickers as horizontal scrollers", () => {
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[
@@ -995,6 +1010,7 @@ describe("SettingsPanel", () => {
 
     render(
       <SettingsPanel
+        wallpaperAccentColor={null}
         appearance={appearance}
         wallpaperOptions={[]}
         accentOptions={[]}

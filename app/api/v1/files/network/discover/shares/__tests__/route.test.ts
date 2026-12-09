@@ -5,10 +5,13 @@ vi.mock("@/lib/server/modules/files/network-storage", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   startNetworkStorageWatcher: vi.fn(),
@@ -68,7 +71,7 @@ describe("POST /api/v1/files/network/discover/shares", () => {
 
   it("maps service errors", async () => {
     vi.mocked(discoverShares).mockRejectedValueOnce(
-      new NetworkStorageError("failed", "internal_error", 500),
+      new NetworkStorageError("failed", { code: "internal_error", statusCode: 500 }),
     );
 
     const response = await POST(

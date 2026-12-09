@@ -40,7 +40,7 @@ describe("store source collection route", () => {
       },
     ]);
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/store/sources"));
     const json = (await response.json()) as { data: Array<{ id: string }> };
 
     expect(response.status).toBe(200);

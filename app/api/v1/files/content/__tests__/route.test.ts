@@ -6,10 +6,13 @@ vi.mock("@/lib/server/modules/files/service", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   readFileForViewer: vi.fn(),
@@ -63,7 +66,7 @@ describe("GET /api/v1/files/content", () => {
 
   it("maps service errors", async () => {
     vi.mocked(readFileForViewer).mockRejectedValueOnce(
-      new FileServiceError("blocked", "hidden_blocked", 403),
+      new FileServiceError("blocked", { code: "hidden_blocked", statusCode: 403 }),
     );
 
     const response = await GET(

@@ -45,6 +45,7 @@ describe("WifiPopover", () => {
           timestamp: "2026-02-23T00:00:00.000Z",
           hostname: "homeio",
           platform: "linux",
+          architecture: "arm64",
           uptimeSeconds: 10,
           cpu: {
             oneMinute: 0,

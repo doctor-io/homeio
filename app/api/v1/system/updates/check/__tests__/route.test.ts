@@ -15,6 +15,7 @@ describe("POST /api/v1/system/updates/check", () => {
       latestVersion: "0.1.75",
       updateAvailable: true,
       checkedAt: "2026-03-08T10:00:00.000Z",
+      canSelfUpdate: true,
     });
 
     const response = await POST(

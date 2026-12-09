@@ -49,7 +49,7 @@ describe("shared folders route", () => {
       },
     ]);
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/files/shared/folders"));
     const json = (await response.json()) as {
       data: Array<{ id: string }>;
       meta: { count: number };

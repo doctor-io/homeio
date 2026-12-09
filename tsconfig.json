@@ -5,8 +5,8 @@
       "dom.iterable",
       "esnext"
     ],
-    "allowJs": true,
-    "target": "ES6",
+    "allowJs": false,
+    "target": "ES2022",
     "skipLibCheck": true,
     "strict": true,
     "noEmit": true,
@@ -37,6 +37,7 @@
   ],
   "exclude": [
     "node_modules",
-    "apps"
+    "apps",
+    "services/dbus-helper"
   ]
 }

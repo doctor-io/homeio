@@ -5,7 +5,7 @@ import { Cpu, MemoryStick, Thermometer } from "@/components/icons/platform-icons
 import { describe, expect, it, vi } from "vitest";
 import type { SystemWidgetsViewModel } from "@/modules/system/components/system-widgets/types";
 
-const mockUseSystemWidgetsData = vi.fn<SystemWidgetsViewModel, []>();
+const mockUseSystemWidgetsData = vi.fn<() => SystemWidgetsViewModel>();
 
 vi.mock("@/modules/system/components/system-widgets/use-system-widgets-data", () => ({
   useSystemWidgetsData: () => mockUseSystemWidgetsData(),

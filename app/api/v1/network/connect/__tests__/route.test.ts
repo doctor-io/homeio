@@ -5,10 +5,13 @@ vi.mock("@/lib/server/modules/network/service", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   connectNetwork: vi.fn(),
@@ -45,7 +48,7 @@ describe("POST /api/v1/network/connect", () => {
 
   it("returns mapped service errors", async () => {
     vi.mocked(connectNetwork).mockRejectedValueOnce(
-      new NetworkServiceError("invalid", "invalid_request", 400),
+      new NetworkServiceError("invalid", { code: "invalid_request", statusCode: 400 }),
     );
 
     const response = await POST(

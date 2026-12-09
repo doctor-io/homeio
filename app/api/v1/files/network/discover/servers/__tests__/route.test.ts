@@ -5,10 +5,13 @@ vi.mock("@/lib/server/modules/files/network-storage", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   startNetworkStorageWatcher: vi.fn(),
@@ -27,7 +30,7 @@ describe("GET /api/v1/files/network/discover/servers", () => {
       servers: ["nas.local"],
     });
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/files/network/discover/servers"));
     const json = (await response.json()) as { data: { servers: string[] } };
 
     expect(response.status).toBe(200);
@@ -36,10 +39,10 @@ describe("GET /api/v1/files/network/discover/servers", () => {
 
   it("maps service errors", async () => {
     vi.mocked(discoverServers).mockRejectedValueOnce(
-      new NetworkStorageError("failed", "internal_error", 500),
+      new NetworkStorageError("failed", { code: "internal_error", statusCode: 500 }),
     );
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/files/network/discover/servers"));
     const json = (await response.json()) as { code: string };
 
     expect(response.status).toBe(500);

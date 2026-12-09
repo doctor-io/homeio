@@ -51,7 +51,7 @@ describe("desktop preferences", () => {
       setItem(_key: string, value: string) {
         storedValue = value;
       },
-    } as Storage;
+    } as unknown as Storage;
 
     writeDesktopPreferences(storage, {
       language: "en-US",
