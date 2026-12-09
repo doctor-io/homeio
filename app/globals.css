@@ -1864,4 +1864,8 @@ html[data-handheld] body {
   html[data-handheld] .mobile-window .files-list {
     border-radius: 1.25rem;
   }
+
+  html[data-handheld] .mobile-window .mobile-list-group {
+    border-radius: 1.625rem;
+  }
 }
