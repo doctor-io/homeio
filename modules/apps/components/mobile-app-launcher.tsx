@@ -139,7 +139,7 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
         </div>
       ) : (
         <>
-          <div ref={areaRef} className="min-h-0 flex-1 overflow-hidden [touch-action:pan-y]" onPointerDown={startSwipe} onPointerUp={endSwipe} onPointerCancel={() => { swipe.current = null; }}>
+          <div ref={areaRef} className="min-h-0 flex-1 overflow-hidden [touch-action:none]" onPointerDown={startSwipe} onPointerUp={endSwipe} onPointerCancel={() => { swipe.current = null; }}>
             <ul aria-label="Apps" className="springboard-page grid h-full content-start" style={{ gridTemplateColumns: `repeat(${size.columns}, minmax(0, 1fr))`, gridAutoRows: `minmax(0, min(${100 / size.rows}%, 7.75rem))` }}>
               {apps.slice(pageStart, pageStart + pageSize).map((app, index) => (
                 <MobileApp key={app.id} index={index} app={app} active={activeAppId === app.id} onOpenApp={onOpenApp} onAppContextMenu={onAppContextMenu} />

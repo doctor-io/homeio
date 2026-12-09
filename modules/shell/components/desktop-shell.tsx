@@ -393,6 +393,14 @@ function DesktopShellInner() {
     if (!isMobile) return;
     setStatusBarContent(!focusedWindow || resolvedTheme === "dark" ? "light" : "dark");
   }, [focusedWindow, isMobile, resolvedTheme]);
+  // On a phone or tablet the page itself never scrolls or rubber-bands: the
+  // Dock stays put and Home moves only by pages. Tools scroll inside.
+  useEffect(() => {
+    if (!isMobile) return;
+    const root = document.documentElement;
+    root.setAttribute("data-handheld", "");
+    return () => root.removeAttribute("data-handheld");
+  }, [isMobile]);
   useEffect(() => {
     if (!isMobile || focusedWindow !== "terminal") return;
     return keepScreenOn();

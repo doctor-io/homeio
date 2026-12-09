@@ -1648,3 +1648,31 @@ html[data-vt="page-prev"]::view-transition-new(app-page) { animation: vt-page-in
 :root[data-desktop-animations="off"] .ios-menu {
   animation: none;
 }
+
+/* Handheld: the document is pinned. No vertical or sideways scrolling and no
+   rubber-band of the whole page (which dragged the Dock along on iOS); Home
+   moves only by pages, and tools scroll inside their own windows. */
+html[data-handheld],
+html[data-handheld] body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Home's fixed parts take no pan gestures at all; the grid turns pages with
+   its own swipe handler. */
+.springboard-status,
+.springboard-widgets,
+.springboard-dock-row,
+.springboard .launcher-controls {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* No overflow: hidden here: it brought back Safari's glass artifacts. */
+.springboard {
+  overscroll-behavior: none;
+}
