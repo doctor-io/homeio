@@ -143,7 +143,19 @@ export function ShortcutDialog({
                   type="button"
                   role="radio"
                   aria-checked={form.kind === kind}
+                  tabIndex={form.kind === kind ? 0 : -1}
                   onClick={() => update({ kind })}
+                  onKeyDown={(event) => {
+                    // Radio group keys: arrows move and select, focus follows.
+                    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+                    if (!step) return;
+                    event.preventDefault();
+                    const kinds = ["url", "port"] as const;
+                    const next = kinds[(kinds.indexOf(kind) + step + kinds.length) % kinds.length] ?? kind;
+                    update({ kind: next });
+                    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+                    buttons?.[kinds.indexOf(next)]?.focus();
+                  }}
                   className={`min-h-8 rounded-md px-3 text-xs font-medium transition-colors handheld:min-h-11 ${
                     form.kind === kind ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground"
                   }`}

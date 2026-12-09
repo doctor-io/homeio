@@ -132,7 +132,7 @@ export function MobileAppLauncher({ activeAppId, apps, isAppsError, isAppsLoadin
                         <span className="text-xs font-medium text-foreground/75">of {runnableCount}</span>
                       </p>
                     </div>
-                    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full p-[2px] text-[var(--mobile-accent-text)]" style={{ background: `conic-gradient(currentColor ${runningCount / apps.length}turn, var(--mobile-divider) 0)` }}>
+                    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full p-[2px] text-[var(--mobile-accent-text)]" style={{ background: `conic-gradient(currentColor ${runnableCount > 0 ? runningCount / runnableCount : 0}turn, var(--mobile-divider) 0)` }}>
                       <span className="grid size-full place-items-center rounded-full bg-[var(--mobile-panel)]">
                         <PulseRegular className="size-4" />
                       </span>

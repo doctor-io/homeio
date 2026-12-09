@@ -26,7 +26,25 @@ export async function GET(request: Request) {
 
   return withServerTiming(
     { layer: "api", action: "shortcuts.list.get", requestId },
-    async () => NextResponse.json({ data: await listDesktopShortcuts() }),
+    async () => {
+      try {
+        return NextResponse.json({ data: await listDesktopShortcuts() });
+      } catch (error) {
+        logServerAction({
+          level: "warn",
+          layer: "api",
+          action: "shortcuts.list.get",
+          requestId,
+          status: "error",
+          message: "Could not read desktop shortcuts",
+          error,
+        });
+        return NextResponse.json(
+          { error: "Could not read desktop shortcuts" },
+          { status: 500 },
+        );
+      }
+    },
   );
 }
 

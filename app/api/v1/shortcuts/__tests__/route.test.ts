@@ -43,6 +43,13 @@ describe("/api/v1/shortcuts", () => {
     expect(await response.json()).toEqual({ data: [shortcut] });
   });
 
+  it("answers 500 instead of an empty list when the shortcuts cannot be read", async () => {
+    vi.mocked(listDesktopShortcuts).mockRejectedValueOnce(new Error("connection reset"));
+    const response = await GET(new Request("http://localhost/api/v1/shortcuts"));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Could not read desktop shortcuts" });
+  });
+
   it("adds a shortcut to a URL", async () => {
     vi.mocked(createDesktopShortcut).mockResolvedValueOnce(shortcut);
     const response = await POST(jsonRequest("POST", { name: "Router", url: "http://192.168.1.1" }));

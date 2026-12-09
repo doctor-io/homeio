@@ -749,6 +749,25 @@ describe("AppGrid context menu", () => {
       });
     });
 
+    it("moves between URL and port with the arrow keys", () => {
+      render(<AppGrid animationsEnabled={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Add Shortcut" }));
+      const urlRadio = screen.getByRole("radio", { name: "A URL" });
+      const portRadio = screen.getByRole("radio", { name: "A port on this server" });
+      expect(urlRadio.getAttribute("tabindex")).toBe("0");
+      expect(portRadio.getAttribute("tabindex")).toBe("-1");
+
+      fireEvent.keyDown(urlRadio, { key: "ArrowRight" });
+      expect(portRadio.getAttribute("aria-checked")).toBe("true");
+      expect(document.activeElement).toBe(portRadio);
+      expect(screen.getByLabelText("Port")).toBeTruthy();
+
+      fireEvent.keyDown(portRadio, { key: "ArrowLeft" });
+      expect(urlRadio.getAttribute("aria-checked")).toBe("true");
+      expect(document.activeElement).toBe(urlRadio);
+    });
+
     it("does not save a shortcut without a target", async () => {
       render(<AppGrid animationsEnabled={false} />);
 

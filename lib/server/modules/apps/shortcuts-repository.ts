@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { desktopShortcuts } from "@/lib/server/db/schema";
-import { logServerAction } from "@/lib/server/logging/logger";
 import type { DesktopShortcut } from "@/lib/shared/contracts/shortcuts";
 import type { ParsedDesktopShortcutInput } from "@/lib/shared/shortcut-input";
 
@@ -39,24 +38,16 @@ async function hasShortcutsTable() {
   return Boolean(check.rows[0]?.table_exists);
 }
 
-/** Every shortcut, oldest first, so a new one lands at the end of the desktop. */
+/**
+ * Every shortcut, oldest first, so a new one lands at the end of the desktop.
+ * A read error is thrown, not turned into an empty list: the client keeps its
+ * cached tiles on a failed fetch, while an empty answer would wipe them. The
+ * apps come from their own query, so they stay on the desktop either way.
+ */
 export async function listDesktopShortcuts(): Promise<DesktopShortcut[]> {
-  try {
-    if (!(await hasShortcutsTable())) return [];
-    const rows = await db.select().from(desktopShortcuts).orderBy(asc(desktopShortcuts.createdAt));
-    return rows.map(toRecord);
-  } catch (error) {
-    // A database hiccup must not empty the desktop of the real apps.
-    logServerAction({
-      level: "warn",
-      layer: "service",
-      action: "apps.shortcuts.list",
-      status: "error",
-      message: "Could not read desktop shortcuts",
-      error,
-    });
-    return [];
-  }
+  if (!(await hasShortcutsTable())) return [];
+  const rows = await db.select().from(desktopShortcuts).orderBy(asc(desktopShortcuts.createdAt));
+  return rows.map(toRecord);
 }
 
 export async function createDesktopShortcut(input: ParsedDesktopShortcutInput): Promise<DesktopShortcut> {
