@@ -32,6 +32,8 @@ export function CreateEntryDialog({
       <div
         className={cn("w-full max-w-xs p-3", FILES_MENU_SHELL)}
         role="dialog"
+        data-mobile-overlay=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
         aria-modal="true"
         aria-label={dialog.kind === "folder" ? "Create new folder" : "Create new file"}
         onClick={(e) => e.stopPropagation()}
@@ -98,6 +100,8 @@ export function RenameEntryDialog({
       <div
         className={cn("w-full max-w-xs p-3", FILES_MENU_SHELL)}
         role="dialog"
+        data-mobile-overlay=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
         aria-modal="true"
         aria-label="Rename item"
         onClick={(e) => e.stopPropagation()}
@@ -165,6 +169,8 @@ export function EmptyTrashConfirmDialog({
       <div
         className={cn("w-full max-w-xs p-4", FILES_MENU_SHELL)}
         role="dialog"
+        data-mobile-overlay=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onCancel(); } }}
         aria-modal="true"
         aria-label="Empty Trash"
         onClick={(e) => e.stopPropagation()}
@@ -226,6 +232,8 @@ export function UploadProgressDialog({
       <div
         className={cn("w-full max-w-sm overflow-hidden p-0", FILES_MENU_SHELL)}
         role="dialog"
+        data-mobile-overlay=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onCancel?.(); } }}
         aria-modal="true"
         aria-label={progressLabel}
       >
@@ -332,6 +340,8 @@ export function FileInfoDialogOverlay({
       <div
         className={cn("w-full max-w-sm p-4", FILES_MENU_SHELL)}
         role="dialog"
+        data-mobile-overlay=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
         aria-modal="true"
         aria-label="File info"
         onClick={(e) => e.stopPropagation()}
@@ -388,6 +398,8 @@ export function PasteConflictDialog({
       <div
         className={cn("w-full max-w-sm p-4", FILES_MENU_SHELL)}
         role="dialog"
+        data-mobile-overlay=""
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onSkip(); } }}
         aria-modal="true"
         aria-label="File conflict"
       >

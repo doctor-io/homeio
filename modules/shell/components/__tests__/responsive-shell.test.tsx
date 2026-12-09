@@ -158,6 +158,7 @@ describe("native shell bridge", () => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("data-state", "open");
+    dialog.getClientRects = () => [new DOMRect(0, 0, 100, 100)] as unknown as DOMRectList;
     const escapes = vi.fn();
     dialog.addEventListener("keydown", (event) => { if (event.key === "Escape") escapes(); });
     document.body.appendChild(dialog);
@@ -184,6 +185,29 @@ describe("native shell bridge", () => {
 });
 
 describe("Android Back over a Files context menu", () => {
+  it("ignores an overlay left in a hidden tool", () => {
+    mobile = true;
+    const handlers: Record<string, () => void> = {};
+    vi.stubGlobal("Capacitor", { Plugins: { App: { addListener: (name: string, cb: () => void) => { handlers[name] = cb; return { remove: vi.fn() }; }, minimizeApp: vi.fn() } } });
+    render(<DesktopShell />);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Dock" })).getByRole("button", { name: "Settings" }));
+
+    const hidden = document.createElement("div");
+    hidden.setAttribute("inert", "");
+    const menu = document.createElement("div");
+    menu.setAttribute("data-mobile-overlay", "");
+    menu.getClientRects = () => [new DOMRect(0, 0, 100, 100)] as unknown as DOMRectList;
+    const escapes = vi.fn();
+    menu.addEventListener("keydown", escapes);
+    hidden.appendChild(menu);
+    document.body.appendChild(hidden);
+
+    act(() => { handlers.backButton?.(); });
+    expect(escapes).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
+    hidden.remove();
+  });
+
   it("closes the menu before going back", () => {
     mobile = true;
     const handlers: Record<string, () => void> = {};
@@ -192,7 +216,8 @@ describe("Android Back over a Files context menu", () => {
     fireEvent.click(within(screen.getByRole("navigation", { name: "Dock" })).getByRole("button", { name: "Settings" }));
 
     const menu = document.createElement("div");
-    menu.setAttribute("data-dismiss-on-back", "");
+    menu.setAttribute("data-mobile-overlay", "");
+    menu.getClientRects = () => [new DOMRect(0, 0, 100, 100)] as unknown as DOMRectList;
     const closed = vi.fn();
     menu.addEventListener("keydown", (event) => { if (event.key === "Escape") { closed(); menu.remove(); } });
     document.body.appendChild(menu);

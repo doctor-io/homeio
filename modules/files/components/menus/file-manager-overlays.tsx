@@ -71,7 +71,7 @@ export function FileManagerContextMenu({
       style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)` }}
       onClick={(e) => e.stopPropagation()}
       // Escape, and Android Back through the shell, close the menu first.
-      data-dismiss-on-back=""
+      data-mobile-overlay=""
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -154,7 +154,7 @@ export function FileManagerBackgroundContextMenu({
       style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)` }}
       onClick={(e) => e.stopPropagation()}
       // Escape, and Android Back through the shell, close the menu first.
-      data-dismiss-on-back=""
+      data-mobile-overlay=""
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();

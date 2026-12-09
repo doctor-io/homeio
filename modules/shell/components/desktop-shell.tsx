@@ -95,14 +95,17 @@ const SETTINGS_SEARCH_SECTIONS = [
 
 /**
  * The open layer on top (a Radix dialog, alert, sheet or menu, or one of the
- * Files context menus marked data-dismiss-on-back), if any. Each closes on an
- * Escape keydown, which is what Android Back should do.
+ * Files menus and dialogs marked data-mobile-overlay), if any. Each closes on
+ * an Escape keydown, which is what Android Back should do. Only what is on
+ * screen counts: an overlay left in a hidden tool must not swallow Back.
  */
 function topmostDismissableLayer(): HTMLElement | null {
-  const layers = document.querySelectorAll<HTMLElement>(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [data-dismiss-on-back]',
-  );
-  return layers.length > 0 ? (layers[layers.length - 1] ?? null) : null;
+  const layers = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [data-mobile-overlay]',
+    ),
+  ).filter((element) => element.getClientRects().length > 0 && !element.closest('[inert], [aria-hidden="true"]'));
+  return layers.at(-1) ?? null;
 }
 
 export function DesktopShell() {
@@ -371,7 +374,10 @@ function DesktopShellInner() {
         // the tool under it.
         const layer = topmostDismissableLayer();
         if (layer) {
-          layer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          // Send it from the focused control when it is inside the layer, so
+          // an editor can still ask before discarding changes.
+          const target = document.activeElement instanceof HTMLElement && layer.contains(document.activeElement) ? document.activeElement : layer;
+          target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
           return true;
         }
         const { focusedWindow: top, closeWindow: close } = nativeState.current;
@@ -393,6 +399,14 @@ function DesktopShellInner() {
     if (!isMobile) return;
     setStatusBarContent(!focusedWindow || resolvedTheme === "dark" ? "light" : "dark");
   }, [focusedWindow, isMobile, resolvedTheme]);
+  // On a phone or tablet the page itself never scrolls or rubber-bands: the
+  // Dock stays put and Home moves only by pages. Tools scroll inside.
+  useEffect(() => {
+    if (!isMobile) return;
+    const root = document.documentElement;
+    root.setAttribute("data-handheld", "");
+    return () => root.removeAttribute("data-handheld");
+  }, [isMobile]);
   useEffect(() => {
     if (!isMobile || focusedWindow !== "terminal") return;
     return keepScreenOn();
