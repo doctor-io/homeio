@@ -19,5 +19,10 @@ export async function register() {
       "@/lib/server/modules/system/metrics-history"
     );
     startMetricsHistory();
+
+    const { startDiskHealthAlerts } = await import(
+      "@/lib/server/modules/system/disk-health-alerts"
+    );
+    startDiskHealthAlerts();
   }
 }

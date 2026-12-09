@@ -8,6 +8,10 @@ For native installations, **Settings → Updates → Update channel** saves a se
 
 To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL` to a disposable empty PostgreSQL database and run `npm run test:integration:updates`. The test applies the migrations, signs in, saves the channel, and exercises the update routes with fixture releases and a simulated systemd launcher.
 
+### Disk health alerts
+
+`startDiskHealthAlerts()` (called from `instrumentation.ts`) reads SMART through `getSystemMetricsSnapshot()` one minute after boot and then every 10 minutes. It creates a notification when a disk starts failing SMART (`error`), runs over its rated temperature (`warning`: 55 °C for spinning disks, 70 °C for SSD/NVMe, with 5 °C of hysteresis) or recovers (`success`). A problem still present is reported again once a day. An unreadable sample keeps the previous state, and a notification that could not be sent is retried on the next check. State is in memory, so a restart may repeat an alert once.
+
 ## Locations
 
 - Server-side: `lib/server/modules/system/`, plus Docker/network modules for some data
@@ -24,6 +28,8 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 | `lib/server/modules/system/backup-service.ts` | Backup settings/list/run |
 | `lib/server/modules/system/power-service.ts` | Shutdown/reboot/factory reset |
 | `lib/server/modules/system/disk-service.ts` | Disk and partition operations |
+| `lib/server/modules/system/disk-health-rules.ts` | Pure rules for SMART/temperature alerts (thresholds, de-duplication) |
+| `lib/server/modules/system/disk-health-alerts.ts` | Background check started from `instrumentation.ts` every 10 minutes |
 | `modules/system/hooks/useSystemSse.ts` | Metrics SSE client |
 | `modules/system/components/monitor.tsx` | System monitor UI |
 | `modules/system/components/disk-manager.tsx` | Disk manager UI |
@@ -36,6 +42,7 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 - `getSystemBackupsSnapshot()`, `runSystemBackupNow()`
 - `scheduleSystemReboot()`, `scheduleSystemShutdown()`, `scheduleFactoryReset()`
 - `getServerInfo()`
+- `startDiskHealthAlerts()`, `checkDiskHealth()`, `evaluateDiskHealth()`
 - `listDisks()`, `formatPartition()`, `mountPartition()`, `unmountPartition()`, `createPartition()`, `deletePartition()`, `wipeDisk()`
 - Client hooks: `useSystemMetrics()`, `useSystemSse()`, `useDockerInfo()`, `useDockerStats()`, `useDisks()`, `useServerInfo()`
 

@@ -4,7 +4,15 @@ import type { NotificationRecord, NotificationSseEvent } from "@/lib/shared/cont
 
 type NotificationSubscriber = (event: NotificationSseEvent) => void;
 
-const subscribers = new Set<NotificationSubscriber>();
+declare global {
+  var __homeioNotificationSubscribers: Set<NotificationSubscriber> | undefined;
+}
+
+// instrumentation.ts (scheduled tasks, disk health alerts) and the SSE route
+// are bundled separately, each with its own copy of this module. Keep one set
+// of subscribers on globalThis, or a notification created in the background
+// would never reach a dashboard that is already open.
+const subscribers = (globalThis.__homeioNotificationSubscribers ??= new Set<NotificationSubscriber>());
 
 export function subscribeToNotifications(callback: NotificationSubscriber): () => void {
   subscribers.add(callback);

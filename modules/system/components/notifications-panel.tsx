@@ -9,6 +9,7 @@ import { useState } from "react";
 const KIND_DOT: Record<string, string> = {
   error: "bg-status-red",
   success: "bg-status-green",
+  warning: "bg-status-amber",
   info: "bg-primary",
 };
 

@@ -1,4 +1,4 @@
-export type NotificationKind = "info" | "success" | "error";
+export type NotificationKind = "info" | "success" | "warning" | "error";
 
 export type NotificationRecord = {
   id: string;

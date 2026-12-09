@@ -15,7 +15,7 @@ Notifications persist user-visible events in PostgreSQL and stream real-time upd
 | File | Role |
 |---|---|
 | `lib/server/modules/notifications/service.ts` | List/create/read/clear notifications |
-| `lib/server/modules/notifications/emitter.ts` | In-memory SSE pub/sub |
+| `lib/server/modules/notifications/emitter.ts` | In-memory SSE pub/sub, one subscriber set on `globalThis` shared by the route and `instrumentation.ts` bundles |
 | `app/api/v1/notifications/stream/route.ts` | Notification SSE endpoint |
 | `modules/system/hooks/useNotifications.ts` | Client fetching and actions |
 | `modules/system/components/notifications-panel.tsx` | Notifications UI |
@@ -35,7 +35,7 @@ Notifications persist user-visible events in PostgreSQL and stream real-time upd
 
 ## Database Tables
 
-- `notifications`
+- `notifications` (`kind`: `info`, `success`, `warning`, `error`)
 
 ## API Routes Owned
 
