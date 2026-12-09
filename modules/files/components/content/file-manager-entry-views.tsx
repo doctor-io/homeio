@@ -232,6 +232,21 @@ export function FileGrid({
                 {entry.size && <span className="w-full truncate text-2xs text-muted-foreground/60 handheld:text-[11px] handheld:leading-tight handheld:text-muted-foreground">{entry.size}</span>}
               </div>
             </button>
+            {/* Long press and right click are invisible to VoiceOver and
+                TalkBack: this keeps the item's actions one swipe away, and
+                shows up for keyboard focus. */}
+            <button
+              type="button"
+              aria-label={`Actions for ${entry.name}`}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                const anchored = { clientX: box.left + box.width / 2, clientY: box.bottom, preventDefault: () => event.preventDefault(), stopPropagation: () => event.stopPropagation() } as unknown as MouseEvent;
+                onEntryContextMenu(anchored, entry);
+              }}
+              className="sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:right-1 focus-visible:top-1 focus-visible:inline-flex focus-visible:size-8 focus-visible:items-center focus-visible:justify-center focus-visible:rounded-full focus-visible:bg-[var(--mobile-panel)] focus-visible:text-foreground"
+            >
+              <MoreHorizontal24Filled aria-hidden="true" className="size-4" />
+            </button>
             </div>
           );
         })}

@@ -17,6 +17,13 @@ import {
 describe("FileManager navigation", () => {
   beforeEach(resetFileManagerMocks);
 
+  it("keeps an item's actions reachable for screen readers in icon view", async () => {
+    mockUseFilesDirectory.mockReturnValue(mockDirectory([{ name: "notes.txt", path: "notes.txt", type: "file" }]));
+    await renderFileManager();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for notes.txt" }));
+    expect(screen.getByRole("button", { name: "Get Info" })).toBeTruthy();
+  });
+
   it("closes the More menu and Locations on Escape without clearing the search", async () => {
     await renderFileManager();
     const search = screen.getByRole("textbox", { name: "Search files" });
