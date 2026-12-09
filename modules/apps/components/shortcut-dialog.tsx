@@ -16,6 +16,9 @@ import { toast } from "sonner";
 
 type TargetKind = "url" | "port";
 
+/** Radio group keys: next or previous option. */
+const ARROW_STEPS: Readonly<Record<string, number | undefined>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
 type FormState = {
   name: string;
   kind: TargetKind;
@@ -152,7 +155,7 @@ export function ShortcutDialog({
                   onClick={() => update({ kind })}
                   onKeyDown={(event) => {
                     // Radio group keys: arrows move and select, focus follows.
-                    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+                    const step = ARROW_STEPS[event.key];
                     if (!step) return;
                     event.preventDefault();
                     const kinds = ["url", "port"] as const;
