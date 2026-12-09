@@ -1,6 +1,7 @@
 import "server-only";
 
 import path from "node:path";
+import yaml from "js-yaml";
 import {
   classifyServiceBindMountOwnership,
   type BindMountOwnershipOverride,
@@ -644,6 +645,25 @@ export function collectComposeStorageReferences(
   };
 }
 
+// Volumes declared `external: true` belong to whoever created them, so they are never turned into folders.
+function readExternalVolumeNames(composeContent: string): Set<string> {
+  try {
+    const parsed = yaml.load(composeContent) as { volumes?: Record<string, unknown> } | null;
+    const volumes = parsed?.volumes;
+    if (!volumes || typeof volumes !== "object") return new Set();
+    return new Set(
+      Object.entries(volumes)
+        .filter(([, value]) => {
+          const external = (value as { external?: unknown } | null)?.external;
+          return external === true || (typeof external === "object" && external !== null);
+        })
+        .map(([name]) => name),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 export function normalizeComposeStorageBindings(
   composeContent: string,
   stacksRoot: string,
@@ -661,9 +681,11 @@ export function normalizeComposeStorageBindings(
   const lines = composeContent.split(/\r?\n/);
   const bindMountDirectories = new Set<string>();
   const convertedNamedVolumes = new Set<string>();
+  const externalVolumes = readExternalVolumeNames(composeContent);
 
   // The folder a volume should bind instead of what it names, or null to leave it.
   const resolveBindSource = (source: string, target: string) => {
+    if (externalVolumes.has(source)) return null;
     if (isLikelyNamedVolumeSource(source)) {
       convertedNamedVolumes.add(source);
       return {
