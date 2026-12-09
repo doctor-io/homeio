@@ -72,7 +72,7 @@ function splitShellCommand(input: string) {
   let quote: "'" | '"' | null = null;
 
   for (let index = 0; index < input.length; index += 1) {
-    const char = input[index];
+    const char = input.charAt(index);
 
     if (quote) {
       if (char === quote) {
@@ -127,7 +127,7 @@ function readOptionValue(tokens: string[], index: number) {
   if (index + 1 >= tokens.length) {
     throw new Error(`Invalid docker run command: missing value for ${tokens[index]}`);
   }
-  return tokens[index + 1];
+  return tokens[index + 1] ?? "";
 }
 
 export function convertDockerRunToCompose(command: string, fallbackServiceName: string) {
@@ -152,7 +152,7 @@ export function convertDockerRunToCompose(command: string, fallbackServiceName: 
   let containerName = "";
 
   while (index < tokens.length) {
-    const token = tokens[index];
+    const token = tokens[index] ?? "";
 
     if (token === "--") {
       index += 1;
@@ -234,7 +234,7 @@ export function convertDockerRunToCompose(command: string, fallbackServiceName: 
       continue;
     }
 
-    if (token.startsWith("--") && index + 1 < tokens.length && !tokens[index + 1].startsWith("-")) {
+    if (token.startsWith("--") && index + 1 < tokens.length && !tokens[index + 1]?.startsWith("-")) {
       index += 2;
       continue;
     }
@@ -309,10 +309,10 @@ function parseFirstPublishedPort(service: Record<string, unknown>) {
 
   for (const entry of ports) {
     if (typeof entry === "string") {
-      const [mappingPart] = entry.split("/");
+      const [mappingPart = ""] = entry.split("/");
       const segments = mappingPart.split(":").filter(Boolean);
       const published = segments.length >= 2 ? segments[segments.length - 2] : segments[0];
-      const parsed = Number.parseInt(published, 10);
+      const parsed = Number.parseInt(published ?? "", 10);
       if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
         return parsed;
       }
@@ -558,7 +558,9 @@ export async function upsertCustomStoreTemplate(input: UpsertCustomStoreTemplate
         })
         .returning();
 
-      return mapRow(rows[0]);
+      const [row] = rows;
+      if (!row) throw new Error("Custom app was not saved");
+      return mapRow(row);
     },
   );
 }
@@ -592,11 +594,12 @@ export async function deleteCustomStoreTemplate(appId: string) {
         .where(eq(customStoreApps.appId, appId))
         .returning();
 
-      if (rows.length === 0) {
+      const [row] = rows;
+      if (!row) {
         throw new Error("Custom app not found");
       }
 
-      return mapRow(rows[0]);
+      return mapRow(row);
     },
   );
 }

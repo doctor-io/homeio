@@ -247,7 +247,7 @@ export function initializeWebSocketServer(server: Server): void {
     const shell = resolveLoginShell();
     const shellArgs = os.platform() === "win32" ? [] : ["-l"];
     const ptyEnv = buildPtyEnv(shell);
-    const cwd = existsSync(ptyEnv.HOME) ? ptyEnv.HOME : "/";
+    const cwd = ptyEnv.HOME && existsSync(ptyEnv.HOME) ? ptyEnv.HOME : "/";
 
     if (serverEnv.TERMINAL_WS_REQUIRE_AUTH && !authSession) {
       sendWsErrorAndClose(ws, 4401, "unauthorized", "Unauthorized");

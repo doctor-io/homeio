@@ -157,8 +157,8 @@ async function ensureNoSymlinkTraversal(
   let traversed = rootPath;
   let exists = true;
 
-  for (let index = 0; index < segments.length; index += 1) {
-    traversed = path.join(traversed, segments[index]);
+  for (const segment of segments) {
+    traversed = path.join(traversed, segment);
     try {
       const info = await lstat(traversed);
       if (info.isSymbolicLink()) {

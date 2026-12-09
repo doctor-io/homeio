@@ -156,8 +156,8 @@ function parseListItem(line: string): ParsedListItem | null {
   const match = line.match(/^(\s*-\s+)(.+)$/);
   if (!match) return null;
 
-  const prefix = match[1];
-  let remainder = match[2].trimEnd();
+  const prefix = match[1] ?? "";
+  let remainder = (match[2] ?? "").trimEnd();
 
   let quote: "'" | '"' | null = null;
   let comment = "";
@@ -176,7 +176,7 @@ function parseListItem(line: string): ParsedListItem | null {
       continue;
     }
 
-    if (char === "#" && quoteState === null && index > 0 && /\s/.test(remainder[index - 1])) {
+    if (char === "#" && quoteState === null && index > 0 && /\s/.test(remainder[index - 1] ?? "")) {
       commentStart = index;
       break;
     }
@@ -257,7 +257,7 @@ function parseKeyValueLine(line: string): ParsedKeyValueLine | null {
       continue;
     }
 
-    if (char === "#" && quoteState === null && index > 0 && /\s/.test(remainder[index - 1])) {
+    if (char === "#" && quoteState === null && index > 0 && /\s/.test(remainder[index - 1] ?? "")) {
       commentStart = index;
       break;
     }
@@ -277,7 +277,7 @@ function parseKeyValueLine(line: string): ParsedKeyValueLine | null {
   }
 
   return {
-    key: match[1],
+    key: match[1] ?? "",
     value: remainder.trim(),
     comment,
     quote,
@@ -376,12 +376,12 @@ function shouldRewriteAppDataBindSource(input: {
 }
 
 function parseLongFormVolumeItem(lines: string[], startIndex: number): ParsedLongFormVolumeItem {
-  const startLine = lines[startIndex];
+  const startLine = lines[startIndex] ?? "";
   const itemIndent = getIndentation(startLine);
   let end = startIndex + 1;
 
   while (end < lines.length) {
-    const line = lines[end];
+    const line = lines[end] ?? "";
     if (isBlankOrComment(line)) {
       end += 1;
       continue;
@@ -403,7 +403,7 @@ function parseLongFormVolumeItem(lines: string[], startIndex: number): ParsedLon
   }
 
   for (let index = startIndex + 1; index < end; index += 1) {
-    const parsed = parseKeyValueLine(lines[index]);
+    const parsed = parseKeyValueLine(lines[index] ?? "");
     if (!parsed) continue;
     if (parsed.key === "type" || parsed.key === "source" || parsed.key === "target") {
       fields[parsed.key] = parsed.value;
@@ -429,7 +429,7 @@ function collectServiceOwnershipContext(lines: string[]) {
     }
 
     const indent = getIndentation(line);
-    while (pathStack.length > 0 && indent <= pathStack[pathStack.length - 1].indent) {
+    while (pathStack.length > 0 && indent <= (pathStack.at(-1)?.indent ?? -1)) {
       pathStack.pop();
     }
 
@@ -437,7 +437,7 @@ function collectServiceOwnershipContext(lines: string[]) {
     if (keyMatch) {
       pathStack.push({
         indent,
-        key: keyMatch[1],
+        key: keyMatch[1] ?? "",
       });
       continue;
     }
@@ -447,7 +447,7 @@ function collectServiceOwnershipContext(lines: string[]) {
       continue;
     }
 
-    const serviceName = pathKeys[1];
+    const serviceName = pathKeys[1] ?? "";
     const context = serviceContexts.get(serviceName) ?? {
       image: null,
       user: null,
@@ -529,14 +529,14 @@ export function collectComposeBindMountOwnershipOverrides(composeContent: string
   const overrides = new Map<string, BindMountOwnershipOverride>();
 
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+    const line = lines[index] ?? "";
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) {
       continue;
     }
 
     const indent = getIndentation(line);
-    while (pathStack.length > 0 && indent <= pathStack[pathStack.length - 1].indent) {
+    while (pathStack.length > 0 && indent <= (pathStack.at(-1)?.indent ?? -1)) {
       pathStack.pop();
     }
 
@@ -544,7 +544,7 @@ export function collectComposeBindMountOwnershipOverrides(composeContent: string
     if (keyMatch) {
       pathStack.push({
         indent,
-        key: keyMatch[1],
+        key: keyMatch[1] ?? "",
       });
       continue;
     }
@@ -559,7 +559,7 @@ export function collectComposeBindMountOwnershipOverrides(composeContent: string
       continue;
     }
 
-    const serviceContext = serviceContexts.get(pathKeys[1]);
+    const serviceContext = serviceContexts.get(pathKeys[1] ?? "");
     if (!serviceContext) {
       continue;
     }
@@ -650,7 +650,7 @@ function rewriteKeyValueLine(
 
 function findTopLevelSectionEnd(lines: string[], startIndex: number) {
   for (let index = startIndex; index < lines.length; index += 1) {
-    const line = lines[index];
+    const line = lines[index] ?? "";
     if (isBlankOrComment(line)) continue;
     if (getIndentation(line) === 0) {
       return index;
@@ -668,7 +668,7 @@ function removeTopLevelVolumeDefinitions(lines: string[], namesToRemove: Set<str
   let index = 0;
 
   while (index < lines.length) {
-    const line = lines[index];
+    const line = lines[index] ?? "";
     const trimmed = line.trim();
 
     if (!(getIndentation(line) === 0 && /^volumes:(\s*#.*)?$/.test(trimmed))) {
@@ -682,7 +682,7 @@ function removeTopLevelVolumeDefinitions(lines: string[], namesToRemove: Set<str
 
     let cursor = sectionStart + 1;
     while (cursor < sectionEnd) {
-      const entryLine = lines[cursor];
+      const entryLine = lines[cursor] ?? "";
       if (isBlankOrComment(entryLine)) {
         cursor += 1;
         continue;
@@ -698,7 +698,7 @@ function removeTopLevelVolumeDefinitions(lines: string[], namesToRemove: Set<str
 
       let end = cursor + 1;
       while (end < sectionEnd) {
-        const maybeNested = lines[end];
+        const maybeNested = lines[end] ?? "";
         if (isBlankOrComment(maybeNested)) {
           end += 1;
           continue;
@@ -712,7 +712,7 @@ function removeTopLevelVolumeDefinitions(lines: string[], namesToRemove: Set<str
       }
 
       entries.push({
-        name: entryMatch[1],
+        name: entryMatch[1] ?? "",
         start: cursor,
         end,
       });
@@ -764,14 +764,14 @@ function collectComposeStorageReferences(
   const namedVolumeSources = new Set<string>();
 
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+    const line = lines[index] ?? "";
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) {
       continue;
     }
 
     const indent = getIndentation(line);
-    while (pathStack.length > 0 && indent <= pathStack[pathStack.length - 1].indent) {
+    while (pathStack.length > 0 && indent <= (pathStack.at(-1)?.indent ?? -1)) {
       pathStack.pop();
     }
 
@@ -779,7 +779,7 @@ function collectComposeStorageReferences(
     if (keyMatch) {
       pathStack.push({
         indent,
-        key: keyMatch[1],
+        key: keyMatch[1] ?? "",
       });
       continue;
     }
@@ -856,7 +856,7 @@ export function normalizeComposeStorageBindings(
   const convertedNamedVolumes = new Set<string>();
 
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+    const line = lines[index] ?? "";
     const trimmed = line.trim();
 
     if (!trimmed || trimmed.startsWith("#")) {
@@ -864,7 +864,7 @@ export function normalizeComposeStorageBindings(
     }
 
     const indent = getIndentation(line);
-    while (pathStack.length > 0 && indent <= pathStack[pathStack.length - 1].indent) {
+    while (pathStack.length > 0 && indent <= (pathStack.at(-1)?.indent ?? -1)) {
       pathStack.pop();
     }
 
@@ -872,7 +872,7 @@ export function normalizeComposeStorageBindings(
     if (keyMatch) {
       pathStack.push({
         indent,
-        key: keyMatch[1],
+        key: keyMatch[1] ?? "",
       });
       continue;
     }
@@ -964,14 +964,14 @@ export function normalizeComposeStorageBindings(
     if (bindSource) {
       const sourceLineIndex = longForm.fieldLines.source;
       if (typeof sourceLineIndex === "number") {
-        lines[sourceLineIndex] = rewriteKeyValueLine(lines[sourceLineIndex], "source", bindSource);
+        lines[sourceLineIndex] = rewriteKeyValueLine(lines[sourceLineIndex] ?? "", "source", bindSource);
       }
 
       const typeLineIndex = longForm.fieldLines.type;
       if (typeof typeLineIndex === "number") {
-        lines[typeLineIndex] = rewriteKeyValueLine(lines[typeLineIndex], "type", "bind");
+        lines[typeLineIndex] = rewriteKeyValueLine(lines[typeLineIndex] ?? "", "type", "bind");
       } else if (convertedNamedVolume && typeof sourceLineIndex === "number") {
-        const indent = " ".repeat(getIndentation(lines[sourceLineIndex]));
+        const indent = " ".repeat(getIndentation(lines[sourceLineIndex] ?? ""));
         lines.splice(sourceLineIndex, 0, `${indent}type: bind`);
         itemEnd += 1;
       }

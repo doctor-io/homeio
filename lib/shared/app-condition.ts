@@ -54,7 +54,7 @@ export function parseDockerStatusLine(status: string): { exitCode: number | null
   const health = /\((healthy|unhealthy|health: starting)\)/i.exec(status);
   return {
     exitCode: exit ? Number(exit[1]) : null,
-    health: health ? toContainerHealth(health[1].toLowerCase().replace("health: ", "")) : null,
+    health: health?.[1] ? toContainerHealth(health[1].toLowerCase().replace("health: ", "")) : null,
   };
 }
 
@@ -75,9 +75,10 @@ export function summarizeContainers(input: ContainerSnapshot[]): AppConditionSum
     const missing = containers.filter(
       (c) => c.state !== "running" && !(c.state === "exited" && c.exitCode === 0),
     );
-    if (missing.length > 0) {
+    const [firstMissing] = missing;
+    if (firstMissing) {
       const crashed = missing.find(isCrash);
-      return { condition: "partial", exitCode: (crashed ?? missing[0]).exitCode };
+      return { condition: "partial", exitCode: (crashed ?? firstMissing).exitCode };
     }
 
     if (running.some((c) => c.health === "starting")) return { condition: "starting", exitCode: null };

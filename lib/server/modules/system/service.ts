@@ -168,9 +168,10 @@ function inferRaidFromVolumes(
   }
 
   const mdVolumes = volumes.filter((volume) => volume.device.startsWith("/dev/md"));
-  if (mdVolumes.length > 0) {
+  const [firstMdVolume] = mdVolumes;
+  if (firstMdVolume) {
     return {
-      name: path.basename(mdVolumes[0].device),
+      name: path.basename(firstMdVolume.device),
       type: "Linux RAID",
       totalBytes: mdVolumes.reduce((sum, volume) => sum + volume.totalBytes, 0),
       redundancy: "Managed by mdadm",
@@ -586,7 +587,7 @@ async function withFallback<T>(
 }
 
 async function collectSnapshot(): Promise<SystemMetricsSnapshot> {
-  const [oneMinute, fiveMinute, fifteenMinute] = os.loadavg();
+  const [oneMinute = 0, fiveMinute = 0, fifteenMinute = 0] = os.loadavg();
   const cpuCores = os.cpus().length || 1;
   const totalBytes = os.totalmem();
   const freeBytes = os.freemem();

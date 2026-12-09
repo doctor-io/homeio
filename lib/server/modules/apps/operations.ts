@@ -201,11 +201,11 @@ function parseFirstPublishedPort(ports: string[] | undefined): number | null {
   if (!ports || ports.length === 0) return null;
 
   for (const mapping of ports) {
-    const [mappingPart] = mapping.split("/");
+    const [mappingPart = ""] = mapping.split("/");
     const parts = mappingPart.split(":").filter(Boolean);
     const published = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
     if (!published) continue;
-    const parsed = Number.parseInt(published, 10);
+    const parsed = Number.parseInt(published ?? "", 10);
     if (Number.isInteger(parsed)) return parsed;
   }
 
@@ -783,6 +783,7 @@ async function runUpdateOperation(
   for (const serviceName of Object.keys(installedServices)) {
     const installedService = installedServices[serviceName];
     const storeService = storeServices[serviceName];
+    if (!installedService || !storeService) continue;
     const storeImage = storeService.image;
 
     if (typeof storeImage !== "string" || storeImage.trim().length === 0) {

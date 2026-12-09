@@ -71,7 +71,7 @@ export function parseOsRelease(text: string) {
   const fields = new Map<string, string>();
   for (const line of text.split("\n")) {
     const match = line.match(/^([A-Z_]+)=(.*)$/);
-    if (match) fields.set(match[1], match[2].trim().replace(/^(["'])(.*)\1$/, "$2"));
+    if (match?.[1] && match[2] !== undefined) fields.set(match[1], match[2].trim().replace(/^(["'])(.*)\1$/, "$2"));
   }
   const id = fields.get("ID")?.toLowerCase() ?? "";
   const version = fields.get("VERSION_ID") ?? "";
