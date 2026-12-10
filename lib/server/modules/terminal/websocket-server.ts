@@ -1,3 +1,4 @@
+import { gatedRequests } from "@/lib/server/modules/integrations/app-gate-registry";
 import type { Server } from "http";
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
@@ -11,6 +12,9 @@ import { serverEnv } from "@/lib/server/env";
 import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
 import { authenticateSession } from "@/lib/server/modules/auth/service";
 import { markInteractiveTerminalAvailable } from "@/lib/server/modules/terminal/availability";
+import { closeUpgradeSocket, isSameOriginUpgrade, parseCookies } from "@/lib/server/http/upgrade-auth";
+
+export { isSameOriginUpgrade };
 
 interface ResizeMessage {
   type: "resize";
@@ -33,7 +37,25 @@ interface PingMessage {
   type: "ping";
 }
 
-type TerminalMessage = ResizeMessage | AttachMessage | InputMessage | PingMessage;
+/** Leave the container shell and go back to the server's own. */
+interface DetachMessage {
+  type: "detach";
+}
+
+type TerminalMessage = ResizeMessage | AttachMessage | InputMessage | PingMessage | DetachMessage;
+
+/**
+ * Sent whenever the shell behind the socket changes, so the window can say
+ * where you are: the client cannot tell from the output alone.
+ */
+export type TerminalSessionNotice = {
+  type: "session";
+  /** The container the shell runs in; null for the server's own shell. */
+  container: string | null;
+  user: string;
+  host: string;
+  shell: string;
+};
 
 type AuthenticatedSession = {
   userId: string;
@@ -122,63 +144,6 @@ export function buildPtyEnv(shell = resolveLoginShell()): Record<string, string>
   return env;
 }
 
-/**
- * Browsers send cookies on a WebSocket handshake from any page on the same
- * site -- including another app on this server's IP at a different port. A
- * root shell must only open for Homeio's own pages, so the Origin has to name
- * the host the request came in on. Clients that send no Origin are not
- * browsers and still need the session cookie.
- */
-export function isSameOriginUpgrade(request: IncomingMessage): boolean {
-  const origin = request.headers.origin;
-  if (!origin) return true;
-
-  let originHost: string;
-  try {
-    originHost = new URL(origin).host.toLowerCase();
-  } catch {
-    return false;
-  }
-
-  const forwardedHost = request.headers["x-forwarded-host"];
-  const hosts = [
-    request.headers.host,
-    ...(Array.isArray(forwardedHost) ? forwardedHost : [forwardedHost]),
-  ]
-    .flatMap((value) => (value ?? "").split(","))
-    .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.length > 0);
-
-  return hosts.includes(originHost);
-}
-
-function parseCookies(headerValue: string | undefined) {
-  if (!headerValue) return {} as Record<string, string>;
-  const parsed: Record<string, string> = {};
-  for (const segment of headerValue.split(";")) {
-    const [rawKey, ...rawValueParts] = segment.split("=");
-    const key = rawKey?.trim();
-    if (!key) continue;
-    const rawValue = rawValueParts.join("=").trim();
-    if (!rawValue) continue;
-    try {
-      parsed[key] = decodeURIComponent(rawValue);
-    } catch {
-      parsed[key] = rawValue;
-    }
-  }
-  return parsed;
-}
-
-function closeUpgradeSocket(socket: Duplex, statusCode: number, message: string) {
-  socket.write(
-    `HTTP/1.1 ${statusCode} ${message}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({
-      error: message,
-    })}`,
-  );
-  socket.destroy();
-}
-
 function sendWsErrorAndClose(ws: WebSocket, code: number, errorCode: string, message: string) {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(
@@ -222,7 +187,8 @@ function isControlMessage(value: unknown): value is TerminalMessage {
   return record.type === "resize" ||
     record.type === "attach" ||
     record.type === "input" ||
-    record.type === "ping";
+    record.type === "ping" ||
+    record.type === "detach";
 }
 
 /**
@@ -312,6 +278,18 @@ export function initializeWebSocketServer(server: Server): void {
     lifetimeTimer.unref?.();
     resetIdleTimer();
 
+    const sendSession = (container: string | null) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const notice: TerminalSessionNotice = {
+        type: "session",
+        container,
+        user: ptyEnv.USER,
+        host: os.hostname().replace(/\.local$/, ""),
+        shell: shell.split("/").pop() ?? shell,
+      };
+      ws.send(JSON.stringify(notice));
+    };
+
     const attachPty = (
       nextPty: pty.IPty,
       onExit: (exitCode: { exitCode: number; signal?: number }) => void,
@@ -347,6 +325,7 @@ export function initializeWebSocketServer(server: Server): void {
           if (closed) return;
           ws.close();
         });
+        sendSession(null);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("Failed to create PTY:", error);
@@ -378,6 +357,7 @@ export function initializeWebSocketServer(server: Server): void {
           targetContainer = null;
           createHostPty();
         });
+        sendSession(container);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("Failed to create Docker PTY:", error);
@@ -426,6 +406,14 @@ export function initializeWebSocketServer(server: Server): void {
           return;
         }
 
+        if (parsed.type === "detach") {
+          if (!targetContainer) return;
+          killPty();
+          targetContainer = null;
+          createHostPty();
+          return;
+        }
+
         if (parsed.type === "attach" && parsed.target) {
           if (!CONTAINER_NAME_PATTERN.test(parsed.target)) {
             if (ws.readyState === WebSocket.OPEN) {
@@ -459,6 +447,8 @@ export function initializeWebSocketServer(server: Server): void {
 
   // Handle upgrade for WebSocket
   server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    // A gated app's own websocket, not Homeio's terminal, even on the same path.
+    if (gatedRequests.has(request)) return;
     const { pathname } = parse(request.url || "");
 
     if (pathname !== "/api/terminal") return;
@@ -480,7 +470,7 @@ export function initializeWebSocketServer(server: Server): void {
         const cookies = parseCookies(request.headers.cookie);
         const sessionToken = cookies[getAuthCookieName()] ?? null;
         const session = await authenticateSession(sessionToken);
-        if (!session) {
+        if (!session || session.locked) {
           closeUpgradeSocket(socket, 401, "Unauthorized");
           return;
         }

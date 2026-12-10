@@ -50,33 +50,50 @@ Open `http://localhost:12026`, create your account, and you're done. Other insta
 
 ## Features
 
-**Desktop**
-- Desktop shell with dock, windows, command palette (`⌘K`), widgets and lock screen
-- Real-time system metrics (CPU, memory, disk, network) over SSE
-- Notifications for app events, container crashes, disk warnings and task failures
-- Weather widget with location-based conditions
+**Remote access**
+- Your server at `name.homeio.me` from anywhere, with HTTPS and nothing to set up on your router; each app gets its own address
+- Set up from the first-run wizard or Settings → Network; free for 30 days, then a subscription managed at [homeio.me/account](https://homeio.me/account)
+- Prefer your own setup? Tailscale and Cloudflare Tunnel are on the same page, and your own domain gets HTTPS through Let's Encrypt
 
-**Mobile**
-- A touch launcher and full-screen tools on phones, with [home screen installation](./MOBILE-HOME-SCREEN.md)
-- [Mobile UI guide](./MOBILE-UI.md) for tool screens, navigation, and dialogs
+**Desktop**
+- Desktop shell with taskbar, launcher, snapping windows, command palette (`⌘K`), widgets and lock screen, in light and dark
+- First-run wizard: time zone, storage, remote access, two-factor sign-in, a first app, or a restore from a backup
+- Real-time system metrics (CPU, memory, disk, network) over SSE
+- Notifications for app events, container crashes, disk warnings and task failures, with do not disturb
+- Weather widget with location-based conditions
+- Link tiles that open any address, next to your apps
 
 **Apps and Docker**
-- App Store: install, update and uninstall Docker Compose apps; compatible with CasaOS store archives, and you can add your own catalog sources
-- Live stats for every container, including the ones Homeio did not deploy
+- Homeio Store: install, update and uninstall Docker Compose apps from a reviewed catalogue; CasaOS store archives and your own sources can be added
+- Custom apps from Compose, a URL, `docker run` or a form
+- Live stats, logs, start, stop and restart for every container, including the ones Homeio did not deploy
+- Per-app restart policy, memory limit, read-only folders, and the choice between the app's own network and the server's
+- Optional automatic app updates that keep your database version
+- AI assistants over MCP: read-only keys, or keys that act after you allow each request
 - Container log viewer with real-time streaming, log-level badges, keyword filter and download
 - Cloudflare Tunnel: publish an app on a public hostname from the UI; Homeio creates the DNS record and the ingress rule for you
 
+**Photos and machines**
+- Photos: your Pictures folder with albums, a map with place names, faces and search by content, all on your server and offline
+- Machines: virtual machines, Home Assistant OS in a few clicks, USB sticks passed through, each with its own address on your network
+
 **Files and storage**
-- File manager: upload with progress, download, multi-select copy/move, conflict resolution, audio/video/image/PDF preview and a Monaco code editor
-- USB drives: auto-detect, mount, browse and eject from the file manager
+- File manager: live folders, share links, upload with progress, download, multi-select copy/move, conflict resolution, audio/video/image/PDF preview and a Monaco code editor
+- USB drives: auto-detect, mount, browse, eject, import new photos, back up or format
+- Google Drive: browse, quota, Shared with me, and copy to this server
 - Local folder sharing over Samba, and SMB network mounts
-- Backup and restore: scheduled archives of the database, your files and your compose stacks, restorable from the UI
+- Backup and restore: scheduled archives of the database, your files and your compose stacks, with an encrypted copy on a network share
 
 **System**
-- Full terminal: a real login shell on the server (root on a direct install), or inside any app's container
+- Terminal: a real login shell on a script install, a one-command terminal on the Docker image, or a shell inside any app's container
 - Scheduled tasks: built-in cron for shell commands, app restarts, backups and image pulls, no SSH needed
-- Network manager for WiFi and Ethernet via NetworkManager
-- PostgreSQL-backed persistence
+- Monitor: CPU, memory, disks with SMART health, temperatures and processes, with history
+- Network manager for WiFi and Ethernet via NetworkManager, and a fixed address that undoes itself if the server becomes unreachable
+- Alerts by email, webhooks (Discord, Slack, Home Assistant) and quiet hours; Wake on LAN for your other computers
+- Security: two-factor sign-in, signed-in devices, recent sign-ins, and settings export to one password-protected file
+
+**Phone**
+- The Homeio app for Android, on each [GitHub release](https://github.com/doctor-io/homeio/releases) as `homeio.apk`: reach your server at home or through Remote access
 
 ## Screenshots
 
@@ -151,7 +168,7 @@ curl -fsSL https://raw.githubusercontent.com/doctor-io/homeio/main/scripts/unins
 ## Security notes
 
 - Set `AUTH_SESSION_SECRET` to a random string of 32+ characters before exposing Homeio outside your LAN
-- Put Homeio behind a TLS reverse proxy for HTTPS; the `Secure` cookie flag is set automatically when requests arrive over HTTPS. A built-in reverse proxy manager with automatic Let's Encrypt certificates is planned. In the meantime, Cloudflare Tunnel gives you HTTPS on a public hostname without opening a port.
+- For HTTPS from outside, use Remote access (`name.homeio.me`), your own domain with Let's Encrypt from Settings → Network, the Cloudflare Tunnel, or your own TLS reverse proxy; the `Secure` cookie flag is set automatically when requests arrive over HTTPS
 - The built-in terminal is a full shell on the host (or inside a container) for whoever is logged in; only the one-off command API is limited to an allowlist
 - Found a vulnerability? Report it privately, see [SECURITY.md](./SECURITY.md)
 
@@ -161,6 +178,7 @@ curl -fsSL https://raw.githubusercontent.com/doctor-io/homeio/main/scripts/unins
 - **Linux only**: the install script targets Debian, Ubuntu and Raspberry Pi OS; Docker works on any platform
 - **Network manager**: WiFi and Ethernet management needs NetworkManager with D-Bus
 - **USB drives**: need `udisks2` and `udev` on the host; not available inside Docker without extra configuration
+- **Machines**: need hardware virtualization (`/dev/kvm`, VT-x or AMD-V turned on in the BIOS); in a Proxmox container, pass `/dev/kvm` through or run Homeio in a VM
 - **App hardware**: some templates need specific hardware (e.g. a Raspberry Pi GPU); edit the compose file to remove optional hardware requirements
 
 <details>
@@ -211,12 +229,7 @@ To opt out, turn off **Settings → Advanced → Usage Stats**, or set `HOMEIO_T
 
 ## Roadmap
 
-See [ROADMAP.md](./ROADMAP.md); the current release line is 1.11. Recent releases are in [CHANGELOG.md](./CHANGELOG.md).
-
-**In progress, Homeio 2.0:**
-- A new desktop: a full redesign of the interface
-- MCP server: let Claude, ChatGPT, Cursor or any MCP client manage your apps and your server
-- Android app: pair with your server and keep an eye on it from your phone
+See [ROADMAP.md](./ROADMAP.md); the current release line is 2.0, and RAID is planned for 2.1. Recent releases are in [CHANGELOG.md](./CHANGELOG.md).
 
 ---
 

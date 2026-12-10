@@ -18,7 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { isStoreOperationActiveStatus } from "@/lib/shared/store-operations";
 import { toast } from "sonner";
 
-type AppGridMenuAction =
+export type AppGridMenuAction =
   | "open"
   | "start"
   | "stop"
@@ -27,23 +27,20 @@ type AppGridMenuAction =
   | "terminal"
   | "settings"
   | "update"
+  | "update-now"
   | "copy-url"
   | "remove";
 
 type UseAppGridControllerOptions = {
   onCopyUrl?: (target: AppActionTarget) => void;
   onOpenDashboard?: (target: AppActionTarget) => void;
-  onOpenSettings?: (target: AppActionTarget) => void;
   onOpenTerminal?: (target: AppActionTarget) => void;
-  onViewLogs?: (target: AppActionTarget) => void;
 };
 
 export function useAppGridController({
   onCopyUrl,
   onOpenDashboard,
-  onOpenSettings,
   onOpenTerminal,
-  onViewLogs,
 }: UseAppGridControllerOptions) {
   const installedAppsQuery = useInstalledApps();
   const unmanagedContainersQuery = useUnmanagedContainers();
@@ -56,6 +53,7 @@ export function useAppGridController({
     startApp,
     stopApp,
     restartApp,
+    updateApp,
     checkAppUpdates,
   } = useSharedStoreActions();
   const [statusByAppId, setStatusByAppId] = useState<
@@ -70,8 +68,6 @@ export function useAppGridController({
     x: number;
     y: number;
     appId: string;
-    anchor: DOMRect | null;
-    opener: HTMLElement | null;
   } | null>(null);
 
   const installedCatalogApps = useMemo(
@@ -126,6 +122,7 @@ export function useAppGridController({
   const menuApp = contextMenu
     ? (apps.find((app) => app.id === contextMenu.appId) ?? null)
     : null;
+  const menuAppFromState = menuApp;
   const uninstallTarget = uninstallAppId
     ? (apps.find((app) => app.id === uninstallAppId) ?? null)
     : null;
@@ -173,14 +170,9 @@ export function useAppGridController({
     event.preventDefault();
     setActionError(null);
     setActiveAppId(app.id);
-    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - 200));
-    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - 440));
-    // React clears currentTarget after dispatch; long presses invoke this from a timer.
-    const target = event.currentTarget instanceof HTMLElement
-      ? event.currentTarget
-      : event.target instanceof Element ? event.target.closest("button") : null;
-    const opener = target instanceof HTMLElement ? target : null;
-    setContextMenu({ x, y, appId: app.id, anchor: opener?.getBoundingClientRect() ?? null, opener });
+    const x = Math.min(event.clientX, window.innerWidth - 220);
+    const y = Math.min(event.clientY, window.innerHeight - 320);
+    setContextMenu({ x, y, appId: app.id });
   }
 
   async function openDashboardForApp(app: AppItem) {
@@ -207,7 +199,9 @@ export function useAppGridController({
     } catch {}
   }
 
-  async function handleMenuAction(action: AppGridMenuAction) {
+  /** Runs a menu action on the app the menu was opened for, or on `target`. */
+  async function handleMenuAction(action: AppGridMenuAction, target?: AppItem) {
+    const menuApp = target ?? menuAppFromState;
     if (!menuApp) return;
 
     try {
@@ -218,24 +212,27 @@ export function useAppGridController({
       } else if (action === "start") {
         updateAppStatus(menuApp.id, "running");
         try {
+          // The outcome toast comes from useStoreActions, which sees the
+          // operation actually finish rather than merely being accepted.
           await startApp(menuApp.id);
-          toast.success(`${menuApp.name} started`);
         } finally {
           clearAppStatus(menuApp.id);
         }
       } else if (action === "stop") {
         updateAppStatus(menuApp.id, "stopped");
         try {
+          // The outcome toast comes from useStoreActions, which sees the
+          // operation actually finish rather than merely being accepted.
           await stopApp(menuApp.id);
-          toast.success(`${menuApp.name} stopped`);
         } finally {
           clearAppStatus(menuApp.id);
         }
       } else if (action === "restart") {
         updateAppStatus(menuApp.id, "updating");
         try {
+          // The outcome toast comes from useStoreActions, which sees the
+          // operation actually finish rather than merely being accepted.
           await restartApp(menuApp.id);
-          toast.success(`${menuApp.name} restarted`);
         } finally {
           clearAppStatus(menuApp.id);
         }
@@ -246,16 +243,13 @@ export function useAppGridController({
         } finally {
           clearAppStatus(menuApp.id);
         }
-      } else if (action === "logs") {
-        const resolvedTarget = requireAppActionTarget(menuApp, {
-          requireContainerName: true,
-        });
-        if (!resolvedTarget) {
-          setActionError("Container name is not available for this app.");
-          closeContextMenu();
-          return;
+      } else if (action === "update-now") {
+        updateAppStatus(menuApp.id, "updating");
+        try {
+          await updateApp({ appId: menuApp.id });
+        } finally {
+          clearAppStatus(menuApp.id);
         }
-        onViewLogs?.(resolvedTarget);
       } else if (action === "terminal") {
         const resolvedTarget = requireAppActionTarget(menuApp, {
           requireContainerName: true,
@@ -266,13 +260,6 @@ export function useAppGridController({
           return;
         }
         onOpenTerminal?.(resolvedTarget);
-      } else if (action === "settings") {
-        const resolvedTarget = requireAppActionTarget(menuApp);
-        if (!resolvedTarget) {
-          closeContextMenu();
-          return;
-        }
-        onOpenSettings?.(resolvedTarget);
       } else if (action === "copy-url") {
         const resolvedTarget = requireAppActionTarget(menuApp, {
           requireDashboardUrl: true,
@@ -349,6 +336,7 @@ export function useAppGridController({
     openDashboardForApp,
     primaryOperation,
     uninstallDialogAppName: uninstallTarget?.name ?? null,
+    uninstallDialogLogoUrl: uninstallTarget?.logoUrl ?? null,
     uninstallDialogError: uninstallError,
     uninstallDialogOpen: Boolean(uninstallAppId),
     uninstallDialogSubmitting: uninstallPending,

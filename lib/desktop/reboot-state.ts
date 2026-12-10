@@ -3,14 +3,19 @@ export const POWER_ACTION_COMPLETION_STORAGE_KEY = "system.power.action.complete
 export const POWER_ACTION_STATE_CHANGED_EVENT = "homeio:power-action-state-changed";
 
 export type PersistedPowerActionState = {
-  action: "reboot" | "shutdown" | "factory-reset" | "restore" | "update";
+  action: "reboot" | "restart" | "shutdown" | "factory-reset" | "restore" | "update";
   startedAt: string;
   requestDispatchedAt?: string;
+  /** For a restore: the id the server gave it, to match its outcome against. */
+  restoreId?: string;
 };
 
 export type PersistedPowerActionCompletion = {
   action: PersistedPowerActionState["action"];
   completedAt: string;
+  /** How it ended. Absent means it worked, as it did before this was added. */
+  tone?: "success" | "error" | "warning";
+  message?: string;
 };
 
 function parsePersistedPowerActionState(rawValue: string | null) {
@@ -22,6 +27,7 @@ function parsePersistedPowerActionState(rawValue: string | null) {
       parsed.action !== "reboot" &&
       parsed.action !== "shutdown" &&
       parsed.action !== "factory-reset" &&
+      parsed.action !== "restart" &&
       parsed.action !== "restore" &&
       parsed.action !== "update"
     ) {
@@ -38,6 +44,10 @@ function parsePersistedPowerActionState(rawValue: string | null) {
         typeof parsed.requestDispatchedAt === "string" && parsed.requestDispatchedAt.length > 0
           ? parsed.requestDispatchedAt
           : undefined,
+      restoreId:
+        typeof parsed.restoreId === "string" && parsed.restoreId.length > 0
+          ? parsed.restoreId
+          : undefined,
     };
   } catch {
     return null;
@@ -53,6 +63,7 @@ function parsePersistedPowerActionCompletion(rawValue: string | null) {
       parsed.action !== "reboot" &&
       parsed.action !== "shutdown" &&
       parsed.action !== "factory-reset" &&
+      parsed.action !== "restart" &&
       parsed.action !== "restore" &&
       parsed.action !== "update"
     ) {
@@ -65,6 +76,11 @@ function parsePersistedPowerActionCompletion(rawValue: string | null) {
     return {
       action: parsed.action,
       completedAt: parsed.completedAt,
+      tone:
+        parsed.tone === "success" || parsed.tone === "error" || parsed.tone === "warning"
+          ? parsed.tone
+          : undefined,
+      message: typeof parsed.message === "string" ? parsed.message : undefined,
     };
   } catch {
     return null;

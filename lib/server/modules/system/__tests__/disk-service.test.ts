@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
-const { execFileMock, readFileMock } = vi.hoisted(() => ({
+const { execFileMock, readFileMock, readdirMock } = vi.hoisted(() => ({
   execFileMock: vi.fn(),
   readFileMock: vi.fn(),
+  readdirMock: vi.fn(),
 }));
 
 vi.mock("node:child_process", () => ({
@@ -11,12 +12,14 @@ vi.mock("node:child_process", () => ({
 
 vi.mock("node:fs/promises", () => ({
   readFile: readFileMock,
+  readdir: readdirMock,
   writeFile: vi.fn(),
   mkdir: vi.fn(),
   stat: vi.fn(),
 }));
 
 import {
+  formatPartition,
   getDiskInventory,
   invalidateDiskList,
   mountPartition,
@@ -29,6 +32,9 @@ describe("disk-service safety validations", () => {
     vi.restoreAllMocks();
     execFileMock.mockReset();
     readFileMock.mockReset();
+    readFileMock.mockResolvedValue("");
+    readdirMock.mockReset();
+    readdirMock.mockResolvedValue([]);
   });
 
   describe("wipeDisk", () => {
@@ -55,6 +61,33 @@ describe("disk-service safety validations", () => {
       );
 
       await expect(wipeDisk("/dev/sda")).rejects.toThrow("Cannot modify system device containing critical mountpoint");
+    });
+  });
+
+  describe("partitions that carry another volume", () => {
+    // Ubuntu's root: / is mounted from an LVM volume, so /proc/mounts never names nvme0n1p3.
+    beforeEach(() => {
+      readFileMock.mockResolvedValue("/dev/mapper/ubuntu--vg-ubuntu--lv / ext4 rw 0 0\n");
+      readdirMock.mockImplementation(async (dir: string) =>
+        dir === "/sys/class/block/nvme0n1p3/holders" ? ["dm-0"] : [],
+      );
+    });
+
+    it("refuses to format the LVM partition under /", async () => {
+      await expect(formatPartition("/dev/nvme0n1p3", "ext4")).rejects.toThrow("it holds another volume (dm-0)");
+      expect(execFileMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses to mount it", async () => {
+      await expect(mountPartition("/dev/nvme0n1p3", "/mnt/data")).rejects.toThrow("it holds another volume");
+    });
+
+    it("refuses swap", async () => {
+      readdirMock.mockResolvedValue([]);
+      readFileMock.mockImplementation(async (file: string) =>
+        file === "/proc/swaps" ? "Filename Type Size Used Priority\n/dev/sdb2 partition 1 0 -2\n" : "",
+      );
+      await expect(formatPartition("/dev/sdb2", "ext4")).rejects.toThrow("in use as swap");
     });
   });
 
@@ -92,7 +125,7 @@ describe("disk-service safety validations", () => {
     it("mounts inside an allowed folder, normalizing the path", async () => {
       execFileMock.mockImplementation((...args: unknown[]) => (args.at(-1) as (...a: unknown[]) => void)(null, "", ""));
       await mountPartition("/dev/sdb1", "/mnt//data/");
-      expect(execFileMock).toHaveBeenCalledWith("mount", ["/dev/sdb1", "/mnt/data"], expect.any(Function));
+      expect(execFileMock).toHaveBeenCalledWith("mount", ["/dev/sdb1", "/mnt/data"], expect.any(Object), expect.any(Function));
     });
   });
 
@@ -181,6 +214,57 @@ describe("getDiskInventory", () => {
     );
 
     const inventory = await getDiskInventory();
-    expect(inventory.unavailableReason).toBe("Disk management needs Linux; this machine runs darwin.");
+    expect(inventory.unavailableReason).toBe("Disk management needs a Linux server.");
+  });
+});
+
+describe("getDiskInventory on Ubuntu's LVM layout", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    invalidateDiskList();
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    vi.stubEnv("HOMEIO_CONTAINER", "");
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("lists the logical volume mounted at / under its partition", async () => {
+    const lv = { name: "ubuntu--vg-ubuntu--lv", type: "lvm", size: 100e9, fstype: "ext4", mountpoint: "/" };
+    execFileMock.mockImplementation((...args: unknown[]) =>
+      (args.at(-1) as (...a: unknown[]) => void)(null, {
+        stdout: JSON.stringify({
+          blockdevices: [{
+            name: "nvme0n1", type: "disk", size: 512e9, tran: "nvme", children: [
+              { name: "nvme0n1p1", type: "part", size: 1e9, mountpoint: "/boot/efi" },
+              { name: "nvme0n1p2", type: "part", size: 2e9, mountpoint: "/boot" },
+              { name: "nvme0n1p3", type: "part", size: 509e9, fstype: "LVM2_member", children: [lv] },
+            ],
+          }],
+        }),
+        stderr: "",
+      }),
+    );
+
+    const [disk] = (await getDiskInventory()).disks;
+    expect(disk!.partitions.map((p) => p.mountpoint)).toEqual(["/boot/efi", "/boot", null, "/"]);
+    expect(disk!.partitions.map((p) => p.parent)).toEqual([null, null, null, "nvme0n1p3"]);
+  });
+
+  it("shows / for a partition that also has bind mounts", async () => {
+    execFileMock.mockImplementation((...args: unknown[]) =>
+      (args.at(-1) as (...a: unknown[]) => void)(null, {
+        stdout: JSON.stringify({
+          blockdevices: [{
+            name: "vdb", type: "disk", size: 64e9, children: [
+              { name: "vdb1", type: "part", size: 64e9, mountpoint: "/mnt/machines/x", mountpoints: ["/mnt/machines/x", "/opt/data", "/"] },
+            ],
+          }],
+        }),
+        stderr: "",
+      }),
+    );
+
+    const [disk] = (await getDiskInventory()).disks;
+    expect(disk!.partitions[0]!.mountpoint).toBe("/");
   });
 });

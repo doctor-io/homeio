@@ -35,6 +35,7 @@ import {
 } from "@/components/icons/platform-icons";
 import type { ComponentType } from "react";
 import { isStoreOperationActiveStatus } from "@/lib/shared/store-operations";
+import { autoAppUrl } from "@/lib/shared/app-address";
 
 export type AppGridStatus =
   | "running"
@@ -61,6 +62,12 @@ export type AppItem = {
   updateAvailable: boolean;
   /** Finer state from the server; the desktop falls back to status without it. */
   condition?: AppConditionSummary | null;
+  /** What a busy app is doing, so it reads "Removing…" rather than "Updating…". */
+  busyAction?: StoreOperationAction | null;
+  /** How far that operation is, 0-100, for the bar on its desktop icon. */
+  busyProgress?: number | null;
+  /** Homeio's own container or database: shown, but never stopped from the menu. */
+  isHomeio?: boolean;
 };
 
 export type AppActionTarget = {
@@ -174,44 +181,34 @@ export function pickVisual(appName: string, appId: string) {
   };
 }
 
+type OpenableApp = { id: string; webUiUrl?: string | null; webUiPort?: number | null };
+
+/**
+ * Where an app opens: the operator's own link, else the automatic one for the
+ * page the user is on (see autoAppUrl). Empty when it has no web page.
+ */
+export function appOpenUrl(app: OpenableApp) {
+  const custom = app.webUiUrl?.trim() ?? "";
+  if (custom) return custom;
+  if (!app.webUiPort) return "";
+  return autoAppUrl(app.id.startsWith(UNMANAGED_APP_ID_PREFIX) ? null : app.id, app.webUiPort);
+}
+
+/** That address without the scheme, for a subtitle. */
+export function appAddressLabel(app: OpenableApp) {
+  return appOpenUrl(app).replace(/^https?:\/\//, "").replace(/\/$/, "") || null;
+}
+
 export function resolveAppActionTarget(app: AppItem): AppActionTarget {
   const fallbackContainerName = app.containerName?.trim() ?? "";
-  const customUrl = app.webUiUrl?.trim() ?? "";
   const kind = app.id.startsWith(UNMANAGED_APP_ID_PREFIX)
     ? { unmanaged: true as const }
     : {};
 
-  // An operator-set link wins: the automatic one is built from the browser's
-  // own location, which is wrong behind a reverse proxy or tunnel.
-  if (customUrl.length > 0) {
-    return {
-      appId: app.id,
-      appName: app.name,
-      dashboardUrl: customUrl,
-      containerName: fallbackContainerName,
-      ...kind,
-    };
-  }
-
-  if (app.webUiPort !== null) {
-    const protocol =
-      typeof window !== "undefined" ? window.location.protocol : "http:";
-    const hostname =
-      typeof window !== "undefined" ? window.location.hostname : "localhost";
-
-    return {
-      appId: app.id,
-      appName: app.name,
-      dashboardUrl: `${protocol}//${hostname}:${app.webUiPort}`,
-      containerName: fallbackContainerName,
-      ...kind,
-    };
-  }
-
   return {
     appId: app.id,
     appName: app.name,
-    dashboardUrl: "",
+    dashboardUrl: appOpenUrl(app),
     containerName: fallbackContainerName,
     ...kind,
   };
@@ -368,10 +365,11 @@ export function buildUnmanagedAppItems(
       status: "unmanaged" as const,
       condition: container.condition,
       category: "Containers",
-      webUiPort: null,
+      webUiPort: container.webUiPort,
       webUiUrl: container.dashboardUrl,
       containerName: container.name,
       updateAvailable: false,
+      isHomeio: container.isHomeio,
     } satisfies AppItem;
   });
 }
@@ -413,13 +411,19 @@ export function buildAppItems(params: {
       }
 
       const operationState = operationsByApp[appId];
+      let busyAction: StoreOperationAction | null = null;
+      let busyProgress: number | null = null;
       if (operationState && isStoreOperationActiveStatus(operationState.status)) {
         derivedStatus = "updating";
+        busyAction = operationState.action;
+        busyProgress = operationState.progressPercent;
       } else if (
         installed?.activeOperation &&
         isStoreOperationActiveStatus(installed.activeOperation.status)
       ) {
         derivedStatus = "updating";
+        busyAction = installed.activeOperation.action;
+        busyProgress = installed.activeOperation.progressPercent;
       }
 
       const optimisticStatus = statusByAppId[appId];
@@ -441,6 +445,8 @@ export function buildAppItems(params: {
         webUiUrl: installed?.webUiUrl ?? null,
         containerName: installed?.containerName ?? null,
         updateAvailable: catalog?.updateAvailable ?? false,
+        busyAction,
+        busyProgress,
       } satisfies AppItem;
     })
     .sort((left, right) => left.name.localeCompare(right.name));

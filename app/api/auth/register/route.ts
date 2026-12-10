@@ -6,8 +6,13 @@ import {
   withServerTiming,
 } from "@/lib/server/logging/logger";
 import { hasAnyUsers } from "@/lib/server/modules/auth/repository";
-import { AuthError, registerUser } from "@/lib/server/modules/auth/service";
-import { bootstrapDefaultCasaosCatalog } from "@/lib/server/modules/store/catalog";
+import { AuthError, registerUser, startSession } from "@/lib/server/modules/auth/service";
+import {
+  getAuthCookieName,
+  getSessionCookieOptions,
+} from "@/lib/server/modules/auth/cookies";
+import { startOnboarding } from "@/lib/server/modules/onboarding/service";
+import { bootstrapDefaultCatalog } from "@/lib/server/modules/store/catalog";
 import {
   ensureDataRootDirectories,
   resolveDataRootDirectory,
@@ -78,7 +83,7 @@ export async function POST(request: Request) {
           action: "store.catalog.bootstrap",
           requestId,
         },
-        async () => bootstrapDefaultCasaosCatalog(),
+        async () => bootstrapDefaultCatalog(),
       );
     } catch (error) {
       logServerAction({
@@ -101,7 +106,31 @@ export async function POST(request: Request) {
       async () => registerUser(parsed.data),
     );
 
-    return NextResponse.json(
+    // Only the very first account opens the first-run wizard. Best-effort on
+    // purpose: an account that exists but skipped setup is a working install,
+    // so a failure here must never turn a successful registration into a 500.
+    if (!usersExist) {
+      try {
+        await startOnboarding();
+      } catch (error) {
+        logServerAction({
+          level: "warn",
+          layer: "api",
+          action: "auth.register",
+          status: "error",
+          requestId,
+          error,
+          meta: { stage: "onboarding_start_skipped" },
+        });
+      }
+    }
+
+    // Sign them in here rather than sending them to the login screen: setup
+    // follows registration, and asking for the password again in between puts
+    // a gate in front of the first thing they came to do.
+    const session = await startSession({ id: user.id, username: user.username });
+
+    const response = NextResponse.json(
       {
         data: {
           id: user.id,
@@ -110,6 +139,14 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
+
+    response.cookies.set(
+      getAuthCookieName(),
+      session.token,
+      getSessionCookieOptions(session.expiresAt, request),
+    );
+
+    return response;
   } catch (error) {
     const statusCode = error instanceof AuthError ? error.statusCode : 500;
 

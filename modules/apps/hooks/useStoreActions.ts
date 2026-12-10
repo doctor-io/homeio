@@ -2,8 +2,11 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import type { StoreOperation, StoreOperationAction, StoreOperationEvent } from "@/lib/shared/contracts/apps";
 import { queryKeys } from "@/lib/shared/query-keys";
+import { useElevation } from "@/modules/auth/elevation/elevation-provider";
+import { ELEVATION_REQUIRED_CODE, ElevationRequiredError } from "@/modules/auth/elevation/elevation-error";
 import {
   fetchStoreOperationSnapshot,
   subscribeToStoreOperationEvents,
@@ -26,7 +29,22 @@ type AppOperationState = {
   progressPercent: number;
   step: string;
   message: string | null;
+  /** On a failure, the step that was running when it failed. */
+  failedStep?: string;
 };
+
+/** Keeps the step a failure happened in: the server reports it as "failed". */
+function withFailedStep(previous: AppOperationState | undefined, next: AppOperationState): AppOperationState {
+  if (next.status !== "error") return next;
+  const failedStep =
+    previous?.operationId === next.operationId ? (previous.failedStep ?? previous.step) : undefined;
+  return failedStep && failedStep !== "failed" ? { ...next, failedStep } : next;
+}
+
+/** A failed install stays on screen with its fix; anything else clears itself. */
+function lingers(state: AppOperationState) {
+  return state.status === "error" && state.action === "install";
+}
 
 type StartActionResult = {
   appId: string;
@@ -49,7 +67,73 @@ type InstallCustomAppInput = {
   repositoryUrl?: string;
   sourceType: "docker-compose" | "docker-run";
   source: string;
+  /** Set once the user has seen the host access the file asks for. */
+  acknowledgeRisks?: boolean;
 };
+
+type ImportCustomAppInput = {
+  url: string;
+  name?: string;
+  ref?: string;
+  acknowledgeRisks?: boolean;
+};
+
+export type ComposeRiskDetail = {
+  code: string;
+  service: string;
+  detail: string;
+};
+
+/**
+ * Thrown when the server refuses an install until its risks are acknowledged.
+ * Carries the list so the caller can show exactly what was asked for instead
+ * of a flattened message.
+ */
+export type ComposeConflictDetail = {
+  code: string;
+  service: string;
+  value: string;
+  detail: string;
+};
+
+/** Thrown when an install would collide with something already installed. */
+export class ComposeConflictsError extends Error {
+  readonly conflicts: ComposeConflictDetail[];
+
+  constructor(message: string, conflicts: ComposeConflictDetail[]) {
+    super(message);
+    this.name = "ComposeConflictsError";
+    this.conflicts = conflicts;
+  }
+}
+
+export class ComposeRisksError extends Error {
+  readonly risks: ComposeRiskDetail[];
+
+  constructor(message: string, risks: ComposeRiskDetail[]) {
+    super(message);
+    this.name = "ComposeRisksError";
+    this.risks = risks;
+  }
+}
+
+function conflictErrorFrom(payload: ErrorResponsePayload | null) {
+  const conflicts = (payload as { conflicts?: ComposeConflictDetail[] } | null)?.conflicts;
+  if (!Array.isArray(conflicts) || conflicts.length === 0) return null;
+  return new ComposeConflictsError(
+    payload?.error?.trim() || "This app conflicts with something already installed",
+    conflicts,
+  );
+}
+
+function riskErrorFrom(payload: ErrorResponsePayload | null) {
+  const risks = (payload as { risks?: ComposeRiskDetail[] } | null)?.risks;
+  if (!Array.isArray(risks) || risks.length === 0) return null;
+  return new ComposeRisksError(
+    payload?.error?.trim() || "This compose file asks for privileged access",
+    risks,
+  );
+}
 
 type SaveAppSettingsInput = {
   appId: string;
@@ -65,6 +149,7 @@ type StoreActionsHandle = {
   operationsByApp: Record<string, AppOperationState>;
   installApp: (input: InstallAppInput) => Promise<unknown>;
   installCustomApp: (input: InstallCustomAppInput) => Promise<unknown>;
+  importCustomApp: (input: ImportCustomAppInput) => Promise<unknown>;
   updateApp: (input: { appId: string }) => Promise<unknown>;
   redeployApp: (input: {
     appId: string;
@@ -96,6 +181,30 @@ const OPERATION_ERROR_LINGER_MS = 8_000;
 function isTerminalStatus(status: StoreOperation["status"]) {
   return status === "success" || status === "error";
 }
+
+const ACTION_OUTCOME_LABEL: Record<StoreOperationAction, string> = {
+  install: "install",
+  update: "update",
+  redeploy: "redeploy",
+  uninstall: "uninstall",
+  start: "start",
+  stop: "stop",
+  restart: "restart",
+  "check-updates": "check for updates on",
+  adopt: "take over",
+};
+
+const ACTION_SUCCESS_LABEL: Record<StoreOperationAction, string> = {
+  install: "installed",
+  update: "updated",
+  redeploy: "redeployed",
+  uninstall: "uninstalled",
+  start: "started",
+  stop: "stopped",
+  restart: "restarted",
+  "check-updates": "checked for updates",
+  adopt: "taken over",
+};
 
 function mapOperationToState(operation: StoreOperation): AppOperationState {
   return {
@@ -156,6 +265,9 @@ async function startLifecycleRequest(
 
   if (!response.ok) {
     const errorPayload = await parseErrorPayload(response);
+    if (response.status === 403 && errorPayload?.code === ELEVATION_REQUIRED_CODE) {
+      throw new ElevationRequiredError(errorPayload.error);
+    }
     throw new Error(
       toStoreActionErrorMessage(endpoint, response.status, errorPayload),
     );
@@ -166,11 +278,50 @@ async function startLifecycleRequest(
 
 export function useStoreActions(): StoreActionsHandle {
   const queryClient = useQueryClient();
+  const { runElevated } = useElevation();
   const [operationsByApp, setOperationsByApp] = useState<Record<string, AppOperationState>>({});
   const streamCleanups = useRef<Map<string, () => void>>(new Map());
   const pollCleanups = useRef<Map<string, () => void>>(new Map());
 
+  // An operation's outcome arrives twice — once over SSE, once from the
+  // snapshot poll — and whichever lands first should be the one that speaks.
+  const reportedOutcomes = useRef(new Set<string>());
+  // The app's name when its operation started: by the outcome an uninstalled app
+  // may already be gone from the list, and the toast fell back to its id.
+  const appNamesAtStart = useRef(new Map<string, string>());
+
+  /**
+   * Install, update, uninstall and redeploy only return "accepted" to the
+   * caller; the real outcome shows up milliseconds later on the event stream.
+   * Nothing translated that into anything the user could see, so a failed
+   * uninstall closed its dialog and looked exactly like a successful one — the
+   * only trace was a notification in the panel.
+   */
+  const reportOperationOutcome = useCallback((state: AppOperationState) => {
+    if (!isTerminalStatus(state.status)) return;
+    if (reportedOutcomes.current.has(state.operationId)) return;
+    reportedOutcomes.current.add(state.operationId);
+
+    // The cache still holds the app when the outcome lands — invalidation
+    // happens after this — so prefer the name the user actually sees.
+    const installed = queryClient.getQueryData<Array<{ id: string; name?: string }>>(
+      queryKeys.installedApps,
+    );
+    const name =
+      installed?.find((app) => app.id === state.appId)?.name ?? appNamesAtStart.current.get(state.appId) ?? state.appId;
+
+    if (state.status === "success") {
+      toast.success(`${name} ${ACTION_SUCCESS_LABEL[state.action]}`);
+      return;
+    }
+
+    toast.error(`Failed to ${ACTION_OUTCOME_LABEL[state.action]} ${name}`, {
+      description: state.message ?? undefined,
+    });
+  }, [queryClient]);
+
   const clearTrackedOperation = useCallback((appId: string, operationId: string) => {
+    reportedOutcomes.current.delete(operationId);
     setOperationsByApp((previous) => {
       const current = previous[appId];
       if (!current || current.operationId !== operationId) {
@@ -202,6 +353,10 @@ export function useStoreActions(): StoreActionsHandle {
 
   const attachOperationTracking = useCallback(
     async ({ appId, operationId, action }: StartActionResult) => {
+      const startName = queryClient
+        .getQueryData<Array<{ id: string; name?: string }>>(queryKeys.installedApps)
+        ?.find((app) => app.id === appId)?.name;
+      if (startName) appNamesAtStart.current.set(appId, startName);
       const existingStreamCleanup = streamCleanups.current.get(operationId);
       if (existingStreamCleanup) {
         existingStreamCleanup();
@@ -267,6 +422,8 @@ export function useStoreActions(): StoreActionsHandle {
           queryClient.invalidateQueries({
             queryKey: queryKeys.storeOperation(terminalOperationId),
           }),
+          // Installing or removing an app adds or deletes its data folder.
+          queryClient.invalidateQueries({ queryKey: ["files", "list"] }),
         ]);
       };
 
@@ -278,20 +435,23 @@ export function useStoreActions(): StoreActionsHandle {
 
         setOperationsByApp((previous) => ({
           ...previous,
-          [snapshot.appId]: nextState,
+          [snapshot.appId]: withFailedStep(previous[snapshot.appId], nextState),
         }));
 
         queryClient.setQueryData(queryKeys.storeOperation(snapshot.id), snapshot);
 
         if (isTerminalStatus(snapshot.status)) {
+          reportOperationOutcome(mapOperationToState(snapshot));
           stopTracking();
           invalidateTerminalState(snapshot.appId, snapshot.id);
           const lingerMs = snapshot.status === "success"
             ? OPERATION_SUCCESS_LINGER_MS
             : OPERATION_ERROR_LINGER_MS;
-          setTimeout(() => {
-            clearTrackedOperation(snapshot.appId, snapshot.id);
-          }, lingerMs);
+          if (!lingers(nextState)) {
+            setTimeout(() => {
+              clearTrackedOperation(snapshot.appId, snapshot.id);
+            }, lingerMs);
+          }
         }
       };
 
@@ -354,7 +514,7 @@ export function useStoreActions(): StoreActionsHandle {
 
           setOperationsByApp((previous) => ({
             ...previous,
-            [event.appId]: mapEventToState(event),
+            [event.appId]: withFailedStep(previous[event.appId], mapEventToState(event)),
           }));
 
           queryClient.setQueryData(
@@ -373,14 +533,17 @@ export function useStoreActions(): StoreActionsHandle {
           );
 
           if (isTerminalStatus(event.status)) {
+            reportOperationOutcome(mapEventToState(event));
             stopTracking();
             invalidateTerminalState(event.appId, event.operationId);
             const lingerMs = event.status === "success"
               ? OPERATION_SUCCESS_LINGER_MS
               : OPERATION_ERROR_LINGER_MS;
-            setTimeout(() => {
-              clearTrackedOperation(event.appId, event.operationId);
-            }, lingerMs);
+            if (!lingers(mapEventToState(event))) {
+              setTimeout(() => {
+                clearTrackedOperation(event.appId, event.operationId);
+              }, lingerMs);
+            }
           }
         },
         onError: () => {
@@ -393,7 +556,7 @@ export function useStoreActions(): StoreActionsHandle {
         stopTracking();
       });
     },
-    [clearTrackedOperation, queryClient],
+    [clearTrackedOperation, queryClient, reportOperationOutcome],
   );
 
   const installMutation = useMutation({
@@ -487,12 +650,15 @@ export function useStoreActions(): StoreActionsHandle {
       appId: string;
       removeVolumes?: boolean;
     }) => {
-      const response = await startLifecycleRequest(
-        `/api/v1/store/apps/${encodeURIComponent(input.appId)}/uninstall`,
-        {
-          removeVolumes: input.removeVolumes,
-        },
-        "hooks.useStoreActions.uninstall",
+      // Deleting the app's data asks for the password again; the prompt retries once.
+      const response = await runElevated(() =>
+        startLifecycleRequest(
+          `/api/v1/store/apps/${encodeURIComponent(input.appId)}/uninstall`,
+          {
+            removeVolumes: input.removeVolumes,
+          },
+          "hooks.useStoreActions.uninstall",
+        ),
       );
 
       return {
@@ -510,6 +676,37 @@ export function useStoreActions(): StoreActionsHandle {
     },
   });
 
+  const importCustomMutation = useMutation({
+    mutationFn: async (input: ImportCustomAppInput) => {
+      const result = await fetch("/api/v1/store/custom-apps/import", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(input),
+      });
+
+      if (!result.ok) {
+        const errorPayload = await parseErrorPayload(result);
+        const riskError = riskErrorFrom(errorPayload);
+        if (riskError) throw riskError;
+
+        throw new Error(
+          toStoreActionErrorMessage(
+            "/api/v1/store/custom-apps/import",
+            result.status,
+            errorPayload,
+          ),
+        );
+      }
+
+      return (await result.json()) as { data: { appId: string; name: string } };
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.storeCatalog });
+    },
+  });
+
   const installCustomMutation = useMutation({
     mutationFn: async (input: {
       name: string;
@@ -517,6 +714,7 @@ export function useStoreActions(): StoreActionsHandle {
       repositoryUrl?: string;
       sourceType: "docker-compose" | "docker-run";
       source: string;
+      acknowledgeRisks?: boolean;
     }) => {
       const result = await fetch("/api/v1/store/custom-apps/install", {
         method: "POST",
@@ -528,6 +726,12 @@ export function useStoreActions(): StoreActionsHandle {
 
       if (!result.ok) {
         const errorPayload = await parseErrorPayload(result);
+        const riskError = riskErrorFrom(errorPayload);
+        if (riskError) throw riskError;
+
+        const conflictError = conflictErrorFrom(errorPayload);
+        if (conflictError) throw conflictError;
+
         throw new Error(
           toStoreActionErrorMessage(
             "/api/v1/store/custom-apps/install",
@@ -618,6 +822,7 @@ export function useStoreActions(): StoreActionsHandle {
     operationsByApp,
     installApp: installMutation.mutateAsync,
     installCustomApp: installCustomMutation.mutateAsync,
+    importCustomApp: importCustomMutation.mutateAsync,
     updateApp: updateMutation.mutateAsync,
     redeployApp: redeployMutation.mutateAsync,
     startApp: async (appId: string) => {
@@ -684,6 +889,7 @@ export function useStoreActions(): StoreActionsHandle {
 export type { AppOperationState };
 export type {
   InstallAppInput,
+  ImportCustomAppInput,
   InstallCustomAppInput,
   SaveAppSettingsInput,
   StoreActionsHandle,

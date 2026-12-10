@@ -6,11 +6,89 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.0] - 2026-12-10
+
+A new interface on top of everything you already run: remote access with your own `name.homeio.me` address, Photos, virtual machines, the Homeio Store, assistants that act when you allow it, and a first-run wizard. Your apps, files and settings carry over. 1.11 was never published, so its changes (below) reach users in this release.
+
+### Added
+
+- **Remote access at `name.homeio.me`**, from the first-run wizard or Settings → Network: HTTPS and nothing to set up on the router, each app on its own address. The homeio.me account signs in with an email code. Free for 30 days, then €4.99 a month or €39 a year (the first 100 subscribers keep €29 a year); managed at homeio.me/account.
+- **Photos:** a Photos app indexed from your Pictures folder, with albums, a map with place names, faces and search by content, all on your server and offline.
+- **Machines:** virtual machines on your server, Home Assistant OS in a few clicks, USB sticks passed through, each with its own address on your network.
+- **The Homeio app for Android**, attached to this release as `homeio.apk`: your server at home or through Remote access, photo backup, alerts. Requires Homeio 2.0.
+- **Updating from 1.12:** after Update now, Homeio finishes the system part by itself (web server, virtual machine tools) and shows a short *Welcome to 2.0* that skips what 1.12 already set.
+- **New interface.** Desktop shell, one lock and sign-in screen, light and dark; Files, App Store, app windows, Monitor, Terminal, Settings and the system tools redrawn; windows snap and split; a window that crashes offers a reload while the rest of the desktop keeps running.
+- **First-run wizard.** Time zone, storage, remote access, two-factor sign-in, a first app, or a restore from a backup.
+- **Homeio Store.** The official catalogue, reviewed and refreshed every six hours. CasaOS stores remain a source you can add.
+- **Custom apps** from Compose, a URL, `docker run` or a form, validated before they reach disk, with conflict checks.
+- **Containers Homeio did not deploy:** name, icon, link, start, stop, restart and live logs. Right-click one to let Homeio manage it as an app (its data stays where it is, and it is put back as it was if it does not start), or to remove it.
+- **Per-app restart policy** that Homeio acts on, off until set.
+- **Automatic app updates**, off by default.
+- **AI assistants over MCP.** Read-only keys see the server; keys that can act need your approval for each request.
+- **Files:** live folders and Trash count, share links, a warning when the data disk is almost full.
+- **Security:** password change, signed-in devices, recent sign-ins, password asked again before anything irreversible, notification on repeated failed sign-ins.
+- **Restart Homeio** from Settings, and do not disturb for notifications.
+- **Desktop:** server processes in Monitor, a live preview of minimized windows, apps pinned to the taskbar, Back up now from the launcher.
+- **App settings:** a memory limit, and folders an app can only read.
+- **Public apps behind a Homeio sign-in**, with a per-address rate limit, for apps published through the Cloudflare Tunnel.
+- **USB drives:** import new photos, back up the drive, format it. **Google Drive:** quota, Shared with me, Recent, copy to this server.
+- **Music keeps playing** after its window closes; **PDF** page thumbnails.
+- **Wake on LAN:** Homeio wakes the computers you save, from Settings.
+- **Alerts go further:** email by SMTP, webhooks (JSON, Discord, Slack, Home Assistant), and quiet hours.
+- **Backups copied to a network share**, encrypted with your password.
+- **Export and import settings** in one password-protected file.
+- **A fixed address** that undoes itself if the server becomes unreachable, **your own domain with HTTPS** (Let's Encrypt or the Cloudflare Tunnel), SSH limited to the tailnet, and clearing Docker's build cache.
+- **Link tiles on the desktop** (#76): right-click the desktop, *Add a link…*, and a name, an address and an optional icon make a tile next to the apps.
+- **An app's network in its settings:** the Container card switches an app between its own network and the server's. On the server's network the port table gives way to the web page port.
+- **Remote access first in each app's Network tab**, with the app's `name.homeio.me` address.
+- **Save and restart** closes the app window, and the desktop icon shows the progress.
+- **Recommended apps first** in the Homeio Store.
+
+### Changed
+
+- **App updates keep the installed database image.** A new major version of Postgres or Redis can refuse existing data, and a rollback cannot always read what the new one wrote.
+- **Backups keep the system, not your files.** The nightly backup holds the database, app data, app definitions and settings; Documents, Downloads, Media, Pictures, USB drives, network shares and the Trash are left out, so seven copies no longer fill the disk. A restore no longer erases them either.
+- **The lock screen is enforced by the server:** while the desktop is locked the API answers 423 and the terminal, consoles and app gateway refuse, until the password is entered.
+- **Uninstalling an app and deleting its data asks for your password**, like a restore.
+- **The Docker image runs as root**, like a script install, and app data goes to the mounted `/DATA`.
+- **On Docker installs from 1.10**, compose files lost with the old image are rebuilt from the running containers at first start.
+
+### Fixed
+
+- **The terminal works in the Docker image.** Its native module only existed for glibc and never loaded on the Alpine image; it is now built for musl.
+- **Sign-in loop** when a session expired.
+- **Folder downloads** work again: `zip` is installed on the Docker image and on script installs, and a zip that cannot start answers an error instead of an empty file.
+- **Restoring a backup with apps installed** no longer stops halfway after emptying `/DATA`.
+- **Storage chosen at install** maps to the right disk, so app data stays inside `/DATA` and inside backups.
+- **Ports are checked before an install or a network change:** a published port below 1024, one used by another app or one the server listens on (80, 443, 5432…) is refused with a clear message, and a failed redeploy puts the previous configuration back.
+- **An app that exits at once is no longer reported as installed and running.**
+- **Network readouts (#66, #69):** a wired server with an idle Wi-Fi radio no longer shows as offline.
+- **Failed updates roll back:** a build or health check that fails now restores the previous version instead of leaving it half updated.
+- Apps open on their `homeio.me` address when you browse through Remote access, instead of `host:port`.
+- An app on the server's network can use a web page port below 1024, such as 80.
+- Containers started outside Homeio open on their published port.
+- Homeio's own dialogs replace the browser's confirm and prompt boxes.
+- The system disk can no longer be formatted.
+- Saving an app's settings no longer rejects a store icon served by Homeio.
+- Notifications show the right icons, and Remote access is the first tile.
+- Remote access trial dates show the year when it is not this year.
+
+### Security
+
+- **Dependency updates:** Next.js 16.4.6, `systeminformation` 5.33.19, `ws` 8.23.1, `node-forge` 1.4.4, `cross-spawn` 7.1.2.
+
+### Known limits
+
+- Apps installed from the old CasaOS catalogue and missing from the Homeio Store cannot update until the CasaOS source is added back.
+- Immich installed from the old catalogue cannot update through the store: its services have different names.
+
+---
+
 ## [1.12.0] - 2026-11-26
 
 ### Added
 
-- **Mobile workspace and Home Screen install (#86, thanks @lucasromanomr).** On a phone, Homeio shows one tool at a time, with a toolbar on top and a Dock at the bottom. Open tools keep their state when you switch between them. Files, App Store, Monitor, Settings, Notifications, Terminal and app settings are adapted for touch. Homeio can be added to the Home Screen and then opens full screen, like an app: see [MOBILE-HOME-SCREEN.md](MOBILE-HOME-SCREEN.md).
+- **Mobile workspace and Home Screen install (#86, thanks @lucasromanomr).** On a phone, Homeio shows one tool at a time, with a toolbar on top and a Dock at the bottom. Open tools keep their state when you switch between them. Files, App Store, Monitor, Settings, Notifications, Terminal and app settings are adapted for touch. Homeio can be added to the Home Screen and then opens full screen, like an app.
 - **Beta update channel (#85, thanks @lucasromanomr).** Settings → Updates → **Update channel**. Stable stays the default. Beta also offers the pre-releases published on GitHub. It applies to script installs; Docker keeps following its image tag. Homeio never offers a downgrade.
 - **App Store source filter (#83, thanks @lucasromanomr).** Filter the catalog by source, together with search, categories and the Installed tab. Results are grouped by source, so a small catalog shows on the first page instead of after the official one.
 
@@ -30,7 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [1.11.2] - 2026-11-08
+## [1.11.1] - Not published, shipped in 2.0.0
 
 ### Added
 
@@ -42,12 +120,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- **Docker install: apps install again, and their data goes to `/DATA`.** Installing an app whose folder must belong to its own user (Uptime Kuma, Jellyfin, n8n, Grafana and the linuxserver images) stopped with `EPERM: operation not permitted, chown`. Homeio now runs as root inside its container, like the systemd service of a script install, and uses the mounted `/DATA` for app data instead of `/app/DATA` inside the container. Apps installed before keep their data where it already is.
 - **Network readouts (#66, #69, thanks @ikhsanddy).** On a server wired to the network with an idle Wi-Fi radio, the status bar reported `wlan0` as offline with zero rates; it now reports the wired link. VPN tunnels such as `tailscale0` or `wg0` with an address now show as **Up** instead of **Unknown**, without a fake all-zero MAC.
 
 ### Security
 
-- **Dependency updates:** `next` 16.4.3 (unauthenticated remote code execution in `use cache`, denial of service with Server Actions; the SVG image-optimizer issue did not apply, Homeio does not use the optimizer), `ip-address`, and in the development tools `vite` 8.3.5 (#72), `postcss` 8.5.32 (#78), `esbuild` 0.25 and `vitest` 4.1.12.
+- **Dependency updates:** `next` 16.4.3 (unauthenticated remote code execution in `use cache`, denial of service with Server Actions; the SVG image-optimizer issue did not apply, Homeio does not use the optimizer), `ip-address`, and in the development tools `vite` 8.3.3 (#72), `esbuild` 0.25 and `vitest` 4.1.12.
 
 ### Changed
 
@@ -269,6 +346,70 @@ Issues [#31](https://github.com/doctor-io/homeio/issues/31), [#32](https://githu
 ### Security
 
 - Archive extraction rejects entries that escape their destination, disk wipes validate their target, and sign-in rate limiting now counts per account as well as per address, so a spread of source addresses still trips the lockout.
+
+## [1.7.24] - 2026-07-02
+
+### Added
+
+#### Mobile App (preview)
+
+- `apps/mobile` — a [Capacitor](https://capacitorjs.com/) shell for Android and iOS that connects to a Homeio server over Tailscale (moved to [doctor-io/homeio-mobile](https://github.com/doctor-io/homeio-mobile) after this release)
+- The bundled Connect screen probes `GET <address>/api/health`, then navigates the WebView onto the server's own origin — login, terminal WebSocket, SSE, and uploads all run first-party, so nothing is re-implemented and no CORS or auth bridging is involved
+- Requires the official Tailscale app on the phone; Homeio does not embed the tunnel and never stores your password
+- Native platform folders are generated locally and git-ignored — see the app's own repository
+
+#### Documentation
+
+- Demo GIF in the README showing the desktop shell, command palette, file manager, and terminal
+- Live demo link ([demo.homeio.app](https://demo.homeio.app))
+
+### Changed
+
+- `apps/` is excluded from ESLint and TypeScript compilation — the mobile app builds independently of the server workspace
+
+---
+
+## [1.7.23] - 2026-06-02
+
+### Added
+
+#### Two-Factor Authentication (TOTP)
+
+- Enrol any authenticator app (Google Authenticator, Authy, 1Password, Bitwarden) from **Settings → Users & Access** — QR code plus manual key, confirmed with a 6-digit code
+- Ten single-use backup codes revealed once at enrolment, with copy/download and an acknowledgement step
+- Login becomes two steps once 2FA is on: a correct password issues a short-lived (5 min) stateless partial-auth token instead of a session, and the TOTP code exchanges it for the real session cookie
+- "Use backup code instead" toggle on the login TOTP step
+- Disable 2FA with a current TOTP code or a backup code; disabling revokes every session for the user, so a captured cookie cannot ride the change
+- RFC 4226 / 6238 implementation on Node's `crypto` — 160-bit base32 secrets, constant-time comparison, configurable drift window, verified against the RFC reference vectors
+- Secrets encrypted at rest with AES-256-GCM; the key comes from `AUTH_TOTP_ENCRYPTION_KEY` or is derived from `AUTH_SESSION_SECRET` via HKDF-SHA256
+- New endpoints: `POST /api/v1/auth/2fa/setup`, `/2fa/verify`, `/2fa/disable`, and `/api/v1/auth/login/totp`; `GET /api/auth/me` now returns `twoFactor { enabled, enrolledAt }`
+
+### Security
+
+- **Unauthenticated SSE streams** — `/system`, `/docker/stats`, and `/store/operations` built their `ReadableStream` without a session check, so anyone with network access could read live metrics. All three now return 401 before any work happens. `docker/stats/stream` also incremented its connection counter before authenticating, a small DoS vector.
+- **2FA hardening** — enrolment and backup-code writes are conditional (compare-and-set) updates, so concurrent requests cannot overwrite an enrolment or spend one backup code twice; partial-auth tokens are rate-limited (429 after 5 wrong codes) and single-use; every wrong-code path collapses to one error shape so responses never reveal which state changed.
+- **Username enumeration** — a failed login now runs `verifyPassword` against a fixed dummy hash on the user-not-found path, so response timing no longer leaks whether a username exists.
+- **Architecture test guard** — a new spec scans every `app/api/v1/**/route.ts` and fails when an exported handler neither calls `authenticateSession` nor appears in an explicit allowlist. The allowlist snapshots the 65 routes that are currently unauthenticated and can only shrink.
+
+### Fixed
+
+#### Stability & Raspberry Pi hardening
+
+- **Hung compose operations** — `docker compose` subprocesses had no wall-clock bound, so a hung daemon or a dropped Wi-Fi connection mid-pull held the app's operation guard until restart, blocking every later install. Now capped by `DOCKER_COMPOSE_TIMEOUT_MS` (default 5 min, minimum 30 s), with `maxBuffer` limited to 10 MB to protect Pi RAM.
+- **Unbounded memory growth** — `latestOperationEvent` gained an entry on every operation step and never dropped them. Terminal entries are now purged after a 60 s grace window (1 s under tests); late clients fall back to the database snapshot.
+- **OOM kills on Pi 3** — the entrypoint defaults `NODE_OPTIONS=--max-old-space-size=768` when the operator has not set it, and `docker-compose.yml` gains `mem_limit: 1g` so the OOM killer targets Homeio deterministically instead of a random sibling container.
+- **File search blocking the event loop** — `searchFiles` walked the tree with no bound and no yields, stalling SSE heartbeats on large mounted shares. Now bounded by `FILES_SEARCH_TIMEOUT_MS` (default 10 s, per-request override available), yielding between sub-walks and returning a `truncated` flag.
+- **Slow graceful shutdown** — the progress `setInterval` in `pullImagesWithProgress` is `unref()`'d, so SIGTERM during an image pull no longer waits out the 8 s shutdown window and risk escalation to SIGKILL.
+- **Install script failure** — the nginx config heredoc was unquoted, so bash under `set -u` tried to expand `$host` and aborted mid-install ([#26](https://github.com/doctor-io/homeio/issues/26)).
+- **Catalog bootstrap taking down registration** — a single CasaOS stack with duplicate YAML keys threw during the catalog parse, which 500'd `/api/auth/register`. Broken entries are now skipped with a warning, and registration no longer depends on the bootstrap succeeding.
+- **Missing `busboy` dependency** — imported at runtime by the file and Google Drive upload routes but absent from `package.json`; a fresh `npm install` would have failed the production build.
+- **`DEMO_MODE` ignored** — `/login` was statically prerendered, baking in `isDemoMode=false`, so flipping the flag and restarting changed nothing. The page is now rendered dynamically.
+- **TOTP login blocked by the proxy** — `/api/v1/auth/login/totp` returned a generic 401 before the handler ran, since the caller has no session cookie at that point. Added to the public-route allowlist; the route validates its own partial-auth token.
+
+### Changed
+
+- **Multi-arch Docker image** — `ghcr.io/doctor-io/homeio` now publishes `linux/amd64` and `linux/arm64` manifests. Pi 4/5 users no longer receive an emulated x86 image or a "no matching manifest" error.
+- `lint-staged` glob contained a stray space (`*.{js, jsx,ts,tsx}`) that silently skipped ESLint on staged `.jsx` files
 
 ---
 

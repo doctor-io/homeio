@@ -1,7 +1,7 @@
 "use client";
 
 import { useCurrentUser } from "@/hooks/useCurrentUser";
-import { useEffect, useMemo, useReducer, useRef, type MouseEvent } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
 import {
   getEditorLanguage,
   normalizePathForBackend,
@@ -31,6 +31,7 @@ import {
 } from "@/modules/files/hooks/useLocalFolderShares";
 import { useNetworkShares } from "@/modules/files/hooks/useNetworkShares";
 import { useUsbDrives } from "@/modules/files/hooks/useUsbDrives";
+import { useFolderWatch, useTrashSummary } from "@/modules/files/hooks/useFilesLive";
 import { useGoogleDriveConnections } from "@/modules/files/hooks/useGoogleDrive";
 import { Cloud } from "@/components/icons/platform-icons";
 import { OsIcon } from "@/components/icons/OsIcon";
@@ -64,13 +65,28 @@ import {
   initialState,
 } from "@/modules/files/components/manager/file-manager-state";
 import { FileManagerView } from "@/modules/files/components/manager/file-manager-view";
+import {
+  clickItem,
+  contextClickItem,
+  marqueeSelect,
+  pruneSelection,
+  selectAll,
+  selectedInOrder,
+  type Selection,
+} from "@/modules/files/lib/selection";
 
-export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: boolean } = {}) {
+export function FileManager({ openRequest }: { openRequest?: { nonce: number; path: string[] } | null } = {}) {
   const rootRef = useRef<HTMLDivElement>(null);
   const statusNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const uploadAbortControllerRef = useRef<AbortController | null>(null);
   const [state, dispatch] = useReducer(fileManagerReducer, initialState);
+  // "Open in Files" from elsewhere (the launcher's search): go there once per request.
+  const [seenRequest, setSeenRequest] = useState<number | null>(null);
+  if (openRequest && openRequest.nonce !== seenRequest) {
+    setSeenRequest(openRequest.nonce);
+    dispatch({ type: "NAVIGATE_TO_PATH", path: normalizePathForBackend(openRequest.path) });
+  }
   const currentUserQuery = useCurrentUser();
 
   const filesRootQuery = useFilesRoot();
@@ -78,6 +94,9 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
   const directoryQuery = useFilesDirectory(viewFlags.isStarredView ? [] : state.currentPath, state.includeHidden, {
     enabled: !viewFlags.isStarredView,
   });
+  // The open folder and the Trash stay live while this window is open.
+  useFolderWatch(viewFlags.isStarredView ? ["Trash"] : [toFilePath(state.currentPath), "Trash"]);
+  const trashSummaryQuery = useTrashSummary();
   const starredFilesQuery = useStarredFiles();
   const systemMetricsQuery = useSystemMetrics();
   const networkSharesQuery = useNetworkShares();
@@ -170,7 +189,6 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
   const storageSummary = getStorageSummary(systemMetricsQuery.data?.storage);
   const currentPathForDisplay = getCurrentPathForDisplay(state.currentPath);
   const filesRootPath = filesRootQuery.data?.rootPath ?? "";
-  const rootLabel = filesRootPath || "/DATA";
   const isDemoMode = currentUserQuery.data?.isDemoMode ?? false;
   const localSharesByPath = useMemo(() => getLocalSharesByPath(localSharesQuery.data), [localSharesQuery.data]);
   const locationItems = useMemo(
@@ -181,6 +199,13 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
     () => (isDemoMode ? [] : getRemovableItems(usbDrivesQuery.drives)),
     [isDemoMode, usbDrivesQuery.drives],
   );
+  // At a USB drive's root, the drive itself (for its card and its name).
+  const currentUsbDrive = useMemo(() => {
+    const item = removableItems.find(
+      (candidate) => candidate.path.join("/") === state.currentPath.join("/"),
+    );
+    return item ? usbDrivesQuery.drives.find((drive) => drive.id === item.driveId) ?? null : null;
+  }, [removableItems, state.currentPath, usbDrivesQuery.drives]);
   const driveItems = useMemo(
     () =>
       isDemoMode
@@ -207,12 +232,12 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
   const counts = useMemo(() => getBrowserCounts(sortedEntries), [sortedEntries]);
   const clipboardDisplayName = getClipboardDisplayName(state.clipboardState);
   const contextShare =
-    state.showContextMenu?.entry.type === "folder"
+    state.showContextMenu?.targets.length === 1 && state.showContextMenu.entry.type === "folder"
       ? localSharesByPath.get(state.showContextMenu.entry.path)
       : undefined;
   const trashItemCount = viewFlags.isTrashView
     ? (directoryQuery.data?.entries.length ?? currentEntries.length)
-    : 0;
+    : (trashSummaryQuery.data?.itemCount ?? 0);
 
   function setStatusNotice(message: string | null) {
     if (statusNoticeTimerRef.current) clearTimeout(statusNoticeTimerRef.current);
@@ -252,7 +277,6 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
     renameFileEntryMutation,
     restoreFromTrashMutation,
     saveFileContentMutation,
-    selectedFiles: state.selectedFiles,
     setStatusNotice,
     sortedEntries,
     systemHostname: systemMetricsQuery.data?.hostname ?? "",
@@ -284,67 +308,84 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
     dispatch({ type: "NAVIGATE_TO_PATH", path: normalizePathForBackend(pathSegments) });
   }
 
-  function handleEntryClick(event: MouseEvent, entry: FileEntry) {
-    if (event.ctrlKey || event.metaKey) {
-      dispatch({ type: "TOGGLE_FILE_SELECTION", path: entry.path });
-      return;
-    }
-    if (event.shiftKey && state.selectedFile) {
-      const anchor = sortedEntries.findIndex((candidate) => candidate.path === state.selectedFile);
-      const clicked = sortedEntries.findIndex((candidate) => candidate.path === entry.path);
-      if (anchor !== -1 && clicked !== -1) {
-        const [from, to] = anchor <= clicked ? [anchor, clicked] : [clicked, anchor];
-        dispatch({
-          type: "SET_SELECTED_FILES",
-          files: new Set(sortedEntries.slice(from, to + 1).map((candidate) => candidate.path)),
-        });
-      }
-      dispatch({ type: "SELECT_FILE", path: entry.path });
-      return;
-    }
-    dispatch({ type: "SET_SELECTED_FILES", files: new Set([entry.path]) });
-    dispatch({ type: "SELECT_FILE", path: entry.path });
+  const order = useMemo(() => visibleEntries.map((entry) => entry.path), [visibleEntries]);
+  const entriesByPath = useMemo(
+    () => new Map(visibleEntries.map((entry) => [entry.path, entry])),
+    [visibleEntries],
+  );
+  const selectedEntries = useMemo(
+    () =>
+      selectedInOrder(state.selection, order)
+        .map((path) => entriesByPath.get(path))
+        .filter((entry): entry is FileEntry => Boolean(entry)),
+    [entriesByPath, order, state.selection],
+  );
+
+  // A live update or a refresh can take items away; the selection follows.
+  useEffect(() => {
+    const pruned = pruneSelection(state.selection, order);
+    if (pruned !== state.selection) dispatch({ type: "SET_SELECTION", selection: pruned });
+  }, [order, state.selection]);
+
+  function setSelection(selection: Selection) {
+    dispatch({ type: "SET_SELECTION", selection });
   }
 
+  function handleEntryClick(event: MouseEvent, entry: FileEntry) {
+    rootRef.current?.focus({ preventScroll: true });
+    setSelection(
+      clickItem(state.selection, entry.path, order, {
+        toggle: event.ctrlKey || event.metaKey,
+        range: event.shiftKey,
+      }),
+    );
+  }
+
+  const marqueeBase = useRef<Selection>(state.selection);
+
   useFileManagerKeyboard({
-    enabled: keyboardEnabled,
+    rootRef,
     clipboardState: state.clipboardState,
-    createEntryDialogOpen: Boolean(state.createEntryDialog),
+    overlayOpen: Boolean(
+      state.createEntryDialog ||
+        state.renameDialog ||
+        state.fileInfoDialog ||
+        state.showEmptyTrashConfirm ||
+        state.confirmDeleteForever ||
+        state.showContextMenu ||
+        state.showBackgroundContextMenu ||
+        state.pasteConflict ||
+        state.transferDialog,
+    ),
     currentPath: state.currentPath,
     dispatch,
-    fileInfoDialogOpen: Boolean(state.fileInfoDialog),
     isStarredView: viewFlags.isStarredView,
     isTrashView: viewFlags.isTrashView,
     onCopyEntries: actions.setClipboardFromEntries,
-    onDeleteFromTrash: actions.handleDeleteFromTrash,
-    onMoveToTrash: actions.handleMoveSelectedToTrash,
+    onDeleteForever: actions.handleDeleteFromTrash,
+    onMoveToTrash: (entries) => void actions.handleMoveToTrash(entries),
     onNavigateTo: navigateTo,
     onNavigateUp: () => dispatch({ type: "NAVIGATE_UP" }),
     onPaste: actions.handlePasteToDestination,
     onRenameEntry: actions.handleRenameEntry,
     openFileOpen: Boolean(state.openFile),
-    pasteConflict: state.pasteConflict,
-    renameDialogOpen: Boolean(state.renameDialog),
     searchQuery: state.searchQuery,
-    selectedFile: state.selectedFile,
-    selectedFiles: state.selectedFiles,
-    showContextMenuOpen: Boolean(state.showContextMenu),
-    showEmptyTrashConfirmOpen: state.showEmptyTrashConfirm,
-    sortedEntries,
+    selection: state.selection,
+    sortedEntries: visibleEntries,
+    viewMode: state.viewMode,
   });
 
   function positionMenu(event: MouseEvent, dimensions: { width: number; height: number }) {
     const rootRect = rootRef.current?.getBoundingClientRect();
     if (!rootRect) return null;
     return {
-      x: Math.max(8, Math.min(event.clientX - rootRect.left, rootRect.width - dimensions.width - 8)),
-      y: Math.max(8, Math.min(event.clientY - rootRect.top, rootRect.height - dimensions.height - 8)),
+      x: Math.min(Math.max(8, event.clientX - rootRect.left), rootRect.width - dimensions.width - 8),
+      y: Math.min(Math.max(8, event.clientY - rootRect.top), rootRect.height - dimensions.height - 8),
     };
   }
 
   return (
     <FileManagerView
-      keyboardEnabled={keyboardEnabled}
       rootRef={rootRef}
       actions={actions}
       canSaveOpenFile={canSaveOpenFile}
@@ -358,13 +399,13 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
       currentEntriesCount={currentEntries.length}
       currentPath={state.currentPath}
       currentPathForDisplay={currentPathForDisplay}
-      directoryErrorMessage={directoryQuery.error instanceof Error ? directoryQuery.error.message : "Failed to load files"}
+      directoryErrorMessage={directoryQuery.error instanceof Error ? directoryQuery.error.message : "This folder couldn’t be opened"}
       directoryIsError={directoryQuery.isError}
       directoryIsLoading={directoryQuery.isLoading}
       dispatch={dispatch}
       editorNotice={state.editorNotice}
       emptyTrashPending={emptyTrashMutation.isPending}
-      fileContentErrorMessage={fileContentQuery.error instanceof Error ? fileContentQuery.error.message : "Failed to open file"}
+      fileContentErrorMessage={fileContentQuery.error instanceof Error ? fileContentQuery.error.message : "This file couldn’t be opened"}
       fileContentIsError={fileContentQuery.isError}
       fileContentIsLoading={fileContentQuery.isLoading}
       fileInfoDialog={state.fileInfoDialog}
@@ -375,38 +416,57 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
       isDragOver={state.isDragOver}
       isEmptyingTrash={state.isEmptyingTrash}
       isGlobalSearchActive={isGlobalSearchActive}
-      isSharedView={viewFlags.isSharedView}
       isStarredView={viewFlags.isStarredView}
       isTrashView={viewFlags.isTrashView}
       locationItems={locationItems}
       cloudItems={driveItems}
       activeDriveConnection={activeDriveConnection}
       removableItems={removableItems}
+      currentUsbDrive={currentUsbDrive}
+      usbEjecting={usbDrivesQuery.isEjecting}
       onMountDrive={usbDrivesQuery.mount}
       onEjectDrive={usbDrivesQuery.eject}
       onCancelUpload={() => uploadAbortControllerRef.current?.abort()}
       navigateTo={navigateTo}
       navigateToPath={navigateToPath}
       onEntryClick={handleEntryClick}
+      onBackgroundClick={(additive) => {
+        rootRef.current?.focus({ preventScroll: true });
+        if (!additive) dispatch({ type: "CLEAR_SELECTION" });
+      }}
+      onMarqueeStart={(additive) => {
+        rootRef.current?.focus({ preventScroll: true });
+        marqueeBase.current = state.selection;
+        if (!additive) dispatch({ type: "CLEAR_SELECTION" });
+      }}
+      onMarqueeChange={(paths, additive) => {
+        const inOrder = order.filter((path) => paths.includes(path));
+        setSelection(marqueeSelect(marqueeBase.current, inOrder, { additive }));
+      }}
+      onSelectAll={() => setSelection(selectAll(order))}
+      selectedEntries={selectedEntries}
       onPositionBackgroundContextMenu={(event) => {
-        if (viewFlags.isTrashView || viewFlags.isStarredView) return;
+        if (viewFlags.isStarredView) return;
         event.preventDefault();
-        event.stopPropagation();
-        const next = positionMenu(event, { width: 176, height: 112 });
+        const next = positionMenu(event, { width: 240, height: viewFlags.isTrashView ? 120 : 220 });
         if (!next) return;
         dispatch({ type: "SHOW_BACKGROUND_CONTEXT_MENU", ...next });
       }}
       onPositionEntryContextMenu={(event, entry) => {
         event.preventDefault();
         event.stopPropagation();
-        const next = positionMenu(event, { width: 220, height: 400 });
+        rootRef.current?.focus({ preventScroll: true });
+        const selection = contextClickItem(state.selection, entry.path);
+        setSelection(selection);
+        const targets = selectedInOrder(selection, order)
+          .map((path) => entriesByPath.get(path))
+          .filter((candidate): candidate is FileEntry => Boolean(candidate));
+        const next = positionMenu(event, { width: 240, height: targets.length > 1 ? 330 : 470 });
         if (!next) return;
-        dispatch({ type: "SHOW_CONTEXT_MENU", entry, ...next });
-        dispatch({ type: "SELECT_FILE", path: entry.path });
+        dispatch({ type: "SHOW_CONTEXT_MENU", menu: { ...next, entry, targets } });
       }}
       openFile={state.openFile}
       hasUnsavedChanges={openFileState.hasUnsavedChanges}
-      openFileBadgeLabel={openFileState.badgeLabel}
       openFileContent={openFileState.content}
       openFileKey={openFilePath}
       openFileLanguage={openFileLanguage}
@@ -416,24 +476,24 @@ export function FileManager({ keyboardEnabled = true }: { keyboardEnabled?: bool
       pendingEntryPath={state.pendingEntryPath}
       renameDialog={state.renameDialog}
       renamePending={renameFileEntryMutation.isPending}
-      rootLabel={rootLabel}
       searchQuery={state.searchQuery}
-      selectedFiles={state.selectedFiles}
+      selection={state.selection}
+      confirmDeleteForever={state.confirmDeleteForever}
       showBackgroundContextMenu={state.showBackgroundContextMenu}
       showContextMenu={state.showContextMenu}
       showEmptyTrashConfirm={state.showEmptyTrashConfirm}
-      showNetworkDialog={state.showNetworkDialog && !isDemoMode}
       showGoogleDriveDialog={state.showGoogleDriveDialog && !isDemoMode}
-      showUsbDialog={state.showUsbDialog && !isDemoMode}
       sidebarSections={sidebarSections}
       sortedEntries={visibleEntries}
-      storageUsagePercent={storageSummary.percent}
-      storageUsageText={storageSummary.text}
+      storage={storageSummary}
+      transferDialog={state.transferDialog}
       sortBy={state.sortBy}
       sortDir={state.sortDir}
       statusNotice={state.statusNotice}
       totalEntriesCount={sortedEntries.length}
       trashItemCount={trashItemCount}
+      savePending={saveFileContentMutation.isPending}
+      trashTotalBytes={trashSummaryQuery.data?.totalBytes ?? null}
       uploadInputRef={uploadInputRef}
       uploadPending={uploadFilesMutation.isPending}
       uploadProgress={state.uploadProgress}

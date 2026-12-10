@@ -1,21 +1,24 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
 import { LruCache } from "@/lib/server/cache/lru";
 import { serverEnv } from "@/lib/server/env";
 import { logServerAction, withServerTiming } from "@/lib/server/logging/logger";
 import { ensureDataRootDirectories } from "@/lib/server/storage/data-root";
+import * as git from "@/lib/server/platform/git";
+import * as archive from "@/lib/server/platform/archive";
 import {
   type AppDefinition,
   parseComposeToApp,
 } from "@/lib/server/modules/store/casaos-compose-mapper";
+import { parseHomeioApp, parseHomeioStore } from "@/lib/server/modules/store/homeio-mapper";
 import {
+  HOMEIO_STORE_DIRNAME,
+  HOMEIO_STORE_REPO_URL,
   OFFICIAL_STORE_SOURCE_ID,
   mutateStoreCatalogSources,
   readStoreCatalogConfig,
@@ -29,12 +32,18 @@ import type {
   StoreCatalogSourceKind,
 } from "@/lib/shared/contracts/apps";
 
-const execFileAsync = promisify(execFile);
 
-export const CASAOS_APPSTORE_REPO_URL = "https://github.com/IceWhaleTech/CasaOS-AppStore";
-const CASAOS_REPO_DIRNAME = "CasaOS-AppStore";
 const APPS_DIRECTORY_CANDIDATES = ["Apps", "Store"] as const;
 const REMOTE_SOURCE_DIRNAME = "sources";
+const STORE_ASSET_URL_PREFIX = "/api/v1/store/assets";
+/** The only files a store hands to the browser: an app's icon and screenshots. */
+const STORE_ASSET_PATTERN =
+  /^(?:Apps|Store)\/[a-z0-9][a-z0-9-]*\/(?:icon\.(?:svg|png|webp)|screenshots\/[A-Za-z0-9._-]+\.webp)$/;
+const STORE_ASSET_TYPES: Record<string, string> = {
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+};
 
 type CasaosCategoryEntry = {
   name?: unknown;
@@ -100,7 +109,7 @@ export function normalizeCategoryId(value: string) {
 }
 
 function defaultCatalogPath() {
-  return path.join(resolveStoreCatalogsRoot(), CASAOS_REPO_DIRNAME);
+  return path.join(resolveStoreCatalogsRoot(), HOMEIO_STORE_DIRNAME);
 }
 
 function isStoreSourceClientError(message: string) {
@@ -147,7 +156,7 @@ async function resolveAppsDirectory(repoPath: string) {
     }
   }
 
-  throw new Error(`CasaOS catalog apps directory not found in ${repoPath}`);
+  throw new Error(`Catalog apps directory not found in ${repoPath}`);
 }
 
 async function ensureCatalogRoot(directoryPath: string) {
@@ -171,6 +180,15 @@ async function ensureCatalogRoot(directoryPath: string) {
   throw new Error("Catalog archive must contain an Apps or Store directory");
 }
 
+/**
+ * A `.git` entry is not proof of a usable checkout: an interrupted clone or a
+ * partially cleaned directory leaves the subdirectories behind without HEAD or
+ * config, and every git command there fails with "not a git repository".
+ */
+async function cloneOfficialCatalogRepo(absoluteTarget: string) {
+  await git.shallowClone(HOMEIO_STORE_REPO_URL, absoluteTarget);
+}
+
 async function ensureOfficialCatalogRepo(targetPath: string, options?: { forceSync?: boolean }) {
   const absoluteTarget = path.resolve(targetPath);
 
@@ -178,10 +196,17 @@ async function ensureOfficialCatalogRepo(targetPath: string, options?: { forceSy
   await mkdir(path.dirname(absoluteTarget), { recursive: true });
 
   if (!existsSync(absoluteTarget)) {
-    await execFileAsync("git", ["clone", "--depth=1", CASAOS_APPSTORE_REPO_URL, absoluteTarget]);
-  } else if (existsSync(path.join(absoluteTarget, ".git")) && options?.forceSync) {
-    await execFileAsync("git", ["-C", absoluteTarget, "fetch", "--depth=1", "origin"]);
-    await execFileAsync("git", ["-C", absoluteTarget, "reset", "--hard", "origin/HEAD"]);
+    await cloneOfficialCatalogRepo(absoluteTarget);
+  } else if (options?.forceSync) {
+    if (await git.isRepository(absoluteTarget)) {
+      await git.resetToRemoteHead(absoluteTarget);
+    } else {
+      // The catalog is a disposable mirror of a public repository, so replacing
+      // an unusable checkout costs nothing and is what the user asked for by
+      // pressing refresh. Without this the store stays broken for good.
+      await rm(absoluteTarget, { recursive: true, force: true });
+      await cloneOfficialCatalogRepo(absoluteTarget);
+    }
   }
 
   // This runs on every App Store request. Writing takes the registry lock and
@@ -189,11 +214,11 @@ async function ensureOfficialCatalogRepo(targetPath: string, options?: { forceSy
   // record the catalog only after a sync or when its location changed.
   const recorded = await readStoreCatalogConfig();
   const moved =
-    recorded?.defaultCatalogPath !== absoluteTarget || recorded.repoUrl !== CASAOS_APPSTORE_REPO_URL;
+    recorded?.defaultCatalogPath !== absoluteTarget || recorded.repoUrl !== HOMEIO_STORE_REPO_URL;
   if (moved || options?.forceSync) {
     await writeStoreCatalogConfig({
       defaultCatalogPath: absoluteTarget,
-      repoUrl: CASAOS_APPSTORE_REPO_URL,
+      repoUrl: HOMEIO_STORE_REPO_URL,
     });
   }
 
@@ -218,12 +243,24 @@ async function collectComposePaths(appsDirectory: string) {
     .sort((left, right) => left.localeCompare(right));
 }
 
-async function buildSignature(repoPath: string, composePaths: string[]) {
+async function buildSignature(repoPath: string, composePaths: string[], homeioFormat: boolean) {
   const watchedFiles = [
     path.join(repoPath, "category-list.json"),
     path.join(repoPath, "featured-apps.json"),
     path.join(repoPath, "recommend-list.json"),
     ...composePaths,
+    // Only for the Homeio format: the CasaOS store has ~1000 apps and these
+    // would triple the stats a revalidation costs. The app folder and its
+    // screenshots folder change when an icon or a screenshot is added.
+    ...(homeioFormat
+      ? [
+          path.join(repoPath, "store.yml"),
+          ...composePaths.flatMap((composePath) => {
+            const appDir = path.dirname(composePath);
+            return [path.join(appDir, "homeio.yml"), appDir, path.join(appDir, "screenshots")];
+          }),
+        ]
+      : []),
   ];
 
   const parts = await Promise.all(
@@ -341,7 +378,8 @@ async function revalidateSourceSnapshot(
 ): Promise<SourceSnapshot> {
   const appsDirectory = await resolveAppsDirectory(repoPath);
   const composePaths = await collectComposePaths(appsDirectory);
-  const signature = await buildSignature(repoPath, composePaths);
+  const homeioFormat = existsSync(path.join(repoPath, "store.yml"));
+  const signature = await buildSignature(repoPath, composePaths, homeioFormat);
   if (cached && cached.signature === signature) {
     catalogCache.set(
       source.id,
@@ -351,16 +389,30 @@ async function revalidateSourceSnapshot(
     return cached.snapshot;
   }
 
-  const [categoryEntries, featuredEntries, recommendedEntries] = await Promise.all([
-    readJsonFile<CasaosCategoryEntry[]>(path.join(repoPath, "category-list.json"), []),
-    readJsonFile<CasaosAppReference[]>(path.join(repoPath, "featured-apps.json"), []),
-    readJsonFile<CasaosAppReference[]>(path.join(repoPath, "recommend-list.json"), []),
-  ]);
+  // A store.yml marks the Homeio format; anything else is read as a CasaOS store.
+  const homeioStore = homeioFormat ? parseHomeioStore(repoPath) : null;
+  const [categoryEntries, featuredEntries, recommendedEntries] = homeioStore
+    ? [
+        homeioStore.categoryEntries,
+        homeioStore.featuredAppIds.map((appid) => ({ appid })),
+        homeioStore.recommendedAppIds.map((appid) => ({ appid })),
+      ]
+    : await Promise.all([
+        readJsonFile<CasaosCategoryEntry[]>(path.join(repoPath, "category-list.json"), []),
+        readJsonFile<CasaosAppReference[]>(path.join(repoPath, "featured-apps.json"), []),
+        readJsonFile<CasaosAppReference[]>(path.join(repoPath, "recommend-list.json"), []),
+      ]);
 
   const apps = composePaths
     .map((composePath) => {
       try {
-        return mapCatalogApp(parseComposeToApp(composePath), repoPath, source);
+        const definition = homeioStore
+          ? parseHomeioApp(path.dirname(composePath), {
+              categoryNames: homeioStore.categoryNames,
+              assetUrl: (storePath) => `${STORE_ASSET_URL_PREFIX}/${source.id}/${storePath}`,
+            })
+          : parseComposeToApp(composePath);
+        return mapCatalogApp(definition, repoPath, source);
       } catch (error) {
         // A single broken upstream YAML (duplicate keys, malformed indentation,
         // etc.) used to crash the whole catalog bootstrap and take down
@@ -425,29 +477,9 @@ async function downloadRemoteCatalogArchive(source: StoreCatalogSource) {
 
     await rm(extractRoot, { recursive: true, force: true });
     await mkdir(extractRoot, { recursive: true });
-    const { stdout } = await execFileAsync("unzip", ["-Z1", zipPath]);
-    const archiveEntries = stdout
-      .split(/\r?\n/)
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0);
-
-    for (const entry of archiveEntries) {
-      const sanitizedEntry = entry.replaceAll("\\", "/");
-      if (sanitizedEntry.startsWith("/")) {
-        throw new Error(`Unsafe archive path: ${entry}`);
-      }
-
-      const resolvedEntryPath = path.resolve(extractRoot, sanitizedEntry);
-      const extractRootWithSeparator = `${path.resolve(extractRoot)}${path.sep}`;
-      if (
-        resolvedEntryPath !== path.resolve(extractRoot) &&
-        !resolvedEntryPath.startsWith(extractRootWithSeparator)
-      ) {
-        throw new Error(`Unsafe archive path: ${entry}`);
-      }
-    }
-
-    await execFileAsync("unzip", ["-oq", zipPath, "-d", extractRoot]);
+    // Lists, checks every entry, then extracts — the three cannot be
+    // separated any more, which is the point of putting it there.
+    await archive.extract(zipPath, extractRoot);
 
     return await ensureCatalogRoot(extractRoot);
   } finally {
@@ -601,7 +633,7 @@ function mergeSourceSnapshots(input: {
   };
 }
 
-export async function bootstrapDefaultCasaosCatalog(options?: { forceRefresh?: boolean }) {
+export async function bootstrapDefaultCatalog(options?: { forceRefresh?: boolean }) {
   return withServerTiming(
     {
       layer: "service",
@@ -620,8 +652,8 @@ export async function bootstrapDefaultCasaosCatalog(options?: { forceRefresh?: b
       const official =
         sources.find((source) => source.id === OFFICIAL_STORE_SOURCE_ID) ?? {
           id: OFFICIAL_STORE_SOURCE_ID,
-          name: "Official CasaOS",
-          url: CASAOS_APPSTORE_REPO_URL,
+          name: "Homeio Store",
+          url: HOMEIO_STORE_REPO_URL,
           kind: "official" as const,
           enabled: true,
           status: "ready" as const,
@@ -798,6 +830,11 @@ export async function removeStoreCatalogSource(sourceId: string) {
 
       catalogCache.delete(sourceId);
       await rm(resolveRemoteSourceDirectory(sourceId), { recursive: true, force: true });
+      // A source migrated from the old official one still points at its git
+      // checkout, which lives outside sources/. Only ever inside our own folder.
+      if (source.sourcePath.startsWith(resolveStoreCatalogsRoot() + path.sep)) {
+        await rm(source.sourcePath, { recursive: true, force: true });
+      }
 
       return source;
     },
@@ -827,4 +864,29 @@ export async function listStoreCatalogTemplates(options?: { bypassCache?: boolea
 export async function findStoreCatalogTemplateByAppId(appId: string) {
   const apps = await listStoreCatalogTemplates();
   return apps.find((app) => app.appId === appId) ?? null;
+}
+
+/**
+ * An icon or screenshot of a store source, or null when there is none. The path
+ * comes from the URL, so it must match the fixed layout and still resolve inside
+ * the source once symlinks are followed: a third-party archive may contain them.
+ */
+export async function readStoreAsset(sourceId: string, storePath: string) {
+  if (!STORE_ASSET_PATTERN.test(storePath)) return null;
+
+  const source = (await readStoreCatalogSources()).find((entry) => entry.id === sourceId);
+  if (!source?.enabled) return null;
+
+  try {
+    const root = await realpath(source.sourcePath);
+    const file = await realpath(path.join(root, storePath));
+    if (!file.startsWith(root + path.sep)) return null;
+
+    return {
+      bytes: await readFile(file),
+      contentType: STORE_ASSET_TYPES[path.extname(file)] ?? "application/octet-stream",
+    };
+  } catch {
+    return null;
+  }
 }

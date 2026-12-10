@@ -16,10 +16,13 @@ let helperServer = null;
 const networkService = createNetworkService({ log });
 const {
   attachDbusEventBridge,
+  confirmIpv4,
   connectNetwork,
   disconnectNetwork,
+  getIpv4Config,
   getNetworkStatus,
   scanNetworks,
+  setIpv4,
 } = networkService;
 
 function broadcastEvent(event) {
@@ -45,6 +48,18 @@ async function handleRpcRequest(request) {
 
   if (request.method === "network.connect") {
     return withTimeout(connectNetwork(request.params, request.requestId), 20_000);
+  }
+
+  if (request.method === "network.getIpv4") {
+    return withTimeout(getIpv4Config());
+  }
+
+  if (request.method === "network.setIpv4") {
+    return withTimeout(setIpv4(request.params ?? {}), 25_000);
+  }
+
+  if (request.method === "network.confirmIpv4") {
+    return withTimeout(confirmIpv4(request.params ?? {}));
   }
 
   if (request.method === "network.disconnect") {

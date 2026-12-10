@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { McpApproval } from "@/lib/shared/contracts/mcp";
 import type { NotificationRecord, NotificationSseEvent } from "@/lib/shared/contracts/notifications";
 
 type NotificationSubscriber = (event: NotificationSseEvent) => void;
@@ -29,6 +30,14 @@ export function emitNotificationReadAll() {
 
 export function emitNotificationCleared() {
   const event: NotificationSseEvent = { type: "notification.cleared" };
+  for (const subscriber of subscribers) {
+    subscriber(event);
+  }
+}
+
+/** Rides the notifications stream: the desktop already holds it open. */
+export function emitMcpApprovals(pending: McpApproval[]) {
+  const event: NotificationSseEvent = { type: "mcp.approvals", pending };
   for (const subscriber of subscribers) {
     subscriber(event);
   }

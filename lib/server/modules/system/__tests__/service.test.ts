@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as NetworkActivity from "@/lib/server/modules/system/network-activity";
 
 const { countersMock } = vi.hoisted(() => ({ countersMock: vi.fn() }));
@@ -89,9 +89,21 @@ vi.mock("systeminformation", () => ({
   },
 }));
 
-import { getSystemMetricsSnapshot } from "@/lib/server/modules/system/service";
+import {
+  _resetWifiCachesForTesting,
+  getSystemMetricsSnapshot,
+} from "@/lib/server/modules/system/service";
+
+/** Let a background probe's `.then` run before the next assertion. */
+function flushMicrotasks() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 describe("system service", () => {
+  beforeEach(() => {
+    _resetWifiCachesForTesting();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -104,6 +116,7 @@ describe("system service", () => {
     now.mockReturnValue(12_000);
     countersMock.mockResolvedValueOnce({ rxBytes: 6_200_000, txBytes: 2_200_000 });
     const snapshot = await getSystemMetricsSnapshot({ bypassCache: true });
+    await flushMicrotasks();
 
     expect(snapshot.hostname).toBe("pi");
     expect(snapshot.timestamp).toBeTypeOf("string");
@@ -117,12 +130,28 @@ describe("system service", () => {
     expect(snapshot.battery.cycleCount).toBe(248);
     expect(snapshot.battery.designToMaxCapacityPercent).toBe(90);
     expect(snapshot.wifi.connected).toBe(true);
-    expect(snapshot.wifi.ssid).toBe("HomeNet");
     expect(snapshot.wifi.iface).toBe("wlan0");
     expect(snapshot.wifi.ipv4).toBe("192.168.1.22");
     expect(snapshot.wifi.ipv6).toBe("fe80::1234");
     expect(snapshot.wifi.downloadMbps).toBe(24.8);
     expect(snapshot.wifi.uploadMbps).toBe(8.8);
+    // The first snapshot above started the Wi-Fi probe in the background, so
+    // this one has its answer — see the next test.
+    expect(snapshot.wifi.ssid).toBe("HomeNet");
+  });
+
+  it("never blocks a snapshot on the Wi-Fi probe, and fills it in next time", async () => {
+    // The probe takes 8-13s on macOS, and the snapshot gathers with Promise.all,
+    // so awaiting it inline made every cache miss cost that. The first read
+    // starts it and answers without it; the next read has the answer.
+    const first = await getSystemMetricsSnapshot({ bypassCache: true });
+    expect(first.wifi.ssid).toBeNull();
+
+    await flushMicrotasks();
+
+    const second = await getSystemMetricsSnapshot({ bypassCache: true });
+    expect(second.wifi.ssid).toBe("HomeNet");
+    expect(second.wifi.signalPercent).toBe(66);
   });
 
   it("reads network and CPU load from the kernel, without spawning commands", async () => {

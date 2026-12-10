@@ -11,6 +11,10 @@ This reference is generated from the current `app/api/**/route.ts` tree and veri
 - Protected routes return `401` when session authentication fails.
 - `POST /api/auth/login` returns `429` with `{ "error": "Too many login attempts" }` after 5 failed attempts per 15 minutes for the same normalized username/client IP.
 
+## Authentication
+
+The session cookie is the only credential. `POST /api/auth/login` sets an httpOnly cookie; every protected route checks it with `requireApiSession()`. There are no API tokens: they were removed before v2.0 shipped and may come back if an integration (Home Assistant, for one) needs them.
+
 ## Auth Routes
 
 | Method | Path | Auth | Request | Response |
@@ -86,6 +90,7 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `POST` | `/api/v1/files/trash/restore` | Y | Restore trash entry |
 | `POST` | `/api/v1/files/trash/delete` | Y | Delete trash entry |
 | `POST` | `/api/v1/files/trash/empty` | Y | Empty trash |
+| `GET` | `/api/v1/files/trash/summary` | Y | Trash item count and total size |
 | `GET` | `/api/v1/files/network/discover/servers` | Y | Discover SMB servers |
 | `POST` | `/api/v1/files/network/discover/shares` | Y | Discover SMB shares |
 | `GET` | `/api/v1/files/network/shares` | Y | List SMB shares |
@@ -98,6 +103,7 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `DELETE` | `/api/v1/files/shared/folders/[shareId]` | Y | Remove local folder share |
 | `GET` | `/api/v1/files/usb` | Y | List USB drives |
 | `GET` | `/api/v1/files/usb/stream` | Y | SSE USB events |
+| `GET` | `/api/v1/files/watch/stream` | Y | SSE for a Files window: `files.changed` for each `?path=` folder (up to 8), plus the USB events |
 | `POST` | `/api/v1/files/usb/[driveId]/mount` | Y | Mount USB drive |
 | `POST` | `/api/v1/files/usb/[driveId]/unmount` | Y | Unmount USB drive |
 | `POST` | `/api/v1/files/usb/[driveId]/eject` | Y | Eject USB drive |
@@ -127,8 +133,15 @@ Contracts: `lib/shared/contracts/files.ts`, `lib/shared/contracts/usb.ts`, `lib/
 | `POST` | `/api/v1/network/connect` | Y | Connect WiFi |
 | `POST` | `/api/v1/network/disconnect` | Y | Disconnect WiFi |
 | `GET` | `/api/v1/network/events/stream` | Y | SSE network events |
+| `GET` | `/api/v1/settings/remote-access` | Y | Remote access (beta) state: name, connected, apps |
+| `POST` | `/api/v1/settings/remote-access` | Y | Turn on with `{name}` (claims `<name>.homeio.me` on api.homeio.me) |
+| `PUT` | `/api/v1/settings/remote-access` | Y | Recreate the tunnel ("Try now") |
+| `PATCH` | `/api/v1/settings/remote-access` | Y | Apps opened from outside, `{apps: appId[]}` |
+| `DELETE` | `/api/v1/settings/remote-access` | Y | Turn off and free the name |
+| `GET` | `/api/v1/settings/remote-access/name?name=` | Y | Is the name free |
+| `GET` | `/api/public/remote-access/ask?domain=` | N | Caddy on-demand TLS check: 200 only for this server's name and opened apps |
 
-Contract: `lib/shared/contracts/network.ts`.
+Contracts: `lib/shared/contracts/network.ts`, `lib/shared/contracts/remote-access.ts`.
 
 ## Notifications
 

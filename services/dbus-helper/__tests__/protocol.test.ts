@@ -66,3 +66,17 @@ describe("dbus helper protocol", () => {
     });
   });
 });
+
+describe("fixed address methods", () => {
+  it("lets the address methods through, checked again", async () => {
+    const { parseRpcRequest } = await import("@/services/dbus-helper/protocol.mjs");
+    const req = (method: string, params?: unknown) => JSON.stringify({ id: "1", method, params });
+    expect(parseRpcRequest(req("network.getIpv4")).method).toBe("network.getIpv4");
+    expect(parseRpcRequest(req("network.setIpv4", { fixed: null })).params).toEqual({ fixed: null });
+    expect(parseRpcRequest(req("network.setIpv4", { fixed: { address: "192.168.1.43", prefix: 24, gateway: "192.168.1.254", dns: ["1.1.1.1"] } })).params).toEqual({
+      fixed: { address: "192.168.1.43", prefix: 24, gateway: "192.168.1.254", dns: ["1.1.1.1"] },
+    });
+    expect(() => parseRpcRequest(req("network.setIpv4", { fixed: { address: "1.2.3.4; reboot", prefix: 24, gateway: "1.2.3.1", dns: [] } }))).toThrow("Invalid address");
+    expect(() => parseRpcRequest(req("network.confirmIpv4", { checkpoint: "/etc/passwd" }))).toThrow("Invalid checkpoint");
+  });
+});

@@ -3,9 +3,10 @@ import path from "node:path";
 import { inc } from "semver";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
-const { execFileMock, statMock } = vi.hoisted(() => ({
+const { execFileMock, statMock, versionOverride } = vi.hoisted(() => ({
   execFileMock: vi.fn(),
   statMock: vi.fn(),
+  versionOverride: { value: "1.0.0" },
 }));
 
 vi.mock("node:child_process", () => ({
@@ -14,7 +15,11 @@ vi.mock("node:child_process", () => ({
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof NodeFsPromises>();
-  return { ...original, stat: statMock };
+  const readFile = ((file: Parameters<typeof original.readFile>[0], ...rest: unknown[]) =>
+    String(file).endsWith("package.json")
+      ? Promise.resolve(JSON.stringify({ version: versionOverride.value }))
+      : (original.readFile as (...args: unknown[]) => unknown)(file, ...rest)) as typeof original.readFile;
+  return { ...original, stat: statMock, readFile };
 });
 
 vi.mock("@/lib/server/modules/system/update-channel-repository", () => ({
@@ -35,7 +40,6 @@ import {
   scheduleSystemUpdate,
   setSystemUpdateChannel,
 } from "@/lib/server/modules/system/update-service";
-import packageJson from "@/package.json";
 
 function resolveExecFileCallback(args: unknown[]) {
   const maybeCallback = args.at(-1);
@@ -78,6 +82,8 @@ describe("update-service", () => {
     // Release mode unless a test opts into following a branch.
     vi.stubEnv("HOMEIO_REPO_BRANCH", "");
     vi.stubEnv("HOMEIO_CONTAINER", "");
+    // The real package.json may be a beta, which changes the channel.
+    versionOverride.value = "1.0.0";
   });
 
   afterEach(() => {
@@ -113,13 +119,13 @@ describe("update-service", () => {
   });
 
   it("offers the latest published release, not whatever main holds", async () => {
-    const nextVersion = inc(packageJson.version, "patch");
+    const nextVersion = inc("1.0.0", "patch");
     if (!nextVersion) throw new Error("The package version must use SemVer.");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(releaseResponse(`v${nextVersion}`));
 
     const status = await getSystemUpdateStatus();
 
-    expect(status.currentVersion).toBe(packageJson.version);
+    expect(status.currentVersion).toBe("1.0.0");
     expect(status.latestVersion).toBe(nextVersion);
     expect(status.updateAvailable).toBe(true);
     expect(status.checkedAt).toBeTruthy();
@@ -149,20 +155,20 @@ describe("update-service", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(releaseResponse("v1.11.2"))
       .mockResolvedValueOnce(Response.json([
-        { tag_name: "v2.0.0-beta.2", prerelease: true, draft: false },
+        { tag_name: "v9.0.0-beta.2", prerelease: true, draft: false },
         { tag_name: "v3.0.0-beta.1", prerelease: true, draft: true },
         { tag_name: "main", prerelease: true, draft: false },
         { tag_name: "v4.0.0-beta.1", prerelease: false, draft: false },
       ], { headers: { link: '<https://api.github.com/repos/doctor-io/homeio/releases?page=2>; rel="next"' } }))
       .mockResolvedValueOnce(Response.json([
-        { tag_name: "v2.0.0-beta.10", prerelease: true, draft: false },
+        { tag_name: "v9.0.0-beta.10", prerelease: true, draft: false },
         { tag_name: "v1.12.0", prerelease: false, draft: false },
       ]));
 
     expect((await getSystemUpdateStatus()).latestVersion).toBe("1.11.2");
     vi.mocked(readUpdateChannel).mockResolvedValueOnce("beta");
     expect(await getSystemUpdateStatus()).toMatchObject({
-      latestVersion: "2.0.0-beta.10",
+      latestVersion: "9.0.0-beta.10",
       updateAvailable: true,
     });
     expect((await getSystemUpdateStatus()).latestVersion).toBe("1.11.2");
@@ -285,12 +291,40 @@ describe("update-service", () => {
         "--property=KillMode=control-group",
         "--property=TimeoutStopSec=30s",
         "--property=SendSIGKILL=yes",
-        "--setenv=HOMEIO_REPO_BRANCH=v9.9.9",
-        "--setenv=HOMEIO_REPO_URL=https://github.com/doctor-io/homeio.git",
+        "HOMEIO_REPO_BRANCH=v9.9.9",
+        "HOMEIO_REPO_URL=https://github.com/doctor-io/homeio.git",
         "bash",
         "-lc",
-        expect.stringContaining(path.join("scripts", "update.sh")),
+        expect.stringContaining("scripts/update.sh"),
+        // 1.6.28: without HOME the transient unit has no GOCACHE and the Go
+        // upload server fails to build, leaving the update half-applied.
+        "--setenv",
+        "HOME=/root",
       ]),
+      // The platform wrapper always passes options — a timeout above all.
+      expect.any(Object),
+      expect.any(Function),
+    );
+  });
+
+  it("keeps a beta build on Beta whatever channel is saved", async () => {
+    versionOverride.value = "2.0.0-beta.1";
+    statMock.mockResolvedValue({});
+    succeedAllExecFileCalls();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json([
+      { tag_name: "v2.0.0-beta.2", prerelease: true, draft: false },
+      { tag_name: "v1.12.0", prerelease: false, draft: false },
+    ]));
+
+    expect(await getSystemUpdateChannel()).toEqual({ channel: "beta", disabledReason: expect.stringContaining("beta") });
+    await expect(setSystemUpdateChannel("stable")).rejects.toThrow("beta");
+    expect(writeUpdateChannel).not.toHaveBeenCalled();
+    expect(await getSystemUpdateStatus()).toMatchObject({ latestVersion: "2.0.0-beta.2", updateAvailable: true });
+    await scheduleSystemUpdate("2.0.0-beta.2");
+    expect(execFileMock).toHaveBeenCalledWith(
+      "systemd-run",
+      expect.arrayContaining(["--setenv", "HOMEIO_REPO_BRANCH=v2.0.0-beta.2"]),
+      expect.any(Object),
       expect.any(Function),
     );
   });
@@ -302,18 +336,19 @@ describe("update-service", () => {
     vi.mocked(withLockedUpdateChannel).mockImplementationOnce((action) => action("beta"));
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json([
-        { tag_name: "v2.0.0-beta.10", prerelease: true, draft: false },
+        { tag_name: "v9.0.0-beta.10", prerelease: true, draft: false },
       ]))
       .mockResolvedValueOnce(releaseResponse("v1.12.0"))
       .mockResolvedValueOnce(releaseResponse("v1.0.0"));
 
-    await scheduleSystemUpdate("2.0.0-beta.10");
+    await scheduleSystemUpdate("9.0.0-beta.10");
     expect(execFileMock).toHaveBeenCalledWith(
       "systemd-run",
-      expect.arrayContaining(["--setenv=HOMEIO_REPO_BRANCH=v2.0.0-beta.10"]),
+      expect.arrayContaining(["--setenv", "HOMEIO_REPO_BRANCH=v9.0.0-beta.10"]),
+      expect.any(Object),
       expect.any(Function),
     );
-    await expect(scheduleSystemUpdate("2.0.0-beta.10")).rejects.toThrow("available version has changed");
+    await expect(scheduleSystemUpdate("9.0.0-beta.10")).rejects.toThrow("available version has changed");
     await expect(scheduleSystemUpdate()).rejects.toThrow("no newer Homeio version");
     expect(execFileMock.mock.calls.filter(([command]) => command === "systemd-run")).toHaveLength(1);
   });
@@ -346,7 +381,8 @@ describe("update-service", () => {
     expect(withLockedUpdateChannel).not.toHaveBeenCalled();
     expect(execFileMock).toHaveBeenCalledWith(
       "systemd-run",
-      expect.arrayContaining(["--setenv=HOMEIO_REPO_BRANCH=v2.0"]),
+      expect.arrayContaining(["--setenv", "HOMEIO_REPO_BRANCH=v2.0"]),
+      expect.any(Object),
       expect.any(Function),
     );
   });
@@ -357,7 +393,12 @@ describe("update-service", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: false, status: 404 } as Response);
 
     await expect(scheduleSystemUpdate()).rejects.toThrow("no published Homeio release");
-    expect(execFileMock).not.toHaveBeenCalledWith("systemd-run", expect.anything(), expect.anything());
+    expect(execFileMock).not.toHaveBeenCalledWith(
+      "systemd-run",
+      expect.arrayContaining(["bash"]),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it("rejects scheduling when the update script does not exist", async () => {

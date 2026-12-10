@@ -126,6 +126,21 @@ describe("PATCH /api/v1/store/apps/:appId/settings", () => {
     });
   });
 
+  it("accepts a store icon served by Homeio itself", async () => {
+    vi.mocked(saveAppSettings).mockResolvedValue({});
+    const send = (iconUrl: string) =>
+      PATCH(
+        new Request("http://localhost", {
+          method: "PATCH",
+          body: JSON.stringify({ displayName: "Home Assistant", iconUrl }),
+        }),
+        { params: Promise.resolve({ appId: "home-assistant" }) },
+      );
+
+    expect((await send("/api/v1/store/assets/homeio/home-assistant/icon.svg")).status).toBe(200);
+    expect((await send("//evil.example/icon.svg")).status).toBe(400);
+  });
+
   it("returns 400 for invalid payload", async () => {
     const response = await PATCH(
       new Request("http://localhost", {

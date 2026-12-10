@@ -5,7 +5,7 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { toSseChunk } from "@/lib/server/realtime/sse";
+import { toSseChunk, SSE_HEADERS } from "@/lib/server/realtime/sse";
 import {
   getLatestStoreOperationEvent,
   getStoreOperation,
@@ -127,12 +127,7 @@ export async function GET(request: Request, context: Context) {
         });
 
         return new Response(stream, {
-          headers: {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache, no-transform",
-            Connection: "keep-alive",
-            "X-Accel-Buffering": "no",
-          },
+          headers: SSE_HEADERS,
         });
       },
     );

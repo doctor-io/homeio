@@ -9,6 +9,7 @@ import {
   findSessionWithUser,
   findUserByUsername,
   findUserWithTotpByUsername,
+  setSessionLocked,
 } from "@/lib/server/modules/auth/repository";
 import { hashPassword, verifyPassword } from "@/lib/server/modules/auth/password";
 import { createPartialAuthToken } from "@/lib/server/modules/auth/partial-auth-token";
@@ -61,7 +62,7 @@ function validateUsername(username: string) {
   return normalized;
 }
 
-function validatePassword(password: string) {
+export function validatePassword(password: string) {
   if (password.length < 8) {
     throw new AuthError("Password must be at least 8 characters", 400);
   }
@@ -117,6 +118,24 @@ export type LoginResult =
       user: { id: string; username: string };
     };
 
+/**
+ * Issue a session for a user who has already been authenticated. Registration
+ * uses it too: making someone sign in again immediately after choosing their
+ * password asks for the same secret twice before they have seen anything.
+ */
+export async function startSession(user: { id: string; username: string }) {
+  const expiresAt = getSessionExpiryDate();
+  const sessionId = randomUUID();
+
+  await createSession({ id: sessionId, userId: user.id, expiresAt });
+
+  return {
+    token: createSessionToken(sessionId, Math.floor(expiresAt.getTime() / 1000)),
+    expiresAt,
+    user: { id: user.id, username: user.username },
+  };
+}
+
 export async function loginUser(params: {
   username: string;
   password: string;
@@ -156,28 +175,13 @@ export async function loginUser(params: {
     };
   }
 
-  const expiresAt = getSessionExpiryDate();
-  const sessionId = randomUUID();
-
-  await createSession({
-    id: sessionId,
-    userId: user.id,
-    expiresAt,
-  });
-
-  const token = createSessionToken(
-    sessionId,
-    Math.floor(expiresAt.getTime() / 1000),
-  );
+  const session = await startSession(user);
 
   return {
     kind: "session",
-    token,
-    expiresAt,
-    user: {
-      id: user.id,
-      username: user.username,
-    },
+    token: session.token,
+    expiresAt: session.expiresAt,
+    user: session.user,
   };
 }
 
@@ -205,7 +209,15 @@ export async function authenticateSession(sessionToken: string | null | undefine
     username: session.username,
     passwordHash: session.passwordHash,
     expiresAt: session.expiresAt,
+    locked: session.locked,
   };
+}
+
+/** Puts this session behind the lock screen until the password is given again. */
+export async function lockSession(sessionToken: string | null | undefined) {
+  const session = await authenticateSession(sessionToken);
+  if (!session) throw new AuthError("Unauthorized", 401);
+  await setSessionLocked(session.sessionId, true);
 }
 
 export async function verifyUnlockPassword(params: {
@@ -225,6 +237,8 @@ export async function verifyUnlockPassword(params: {
   if (!isPasswordValid) {
     throw new AuthError("Invalid password", 401);
   }
+
+  if (session.locked) await setSessionLocked(session.sessionId, false);
 
   return {
     userId: session.userId,

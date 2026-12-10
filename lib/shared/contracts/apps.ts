@@ -8,7 +8,9 @@ export type StoreOperationAction =
   | "start"
   | "stop"
   | "restart"
-  | "check-updates";
+  | "check-updates"
+  /** Take over a container Homeio did not deploy. */
+  | "adopt";
 
 export type StoreOperationStatus = "queued" | "running" | "success" | "error";
 
@@ -103,10 +105,18 @@ export type StoreCatalogSourceUpdateRequest = {
 export type StoreAppSummary = {
   id: string;
   name: string;
+  tagline?: string | null;
   description: string;
   platform: string;
   categories: string[];
   logoUrl: string | null;
+  /**
+   * First screenshot, carried on the summary so the storefront can render a
+   * hero card without fetching every app's detail. The full list stays on
+   * StoreAppDetail — a catalog of a few hundred apps should not ship every
+   * screenshot URL it has.
+   */
+  heroImageUrl: string | null;
   repositoryUrl: string;
   stackFile: string;
   status: InstalledStackStatus;
@@ -126,6 +136,8 @@ export type StoreAppDetail = StoreAppSummary & {
   installedConfig: InstalledStackConfig | null;
 };
 
+export type AppPublicAccess = "anyone" | "signed-in";
+
 export type InstalledStackConfig = {
   appId: string;
   templateName: string;
@@ -135,6 +147,12 @@ export type InstalledStackConfig = {
   webUiPort: number | null;
   webUiUrl: string | null;
   tunnelSubdomain: string | null;
+  /** Who can open it through the tunnel. */
+  publicAccess?: AppPublicAccess;
+  /** Requests a minute one address may send through the tunnel; null for no limit. */
+  publicRateLimit?: number | null;
+  /** Where the app keeps its data, fixed at install; null for apps from before that was recorded. */
+  appDataRoot?: string | null;
   env: Record<string, string>;
   displayName: string | null;
   iconUrl: string | null;

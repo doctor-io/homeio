@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { getAllContainersStats } from "@/lib/server/modules/docker/stats";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
@@ -16,44 +11,19 @@ export const runtime = "nodejs";
  * Response shape: { data: { containers: ContainerStats[]; daemonAvailable: boolean } }
  */
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "docker.stats.get",
+      failure: "Failed to get Docker stats",
+      failureCode: "internal_error",
+    },
+    async () => {
+      const result = await getAllContainersStats();
 
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "docker.stats.get",
-        requestId,
-      },
-      async () => {
-        const result = await getAllContainersStats();
-
-        return NextResponse.json({
-          data: result,
-        });
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "docker.stats.get.response",
-      status: "error",
-      requestId,
-      message: "Failed to get Docker stats",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Failed to get Docker stats",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+      return NextResponse.json({
+        data: result,
+      });
+    },
+  );
 }

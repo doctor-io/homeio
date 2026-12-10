@@ -15,6 +15,7 @@ export type AuthUserWithTotp = AuthUser & {
   totpEnabled: boolean;
   totpBackupCodes: string | null;
   totpEnrolledAt: Date | null;
+  tourSeenAt: Date | null;
 };
 
 export type AuthSessionWithUser = {
@@ -23,6 +24,7 @@ export type AuthSessionWithUser = {
   username: string;
   passwordHash: string;
   expiresAt: Date;
+  locked: boolean;
 };
 
 export async function findUserByUsername(username: string) {
@@ -59,6 +61,7 @@ export async function findUserWithTotpByUsername(
       totpEnabled: users.totpEnabled,
       totpBackupCodes: users.totpBackupCodes,
       totpEnrolledAt: users.totpEnrolledAt,
+      tourSeenAt: users.tourSeenAt,
     })
     .from(users)
     .where(eq(users.username, username))
@@ -78,12 +81,26 @@ export async function findUserWithTotpByUsername(
       row.totpEnrolledAt instanceof Date || row.totpEnrolledAt === null
         ? row.totpEnrolledAt
         : new Date(row.totpEnrolledAt),
+    tourSeenAt:
+      row.tourSeenAt instanceof Date || row.tourSeenAt === null
+        ? row.tourSeenAt
+        : new Date(row.tourSeenAt),
   } satisfies AuthUserWithTotp;
 }
 
 export async function hasAnyUsers() {
   const result = await db.select({ total: count() }).from(users).limit(1);
   return (result[0]?.total ?? 0) > 0;
+}
+
+/**
+ * The username when the server has exactly one account, else null. The sign-in
+ * screen then asks only for the password, like a lock screen; with two or
+ * more accounts it has to ask who is signing in.
+ */
+export async function findSoleUsername(): Promise<string | null> {
+  const rows = await db.select({ username: users.username }).from(users).limit(2);
+  return rows.length === 1 ? rows[0].username : null;
 }
 
 export async function createUser(params: {
@@ -110,6 +127,7 @@ export async function findUserWithTotpById(
       totpEnabled: users.totpEnabled,
       totpBackupCodes: users.totpBackupCodes,
       totpEnrolledAt: users.totpEnrolledAt,
+      tourSeenAt: users.tourSeenAt,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -129,6 +147,10 @@ export async function findUserWithTotpById(
       row.totpEnrolledAt instanceof Date || row.totpEnrolledAt === null
         ? row.totpEnrolledAt
         : new Date(row.totpEnrolledAt),
+    tourSeenAt:
+      row.tourSeenAt instanceof Date || row.tourSeenAt === null
+        ? row.tourSeenAt
+        : new Date(row.tourSeenAt),
   } satisfies AuthUserWithTotp;
 }
 
@@ -252,6 +274,7 @@ export async function findSessionWithUser(sessionId: string) {
       expiresAt: sessions.expiresAt,
       username: users.username,
       passwordHash: users.passwordHash,
+      lockedAt: sessions.lockedAt,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -267,5 +290,23 @@ export async function findSessionWithUser(sessionId: string) {
     username: row.username,
     passwordHash: row.passwordHash,
     expiresAt: row.expiresAt instanceof Date ? row.expiresAt : new Date(row.expiresAt),
+    locked: row.lockedAt != null,
   } satisfies AuthSessionWithUser;
+}
+
+export async function setSessionLocked(sessionId: string, locked: boolean) {
+  await db.update(sessions).set({ lockedAt: locked ? new Date() : null }).where(eq(sessions.id, sessionId));
+}
+
+/** Record that this account has been shown the desktop tour. */
+export async function markTourSeen(userId: string) {
+  await db.update(users).set({ tourSeenAt: new Date() }).where(eq(users.id, userId));
+}
+
+export async function findPasswordChangedAt(userId: string): Promise<Date | null> {
+  const [user] = await db
+    .select({ passwordChangedAt: users.passwordChangedAt })
+    .from(users)
+    .where(eq(users.id, userId));
+  return user?.passwordChangedAt ?? null;
 }

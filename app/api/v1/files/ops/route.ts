@@ -1,12 +1,7 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { z } from "zod";
 import { serverEnv } from "@/lib/server/env";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
 import {
   createDirectoryEntry,
   createFileEntry,
@@ -58,129 +53,32 @@ const opsSchema = z.discriminatedUnion("action", [
 ]);
 
 export async function POST(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "files.ops.post",
+      failure: "Unable to execute file operation",
+      failureCode: "internal_error",
+      knownErrors: [FileServiceError],
+    },
+    async () => {
+      const payload = await request.json();
+      const parsed = opsSchema.safeParse(payload);
+      if (!parsed.success) {
+        return NextResponse.json(
+          {
+            error: "Invalid files operation payload",
+            code: "invalid_path",
+          },
+          { status: 400 },
+        );
+      }
 
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "files.ops.post",
-        requestId,
-      },
-      async () => {
-        const payload = await request.json();
-        const parsed = opsSchema.safeParse(payload);
-        if (!parsed.success) {
-          return NextResponse.json(
-            {
-              error: "Invalid files operation payload",
-              code: "invalid_path",
-            },
-            { status: 400 },
-          );
-        }
-
-        const includeHidden = serverEnv.FILES_ALLOW_HIDDEN;
-        if (parsed.data.action === "create_folder") {
-          const data = await createDirectoryEntry({
-            parentPath: parsed.data.parentPath,
-            name: parsed.data.name,
-            includeHidden,
-          });
-          return NextResponse.json(
-            { data },
-            {
-              headers: {
-                "Cache-Control": "no-store",
-              },
-            },
-          );
-        }
-
-        if (parsed.data.action === "create_file") {
-          const data = await createFileEntry({
-            parentPath: parsed.data.parentPath,
-            name: parsed.data.name,
-            includeHidden,
-          });
-          return NextResponse.json(
-            { data },
-            {
-              headers: {
-                "Cache-Control": "no-store",
-              },
-            },
-          );
-        }
-
-        if (parsed.data.action === "rename") {
-          const data = await renameEntry({
-            path: parsed.data.path,
-            newName: parsed.data.newName,
-            includeHidden,
-          });
-          return NextResponse.json(
-            { data },
-            {
-              headers: {
-                "Cache-Control": "no-store",
-              },
-            },
-          );
-        }
-
-        if (parsed.data.action === "get_info") {
-          const data = await getEntryInfo({
-            path: parsed.data.path,
-            includeHidden,
-          });
-          return NextResponse.json(
-            { data },
-            {
-              headers: {
-                "Cache-Control": "no-store",
-              },
-            },
-          );
-        }
-
-        if (parsed.data.action === "toggle_star") {
-          const data = await toggleStarEntry({
-            path: parsed.data.path,
-            includeHidden,
-          });
-          return NextResponse.json(
-            { data },
-            {
-              headers: {
-                "Cache-Control": "no-store",
-              },
-            },
-          );
-        }
-
-        if (parsed.data.action === "unzip") {
-          const data = await unzipEntry({
-            path: parsed.data.path,
-            includeHidden,
-          });
-          return NextResponse.json(
-            { data },
-            {
-              headers: {
-                "Cache-Control": "no-store",
-              },
-            },
-          );
-        }
-
-        const data = await pasteEntry({
-          sourcePath: parsed.data.sourcePath,
-          destinationPath: parsed.data.destinationPath,
-          operation: parsed.data.operation,
-          collision: parsed.data.collision,
+      const includeHidden = serverEnv.FILES_ALLOW_HIDDEN;
+      if (parsed.data.action === "create_folder") {
+        const data = await createDirectoryEntry({
+          parentPath: parsed.data.parentPath,
+          name: parsed.data.name,
           includeHidden,
         });
         return NextResponse.json(
@@ -191,39 +89,100 @@ export async function POST(request: Request) {
             },
           },
         );
-      },
-    );
-  } catch (error) {
-    if (error instanceof FileServiceError) {
+      }
+
+      if (parsed.data.action === "create_file") {
+        const data = await createFileEntry({
+          parentPath: parsed.data.parentPath,
+          name: parsed.data.name,
+          includeHidden,
+        });
+        return NextResponse.json(
+          { data },
+          {
+            headers: {
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+
+      if (parsed.data.action === "rename") {
+        const data = await renameEntry({
+          path: parsed.data.path,
+          newName: parsed.data.newName,
+          includeHidden,
+        });
+        return NextResponse.json(
+          { data },
+          {
+            headers: {
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+
+      if (parsed.data.action === "get_info") {
+        const data = await getEntryInfo({
+          path: parsed.data.path,
+          includeHidden,
+        });
+        return NextResponse.json(
+          { data },
+          {
+            headers: {
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+
+      if (parsed.data.action === "toggle_star") {
+        const data = await toggleStarEntry({
+          path: parsed.data.path,
+          includeHidden,
+        });
+        return NextResponse.json(
+          { data },
+          {
+            headers: {
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+
+      if (parsed.data.action === "unzip") {
+        const data = await unzipEntry({
+          path: parsed.data.path,
+          includeHidden,
+        });
+        return NextResponse.json(
+          { data },
+          {
+            headers: {
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+
+      const data = await pasteEntry({
+        sourcePath: parsed.data.sourcePath,
+        destinationPath: parsed.data.destinationPath,
+        operation: parsed.data.operation,
+        collision: parsed.data.collision,
+        includeHidden,
+      });
       return NextResponse.json(
+        { data },
         {
-          error: error.message,
-          code: error.code,
-        },
-        {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "files.ops.post.response",
-      status: "error",
-      requestId,
-      message: "Unable to execute file operation",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to execute file operation",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }

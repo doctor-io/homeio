@@ -1,40 +1,53 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextResponse } from "next/server";
 
-vi.mock("@/lib/server/modules/store/service", () => ({
+const mocks = vi.hoisted(() => ({
+  requireApiSession: vi.fn(),
+  requireElevatedSession: vi.fn(),
   startAppLifecycleAction: vi.fn(),
 }));
 
+vi.mock("@/lib/server/modules/auth/api", () => ({
+  requireApiSession: mocks.requireApiSession,
+  requireElevatedSession: mocks.requireElevatedSession,
+}));
+vi.mock("@/lib/server/modules/store/service", () => ({
+  startAppLifecycleAction: mocks.startAppLifecycleAction,
+}));
+
 import { POST } from "@/app/api/v1/store/apps/[appId]/uninstall/route";
-import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
 
-describe("POST /api/v1/store/apps/:appId/uninstall", () => {
-  it("starts an uninstall operation", async () => {
-    vi.mocked(startAppLifecycleAction).mockResolvedValueOnce({
-      operationId: "op-uninstall",
+const call = (removeVolumes: boolean) =>
+  POST(
+    new Request("http://localhost/api/v1/store/apps/vaultwarden/uninstall", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ removeVolumes }),
+    }),
+    { params: Promise.resolve({ appId: "vaultwarden" }) },
+  );
+
+describe("POST /api/v1/store/apps/[appId]/uninstall", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireApiSession.mockResolvedValue({ session: { userId: "u" }, response: null });
+    mocks.requireElevatedSession.mockResolvedValue({
+      session: null,
+      response: NextResponse.json({ error: "This action needs your password again", code: "elevation_required" }, { status: 403 }),
     });
+    mocks.startAppLifecycleAction.mockResolvedValue({ operationId: "op" });
+  });
 
-    const response = await POST(
-      new Request("http://localhost", {
-        method: "POST",
-        body: JSON.stringify({
-          removeVolumes: true,
-        }),
-      }),
-      {
-        params: Promise.resolve({
-          appId: "homepage",
-        }),
-      },
-    );
+  it("asks for the password again before deleting the app's data", async () => {
+    const response = await call(true);
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("elevation_required");
+    expect(mocks.startAppLifecycleAction).not.toHaveBeenCalled();
+  });
 
-    const json = (await response.json()) as { operationId: string };
-
+  it("keeps a plain uninstall, which leaves the data, behind the normal session", async () => {
+    const response = await call(false);
     expect(response.status).toBe(202);
-    expect(json.operationId).toBe("op-uninstall");
-    expect(startAppLifecycleAction).toHaveBeenCalledWith({
-      appId: "homepage",
-      action: "uninstall",
-      removeVolumes: true,
-    });
+    expect(mocks.requireElevatedSession).not.toHaveBeenCalled();
   });
 });

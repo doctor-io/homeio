@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import type * as ChildProcess from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +39,11 @@ vi.mock("@/lib/server/env", () => ({
 
 import {
     buildRestoreShellCommand,
+    buildScheduledBackupServiceFile,
+    getSystemBackupAvailability,
     getSystemBackupsSnapshot,
+    listBackupsInDirectory,
+    parseSystemRestoreOutcome,
     resolveManagedBackupRoot,
     runSystemBackupNow,
     scheduleSystemBackupRestore,
@@ -76,7 +81,7 @@ function mockExecFileForBackup() {
       }
 
       if (command === "tar") {
-        void writeFile(args[1]!, "archive").then(() => {
+        void writeFile(args[args.indexOf("-czf") + 1]!, "archive").then(() => {
           callback(null, "", "");
         });
         return;
@@ -113,6 +118,43 @@ describe("backup-service", () => {
     serverEnvMock.NODE_ENV = "production";
 
     expect(resolveManagedBackupRoot()).toBe("/DATA/Backups/homeio");
+  });
+
+  it("gives the nightly runner the install's .env, or env.ts refuses to start", () => {
+    expect(buildScheduledBackupServiceFile()).toContain(`EnvironmentFile=-${path.join(process.cwd(), ".env")}\n`);
+  });
+
+  it("keeps the database password out of the unit, which every user can read", () => {
+    expect(buildScheduledBackupServiceFile()).not.toContain("postgres:postgres@");
+  });
+
+  it("leaves no archive behind when tar fails", async () => {
+    mockExecFileForBackup();
+    const passThrough = execFileMock.getMockImplementation()!;
+    execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+      if (command !== "tar") return passThrough(command, args, ...rest);
+      const callback = resolveExecFileCallback(rest);
+      void writeFile(args[args.indexOf("-czf") + 1]!, "half").then(() => callback(Object.assign(new Error("tar: disk full"), { code: 2 })));
+    });
+    const backupRoot = resolveManagedBackupRoot();
+    await expect(runSystemBackupNow()).rejects.toThrow();
+    const left = (await import("node:fs/promises")).readdir(backupRoot);
+    expect((await left).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
+  });
+
+  it("leaves the user's files out of the archive", async () => {
+    mockExecFileForBackup();
+
+    await runSystemBackupNow();
+
+    const tarCall = execFileMock.mock.calls.find(([command]) => command === "tar");
+    const args = tarCall?.[1] as string[];
+    const excluded = args.filter((_, index) => args[index - 1] === "--exclude");
+    const dataRootName = path.basename(tempRoots.dataRoot);
+    for (const folder of ["Documents", "Download", "Media", "Pictures", "Removable", ".Trash"]) {
+      expect(excluded).toContain(`${dataRootName}/${folder}`);
+    }
+    expect(excluded).not.toContain(`${dataRootName}/AppData`);
   });
 
   it("creates an archive manifest and prunes old backups beyond retention", async () => {
@@ -261,6 +303,11 @@ describe("backup-service", () => {
     expect(command).toContain("DROP SCHEMA IF EXISTS public CASCADE");
     expect(command).toContain("psql");
     expect(command).toContain("systemctl reboot");
+    // A transient unit's command line is readable by every user.
+    expect(command).not.toContain("postgres:postgres@");
+    // systemd-run expands ${…} itself before bash sees it (${t%.tar} became
+    // empty, so every restore with an app failed after wiping the data root).
+    expect(command).not.toContain("${");
   });
 
   it("restores without being able to destroy what it cannot replace", async () => {
@@ -359,8 +406,9 @@ describe("backup-service", () => {
       status: "completed",
     });
 
+    // FILES_ROOT is /DATA/data-root, so that folder holds the user's files and the restore keeps it.
     expect(command).toContain(
-      "find '/DATA' -mindepth 1 -maxdepth 1 -exec rm -rf {} +",
+      "find '/DATA' -mindepth 1 -maxdepth 1 ! -name 'data-root' -exec rm -rf {} +",
     );
     expect(command).toContain(`cp -a '${restoreRoot}/data-root/.' '/DATA/'`);
   });
@@ -438,8 +486,238 @@ describe("backup-service", () => {
     // successful restore left no container for a restart policy to revive.
     const restartIndex = command.lastIndexOf("restart_existing_stacks");
     const rebootIndex = command.indexOf("systemctl reboot");
-    expect(restartIndex).toBeGreaterThan(command.indexOf("docker compose down"));
+    const downIndex = command.indexOf("compose_stacks down");
+    expect(downIndex).toBeGreaterThan(-1);
+    expect(restartIndex).toBeGreaterThan(downIndex);
     expect(restartIndex).toBeLessThan(rebootIndex);
+  });
+
+  it("says which tools this host lacks before anyone presses a button", async () => {
+    // The Docker image: tar is there, pg_dump, psql and systemd-run are not.
+    const installed = new Set(["tar"]);
+    execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+      const callback = resolveExecFileCallback(rest);
+      if (command === "which" && installed.has(args[0]!)) {
+        callback(null, `/usr/bin/${args[0]}\n`, "");
+        return;
+      }
+      // `which` says "not found" by exiting 1 with nothing on stdout.
+      callback(Object.assign(new Error("which failed"), { code: 1 }), "", "");
+    });
+
+    const availability = await getSystemBackupAvailability();
+
+    expect(availability.runNow).toEqual({
+      available: false,
+      reason: "Backing up needs pg_dump, which is not installed on this host.",
+    });
+    expect(availability.restore).toEqual({
+      available: false,
+      reason: "Restoring needs systemd-run and psql, which are not installed on this host.",
+    });
+
+    installed.add("pg_dump").add("psql").add("systemd-run");
+    expect(await getSystemBackupAvailability()).toEqual({
+      runNow: { available: true, reason: null },
+      restore: { available: true, reason: null },
+    });
+  });
+
+  describe("running the restore script", () => {
+    // These run the generated script under bash, against real directories, with
+    // docker, psql and systemctl replaced by stubs that record what they were
+    // asked. Asserting on the text of the script is what let a restore that
+    // wiped the database pass 1327 tests; this asserts on what it does.
+    type Run = {
+      status: number | null;
+      calls: string[];
+      /** What the script wrote for the server to read back, as the server reads it. */
+      outcome: ReturnType<typeof parseSystemRestoreOutcome>;
+      dataRoot: string;
+      stacksRoot: string;
+      composePath: string;
+    };
+
+    async function runRestore(options: {
+      dump: string | null;
+      knownStacks: (stacksRoot: string) => string[];
+    }): Promise<Run> {
+      const { spawnSync } = await vi.importActual<typeof ChildProcess>("node:child_process");
+      const root = await mkdtemp(path.join(os.tmpdir(), "homeio-restore-run-"));
+      const bin = path.join(root, "bin");
+      const callLog = path.join(root, "calls.log");
+      const restoreLog = path.join(root, "restore.log");
+      const archiveSource = path.join(root, "archive");
+      tempRoots.stacksRoot = path.join(root, "stacks");
+      serverEnvMock.STORE_APP_DATA_ROOT = path.join(tempRoots.dataRoot, "AppData");
+      const composePath = path.join(tempRoots.stacksRoot, "uptimekuma", "docker-compose.yml");
+
+      // Today's machine: a file the archive does not have, one stack Homeio
+      // runs under a project name its file does not carry, and one with no row.
+      await mkdir(path.join(tempRoots.dataRoot, "Documents"), { recursive: true });
+      await writeFile(path.join(tempRoots.dataRoot, "Documents", "today.txt"), "today");
+      await mkdir(path.join(tempRoots.dataRoot, "AppData", "memos"), { recursive: true });
+      await writeFile(path.join(tempRoots.dataRoot, "AppData", "memos", "today.db"), "today");
+      await mkdir(path.dirname(composePath), { recursive: true });
+      await writeFile(composePath, "name: uptimekuma\n");
+      await mkdir(path.join(tempRoots.stacksRoot, "unlisted"), { recursive: true });
+      await writeFile(path.join(tempRoots.stacksRoot, "unlisted", "docker-compose.yml"), "services: {}\n");
+
+      await mkdir(path.join(archiveSource, "db"), { recursive: true });
+      if (options.dump !== null) {
+        await writeFile(path.join(archiveSource, "db", "database.sql"), options.dump);
+      }
+      await mkdir(path.join(archiveSource, "data-root", "Documents"), { recursive: true });
+      await writeFile(path.join(archiveSource, "data-root", "Documents", "archived.txt"), "archived");
+      await mkdir(path.join(archiveSource, "data-root", "AppData", "memos"), { recursive: true });
+      await writeFile(path.join(archiveSource, "data-root", "AppData", "memos", "archived.db"), "archived");
+
+      const backupRoot = resolveManagedBackupRoot();
+      await mkdir(backupRoot, { recursive: true });
+      const id = `backup-run-${path.basename(root)}`;
+      const backupPath = path.join(backupRoot, `${id}.tar.gz`);
+      spawnSync("tar", ["-czf", backupPath, "-C", archiveSource, "db", "data-root"]);
+
+      const known = options.knownStacks(tempRoots.stacksRoot).join("\\n");
+      const stubs: Record<string, string> = {
+        // Every stub records its arguments, one call per line.
+        docker: `echo "docker $*" >> ${callLog}`,
+        systemctl: `echo "systemctl $*" >> ${callLog}`,
+        // A stub psql that answers the stack query, and fails any file that
+        // carries the word BROKEN the way a real one fails a syntax error.
+        psql: [
+          `echo "psql $*" >> ${callLog}`,
+          `for arg in "$@"; do case "$arg" in *"SELECT compose_path"*) printf '${known}\\n'; exit 0;; esac; done`,
+          `prev=""; for arg in "$@"; do if [ "$prev" = "-f" ] && grep -q BROKEN "$arg"; then echo "syntax error at or near BROKEN" >&2; exit 3; fi; prev="$arg"; done`,
+        ].join("\n"),
+        sleep: "exit 0",
+        date: "echo 2026-09-25T00:00:00+00:00",
+      };
+      await mkdir(bin, { recursive: true });
+      for (const [name, body] of Object.entries(stubs)) {
+        await writeFile(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+      }
+
+      const command = buildRestoreShellCommand({
+        id,
+        createdAt: "2026-09-24T22:18:11.000Z",
+        sizeBytes: 1,
+        appVersion: "2.0.90",
+        hostname: "home-node",
+        backupPath,
+        dbDumpIncluded: true,
+        dataRootIncluded: true,
+        stacksRootIncluded: false,
+        storeConfigIncluded: false,
+        status: "completed",
+      }, "restore-under-test")
+        .replace("/var/log/homeio-restore.log", restoreLog)
+        .replaceAll("/var/lib/homeio", path.join(root, "state"));
+
+      const result = spawnSync("bash", ["-c", command], {
+        // The unit loads DATABASE_URL from the .env.
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, DATABASE_URL: "postgres://postgres:postgres@localhost:5432/homeio" },
+        encoding: "utf8",
+      });
+      const calls = await readFile(callLog, "utf8").then((raw) => raw.trim().split("\n"), () => []);
+      // A failed restore leaves its extraction behind; do not leave it on the
+      // machine running the tests.
+      await rm(path.join("/var/tmp", `homeio-restore-${id}`), { recursive: true, force: true });
+
+      const outcome = await readFile(path.join(root, "state", "restore-status.json"), "utf8").then(
+        parseSystemRestoreOutcome,
+        () => null,
+      );
+
+      return {
+        status: result.status,
+        calls,
+        outcome,
+        dataRoot: tempRoots.dataRoot,
+        stacksRoot: tempRoots.stacksRoot,
+        composePath,
+      };
+    }
+
+    async function exists(file: string) {
+      return stat(file).then(() => true, () => false);
+    }
+
+    it("stops and restarts a stack under the project name Homeio runs it as", async () => {
+      const run = await runRestore({
+        dump: "CREATE TABLE t ();\n",
+        knownStacks: (stacksRoot) => [
+          `${path.join(stacksRoot, "uptimekuma", "docker-compose.yml")}|uptime-kuma`,
+        ],
+      });
+
+      expect(run.status).toBe(0);
+      const unlisted = path.join(run.stacksRoot, "unlisted", "docker-compose.yml");
+      const down = run.calls.indexOf(`docker compose -p uptime-kuma -f ${run.composePath} down`);
+      const up = run.calls.indexOf(`docker compose -p uptime-kuma -f ${run.composePath} up -d`);
+      expect(down).toBeGreaterThan(-1);
+      expect(up).toBeGreaterThan(down);
+      // A stack the database does not know keeps the file's own project name.
+      expect(run.calls).toContain(`docker compose -f ${unlisted} down`);
+      expect(run.calls).toContain(`docker compose -f ${unlisted} up -d`);
+      expect(run.calls.at(-1)).toBe("systemctl reboot");
+    });
+
+    it("refuses a dump that does not load before touching anything on disk", async () => {
+      const run = await runRestore({
+        dump: "CREATE TABLE t ();\nBROKEN half a statement\n",
+        knownStacks: () => [],
+      });
+
+      expect(run.status).not.toBe(0);
+      // Today's files are still there and the archive's never arrived.
+      expect(await exists(path.join(run.dataRoot, "Documents", "today.txt"))).toBe(true);
+      expect(await exists(path.join(run.dataRoot, "Documents", "archived.txt"))).toBe(false);
+      // The real load never ran, and the machine was not rebooted.
+      expect(run.calls.some((call) => call.includes("--single-transaction"))).toBe(false);
+      expect(run.calls).not.toContain("systemctl reboot");
+      // The recovery trap brought the service and the stacks back.
+      expect(run.calls).toContain("systemctl start home-server.service");
+      expect(run.calls.some((call) => call.endsWith("up -d"))).toBe(true);
+      // And it says so, in a form the server reads back after it restarts.
+      expect(run.outcome).toMatchObject({
+        restoreId: "restore-under-test",
+        status: "failed",
+        step: "rehearsing",
+        exitCode: 3,
+      });
+      expect(run.outcome?.message).toContain("Nothing was changed");
+    });
+
+    it("records an archive without a dump as failing before any change", async () => {
+      const run = await runRestore({ dump: null, knownStacks: () => [] });
+
+      expect(run.status).not.toBe(0);
+      expect(await exists(path.join(run.dataRoot, "Documents", "today.txt"))).toBe(true);
+      expect(run.outcome).toMatchObject({ status: "failed", step: "checking-dump" });
+      expect(run.outcome?.message).toContain("has no database dump");
+    });
+
+    it("replaces the files and loads the dump when it does load", async () => {
+      const run = await runRestore({ dump: "CREATE TABLE t ();\n", knownStacks: () => [] });
+
+      expect(run.status).toBe(0);
+      // App data is replaced by the archive's...
+      expect(await exists(path.join(run.dataRoot, "AppData", "memos", "today.db"))).toBe(false);
+      expect(await exists(path.join(run.dataRoot, "AppData", "memos", "archived.db"))).toBe(true);
+      // ...but the user's files are not in a system backup, so they stay; an older
+      // archive that still holds them adds its copies back beside them.
+      expect(await exists(path.join(run.dataRoot, "Documents", "today.txt"))).toBe(true);
+      expect(await exists(path.join(run.dataRoot, "Documents", "archived.txt"))).toBe(true);
+      // The rehearsal comes first and loads nothing; the real load comes after
+      // the files, as one transaction.
+      const rehearsal = run.calls.findIndex((call) => call.endsWith("rehearsal.sql"));
+      const load = run.calls.findIndex((call) => call.includes("--single-transaction"));
+      expect(rehearsal).toBeGreaterThan(-1);
+      expect(load).toBeGreaterThan(rehearsal);
+      expect(run.calls).toContain("systemctl reboot");
+      expect(run.outcome).toMatchObject({ status: "completed", step: "restarting-apps", exitCode: 0 });
+    });
   });
 
   it("skips copying an external stacks root when it does not exist", async () => {
@@ -460,5 +738,34 @@ describe("backup-service", () => {
 
     const tarArgs = tarInvocation?.[1] as string[];
     expect(tarArgs).not.toContain("stacks-root");
+  });
+});
+
+describe("listBackupsInDirectory", () => {
+  it("reads a carried disk's backups and looks for each archive beside its manifest", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "homeio-usb-backups-"));
+    try {
+      const manifest = {
+        id: "backup-2026-09-30T03-00-00Z",
+        createdAt: "2026-09-30T03:00:00.000Z",
+        sizeBytes: 42,
+        appVersion: "2.0.16",
+        hostname: "homeio",
+        backupPath: "/DATA/Backups/homeio/backup-2026-09-30T03-00-00Z.tar.gz",
+      };
+      await writeFile(path.join(directory, `${manifest.id}.manifest.json`), JSON.stringify(manifest));
+      await writeFile(path.join(directory, "evil.manifest.json"), JSON.stringify({ ...manifest, id: "../../etc/passwd" }));
+
+      const backups = await listBackupsInDirectory(directory);
+
+      expect(backups.map((backup) => backup.id)).toEqual([manifest.id]);
+      expect(backups[0].backupPath).toBe(path.join(directory, `${manifest.id}.tar.gz`));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("finds nothing in a folder that isn't there", async () => {
+    expect(await listBackupsInDirectory("/no/such/folder")).toEqual([]);
   });
 });

@@ -33,8 +33,28 @@ vi.mock("@/lib/server/modules/store/custom-apps", () => ({
 
 vi.mock("@/lib/server/modules/store/docker-client", () => ({}));
 
+// RestartCount per container, read by the deployment health check.
+const restartCount = vi.hoisted(() => ({ next: () => 0 }));
+vi.mock("@/lib/server/modules/docker/engine", () => ({
+  dockerCall: vi.fn(async () => ({ statusCode: 200, body: JSON.stringify({ RestartCount: restartCount.next() }) })),
+  dockerFailed: (response: { statusCode: number }) => response.statusCode >= 400,
+}));
+
+const containerLogs = vi.hoisted(() => ({ lines: [] as { timestamp: string; stream: "stderr"; message: string }[] }));
+vi.mock("@/lib/server/modules/docker/logs", () => ({
+  readDockerContainerLogs: vi.fn(async () => containerLogs.lines),
+}));
+
+vi.mock("@/lib/server/modules/onboarding/repository", () => ({
+  findOnboardingRow: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock("@/lib/server/modules/apps/service", () => ({
   invalidateInstalledAppsCache: vi.fn(),
+}));
+
+vi.mock("@/lib/server/modules/docker/stats", () => ({
+  listContainers: vi.fn(async () => []),
 }));
 
 vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
@@ -66,6 +86,7 @@ import {
 } from "@/lib/server/modules/docker/compose-runner";
 import { findCustomStoreTemplateByAppId } from "@/lib/server/modules/store/custom-apps";
 import { invalidateInstalledAppsCache } from "@/lib/server/modules/apps/service";
+import { listContainers } from "@/lib/server/modules/docker/stats";
 import {
   createStoreOperation,
   deleteInstalledStackByAppId,
@@ -137,6 +158,8 @@ describe("store operations", () => {
       primaryContainerName: "app",
       condition: { condition: "running", exitCode: null },
     });
+    restartCount.next = () => 0;
+    containerLogs.lines = [];
   });
 
   it("rejects a second active operation for the same app", async () => {
@@ -158,19 +181,23 @@ describe("store operations", () => {
     } satisfies Partial<StoreOperationError>);
   });
 
-  it("rejects new operations when the global concurrency cap is reached", async () => {
+  it("queues operations past the concurrency cap instead of refusing them", async () => {
     vi.mocked(createStoreOperation).mockResolvedValue(undefined);
 
-    await startStoreOperation({ appId: "one", action: "install" });
-    await startStoreOperation({ appId: "two", action: "install" });
-    await startStoreOperation({ appId: "three", action: "install" });
+    for (const appId of ["one", "two", "three", "four", "five", "six"]) {
+      await expect(startStoreOperation({ appId, action: "install" })).resolves.toHaveProperty("operationId");
+    }
+  });
 
-    await expect(
-      startStoreOperation({ appId: "four", action: "install" }),
-    ).rejects.toMatchObject({
-      code: "operation_limit_reached",
-      statusCode: 429,
-    } satisfies Partial<StoreOperationError>);
+  it("refuses once the waiting line is full", async () => {
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+
+    // Started together, so none has finished (and left the line) yet.
+    const results = await Promise.allSettled(
+      Array.from({ length: 21 }, (_, index) => startStoreOperation({ appId: `app-${index}`, action: "install" })),
+    );
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(20);
+    expect(results[20]).toMatchObject({ status: "rejected", reason: { code: "operation_limit_reached", statusCode: 429 } });
   });
 
   it("runs install flow and completes with progress updates", async () => {
@@ -573,12 +600,37 @@ describe("store operations", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("refuses to uninstall a container Homeio never deployed", async () => {
+    // The desktop lists foreign containers as `container:<id>`. There is no
+    // stack record behind one, and that used to be read as "already
+    // uninstalled": the operation reported success while the container kept
+    // running, so the UI said it was gone and it was not.
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+    vi.mocked(updateStoreOperation).mockResolvedValue(undefined);
+
+    const { operationId } = await startStoreOperation({
+      appId: "container:de8926a963f7",
+      action: "uninstall",
+    });
+
+    const latest = await waitForLatestEventType(operationId, "operation.failed");
+    expect(latest?.status).toBe("error");
+    expect(latest?.message).toMatch(/no record of/);
+    expect(deleteInstalledStackByAppId).not.toHaveBeenCalled();
+    expect(runComposeDown).not.toHaveBeenCalled();
+  });
+
   it("hard-deletes stack record on uninstall and removes data when requested", async () => {
+    const { composePath: twoFactorComposePath } = await writeCatalogComposeFile(
+      "store-uninstall-",
+      "services:\n  app:\n    image: 2fauth\n",
+    );
     vi.mocked(findInstalledStackByAppId).mockResolvedValue({
       appId: "2fauth",
       templateName: "2fauth",
       stackName: "big-bear-2fauth",
-      composePath: "/tmp/store/stacks/2fauth/docker-compose.yml",
+      composePath: twoFactorComposePath,
       status: "installed",
       webUiPort: 8000,
       env: {},
@@ -611,13 +663,13 @@ describe("store operations", () => {
     await done;
 
     expect(runComposeDown).toHaveBeenCalledWith({
-      composePath: "/tmp/store/stacks/2fauth/docker-compose.yml",
-      envPath: "/tmp/store/stacks/2fauth/.env",
+      composePath: twoFactorComposePath,
+      envPath: twoFactorComposePath.replace("docker-compose.yml", ".env"),
       stackName: "big-bear-2fauth",
       removeVolumes: true,
     });
     expect(cleanupComposeDataOnUninstall).toHaveBeenCalledWith({
-      composePath: "/tmp/store/stacks/2fauth/docker-compose.yml",
+      composePath: twoFactorComposePath,
       removeVolumes: true,
     });
     expect(deleteInstalledStackByAppId).toHaveBeenCalledWith("2fauth");
@@ -628,11 +680,15 @@ describe("store operations", () => {
   });
 
   it("always cleans up installed stack files during uninstall even when data deletion is disabled", async () => {
+    const { composePath: pingvinComposePath } = await writeCatalogComposeFile(
+      "store-uninstall-keep-data-",
+      "services:\n  app:\n    image: pingvin\n",
+    );
     vi.mocked(findInstalledStackByAppId).mockResolvedValue({
       appId: "pingvin-share",
       templateName: "pingvin-share",
       stackName: "pingvin-share",
-      composePath: "/var/lib/home-server/Apps/pingvin-share/docker-compose.yml",
+      composePath: pingvinComposePath,
       status: "installed",
       webUiPort: 3410,
       env: {},
@@ -665,13 +721,13 @@ describe("store operations", () => {
     await done;
 
     expect(runComposeDown).toHaveBeenCalledWith({
-      composePath: "/var/lib/home-server/Apps/pingvin-share/docker-compose.yml",
-      envPath: "/var/lib/home-server/Apps/pingvin-share/.env",
+      composePath: pingvinComposePath,
+      envPath: pingvinComposePath.replace("docker-compose.yml", ".env"),
       stackName: "pingvin-share",
       removeVolumes: false,
     });
     expect(cleanupComposeDataOnUninstall).toHaveBeenCalledWith({
-      composePath: "/var/lib/home-server/Apps/pingvin-share/docker-compose.yml",
+      composePath: pingvinComposePath,
       removeVolumes: false,
     });
     expect(deleteInstalledStackByAppId).toHaveBeenCalledWith("pingvin-share");
@@ -759,6 +815,70 @@ describe("store operations", () => {
     );
     expect(invalidateInstalledAppsCache).toHaveBeenCalledTimes(1);
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("puts the previous compose back when a redeployed app keeps restarting", async () => {
+    const stackDir = await mkdtemp(path.join(os.tmpdir(), "store-rollback-"));
+    const composePath = path.join(stackDir, "docker-compose.yml");
+    const envPath = path.join(stackDir, ".env");
+    const working = `services:\n  vaultwarden:\n    image: vaultwarden/server\n    ports:\n      - "8085:80"\n`;
+    await writeFile(composePath, working, "utf8");
+    await writeFile(envPath, "A=1\n", "utf8");
+
+    vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", name: "Vaultwarden", description: "", platform: "Docker",
+      note: "", categories: [], logoUrl: null, port: 8085, repositoryUrl: "", stackFile: "", composePath,
+      env: [], screenshots: [], image: "vaultwarden/server", volumes: [], scheme: "http", index: "/",
+      mainServiceName: "vaultwarden",
+    });
+    vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", stackName: "vaultwarden", composePath, status: "installed",
+      webUiPort: 8085, env: {}, installedAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z",
+    });
+    vi.mocked(findStackByWebUiPort).mockResolvedValue(null);
+    const hostService = { image: "vaultwarden/server", networkMode: "host" };
+    vi.mocked(parseComposeFile).mockReturnValue({ services: { vaultwarden: hostService } } as never);
+    vi.mocked(extractPrimaryServiceWithName).mockReturnValue({ name: "vaultwarden", service: hostService } as never);
+    vi.mocked(materializeInlineStackFiles).mockImplementation(async () => {
+      await writeFile(composePath, "services:\n  vaultwarden:\n    network_mode: host\n", "utf8");
+      await writeFile(envPath, "A=2\n", "utf8");
+      return { stackDir, composePath, envPath, stackName: "vaultwarden", webUiPort: 80 };
+    });
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+    vi.mocked(updateStackUpdateStatus).mockResolvedValue(undefined);
+    // compose up succeeds, but Docker keeps restarting the container (port taken).
+    vi.mocked(runComposeUp).mockResolvedValue(undefined);
+    let restarts = 0;
+    restartCount.next = () => restarts++;
+    containerLogs.lines = [
+      { timestamp: "", stream: "stderr", message: "[2026-12-06 10:00:01.123][rocket::launch][ERROR] Rocket failed to bind 0.0.0.0:80" },
+      { timestamp: "", stream: "stderr", message: "Error: listen tcp 0.0.0.0:80: bind: address already in use" },
+    ];
+
+    const failed = new Promise<void>((resolve) => {
+      vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
+        if (patch.status === "error") resolve();
+      });
+    });
+
+    await startStoreOperation({
+      appId: "vaultwarden",
+      action: "redeploy",
+      composeSource: "services:\n  vaultwarden:\n    image: vaultwarden/server\n    network_mode: host\n",
+      webUiPort: 80,
+    });
+    await failed;
+
+    expect(updateStoreOperation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ errorMessage: expect.stringMatching(/^Port 80 is already in use on this server/) }),
+    );
+    expect(await readFile(composePath, "utf8")).toBe(working);
+    expect(await readFile(envPath, "utf8")).toBe("A=1\n");
+    expect(runComposeUp).toHaveBeenLastCalledWith(expect.objectContaining({ composePath, envPath, stackName: "vaultwarden" }));
+    expect(upsertInstalledStack).not.toHaveBeenCalled();
+    await rm(stackDir, { recursive: true, force: true });
   });
 
   it("uses composeSource for install materialization and bypasses template env whitelist", async () => {
@@ -945,7 +1065,7 @@ describe("store operations", () => {
     );
   });
 
-  it("updates only service images and preserves other compose fields", async () => {
+  it("updates only the app's images, keeps its database and other compose fields", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "store-update-"));
     const composePath = path.join(tempDir, "docker-compose.yml");
     const storeComposePath = path.join(tempDir, "store-compose.yml");
@@ -1037,7 +1157,8 @@ describe("store operations", () => {
     };
 
     expect(parsed.services.app.image).toBe("ghcr.io/example/app:v2");
-    expect(parsed.services.redis.image).toBe("redis:7");
+    // Redis 7 and Postgres 17 cannot be undone: their data files change for good.
+    expect(parsed.services.redis.image).toBe("redis:6");
     expect(parsed.services.app.environment).toEqual({
       TZ: "UTC",
       APP_URL: "http://localhost:3100",
@@ -1247,6 +1368,8 @@ describe("store operations", () => {
     vi.mocked(runComposeUp).mockResolvedValue();
     vi.mocked(getComposeRuntimeInfo).mockResolvedValue({
       status: "running",
+      lifecycleStatus: "running",
+      containerNames: ["example"],
       primaryContainerName: "example",
       condition: { condition: "running", exitCode: null },
     });
@@ -1530,5 +1653,108 @@ describe("store operations", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_200));
 
     expect(getLatestStoreOperationEvent(operationId)).toBeNull();
+  });
+});
+
+describe("uninstalling an app whose files are gone (D-8)", () => {
+  const MISSING = "/nonexistent/stacks/ghost/docker-compose.yml";
+
+  function ghostStack() {
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue({
+      appId: "ghost",
+      templateName: "ghost",
+      stackName: "ghost",
+      composePath: MISSING,
+      status: "installed",
+      webUiPort: 8080,
+      env: {},
+      installedAt: "2026-03-07T00:00:00.000Z",
+      updatedAt: "2026-03-07T00:00:00.000Z",
+    });
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+  }
+
+  function settled() {
+    let done = false;
+    // `errorMessage`, not `message` — the field the operation record actually
+    // carries, and the one the UI renders. Asserting the wrong one is how a
+    // probe reports "no message" about a message that is there.
+    return new Promise<{ status?: string; errorMessage?: string | null }>((resolve) => {
+      vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
+        if (!done && (patch.status === "success" || patch.status === "error")) {
+          done = true;
+          resolve(patch as { status?: string; errorMessage?: string | null });
+        }
+      });
+    });
+  }
+
+  it("removes the record when nothing is left on disk or in Docker", async () => {
+    // Before this, `docker compose down` could not run without its file, so the
+    // uninstall errored — and the delete route refuses a definition whose stack
+    // still reads "installed". The app could be neither uninstalled nor
+    // forgotten. A database restored ahead of its stack directories lands here.
+    ghostStack();
+    vi.mocked(listContainers).mockResolvedValue([]);
+    const outcome = settled();
+
+    await startStoreOperation({ appId: "ghost", action: "uninstall" });
+
+    expect((await outcome).status).toBe("success");
+    expect(deleteInstalledStackByAppId).toHaveBeenCalledWith("ghost");
+    expect(runComposeDown).not.toHaveBeenCalled();
+  });
+
+  it("still refuses when the containers are up, and names them", async () => {
+    // Dropping the record here would leave containers running with nothing in
+    // Homeio naming them — the state the "no record of" guard exists to avoid.
+    ghostStack();
+    vi.mocked(listContainers).mockResolvedValue([
+      {
+        Id: "abc123def456",
+        Names: ["/ghost-web-1"],
+        State: "running",
+        Status: "Up 2 days",
+        Labels: { "com.docker.compose.project": "ghost" },
+      },
+    ]);
+    const outcome = settled();
+
+    await startStoreOperation({ appId: "ghost", action: "uninstall" });
+
+    const patch = await outcome;
+    expect(patch.status).toBe("error");
+    expect(patch.errorMessage).toMatch(/ghost-web-1/);
+    expect(deleteInstalledStackByAppId).not.toHaveBeenCalled();
+  });
+
+  it("refuses rather than guessing when Docker does not answer", async () => {
+    ghostStack();
+    vi.mocked(listContainers).mockRejectedValue(new Error("docker socket gone"));
+    const outcome = settled();
+
+    await startStoreOperation({ appId: "ghost", action: "uninstall" });
+
+    expect((await outcome).status).toBe("error");
+    expect(deleteInstalledStackByAppId).not.toHaveBeenCalled();
+  });
+
+  it("ignores containers belonging to another stack", async () => {
+    ghostStack();
+    vi.mocked(listContainers).mockResolvedValue([
+      {
+        Id: "other",
+        Names: ["/jellyfin-1"],
+        State: "running",
+        Status: "Up 1 day",
+        Labels: { "com.docker.compose.project": "jellyfin" },
+      },
+    ]);
+    const outcome = settled();
+
+    await startStoreOperation({ appId: "ghost", action: "uninstall" });
+
+    expect((await outcome).status).toBe("success");
+    expect(deleteInstalledStackByAppId).toHaveBeenCalledWith("ghost");
   });
 });

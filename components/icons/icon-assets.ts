@@ -1,19 +1,102 @@
 // Maps semantic keys → Kora icon theme paths under /public/kora/.
 // SVGs are mostly in scalable/; action icons keep their Kora size folder.
 
-const K_ACTIONS_16 = "/kora/actions/16";
 const K_APPS  = "/kora/apps/scalable";
 const K_PLACES = "/kora/places/scalable";
 const K_MIME  = "/kora/mimetypes/scalable";
 const K_DEV   = "/kora/devices/scalable";
 
+// House-style icons from the redesign canvas: a 64px squircle in one solid
+// colour with a white glyph. Folder, file-type and device icons still come from
+// Kora until the Files screens are redrawn.
+const HOMEIO = "/icons/homeio";
+
+export const HOMEIO_ICONS = {
+  files: `${HOMEIO}/files.svg`,
+  terminal: `${HOMEIO}/terminal.svg`,
+  machines: `${HOMEIO}/machines.svg`,
+  monitor: `${HOMEIO}/monitor.svg`,
+  "app-store": `${HOMEIO}/app-store.svg`,
+  settings: `${HOMEIO}/settings.svg`,
+  containers: `${HOMEIO}/containers.svg`,
+  apps: `${HOMEIO}/apps.svg`,
+  storage: `${HOMEIO}/storage.svg`,
+  system: `${HOMEIO}/system.svg`,
+  backup: `${HOMEIO}/backup.svg`,
+  "backup-code": `${HOMEIO}/backup-code.svg`,
+  network: `${HOMEIO}/network.svg`,
+  tailscale: `${HOMEIO}/tailscale.svg`,
+  "public-access": `${HOMEIO}/public-access.svg`,
+  "auto-heal": `${HOMEIO}/auto-heal.svg`,
+  firewall: `${HOMEIO}/firewall.svg`,
+  "do-not-disturb": `${HOMEIO}/do-not-disturb.svg`,
+  /** The server itself: a 2-bay box with the house logo. */
+  "homeio-box": `${HOMEIO}/homeio-box.svg`,
+  "power-off": `${HOMEIO}/power-off.svg`,
+  update: `${HOMEIO}/update.svg`,
+  // Files places and devices.
+  "folder-data": `${HOMEIO}/folder-data.svg`,
+  "folder-media": `${HOMEIO}/folder-media.svg`,
+  "folder-pictures": `${HOMEIO}/folder-pictures.svg`,
+  "folder-documents": `${HOMEIO}/folder-documents.svg`,
+  "folder-downloads": `${HOMEIO}/folder-downloads.svg`,
+  "folder-backups": `${HOMEIO}/folder-backups.svg`,
+  trash: `${HOMEIO}/trash.svg`,
+  "google-drive": `${HOMEIO}/google-drive.svg`,
+  "data-disk": `${HOMEIO}/data-disk.svg`,
+  nas: `${HOMEIO}/nas.svg`,
+  "usb-drive": `${HOMEIO}/usb-drive.svg`,
+  "add-share": `${HOMEIO}/add-share.svg`,
+  "cloud-on-demand": `${HOMEIO}/cloud-on-demand.svg`,
+  "secret-key": `${HOMEIO}/secret-key.svg`,
+  // App Store categories. Media, Files, Home, Networking, Security and
+  // Developer are the canvas's; the others are drawn the same way.
+  "category-media": `${HOMEIO}/category-media.svg`,
+  "category-files": `${HOMEIO}/category-files.svg`,
+  "category-home": `${HOMEIO}/category-home.svg`,
+  "category-networking": `${HOMEIO}/category-networking.svg`,
+  "category-security": `${HOMEIO}/category-security.svg`,
+  "category-developer": `${HOMEIO}/category-developer.svg`,
+  "category-productivity": `${HOMEIO}/category-productivity.svg`,
+  "category-ai": `${HOMEIO}/category-ai.svg`,
+  "category-finance": `${HOMEIO}/category-finance.svg`,
+  "category-social": `${HOMEIO}/category-social.svg`,
+  // Monitor charts and disks.
+  "metric-cpu": `${HOMEIO}/metric-cpu.svg`,
+  "metric-memory": `${HOMEIO}/metric-memory.svg`,
+  "metric-temperature": `${HOMEIO}/metric-temperature.svg`,
+  "disk-nvme": `${HOMEIO}/disk-nvme.svg`,
+  // Settings sections and their rows.
+  "settings-general": `${HOMEIO}/settings-general.svg`,
+  appearance: `${HOMEIO}/appearance.svg`,
+  integrations: `${HOMEIO}/integrations.svg`,
+  "scheduled-tasks": `${HOMEIO}/scheduled-tasks.svg`,
+  users: `${HOMEIO}/users.svg`,
+  advanced: `${HOMEIO}/advanced.svg`,
+  language: `${HOMEIO}/language.svg`,
+  clock: `${HOMEIO}/clock.svg`,
+  heart: `${HOMEIO}/heart.svg`,
+  bug: `${HOMEIO}/bug.svg`,
+  phone: `${HOMEIO}/phone.svg`,
+  mail: `${HOMEIO}/mail.svg`,
+  webhook: `${HOMEIO}/webhook.svg`,
+  router: `${HOMEIO}/router.svg`,
+  battery: `${HOMEIO}/battery.svg`,
+  "terminal-tool": `${HOMEIO}/terminal-tool.svg`,
+  logs: `${HOMEIO}/logs.svg`,
+  "shared-folder": `${HOMEIO}/shared-folder.svg`,
+  hdd: `${HOMEIO}/hdd.svg`,
+} as const;
+
+export type HomeioIconName = keyof typeof HOMEIO_ICONS;
+
 export const APP_ICONS: Record<string, string> = {
-  apps:        `${K_ACTIONS_16}/homerun.svg`,
-  terminal:    `${K_APPS}/org.gnome.Terminal.svg`,
-  files:       `${K_APPS}/org.gnome.Nautilus.svg`,
-  monitor:     `${K_APPS}/org.gnome.SystemMonitor.svg`,
-  "app-store": `${K_APPS}/org.gnome.Software.svg`,
-  settings:    `${K_APPS}/org.gnome.Settings.svg`,
+  apps: HOMEIO_ICONS.apps,
+  terminal: HOMEIO_ICONS.terminal,
+  files: HOMEIO_ICONS.files,
+  monitor: HOMEIO_ICONS.monitor,
+  "app-store": HOMEIO_ICONS["app-store"],
+  settings: HOMEIO_ICONS.settings,
 };
 
 // badge type (from file-icons.tsx FOLDER_BADGE_MAP) → Kora places icon

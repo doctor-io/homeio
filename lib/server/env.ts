@@ -43,6 +43,20 @@ const envSchema = z.object({
     .min(5_000)
     .default(6 * 60 * 60_000), // 6 hours
   STORE_MAX_CONCURRENT_OPERATIONS: z.coerce.number().int().min(1).max(20).default(3),
+  // Compose imports are fetched by the server, so a URL from the UI could
+  // otherwise reach anything the host can reach. Private ranges are blocked
+  // unless an operator deliberately opts in to LAN sources.
+  STORE_IMPORT_ALLOW_PRIVATE_HOSTS: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
+  STORE_IMPORT_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1_024)
+    .max(50_000_000)
+    .default(5_000_000),
+  STORE_IMPORT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(10_000),
   STORE_STACKS_ROOT: z.string().optional(),
   STORE_APP_DATA_ROOT: z.string().optional(),
   FILES_ROOT: z.string().optional(),
@@ -85,6 +99,17 @@ const envSchema = z.object({
   FILES_NETWORK_MOUNT_UID: z.coerce.number().int().min(0).optional(),
   FILES_NETWORK_MOUNT_GID: z.coerce.number().int().min(0).optional(),
   DOCKER_SOCKET_PATH: z.string().default("/var/run/docker.sock"),
+  // Auto-heal watches container events and can restart apps. Off by default,
+  // and this flag is the kill switch when a policy misbehaves in the field.
+  // Module specifier for an optional extensions bundle, loaded at boot. Unset
+  // on a stock install, which is why the core never looks for one.
+  HOMEIO_EXTENSIONS_ENTRY: z.string().min(1).optional(),
+  HOMEIO_AUTOHEAL: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
+  // Fallback cadence when the Docker event stream is unavailable.
+  AUTOHEAL_POLL_INTERVAL_MS: z.coerce.number().int().min(5_000).max(300_000).default(30_000),
   DOCKER_COMPOSE_TIMEOUT_MS: z.coerce
     .number()
     .int()

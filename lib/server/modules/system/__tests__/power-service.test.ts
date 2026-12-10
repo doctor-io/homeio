@@ -86,6 +86,9 @@ describe("power-service", () => {
         "-lc",
         "sleep 2; systemctl reboot",
       ]),
+      // The platform wrapper always passes options — a timeout above all, so
+      // a command with no ceiling cannot hang a request.
+      expect.any(Object),
       expect.any(Function),
     );
   });
@@ -96,6 +99,9 @@ describe("power-service", () => {
     expect(execFileMock).toHaveBeenCalledWith(
       "systemd-run",
       expect.arrayContaining(["bash", "-lc", "sleep 2; systemctl poweroff"]),
+      // The platform wrapper always passes options — a timeout above all, so
+      // a command with no ceiling cannot hang a request.
+      expect.any(Object),
       expect.any(Function),
     );
   });
@@ -108,6 +114,9 @@ describe("power-service", () => {
     expect(execFileMock).toHaveBeenCalledWith(
       "which",
       ["npm"],
+      // The platform wrapper always passes options — a timeout above all, so
+      // a command with no ceiling cannot hang a request.
+      expect.any(Object),
       expect.any(Function),
     );
 
@@ -137,6 +146,9 @@ describe("power-service", () => {
     expect(envMap.DATABASE_URL).toBe(serverEnvMock.DATABASE_URL);
     expect(envMap.HOMEIO_RESET_DATA_ROOT).toBe("/DATA");
     expect(envMap.HOMEIO_RESET_STACKS_ROOT).toBe("/DATA/Apps");
+    // The store registry sits outside the data root on a real install, so a
+    // reset that only wiped /DATA left every catalog the user had added.
+    expect(envMap.HOMEIO_RESET_STORE_CONFIG_ROOT).toBe("/DATA/AppStore");
     expect(envMap.HOMEIO_RESET_WORKDIR).toBeTruthy();
     expect(envMap.HOMEIO_RESET_NPM_BIN).toBeTruthy();
 

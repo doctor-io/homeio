@@ -4,6 +4,7 @@ import { parse } from "node:url";
 import compression from "compression";
 import { closeServerGracefully } from "./lib/server/http/graceful-shutdown";
 import { LISTEN_BACKLOG, configureUpstreamKeepAlive } from "./lib/server/http/keep-alive";
+import { CLIENT_IP_HEADER, resolveClientIp } from "./lib/server/modules/auth/client-ip";
 
 const dev = process.env.NODE_ENV !== "production";
 const hostname =
@@ -50,6 +51,19 @@ async function applyCompression(
   });
 }
 
+function joinHeader(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value.join(", ") : value;
+}
+
+/** Overwrites any value the client sent; see client-ip.ts. */
+function stampClientIp(req: IncomingMessage) {
+  req.headers[CLIENT_IP_HEADER] = resolveClientIp({
+    peer: req.socket.remoteAddress,
+    forwardedFor: joinHeader(req.headers["x-forwarded-for"]),
+    cfConnectingIp: joinHeader(req.headers["cf-connecting-ip"]),
+  });
+}
+
 process.on("uncaughtException", (error) => {
   console.error("Uncaught exception:", error);
   process.exit(1);
@@ -68,9 +82,16 @@ async function main() {
       console.warn("⚠ Files root initialization warning:", message);
     });
 
+  // Apps published with a sign-in or a rate limit reach Homeio first; see app-gate.ts.
+  const gate = await import("./lib/server/modules/integrations/app-gate");
+  const { resolveAppHost } = await import("./lib/server/modules/integrations/cloudflare-tunnel-exposure");
+
   const shutdownHooks: Array<() => Promise<unknown> | unknown> = [];
   const server = createServer(async (req, res) => {
     try {
+      stampClientIp(req);
+      // Before compression: the app's responses pass through untouched.
+      if (await gate.handleAppGateRequest(req, res, resolveAppHost())) return;
       await applyCompression(req, res);
       const parsedUrl = parse(req.url || "", true);
       await handle(req, res, parsedUrl);
@@ -81,6 +102,13 @@ async function main() {
     }
   });
   configureUpstreamKeepAlive(server);
+  // Registered first so every other upgrade listener sees the stamped header.
+  server.on("upgrade", stampClientIp);
+  server.on("upgrade", (req, socket, head) => gate.handleAppGateUpgrade(req, socket, head, resolveAppHost()));
+
+  void import("./lib/server/modules/machines/console-socket").then((module) => module.initializeMachineConsole(server));
+  // Machines that came back with a restore are defined again here, once libvirt answers.
+  void import("./lib/server/modules/machines/backup").then((module) => module.adoptRestoredMachines()).catch(() => undefined);
 
   // Initialize WebSocket server for terminal (optional feature).
   // This gracefully fails if node-pty is not available.

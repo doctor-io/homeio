@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import dbus from "dbus-next";
 import {
+  ADDRESS_ROLLBACK_SECONDS,
+  DBUS_ACTIVE_CONNECTION_IFACE,
+  DBUS_IP4_CONFIG_IFACE,
   CONNECT_RATE_LIMIT_PER_MINUTE,
   DBUS_ACCESS_POINT_IFACE,
   DBUS_DEVICE_IFACE,
@@ -69,6 +72,36 @@ function resolveInterfaceIpv4(iface) {
     (entry) => entry.family === "IPv4" || entry.family === 4,
   );
   return ipv4?.address ?? null;
+}
+
+
+/** "192.168.1.1" → NetworkManager's uint32 (address bytes in network order, read as host little-endian). */
+function ipv4ToNmUint(ip) {
+  return Buffer.from(ip.split(".").map(Number)).readUInt32LE(0);
+}
+
+function nmUintToIpv4(value) {
+  const buffer = Buffer.alloc(4);
+  buffer.writeUInt32LE(Number(value) >>> 0, 0);
+  return [...buffer].join(".");
+}
+
+/**
+ * The connection's settings with ipv4 set to a fixed address, or back to the
+ * router (DHCP) when `fixed` is null. Everything else is kept as it was.
+ */
+function withIpv4(settings, fixed) {
+  const ipv4 = { ...(settings.ipv4 ?? {}) };
+  for (const key of ["addresses", "address-data", "gateway", "dns", "dns-data"]) delete ipv4[key];
+  if (fixed) {
+    ipv4.method = new Variant("s", "manual");
+    ipv4["address-data"] = new Variant("aa{sv}", [{ address: new Variant("s", fixed.address), prefix: new Variant("u", fixed.prefix) }]);
+    ipv4.gateway = new Variant("s", fixed.gateway);
+    ipv4.dns = new Variant("au", fixed.dns.map(ipv4ToNmUint));
+  } else {
+    ipv4.method = new Variant("s", "auto");
+  }
+  return { ...settings, ipv4 };
 }
 
 function createNetworkService({ log }) {
@@ -461,6 +494,86 @@ function createNetworkService({ log }) {
     return getNetworkStatus();
   }
 
+
+  /** The device carrying traffic (Wi-Fi first, as getNetworkStatus decides) and its saved connection. */
+  async function getActiveConnection() {
+    const status = await getNetworkStatus();
+    if (!status.connected || !status.iface) {
+      throw new HelperServiceError("No active network connection", { code: "invalid_request", statusCode: 409 });
+    }
+    const { nm } = await getNmRoot();
+    for (const path of await withTimeout(nm.GetDevices())) {
+      const object = await getProxyObject(path);
+      const props = object.getInterface(DBUS_PROPS_IFACE);
+      if (String(await getProperty(props, DBUS_DEVICE_IFACE, "Interface")) !== status.iface) continue;
+      const activePath = String(await getProperty(props, DBUS_DEVICE_IFACE, "ActiveConnection"));
+      const active = (await getProxyObject(activePath)).getInterface(DBUS_PROPS_IFACE);
+      const connectionPath = String(await getProperty(active, DBUS_ACTIVE_CONNECTION_IFACE, "Connection"));
+      const connection = (await getProxyObject(connectionPath)).getInterface(DBUS_SETTINGS_CONNECTION_IFACE);
+      return { nm, status, devicePath: path, props, connectionPath, connection };
+    }
+    throw new HelperServiceError("The active device went away", { code: "internal_error", statusCode: 500 });
+  }
+
+  /** What Settings › Network shows: how the address is set, and the router and DNS in use. */
+  async function getIpv4Config() {
+    const { status, props, connection } = await getActiveConnection();
+    const settings = await withTimeout(connection.GetSettings());
+    const method = String(dbusVariantValue(settings.ipv4?.method) ?? "auto");
+    let gateway = null;
+    let prefix = null;
+    let dns = [];
+    const ip4Path = String(await getProperty(props, DBUS_DEVICE_IFACE, "Ip4Config"));
+    if (ip4Path && ip4Path !== "/") {
+      const ip4 = (await getProxyObject(ip4Path)).getInterface(DBUS_PROPS_IFACE);
+      gateway = String((await getProperty(ip4, DBUS_IP4_CONFIG_IFACE, "Gateway")) ?? "") || null;
+      const addresses = (await getProperty(ip4, DBUS_IP4_CONFIG_IFACE, "AddressData")) ?? [];
+      const first = addresses.find((entry) => dbusVariantValue(entry.address) === status.ipv4) ?? addresses[0];
+      prefix = first ? Number(dbusVariantValue(first.prefix)) : null;
+      const nameservers = (await getProperty(ip4, DBUS_IP4_CONFIG_IFACE, "Nameservers").catch(() => [])) ?? [];
+      dns = nameservers.map(nmUintToIpv4);
+    }
+    return { iface: status.iface, method: method === "manual" ? "manual" : "auto", address: status.ipv4, prefix, gateway, dns };
+  }
+
+  /**
+   * Change how the address is set, under a NetworkManager checkpoint: if
+   * nothing confirms within ADDRESS_ROLLBACK_SECONDS, NetworkManager puts the
+   * old settings back on its own, so a mistake never leaves the server
+   * unreachable. Returns the checkpoint to confirm.
+   */
+  async function setIpv4({ fixed }) {
+    const { nm, devicePath, connectionPath, connection } = await getActiveConnection();
+    const checkpoint = String(await withTimeout(nm.CheckpointCreate([devicePath], ADDRESS_ROLLBACK_SECONDS, 0)));
+    try {
+      const settings = await withTimeout(connection.GetSettings());
+      // GetSettings leaves secrets out, and Update would drop a Wi-Fi password without them.
+      if (settings["802-11-wireless-security"]) {
+        const secrets = await withTimeout(connection.GetSecrets("802-11-wireless-security")).catch(() => null);
+        if (secrets?.["802-11-wireless-security"]) {
+          settings["802-11-wireless-security"] = { ...settings["802-11-wireless-security"], ...secrets["802-11-wireless-security"] };
+        }
+      }
+      await withTimeout(connection.Update(withIpv4(settings, fixed)));
+      await withTimeout(nm.ActivateConnection(connectionPath, devicePath, "/"), 15_000);
+    } catch (error) {
+      // Undo now rather than in two minutes.
+      await nm.CheckpointRollback(checkpoint).catch(() => undefined);
+      throw new HelperServiceError("NetworkManager refused the change", { code: "internal_error", statusCode: 500, cause: error });
+    }
+    return { checkpoint, rollbackSeconds: ADDRESS_ROLLBACK_SECONDS };
+  }
+
+  /** The browser reached the server again: keep the change. */
+  async function confirmIpv4({ checkpoint }) {
+    if (typeof checkpoint !== "string" || !checkpoint.startsWith("/org/freedesktop/NetworkManager/Checkpoint/")) {
+      throw new HelperServiceError("Not a checkpoint", { code: "invalid_request", statusCode: 400 });
+    }
+    const { nm } = await getNmRoot();
+    await withTimeout(nm.CheckpointDestroy(checkpoint));
+    return getIpv4Config();
+  }
+
   async function emitConnectionChangedEvent(broadcastEvent) {
     try {
       const status = await getNetworkStatus();
@@ -536,11 +649,14 @@ function createNetworkService({ log }) {
 
   return {
     attachDbusEventBridge,
+    confirmIpv4,
     connectNetwork,
     disconnectNetwork,
+    getIpv4Config,
     getNetworkStatus,
     scanNetworks,
+    setIpv4,
   };
 }
 
-export { createNetworkService, decodeSsid };
+export { createNetworkService, decodeSsid, ipv4ToNmUint, nmUintToIpv4, withIpv4 };

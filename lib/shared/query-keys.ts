@@ -1,4 +1,6 @@
 export const queryKeys = {
+  appearanceSettings: ["settings", "appearance"] as const,
+  desktopLinks: ["settings", "desktop-links"] as const,
   systemMetrics: ["system", "metrics"] as const,
   systemMetricsHistory: (range: string) => ["system", "metrics", "history", range] as const,
   systemPreferences: ["system", "preferences"] as const,
@@ -26,6 +28,7 @@ export const queryKeys = {
   fileContent: (filePath: string) => ["files", "content", filePath] as const,
   networkShares: ["files", "network", "shares"] as const,
   localFolderShares: ["files", "shared", "folders"] as const,
+  trashSummary: ["files", "trash", "summary"] as const,
   trashEntries: (filePath: string) => ["files", "trash", "entries", filePath] as const,
   filesSearch: (query: string, basePath: string, includeHidden: boolean) =>
     ["files", "search", query, basePath, includeHidden] as const,
@@ -38,6 +41,7 @@ export const queryKeys = {
   logs: (source: "homeio" | "system" | "docker") =>
     ["logs", source] as const,
   notifications: ["notifications"] as const,
+  doNotDisturb: ["notifications", "do-not-disturb"] as const,
   scheduledTasks: ["scheduled-tasks"] as const,
   taskExecutions: (taskId: string) => ["scheduled-tasks", taskId, "executions"] as const,
   googleOAuthConfig: ["google-oauth", "config"] as const,
@@ -51,6 +55,7 @@ export const queryKeys = {
     ["google-drive", "browse", connectionId, folderId] as const,
   usbDrives: ["files", "usb"] as const,
   disks: ["system", "disks"] as const,
+  hostProcesses: ["system", "processes"] as const,
   serverInfo: ["system", "info"] as const,
   telemetrySettings: ["settings", "telemetry"] as const,
   githubStars: ["about", "github-stars"] as const,

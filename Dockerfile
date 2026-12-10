@@ -6,6 +6,30 @@ COPY package.json package-lock.json ./
 COPY packages/server-only/package.json packages/server-only/
 RUN npm ci --ignore-scripts
 
+# ─── Stage 1b: prod-deps ──────────────────────────────────────────────────────
+# The same install without the dev tree. The builder needs TypeScript, Vite and
+# the rest; the runner needs none of it, and shipping it means shipping the
+# esbuild binaries that drizzle-kit and vitest carry — the largest single source
+# of vulnerabilities in the published image, for code that never runs.
+FROM node:22-alpine AS prod-deps
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+COPY packages/server-only/package.json packages/server-only/
+RUN npm ci --omit=dev --ignore-scripts
+
+# ─── Stage 1c: pty ────────────────────────────────────────────────────────────
+# The terminal's native module. @lydell/node-pty only ships glibc builds, which
+# cannot load on Alpine's musl (and segfault under gcompat), so the built-in
+# terminal never worked in this image. Upstream node-pty, compiled here against
+# musl, is the same N-API module and drops in where the fork looks for it.
+FROM node:22-alpine AS pty
+WORKDIR /pty
+RUN apk add --no-cache python3 make g++ linux-headers && \
+    npm init -y >/dev/null && \
+    npm install --no-audit --no-fund --save-exact node-pty@1.1.0 && \
+    cp node_modules/node-pty/build/Release/pty.node /pty/pty.node
+
 # ─── Stage 2: builder ─────────────────────────────────────────────────────────
 FROM node:22-alpine AS builder
 WORKDIR /app
@@ -32,8 +56,24 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # docker-cli / docker-cli-compose: the app shells out to `docker compose` to
 # install and run every app. lsblk: the Monitor's Disks tab lists the host's
 # disks with it (read-only in Docker).
-RUN apk add --no-cache git unzip docker-cli docker-cli-compose lsblk && \
+#
+# `apk upgrade` comes first because the node:22-alpine tag is rebuilt less often
+# than Alpine ships security fixes: a freshly pulled base still carries the
+# openssl libraries at the version that was current when the tag was built.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache git zip unzip docker-cli docker-cli-compose lsblk && \
     mkdir -p /DATA
+
+# Nothing here runs npm: the entrypoint execs node directly, and the one feature
+# that resolves `which npm` — factory reset — needs scripts/, which this image
+# does not carry. The npm that ships in the base image brings its own bundled
+# dependency tree (pacote, sigstore, tar, ip-address), so leaving it in place
+# means shipping vulnerabilities for a tool the container never invokes.
+RUN rm -rf /usr/local/lib/node_modules/npm \
+           /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm \
+           /usr/local/bin/npx \
+           /usr/local/bin/corepack
 
 # Next.js standalone output
 COPY --from=builder /app/.next/standalone ./
@@ -46,12 +86,19 @@ COPY --from=builder /app/dist-server ./dist-server
 # dbus-helper sidecar
 COPY --from=builder /app/services/dbus-helper ./services/dbus-helper
 
-# node_modules needed for drizzle-kit push at runtime (migrations)
-COPY --from=deps /app/node_modules ./node_modules
+# Runtime dependencies only — the server entry and the migrator resolve
+# drizzle-orm, pg, ws and the rest from here.
+COPY --from=prod-deps /app/node_modules ./node_modules
 
-# Drizzle config + schema for migrations
-COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
-COPY --from=builder /app/lib/server/db/schema.ts ./lib/server/db/schema.ts
+# The musl build of the terminal module, where @lydell/node-pty-linux-<arch>
+# looks first (build/Release), whichever architecture this image is built for.
+COPY --from=pty /pty/pty.node /tmp/pty.node
+RUN for dir in node_modules/@lydell/node-pty-linux-*; do \
+      mkdir -p "$dir/build/Release" && cp /tmp/pty.node "$dir/build/Release/pty.node"; \
+    done && rm /tmp/pty.node
+
+# Versioned migrations, applied by dist-server/scripts/db-migrate.js at start-up
+COPY --from=builder /app/drizzle ./drizzle
 
 # Entrypoint
 COPY docker-entrypoint.sh ./docker-entrypoint.sh

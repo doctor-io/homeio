@@ -158,6 +158,8 @@ export function useStoreOperation(operationId: string | null) {
             queryClient.invalidateQueries({
               queryKey: queryKeys.storeOperation(operationId),
             }),
+            // A finished takeover moves a container out of "not deployed by Homeio".
+            queryClient.invalidateQueries({ queryKey: ["docker", "unmanaged-containers"] }),
           ]);
         }
       },

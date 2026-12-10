@@ -2,12 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES,
   DESKTOP_PREFERENCES_STORAGE_KEY,
+  browserTimeFormat,
   defaultTimeFormatForLanguage,
   readDesktopPreferences,
   writeDesktopPreferences,
 } from "@/lib/desktop/preferences";
 
 describe("desktop preferences", () => {
+  it("keeps pinned apps as unique strings, empty for older storage", () => {
+    const storageWith = (value: unknown) =>
+      ({ getItem: () => JSON.stringify({ language: "en-US", ...(value === undefined ? {} : { pinnedApps: value }) }) }) as unknown as Storage;
+
+    expect(readDesktopPreferences(storageWith(undefined)).pinnedApps).toEqual([]);
+    expect(readDesktopPreferences(storageWith(["jellyfin", 3, "immich", "jellyfin"])).pinnedApps).toEqual(["jellyfin", "immich"]);
+  });
+
   it("falls back to default notification preferences when older storage is missing them", () => {
     const storage = {
       getItem(key: string) {
@@ -40,6 +49,11 @@ describe("desktop preferences", () => {
     expect(readDesktopPreferences(storage).timeFormat).toBe(
       defaultTimeFormatForLanguage("de-DE"),
     );
+  });
+
+  it("follows the browser's clock on a first visit", () => {
+    const storage = { getItem: () => null } as unknown as Storage;
+    expect(readDesktopPreferences(storage).timeFormat).toBe(browserTimeFormat());
   });
 
   it("writes notification preferences", () => {

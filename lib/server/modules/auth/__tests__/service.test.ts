@@ -7,6 +7,7 @@ vi.mock("@/lib/server/modules/auth/repository", () => ({
   findSessionWithUser: vi.fn(),
   findUserByUsername: vi.fn(),
   findUserWithTotpByUsername: vi.fn(),
+  setSessionLocked: vi.fn(),
 }));
 
 vi.mock("@/lib/server/modules/auth/password", () => ({
@@ -38,6 +39,7 @@ import {
   createUser,
   deleteSessionById,
   findSessionWithUser,
+  setSessionLocked,
   findUserByUsername,
   findUserWithTotpByUsername,
 } from "@/lib/server/modules/auth/repository";
@@ -54,6 +56,7 @@ import {
   logoutSession,
   registerUser,
   verifyUnlockPassword,
+  lockSession,
 } from "@/lib/server/modules/auth/service";
 
 describe("auth service", () => {
@@ -94,6 +97,7 @@ describe("auth service", () => {
       totpEnabled: false,
       totpBackupCodes: null,
       totpEnrolledAt: null,
+      tourSeenAt: null,
     });
     vi.mocked(verifyPassword).mockResolvedValueOnce(true);
     vi.mocked(createSessionToken).mockReturnValueOnce("token-123");
@@ -119,6 +123,7 @@ describe("auth service", () => {
       totpEnabled: true,
       totpBackupCodes: "enc:codes",
       totpEnrolledAt: new Date("2026-05-20T00:00:00.000Z"),
+      tourSeenAt: null,
     });
     vi.mocked(verifyPassword).mockResolvedValueOnce(true);
     vi.mocked(createPartialAuthToken).mockReturnValueOnce({
@@ -176,6 +181,7 @@ describe("auth service", () => {
       totpEnabled: false,
       totpBackupCodes: null,
       totpEnrolledAt: null,
+      tourSeenAt: null,
     });
     vi.mocked(verifyPassword).mockResolvedValueOnce(false);
 
@@ -194,6 +200,7 @@ describe("auth service", () => {
       totpEnabled: true,
       totpBackupCodes: "enc:codes",
       totpEnrolledAt: new Date(),
+      tourSeenAt: null,
     });
     vi.mocked(verifyPassword).mockResolvedValueOnce(false);
 
@@ -214,11 +221,35 @@ describe("auth service", () => {
       username: "admin",
       passwordHash: "salt:hash",
       expiresAt: new Date(Date.now() + 3600_000),
+      locked: false,
     });
 
     const session = await authenticateSession("token-123");
 
     expect(session?.username).toBe("admin");
+  });
+
+  it("locks a session, and only the right password unlocks it", async () => {
+    const lockedSession = {
+      sessionId: "s1", userId: "u1", username: "admin", passwordHash: "salt:hash",
+      expiresAt: new Date(Date.now() + 3600_000), locked: true,
+    };
+    vi.mocked(verifySessionToken).mockReturnValue({ sessionId: "s1", expiresAtEpochSeconds: Math.floor(Date.now() / 1000) + 3600 });
+    vi.mocked(findSessionWithUser).mockResolvedValue({ ...lockedSession, locked: false });
+
+    await lockSession("token-123");
+    expect(setSessionLocked).toHaveBeenLastCalledWith("s1", true);
+
+    vi.mocked(findSessionWithUser).mockResolvedValue(lockedSession);
+    vi.mocked(verifyPassword).mockResolvedValueOnce(false);
+    await expect(verifyUnlockPassword({ sessionToken: "token-123", password: "bad" })).rejects.toThrow("Invalid password");
+    expect(setSessionLocked).toHaveBeenCalledTimes(1);
+
+    vi.mocked(verifyPassword).mockResolvedValueOnce(true);
+    await verifyUnlockPassword({ sessionToken: "token-123", password: "good" });
+    expect(setSessionLocked).toHaveBeenLastCalledWith("s1", false);
+    vi.mocked(verifySessionToken).mockReset();
+    vi.mocked(findSessionWithUser).mockReset();
   });
 
   it("logs out by deleting session", async () => {

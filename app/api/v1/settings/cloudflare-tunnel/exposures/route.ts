@@ -45,6 +45,8 @@ export async function PUT(request: Request) {
       appId,
       exposed: Boolean(body.exposed),
       subdomain: typeof body.subdomain === "string" ? body.subdomain : undefined,
+      access: body.access === "signed-in" || body.access === "anyone" ? body.access : undefined,
+      rateLimit: body.rateLimit === null ? null : typeof body.rateLimit === "number" ? body.rateLimit : undefined,
     });
 
     return NextResponse.json({ data: exposure });

@@ -23,6 +23,8 @@ export type DesktopPreferences = {
   timeFormat: DesktopTimeFormat;
   autoCheckUpdates: boolean;
   notifications: DesktopNotificationPreferences;
+  /** Installed apps kept in the taskbar, in order. Per browser, like the rest. */
+  pinnedApps: string[];
 };
 
 export type DesktopNotificationPreferences = {
@@ -52,10 +54,21 @@ export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   timeFormat: "12h",
   autoCheckUpdates: true,
   notifications: DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES,
+  pinnedApps: [],
 };
 
 export function defaultTimeFormatForLanguage(language: DesktopLanguageCode): DesktopTimeFormat {
   return language === "en-US" ? "12h" : "24h";
+}
+
+/** What the browser's locale uses, so a first visit keeps the clock people expect. */
+export function browserTimeFormat(): DesktopTimeFormat {
+  try {
+    const cycle = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle;
+    return cycle === "h11" || cycle === "h12" ? "12h" : "24h";
+  } catch {
+    return DEFAULT_DESKTOP_PREFERENCES.timeFormat;
+  }
 }
 
 export function isDesktopTimeFormat(value: string): value is DesktopTimeFormat {
@@ -136,7 +149,7 @@ export function readDesktopPreferences(storage: Storage | undefined) {
 
   try {
     const raw = storage.getItem(DESKTOP_PREFERENCES_STORAGE_KEY);
-    if (!raw) return DEFAULT_DESKTOP_PREFERENCES;
+    if (!raw) return { ...DEFAULT_DESKTOP_PREFERENCES, timeFormat: browserTimeFormat() };
 
     const parsed = JSON.parse(raw) as Partial<DesktopPreferences>;
     if (!parsed.language || !isDesktopLanguageCode(parsed.language)) {
@@ -156,6 +169,9 @@ export function readDesktopPreferences(storage: Storage | undefined) {
           ? parsed.autoCheckUpdates
           : DEFAULT_DESKTOP_PREFERENCES.autoCheckUpdates,
       notifications: parseNotificationPreferences(parsed.notifications),
+      pinnedApps: Array.isArray(parsed.pinnedApps)
+        ? [...new Set(parsed.pinnedApps.filter((id): id is string => typeof id === "string"))]
+        : [],
     } satisfies DesktopPreferences;
   } catch {
     return DEFAULT_DESKTOP_PREFERENCES;

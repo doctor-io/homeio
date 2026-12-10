@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  _resetLoginRateLimitForTesting,
   _resetPartialAuthGuardsForTesting,
   _resetTotpReplayGuardForTesting,
   isPartialAuthTokenBlocked,
@@ -9,11 +10,16 @@ import {
   markPartialAuthTokenConsumed,
   markTotpCodeUsed,
   recordPartialAuthFailure,
+  clearLoginFailures,
+  getLoginRateLimitKey,
+  isLoginRateLimited,
+  recordLoginFailure,
 } from "@/lib/server/modules/auth/rate-limit";
 
 afterEach(() => {
   _resetTotpReplayGuardForTesting();
   _resetPartialAuthGuardsForTesting();
+  _resetLoginRateLimitForTesting();
 });
 
 describe("totp replay guard", () => {
@@ -127,5 +133,57 @@ describe("partial-auth single-use guard", () => {
 
     const wellPastExpiry = TOKEN_EXP_SECONDS * 1000 + 60_000;
     expect(isPartialAuthTokenConsumed(TOKEN, wellPastExpiry)).toBe(false);
+  });
+});
+
+describe("per-identity lockout (D-6)", () => {
+  function requestFrom(ip: string) {
+    return new Request("https://homeio.test/api/v1/apps", {
+      headers: { "x-homeio-client-ip": ip },
+    });
+  }
+
+  it("does not lock an account because other accounts were guessed at", () => {
+    // Each identity has its own bucket; guesses at two accounts from one
+    // address must not lock a third one.
+    for (const username of ["alice", "bob"]) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        recordLoginFailure(getLoginRateLimitKey(requestFrom("10.0.0.9"), username));
+      }
+    }
+
+    expect(isLoginRateLimited(getLoginRateLimitKey(requestFrom("10.0.0.9"), "carol"))).toBe(false);
+  });
+
+  it("still locks the account that was actually guessed at", () => {
+    const key = getLoginRateLimitKey(requestFrom("10.0.0.9"), "dave");
+    for (let attempt = 0; attempt < 5; attempt += 1) recordLoginFailure(key);
+
+    expect(isLoginRateLimited(key)).toBe(true);
+  });
+
+  it("does not let one account's success clear another account's failures", () => {
+    // Spread over addresses so no single source bucket trips on its own; what
+    // holds the lockout is the identity-level counter.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      recordLoginFailure(getLoginRateLimitKey(requestFrom(`10.0.2.${attempt}`), "erin"));
+    }
+    const victim = getLoginRateLimitKey(requestFrom("10.0.3.1"), "erin");
+    expect(isLoginRateLimited(victim)).toBe(true);
+
+    clearLoginFailures(getLoginRateLimitKey(requestFrom("10.0.3.1"), "frank"));
+
+    expect(isLoginRateLimited(victim)).toBe(true);
+  });
+
+  it("locks a user across source addresses once the identity-level count trips", () => {
+    // The protection that was meant to exist: ten failures spread over many
+    // addresses, each under the per-source limit of five.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      recordLoginFailure(getLoginRateLimitKey(requestFrom(`10.0.0.${attempt}`), "ahmed"));
+    }
+
+    expect(isLoginRateLimited(getLoginRateLimitKey(requestFrom("10.0.1.1"), "ahmed"))).toBe(true);
+    expect(isLoginRateLimited(getLoginRateLimitKey(requestFrom("10.0.1.1"), "someone-else"))).toBe(false);
   });
 });

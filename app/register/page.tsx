@@ -1,15 +1,10 @@
-import { RegisterForm } from "@/components/auth/register-form";
-import { FullScreenShell } from "@/modules/shell/components/full-screen-shell";
+import { readFirstRunPageProps } from "@/lib/server/modules/onboarding/first-run-page";
+import { FirstRun } from "@/modules/onboarding/components/first-run/first-run";
 
-export default function RegisterPage() {
-  return (
-    <FullScreenShell
-      compactOnMobile
-      center={
-        <div className="w-full max-w-md">
-          <RegisterForm />
-        </div>
-      }
-    />
-  );
+// The wallpaper and the server's name are read per request.
+export const dynamic = "force-dynamic";
+
+/** A server with no account yet: the handwritten Welcome, then setup from the start. */
+export default async function RegisterPage() {
+  return <FirstRun {...await readFirstRunPageProps()} />;
 }

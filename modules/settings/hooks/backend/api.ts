@@ -1,3 +1,4 @@
+import type { SetupBackupSources, SetupRestoreRequest } from "@/lib/shared/contracts/onboarding";
 import type {
   SystemBackupListResponse,
   SystemBackupSettings,
@@ -10,6 +11,7 @@ import type {
   SystemUpdateStatus,
 } from "@/lib/shared/contracts/system";
 import { DEFAULT_SCHEDULED_REBOOT_CONFIG } from "@/modules/settings/hooks/backend/constants";
+import { throwIfElevationRequired } from "@/modules/auth/elevation/elevation-error";
 import type {
   BackupRunAcceptedResponse,
   ScheduledRebootConfig,
@@ -31,7 +33,9 @@ type TimedSettingsRequestOptions<T> = {
 };
 
 async function readErrorMessage(response: Response, fallbackMessage: string) {
-  const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload;
+  // Throws ElevationRequiredError first when that is what came back; a body can
+  // only be read once, so the check has to live where the reading happens.
+  const payload = (await throwIfElevationRequired(response)) as ApiErrorPayload;
   return payload.error ?? `${fallbackMessage} (${response.status})`;
 }
 
@@ -166,6 +170,16 @@ export function rebootNowRequest(): Promise<unknown> {
   });
 }
 
+export function restartHomeioRequest(): Promise<unknown> {
+  return requestSettingsData<unknown>({
+    endpoint: "/api/v1/system/power/restart-homeio",
+    errorMessage: "Failed to restart Homeio",
+    init: {
+      method: "POST",
+    },
+  });
+}
+
 export function shutdownNowRequest(): Promise<unknown> {
   return requestSettingsData<unknown>({
     endpoint: "/api/v1/system/power/shutdown",
@@ -188,6 +202,7 @@ export function factoryResetRequest(): Promise<unknown> {
 
 export type PowerCapabilities = {
   reboot: boolean;
+  restartHomeio: boolean;
   shutdown: boolean;
   factoryReset: boolean;
   scheduledReboot: boolean;
@@ -195,6 +210,7 @@ export type PowerCapabilities = {
 
 const DEFAULT_POWER_CAPABILITIES: PowerCapabilities = {
   reboot: false,
+  restartHomeio: false,
   shutdown: false,
   factoryReset: false,
   scheduledReboot: false,
@@ -295,12 +311,14 @@ export function runBackupNowRequest(): Promise<BackupRunAcceptedResponse> {
   });
 }
 
-export function restoreBackupRequest(backupId: string): Promise<SystemRestoreAcceptedResponse> {
+export function restoreBackupRequest(request: SetupRestoreRequest): Promise<SystemRestoreAcceptedResponse> {
   return requestSettingsData<SystemRestoreAcceptedResponse>({
-    endpoint: `/api/v1/system/backups/${backupId}/restore`,
-    errorMessage: "Failed to restore backup",
-    init: {
-      method: "POST",
-    },
+    endpoint: "/api/v1/system/backups/restore-from",
+    errorMessage: "The restore didn’t start",
+    init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request) },
   });
+}
+
+export function backupSourcesRequest(): Promise<SetupBackupSources> {
+  return requestSettingsData<SetupBackupSources>({ endpoint: "/api/v1/system/backups/sources", errorMessage: "Backups couldn’t be read" });
 }

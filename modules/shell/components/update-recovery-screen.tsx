@@ -8,6 +8,7 @@ import {
   writePersistedPowerActionState,
 } from "@/lib/desktop/reboot-state";
 import { StatusScreen } from "@/modules/shell/components/status-screen";
+import { UpdateLogPane } from "@/modules/shell/components/update-log-pane";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -172,17 +173,25 @@ export function UpdateRecoveryScreen({
       title={phaseCopy.title}
       body={phaseCopy.body}
       failed={phase === "failed"}
+      illustration="update"
+      wide
       action={
         phase === "failed" ? (
           <button
             type="button"
             onClick={() => router.replace("/")}
-            className="mt-6 inline-flex items-center rounded-[var(--radius)] bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition hover:brightness-110"
+            className="inline-flex h-11 items-center rounded-full bg-accent-fill px-[22px] text-[15px] font-extrabold text-white transition-colors hover:bg-accent-hover"
           >
             Return to Homeio
           </button>
         ) : null
       }
+      // Issue #41: the wait used to be a spinner and a sentence, with no way to
+      // tell a slow npm install from a stuck one. The updater's output was
+      // already on disk the whole time; it was simply never shown. Not on the
+      // failed screen — there the message is the point, and the log ends
+      // wherever it stopped, which only muddies it.
+      details={<UpdateLogPane enabled={phase !== "failed"} />}
     />
   );
 }

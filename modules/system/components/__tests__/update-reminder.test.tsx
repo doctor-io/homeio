@@ -56,7 +56,7 @@ describe("UpdateReminder", () => {
     render(<UpdateReminder enabled onOpenDetails={vi.fn()} />);
 
     const bar = await screen.findByRole("status", { name: "Homeio update available" });
-    expect(bar.textContent).toContain("Homeio 1.10.1 is available");
+    expect(bar.textContent).toContain("Homeio 1.10.1 is ready");
     expect(bar.textContent).toContain("You have 1.10.0");
     expect(screen.getByRole("button", { name: "Update now" })).toBeTruthy();
   });

@@ -1,0 +1,42 @@
+/** Remote access (beta): <name>.homeio.me through the Homeio relay. Boards CRemote_*. */
+
+export type RemoteAccessApp = {
+  appId: string;
+  name: string;
+  iconUrl: string | null;
+  /** <app>.<name>.homeio.me */
+  host: string;
+  enabled: boolean;
+};
+
+export type RemoteAccessStatus = {
+  enabled: boolean;
+  name: string | null;
+  /** <name>.homeio.me */
+  domain: string | null;
+  /** The address answered from outside on the last check. */
+  connected: boolean;
+  /** Why it did not, in words for the dialog. */
+  error: string | null;
+  apps: RemoteAccessApp[];
+  /** The homeio.me account this server is signed in to, null when it is not. */
+  account: RemoteAccessAccount | null;
+};
+
+/** A homeio.me account, as the relay describes it. Dates are unix ms. */
+export type RemoteAccessAccount = {
+  email: string;
+  status: "trial" | "active" | "expired";
+  plan: "monthly" | "yearly" | "founder" | null;
+  trialEnds: number;
+  accessUntil: number;
+  /** After access ends the name stays reserved until then. */
+  nameKeptUntil: number;
+};
+
+export type RemoteAccessNameCheck = {
+  name: string;
+  available: boolean;
+  /** "taken", "reserved" or what the name breaks. */
+  reason: string | null;
+};

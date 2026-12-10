@@ -1,7 +1,6 @@
 import "server-only";
 
 import { serverEnv } from "@/lib/server/env";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -40,15 +39,12 @@ function resolvePrimaryDataRoot() {
 }
 
 /**
- * Where an installed app keeps its data. A Docker install up to 1.11.1 fell
- * back to DATA under the working directory (/app/DATA) for every app; an app
- * installed then has no folder in the mounted data root, and keeps its data
- * where Docker has it.
+ * Where a Docker install up to 1.11 put app data: with stacks at /stacks it
+ * fell back to DATA under the working directory (/app/DATA). An app installed
+ * then, which recorded no folder of its own, keeps its data there.
  */
-export function resolveInstalledAppDataRoot(appId: string) {
-  const current = resolveStoreAppDataRoot();
-  if (!stacksSitAtFilesystemRoot() || existsSync(path.join(current, appId))) return current;
-  return path.resolve(process.cwd(), "DATA", "AppData");
+export function legacyDockerAppDataRoot() {
+  return stacksSitAtFilesystemRoot() ? path.resolve(process.cwd(), "DATA", "AppData") : null;
 }
 
 export function resolveStoreStacksRoot() {
@@ -77,6 +73,17 @@ export function resolveStoreAppDataRoot() {
   }
 
   return path.join(resolvedDataRoot, "AppData");
+}
+
+/**
+ * Where a new app keeps its data: AppData in the folder chosen at first run,
+ * or the default when none was chosen or it is the system disk itself.
+ */
+export function resolveAppDataRootFor(storageRoot: string | null) {
+  if (!storageRoot || !path.isAbsolute(storageRoot) || path.resolve(storageRoot) === "/") {
+    return resolveStoreAppDataRoot();
+  }
+  return path.join(path.resolve(storageRoot), "AppData");
 }
 
 export function resolveDataRootDirectory() {

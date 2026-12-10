@@ -42,7 +42,16 @@ function isPublicApiRoute(pathname: string) {
     // only a short-lived partial-auth token. Route handler validates that
     // token itself; do not gate it on a session.
     pathname === "/api/v1/auth/login/totp" ||
-    pathname === "/api/v1/logs"
+    // M4: a phone spending a pairing code has no session cookie — that is what
+    // the code buys it. The route handler decides whether the code is real,
+    // unspent and unexpired; the proxy has no database and cannot.
+    pathname === "/api/v1/auth/pairing/claim" ||
+    pathname === "/api/v1/logs" ||
+    // AI assistants (MCP) present their own key, checked by the route.
+    pathname === "/api/mcp" ||
+    // Routes for people without a session, each checking its own permission:
+    // share links hold a token, the wizard's restore refuses once an account exists.
+    pathname.startsWith("/api/public/")
   );
 }
 
@@ -103,8 +112,21 @@ export async function verifySessionTokenInMiddleware(
   return safeEqual(expected, parsed.signature);
 }
 
-async function hasUsersInDb(request: NextRequest) {
-  if (authStatusCache && authStatusCache.expiresAt > Date.now()) {
+async function isSessionLive(request: NextRequest) {
+  try {
+    const response = await fetch(new URL("/api/auth/me", request.url), {
+      headers: { cookie: request.headers.get("cookie") ?? "" },
+      cache: "no-store",
+    });
+    return response.status !== 401;
+  } catch {
+    // Can't tell: keep the old behaviour and trust the signature.
+    return true;
+  }
+}
+
+async function hasUsersInDb(request: NextRequest, { fresh = false } = {}) {
+  if (!fresh && authStatusCache && authStatusCache.expiresAt > Date.now()) {
     return authStatusCache.hasUsers;
   }
 
@@ -172,8 +194,16 @@ function clearSessionCookie(response: NextResponse) {
  * Nothing this middleware touches may sit in a shared cache.
  *
  * Homeio is commonly published through a tunnel or a CDN — the docs recommend
- * exactly that — and a cache in front that keeps redirects will serve one
- * visitor's answer to everybody. An install that was briefly empty answers
+ * exactly that — and a cache in front of it has already broken Homeio twice.
+ *
+ * One, configured to "cache everything", served a six-day-old copy of the
+ * desktop shell to every visitor: the origin answered `307 -> /login`, the edge
+ * answered a stale 200 whose script and stylesheet hashes had been replaced by
+ * the next update, so eleven of its fourteen assets 404'd and the page sat
+ * unstyled on "Loading session…" forever. An app that ships an updater cannot
+ * leave that to a proxy's defaults: every release changes those hashes.
+ *
+ * The other kept a redirect. An install that was briefly empty answers
  * `307 -> /register`; once that is cached, every later visitor is sent to
  * registration no matter how many accounts exist, and the session cookie they
  * just earned is thrown away on the way back. Incognito does not help, nor
@@ -209,6 +239,19 @@ async function route(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Straight through, and deliberately not in PUBLIC_ROUTES: that branch sends
+  // an unauthenticated visitor to /login, which is every phone arriving with a
+  // pairing code, and sends an authenticated one to /, which would silently
+  // skip claiming. The page spends the code and redirects itself.
+  if (pathname === "/pair") {
+    return NextResponse.next();
+  }
+
+  // A share link's page, for people without an account.
+  if (pathname.startsWith("/s/")) {
+    return NextResponse.next();
+  }
+
   if (
     DEMO_MODE &&
     DEMO_BLOCKED_METHODS.has(request.method) &&
@@ -224,7 +267,8 @@ async function route(request: NextRequest) {
   const isAuthenticated = await verifySessionTokenInMiddleware(sessionToken);
 
   if (PUBLIC_ROUTES.has(pathname)) {
-    const hasUsers = await hasUsersInDb(request);
+    const cached = await hasUsersInDb(request);
+    const hasUsers = cached || (isAuthenticated && (await hasUsersInDb(request, { fresh: true })));
     const expectedPublicPath = getAuthEntryPath(hasUsers);
 
     if (isAuthenticated) {
@@ -235,6 +279,17 @@ async function route(request: NextRequest) {
 
         return clearSessionCookie(
           NextResponse.redirect(new URL("/register", request.url)),
+        );
+      }
+
+      // The signature alone can't tell that the session was deleted (signed out
+      // elsewhere, database reset). Sending such a cookie to / would bounce
+      // / -> /login -> / forever, so on the login pages ask the database.
+      if (!(await isSessionLive(request))) {
+        return clearSessionCookie(
+          pathname === expectedPublicPath
+            ? NextResponse.next()
+            : NextResponse.redirect(new URL(expectedPublicPath, request.url)),
         );
       }
 
@@ -253,7 +308,10 @@ async function route(request: NextRequest) {
   }
 
   if (isAuthenticated) {
-    const hasUsers = await hasUsersInDb(request);
+    // A session and "nobody here" from the cache: registration has just made
+    // the account and signed it in, inside the cache's window. Ask again rather
+    // than throw away the session the first-run wizard is about to use.
+    const hasUsers = (await hasUsersInDb(request)) || (await hasUsersInDb(request, { fresh: true }));
 
     if (!hasUsers) {
       if (pathname.startsWith("/api/")) {

@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { getStoreOperation } from "@/lib/server/modules/apps/operations";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
@@ -16,64 +11,39 @@ type Context = {
 };
 
 export async function GET(request: Request, context: Context) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
   const { operationId } = await context.params;
 
-  try {
-    return await withServerTiming(
-      {
-        level: "debug",
-        layer: "api",
-        action: "store.operations.get",
-        requestId,
-        meta: {
-          operationId,
-        },
-      },
-      async () => {
-        const operation = await getStoreOperation(operationId);
-        if (!operation) {
-          return NextResponse.json(
-            {
-              error: "Operation not found",
-            },
-            { status: 404 },
-          );
-        }
-
+  return handleApiAction(
+    request,
+    {
+      action: "store.operations.get",
+      level: "debug",
+      failure: "Unable to fetch operation status",
+      meta: {
+      operationId,
+    },
+    },
+    async () => {
+      const operation = await getStoreOperation(operationId);
+      if (!operation) {
         return NextResponse.json(
           {
-            data: operation,
+            error: "Operation not found",
           },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
+          { status: 404 },
         );
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "store.operations.get.response",
-      status: "error",
-      requestId,
-      message: "Unable to fetch operation status",
-      error,
-      meta: {
-        operationId,
-      },
-    });
+      }
 
-    return NextResponse.json(
-      {
-        error: "Unable to fetch operation status",
-      },
-      { status: 500 },
-    );
-  }
+      return NextResponse.json(
+        {
+          data: operation,
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        },
+      );
+    },
+  );
 }

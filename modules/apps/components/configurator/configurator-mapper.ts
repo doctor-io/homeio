@@ -3,7 +3,7 @@ import yaml from "js-yaml";
 import type { AppComposeData } from "@/modules/apps/hooks/useAppCompose";
 import type { StoreAppDetail } from "@/lib/shared/contracts/apps";
 
-export type ConfiguratorView = "classic" | "compose" | "docker_run";
+export type ConfiguratorView = "classic" | "compose" | "docker_run" | "import_url";
 
 export type PortProtocol = "TCP" | "UDP" | "TCP + UDP";
 
@@ -18,7 +18,23 @@ export type VolumeRow = {
   id: string;
   host: string;
   container: string;
+  /** Options after the second colon ("ro", "rw", "ro,z"…), kept as written. */
+  mode?: string;
 };
+
+/** Whether a folder's options make it read-only for the container. */
+export function isReadOnlyMode(mode: string | undefined) {
+  return (mode ?? "").split(",").some((option) => option.trim() === "ro");
+}
+
+/** The same options with read-only switched on or off, others left alone. */
+export function withReadOnly(mode: string | undefined, readOnly: boolean) {
+  const others = (mode ?? "")
+    .split(",")
+    .map((option) => option.trim())
+    .filter((option) => option && option !== "ro" && option !== "rw");
+  return (readOnly ? ["ro", ...others] : others).join(",");
+}
 
 export type EnvRow = {
   id: string;
@@ -49,6 +65,8 @@ export type ClassicConfigState = {
   envVars: EnvRow[];
   privileged: boolean;
   restartPolicy: string;
+  /** Compose memory limit ("512m", "1g"); empty means none. */
+  memoryLimit: string;
   capabilities: string;
   hostname: string;
   devices: string[];
@@ -270,13 +288,37 @@ function parseVolumeMapping(value: string) {
 
   const host = segments[0] || "";
   const container = segments[1] || "";
+  const mode = segments.slice(2).join(":");
 
   if (!host || !container) return null;
 
   return {
     host,
     container,
+    ...(mode ? { mode } : {}),
   } satisfies Omit<VolumeRow, "id">;
+}
+
+type DeployLimits = { resources?: { limits?: { memory?: unknown } } };
+
+/** mem_limit, or the newer deploy.resources.limits.memory. */
+function readMemoryLimit(service: Record<string, unknown>) {
+  const value = service.mem_limit ?? (service.deploy as DeployLimits | undefined)?.resources?.limits?.memory;
+  return value === undefined || value === null ? "" : String(value).trim();
+}
+
+/** Writes where the compose already keeps it, else mem_limit; empty removes it. */
+function writeMemoryLimit(service: Record<string, unknown>, value: string) {
+  const limit = value.trim();
+  const limits = (service.deploy as DeployLimits | undefined)?.resources?.limits;
+  if (limits && limits.memory !== undefined) {
+    if (limit) limits.memory = limit;
+    else delete limits.memory;
+    delete service.mem_limit;
+    return;
+  }
+  if (limit) service.mem_limit = limit;
+  else delete service.mem_limit;
 }
 
 function parseVolumes(volumes: unknown): VolumeRow[] {
@@ -292,6 +334,7 @@ function parseVolumes(volumes: unknown): VolumeRow[] {
         const candidate = item as {
           source?: unknown;
           target?: unknown;
+          read_only?: unknown;
         };
         const host =
           candidate.source === undefined || candidate.source === null
@@ -306,6 +349,7 @@ function parseVolumes(volumes: unknown): VolumeRow[] {
           parsed = {
             host,
             container,
+            ...(candidate.read_only === true ? { mode: "ro" } : {}),
           };
         }
       }
@@ -535,6 +579,7 @@ export function createDefaultClassicState(seed: {
     envVars: [],
     privileged: false,
     restartPolicy: "always",
+    memoryLimit: "",
     capabilities: "",
     hostname: toHostname(seed.title || "app"),
     devices: [],
@@ -669,6 +714,7 @@ export function composeToClassicState(input: {
       typeof service.restart === "string" && service.restart.length > 0
         ? service.restart
         : "always",
+    memoryLimit: readMemoryLimit(service),
     capabilities: parseStringArray(service.cap_add).join(","),
     hostname:
       typeof service.hostname === "string" && service.hostname.length > 0
@@ -770,12 +816,14 @@ export function classicStateToCompose(
 
   const normalizedVolumes = state.volumes
     .filter((row) => row.host.trim() && row.container.trim())
-    .map((row) => `${row.host}:${row.container}`);
+    .map((row) => `${row.host}:${row.container}${row.mode ? `:${row.mode}` : ""}`);
   if (normalizedVolumes.length > 0) {
     nextService.volumes = normalizedVolumes;
   } else {
     delete nextService.volumes;
   }
+
+  writeMemoryLimit(nextService, state.memoryLimit);
 
   const capAdd = state.capabilities
     .split(",")

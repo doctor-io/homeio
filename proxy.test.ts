@@ -114,7 +114,7 @@ describe("middleware auth guard", () => {
 
   it("redirects stale authenticated users to register when no users exist", async () => {
     process.env.AUTH_SESSION_SECRET = secret;
-    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+    vi.spyOn(global, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ data: { hasUsers: false } }), {
         status: 200,
         headers: {
@@ -140,6 +140,35 @@ describe("middleware auth guard", () => {
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toContain("/register");
     expect(response.cookies.get("homeio_session")?.value).toBe("");
+  });
+
+  it("keeps the session registration just made while \"no users\" is still cached", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    const answer = (hasUsers: boolean) =>
+      new Response(JSON.stringify({ data: { hasUsers } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const fetchMock = vi
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(answer(false))
+      .mockResolvedValueOnce(answer(true));
+
+    // The wizard loaded /register on an empty server, which cached "none".
+    await proxy(new NextRequest("http://localhost/register"));
+
+    // Seconds later the account exists and the wizard saves its first step.
+    const token = createToken("session-1", Math.floor(Date.now() / 1000) + 3600, secret);
+    const response = await proxy(
+      new NextRequest("http://localhost/api/v1/setup/step", {
+        method: "POST",
+        headers: { cookie: `homeio_session=${token}` },
+      }),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.status).toBe(200);
+    expect(response.cookies.get("homeio_session")).toBeUndefined();
   });
 
   it("allows recovery route access without redirecting authenticated users", async () => {
@@ -297,5 +326,89 @@ describe("middleware auth guard", () => {
     const response = await proxy(request);
 
     expect(response.status).toBe(200);
+  });
+
+  it("shows the login page and drops the cookie when its session is gone", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    vi.spyOn(global, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/api/auth/me")
+        ? new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 })
+        : new Response(JSON.stringify({ data: { hasUsers: true } }), { status: 200 }),
+    );
+    const token = createToken("deleted-session", Math.floor(Date.now() / 1000) + 3600, secret);
+
+    const response = await proxy(
+      new NextRequest("http://localhost/login?next=%2F", {
+        headers: { cookie: `homeio_session=${token}` },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.cookies.get("homeio_session")?.value).toBe("");
+  });
+
+  it("still sends a live session from the login page to the desktop", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    vi.spyOn(global, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/api/auth/me")
+        ? new Response(JSON.stringify({ data: { id: "u1" } }), { status: 200 })
+        : new Response(JSON.stringify({ data: { hasUsers: true } }), { status: 200 }),
+    );
+    const token = createToken("session-1", Math.floor(Date.now() / 1000) + 3600, secret);
+
+    const response = await proxy(
+      new NextRequest("http://localhost/login", {
+        headers: { cookie: `homeio_session=${token}` },
+      }),
+    );
+
+    expect(response.status).toBe(307);
+    expect(new URL(response.headers.get("location") ?? "").pathname).toBe("/");
+  });
+});
+
+describe("shared caching", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    resetAuthStatusCacheForTests();
+    process.env.AUTH_SESSION_SECRET = "test-session-secret-123456";
+  });
+
+  function answerHasUsers() {
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ data: { hasUsers: true } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+
+  it("forbids a proxy from storing a page", async () => {
+    // A CDN told to cache everything served a six-day-old shell to every
+    // visitor, referencing script hashes the next update had replaced. Homeio
+    // ships an updater, so it cannot leave this to a proxy's defaults.
+    answerHasUsers();
+
+    const response = await proxy(new NextRequest("http://localhost/"));
+
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("forbids it on the login page and on the pairing landing too", async () => {
+    answerHasUsers();
+
+    for (const path of ["/login", "/pair?code=abc"]) {
+      const response = await proxy(new NextRequest(`http://localhost${path}`));
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    }
+  });
+
+  it("leaves static files cacheable, which is what a CDN is for", async () => {
+    // They carry no session and change name when they change content.
+    for (const path of ["/images/wallpaper.jpg", "/icon.svg", "/_next/chunk.js"]) {
+      const response = await proxy(new NextRequest(`http://localhost${path}`));
+      expect(response.headers.get("Cache-Control")).not.toBe("private, no-store");
+    }
   });
 });

@@ -98,6 +98,7 @@ const PENDING_USER = {
   totpEnabled: false,
   totpBackupCodes: null,
   totpEnrolledAt: null,
+  tourSeenAt: null,
 };
 
 const FRESH_USER = {
@@ -110,6 +111,7 @@ const ENROLLED_USER = {
   totpEnabled: true,
   totpBackupCodes: "enc:" + JSON.stringify(["salt-a:hash-a", "salt-b:hash-b"]),
   totpEnrolledAt: new Date("2026-05-20T00:00:00.000Z"),
+  tourSeenAt: null,
 };
 
 beforeEach(() => {
@@ -162,6 +164,7 @@ describe("beginTotpEnrollment", () => {
       ...FRESH_USER,
       totpEnabled: true,
       totpEnrolledAt: new Date(),
+      tourSeenAt: null,
     });
 
     await expect(beginTotpEnrollment("user-1")).rejects.toMatchObject({
@@ -281,6 +284,7 @@ describe("completeTotpEnrollment", () => {
       ...PENDING_USER,
       totpEnabled: true,
       totpEnrolledAt: new Date(),
+      tourSeenAt: null,
     });
 
     await expect(
@@ -588,6 +592,20 @@ describe("completeTotpLogin", () => {
     // token; the token itself is not invalidated (still valid until expiry).
     expect(vi.mocked(recordPartialAuthFailure)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(markPartialAuthTokenConsumed)).not.toHaveBeenCalled();
+  });
+
+  it("says a wrong backup code is a backup code, and still counts the failure", async () => {
+    vi.mocked(verifyPartialAuthToken).mockReturnValueOnce({
+      userId: "user-1",
+      expiresAtEpochSeconds: Math.floor(Date.now() / 1000) + 60,
+    });
+    vi.mocked(findUserWithTotpById).mockResolvedValueOnce({ ...ENROLLED_USER });
+    vi.mocked(verifyBackupCode).mockResolvedValueOnce({ matchedHash: null });
+
+    await expect(
+      completeTotpLogin({ partialAuthToken: "partial.user-1.99999999.sig", code: "ABCDE23456" }),
+    ).rejects.toMatchObject({ code: "invalid_backup_code", statusCode: 401 });
+    expect(vi.mocked(recordPartialAuthFailure)).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a backup code whose hash was consumed concurrently (CAS loss)", async () => {

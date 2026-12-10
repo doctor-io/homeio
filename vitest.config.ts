@@ -7,7 +7,8 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["./test/setup.ts"],
     include: ["**/*.test.ts", "**/*.test.tsx"],
-    exclude: ["node_modules", ".next"],
+    // .claude/worktrees holds other sessions' checkouts; their tests would run against this one.
+    exclude: ["node_modules", ".next", ".claude/**"],
     restoreMocks: true,
     clearMocks: true,
     // Coverage instrumentation roughly doubles the heavy desktop renders (#64).

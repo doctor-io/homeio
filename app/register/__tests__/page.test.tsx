@@ -1,30 +1,24 @@
-/* @vitest-environment jsdom */
-
-import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/components/auth/register-form", () => ({
-  RegisterForm: () => <div>RegisterFormStub</div>,
-}));
+const { mockReadProps } = vi.hoisted(() => ({ mockReadProps: vi.fn() }));
 
-vi.mock("@/modules/shell/hooks/useResolvedWallpaper", () => ({
-  useResolvedWallpaper: () => ({
-    wallpaper: "/images/14.jpg",
-    isHydrated: true,
-  }),
+vi.mock("@/lib/server/modules/onboarding/first-run-page", () => ({
+  readFirstRunPageProps: mockReadProps,
 }));
 
 import RegisterPage from "@/app/register/page";
+import { FirstRun } from "@/modules/onboarding/components/first-run/first-run";
 
 describe("RegisterPage", () => {
-  it("renders inside the shared full-screen shell", () => {
-    render(<RegisterPage />);
+  it("starts the first run from the intro with what the server read", async () => {
+    // The signed-out client can't read the stored wallpaper, so it comes from here.
+    const props = { hostname: "homeio", version: "2.0.33", wallpaper: "/images/14.jpg", telemetryNote: "No stats." };
+    mockReadProps.mockResolvedValueOnce(props);
 
-    expect(screen.getByText("RegisterFormStub")).toBeTruthy();
-    expect(
-      (screen.getByTestId("full-screen-wallpaper") as HTMLDivElement).style
-        .backgroundImage,
-    ).toContain("/images/14.jpg");
-    expect(screen.getByTestId("full-screen-clock")).toBeTruthy();
+    const element = await RegisterPage();
+
+    expect(element.type).toBe(FirstRun);
+    expect(element.props).toEqual(props);
+    expect(element.props).not.toHaveProperty("resume");
   });
 });

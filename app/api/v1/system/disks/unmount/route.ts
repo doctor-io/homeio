@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createRequestId, logServerAction, withServerTiming } from "@/lib/server/logging/logger";
-import { unmountPartition } from "@/lib/server/modules/system/disk-service";
+import { describeDiskFailure, unmountPartition } from "@/lib/server/modules/system/disk-service";
 import type { DiskUnmountRequest } from "@/lib/shared/contracts/disks";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
@@ -40,15 +40,17 @@ export async function POST(request: NextRequest) {
       },
     );
   } catch (error) {
+    const { status, message } = describeDiskFailure(error, "Failed to unmount partition");
+
     logServerAction({
       level: "error",
       layer: "api",
       action: "system.disks.unmount.response",
       status: "error",
       requestId,
-      message: "Failed to unmount partition",
+      message,
       error,
     });
-    return NextResponse.json({ error: "Failed to unmount partition" }, { status: 500 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

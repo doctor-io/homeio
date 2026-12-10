@@ -11,7 +11,7 @@ vi.mock("@/lib/server/modules/system/power-service", () => ({
 }));
 
 import { POST } from "@/app/api/v1/system/power/factory-reset/route";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { deleteScheduledRebootArtifacts } from "@/lib/server/modules/system/power-schedule";
 import {
   deleteFactoryResetArtifacts,
@@ -44,7 +44,7 @@ describe("POST /api/v1/system/power/factory-reset", () => {
   });
 
   it("returns 401 when the session is missing or invalid", async () => {
-    vi.mocked(requireApiSession).mockResolvedValueOnce({
+    vi.mocked(requireElevatedSession).mockResolvedValueOnce({
       session: null,
       response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });

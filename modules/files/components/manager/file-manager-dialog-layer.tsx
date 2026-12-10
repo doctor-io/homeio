@@ -1,29 +1,31 @@
 "use client";
 
 import { FileManagerBackgroundContextMenu, FileManagerContextMenu } from "@/modules/files/components/menus/file-manager-overlays";
-import { OverlayActivityContext } from "@/components/ui/overlay-activity";
 import {
   CreateEntryDialog,
-  EmptyTrashConfirmDialog,
+  DeleteForeverDialog,
   FileInfoDialogOverlay,
-  PasteConflictDialog,
   RenameEntryDialog,
   UploadProgressDialog,
 } from "@/modules/files/components/dialogs/file-manager-dialogs";
-import { NetworkStorageDialog } from "@/modules/files/components/dialogs/network-storage-dialog";
 import { GoogleDriveDialog } from "@/modules/files/components/dialogs/google-drive-dialog";
-import { UsbStorageDialog } from "@/modules/files/components/dialogs/usb-storage-dialog";
+import { ConflictDialog } from "@/modules/files/components/dialogs/conflict-dialog";
+import { TransferDialog } from "@/modules/files/components/dialogs/transfer-dialog";
+import { ShareLinkDialog } from "@/modules/files/components/dialogs/share-link-dialog";
+import { useState } from "react";
+import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import type {
   ClipboardState,
+  ContextMenuState,
   CreateEntryDialogState,
   PasteConflictState,
   RenameDialogState,
+  TransferDialogState,
 } from "@/modules/files/components/manager/file-manager-state";
 
 type FileManagerDialogLayerProps = {
-  active: boolean;
   clipboardState: ClipboardState | null;
   contextShare:
     | {
@@ -35,13 +37,16 @@ type FileManagerDialogLayerProps = {
   isTrashView: boolean;
   pasteConflict: PasteConflictState | null;
   pastePending: boolean;
+  transferDialog: TransferDialogState | null;
+  /** Where the transfer picker starts browsing. */
+  currentPath: string[];
   renameDialog: RenameDialogState | null;
   showBackgroundContextMenu: { x: number; y: number } | null;
-  showContextMenu: { x: number; y: number; entry: FileEntry } | null;
+  showContextMenu: ContextMenuState | null;
   showEmptyTrashConfirm: boolean;
-  showNetworkDialog: boolean;
+  confirmDeleteForever: FileEntry[] | null;
+  canSelectAll: boolean;
   showGoogleDriveDialog: boolean;
-  showUsbDialog: boolean;
   trashItemCount: number;
   uploadPending: boolean;
   uploadProgress: { loaded: number; total: number } | null;
@@ -60,17 +65,19 @@ type FileManagerDialogLayerProps = {
   onCancelEmptyTrash: () => void;
   onCancelUpload: () => void;
   onConfirmEmptyTrash: () => void;
+  onCancelDeleteForever: () => void;
+  onConfirmDeleteForever: (entries: FileEntry[]) => void;
+  onEmptyTrash: () => void;
+  onSelectAll: () => void;
   onCloseFileInfoDialog: () => void;
-  onConflictResolution: (choice: "replace" | "keep-both" | "skip" | "skip-all") => void;
-  onCloseNetworkDialog: () => void;
+  onConflictResolution: (choice: ConflictChoice | "stop", forRest: boolean) => void;
+  onCloseTransferDialog: () => void;
+  onConfirmTransfer: (entries: FileEntry[], operation: "copy" | "move", destinationPath: string) => void;
   onCloseGoogleDriveDialog: () => void;
-  onCloseUsbDialog: () => void;
-  onNavigateToNetwork: () => void;
-  onNavigateToUsb: (path: string[]) => void;
   onCopyContextEntry: () => void;
   onCopyContextPath: () => void;
   onCutContextEntry: () => void;
-  onDeleteContextEntry: () => void;
+  onDeleteForeverContextEntry: () => void;
   onDownloadContextEntry: () => void;
   onUnzipContextEntry: () => void;
   onGetInfoContextEntry: () => void;
@@ -85,8 +92,13 @@ type FileManagerDialogLayerProps = {
 };
 
 export function FileManagerDialogLayer({
-  active,
+  canSelectAll,
   clipboardState,
+  confirmDeleteForever,
+  onCancelDeleteForever,
+  onConfirmDeleteForever,
+  onEmptyTrash,
+  onSelectAll,
   contextShare,
   createEntryDialog,
   createPending,
@@ -100,22 +112,22 @@ export function FileManagerDialogLayer({
   onCloseContextMenu,
   onCloseCreateEntryDialog,
   onCloseFileInfoDialog,
-  onCloseNetworkDialog,
   onCloseGoogleDriveDialog,
-  onCloseUsbDialog,
   onCloseRenameDialog,
   onConfirmEmptyTrash,
   onConflictResolution,
+  onCloseTransferDialog,
+  onConfirmTransfer,
+  transferDialog,
+  currentPath,
   onCopyContextEntry,
   onCopyContextPath,
   onCutContextEntry,
-  onDeleteContextEntry,
+  onDeleteForeverContextEntry,
   onDownloadContextEntry,
   onUnzipContextEntry,
   onGetInfoContextEntry,
   onMoveContextEntryToTrash,
-  onNavigateToNetwork,
-  onNavigateToUsb,
   onOpenContextEntry,
   onOpenCreateEntryDialog,
   onPasteIntoBackground,
@@ -133,20 +145,22 @@ export function FileManagerDialogLayer({
   showBackgroundContextMenu,
   showContextMenu,
   showEmptyTrashConfirm,
-  showNetworkDialog,
   showGoogleDriveDialog,
-  showUsbDialog,
   trashItemCount,
   uploadPending,
   uploadProgress,
   unzipPending,
 }: FileManagerDialogLayerProps) {
+  const [shareLinkEntry, setShareLinkEntry] = useState<FileEntry | null>(null);
+
   return (
-    <OverlayActivityContext.Provider value={active}>
+    <>
+      {shareLinkEntry ? <ShareLinkDialog entry={shareLinkEntry} onClose={() => setShareLinkEntry(null)} /> : null}
+
       {showContextMenu ? (
         <FileManagerContextMenu
           contextShareActive={Boolean(contextShare)}
-          entry={showContextMenu.entry}
+          targets={showContextMenu.targets}
           isTrashView={isTrashView}
           pasteDisabled={!clipboardState || isTrashView || pastePending}
           x={showContextMenu.x}
@@ -155,7 +169,7 @@ export function FileManagerDialogLayer({
           onCopy={onCopyContextEntry}
           onCopyPath={onCopyContextPath}
           onCut={onCutContextEntry}
-          onDeletePermanently={onDeleteContextEntry}
+          onDeleteForever={onDeleteForeverContextEntry}
           onDownload={onDownloadContextEntry}
           onUnzip={onUnzipContextEntry}
           onGetInfo={onGetInfoContextEntry}
@@ -164,6 +178,7 @@ export function FileManagerDialogLayer({
           onPaste={onPasteIntoContextEntry}
           onRename={onRenameContextEntry}
           onRestore={onRestoreContextEntry}
+          onShareLink={() => setShareLinkEntry(showContextMenu.targets[0] ?? null)}
           onToggleShare={onToggleContextShare}
           onToggleStar={onToggleContextStar}
         />
@@ -171,10 +186,15 @@ export function FileManagerDialogLayer({
 
       {showBackgroundContextMenu ? (
         <FileManagerBackgroundContextMenu
+          isTrashView={isTrashView}
+          canSelectAll={canSelectAll}
+          trashIsEmpty={trashItemCount === 0}
           pasteDisabled={!clipboardState || pastePending}
           x={showBackgroundContextMenu.x}
           y={showBackgroundContextMenu.y}
           onClose={onCloseBackgroundContextMenu}
+          onEmptyTrash={onEmptyTrash}
+          onSelectAll={onSelectAll}
           onNewFolder={() => onOpenCreateEntryDialog("folder")}
           onNewFile={() => onOpenCreateEntryDialog("file")}
           onPaste={onPasteIntoBackground}
@@ -202,10 +222,30 @@ export function FileManagerDialogLayer({
       ) : null}
 
       {showEmptyTrashConfirm ? (
-        <EmptyTrashConfirmDialog
-          itemCount={trashItemCount}
+        <DeleteForeverDialog
+          title="Empty the Trash?"
+          message={`${trashItemCount} item${trashItemCount === 1 ? " is" : "s are"} deleted for good. This cannot be undone.`}
+          confirmLabel="Empty Trash"
           onCancel={onCancelEmptyTrash}
           onConfirm={onConfirmEmptyTrash}
+        />
+      ) : null}
+
+      {confirmDeleteForever ? (
+        <DeleteForeverDialog
+          title={
+            confirmDeleteForever.length === 1
+              ? `Delete “${confirmDeleteForever[0].name}” for good?`
+              : `Delete ${confirmDeleteForever.length} items for good?`
+          }
+          message={
+            confirmDeleteForever.length === 1
+              ? "It leaves the Trash and cannot be restored."
+              : "They leave the Trash and cannot be restored."
+          }
+          confirmLabel="Delete for good"
+          onCancel={onCancelDeleteForever}
+          onConfirm={() => onConfirmDeleteForever(confirmDeleteForever)}
         />
       ) : null}
 
@@ -219,32 +259,31 @@ export function FileManagerDialogLayer({
         <UploadProgressDialog operation="unzip" progress={null} />
       ) : null}
 
-      {pasteConflict ? (
-        <PasteConflictDialog
-          conflictName={pasteConflict.conflictName}
-          onReplace={() => onConflictResolution("replace")}
-          onKeepBoth={() => onConflictResolution("keep-both")}
-          onSkip={() => onConflictResolution("skip")}
-          onSkipAll={() => onConflictResolution("skip-all")}
+      {transferDialog ? (
+        <TransferDialog
+          entries={transferDialog.entries}
+          initialOperation={transferDialog.operation}
+          startPath={currentPath}
+          onCancel={onCloseTransferDialog}
+          onConfirm={(operation, destinationPath) => {
+            onCloseTransferDialog();
+            onConfirmTransfer(transferDialog.entries, operation, destinationPath);
+          }}
         />
       ) : null}
 
-      <NetworkStorageDialog
-        isOpen={showNetworkDialog}
-        onClose={onCloseNetworkDialog}
-        onNavigateToNetwork={onNavigateToNetwork}
-      />
+      {pasteConflict ? (
+        <ConflictDialog
+          key={`${pasteConflict.job.destinationPath}:${pasteConflict.index}`}
+          conflict={pasteConflict}
+          onResolve={onConflictResolution}
+        />
+      ) : null}
 
       <GoogleDriveDialog
         isOpen={showGoogleDriveDialog}
         onClose={onCloseGoogleDriveDialog}
       />
-
-      <UsbStorageDialog
-        isOpen={showUsbDialog}
-        onClose={onCloseUsbDialog}
-        onNavigateToUsb={(path) => { onNavigateToUsb(path); onCloseUsbDialog(); }}
-      />
-    </OverlayActivityContext.Provider>
+    </>
   );
 }

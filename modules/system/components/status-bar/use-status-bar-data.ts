@@ -1,5 +1,6 @@
 "use client";
 
+import { SECURITY_NOTIFICATION_TITLE } from "@/lib/shared/contracts/notifications";
 import { useMemo } from "react";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
@@ -85,19 +86,29 @@ export function useStatusBarData() {
       typeof metrics?.temperature.mainCelsius === "number"
         ? metrics.temperature.mainCelsius
         : null,
-    hostname: metrics?.hostname ?? "ServerLab",
-    uptimeSeconds: metrics?.uptimeSeconds ?? 0,
     stoppedAppsCount,
-    username: currentUser?.username,
     updateAvailable: Boolean(systemUpdates?.updateAvailable),
     latestVersion: systemUpdates?.latestVersion ?? null,
     preferences: notificationPreferences,
   });
 
-  const mergedNotifications = useMemo(
-    () => mergeNotifications(persistentNotifications, ephemeralNotifications),
-    [persistentNotifications, ephemeralNotifications],
-  );
+  const mergedNotifications = useMemo(() => {
+    // The server records a failed-login burst whether or not anyone is watching
+    // — it has no session to read a preference from, and an audit trail that a
+    // setting can erase is not much of one. The toggle decides whether the
+    // desktop surfaces them.
+    const visiblePersistent = notificationPreferences.securityEventsEnabled
+      ? persistentNotifications
+      : persistentNotifications.filter(
+          (n) => n.title !== SECURITY_NOTIFICATION_TITLE,
+        );
+
+    return mergeNotifications(visiblePersistent, ephemeralNotifications);
+  }, [
+    persistentNotifications,
+    ephemeralNotifications,
+    notificationPreferences.securityEventsEnabled,
+  ]);
 
   const mergedUnreadCount = persistentUnreadCount + ephemeralUnreadCount;
 

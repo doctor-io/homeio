@@ -8,6 +8,7 @@ import { db } from "@/lib/server/db/drizzle";
 import { settings } from "@/lib/server/db/schema";
 import { serverEnv } from "@/lib/server/env";
 import { logServerAction } from "@/lib/server/logging/logger";
+import { readRemoteAccess } from "@/lib/server/modules/remote-access/service";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import type {
   TelemetryPingPayload,
@@ -111,7 +112,7 @@ export async function setTelemetryEnabled(enabled: boolean) {
 export function buildTelemetryPayload(
   instanceId: string,
   version: string,
-  system: Pick<TelemetryPingPayload, "install" | "distro" | "distroVersion">,
+  system: Pick<TelemetryPingPayload, "install" | "distro" | "distroVersion" | "remoteAccess">,
 ): TelemetryPingPayload {
   return {
     instanceId,
@@ -144,7 +145,7 @@ export async function sendTelemetryPing(fetchImpl: typeof fetch = fetch) {
     const payload = buildTelemetryPayload(
       await resolveInstanceId(row.instanceId),
       await readCurrentVersion(),
-      await readHostSystem(),
+      { ...(await readHostSystem()), remoteAccess: Boolean((await readRemoteAccess()).name) },
     );
 
     const response = await fetchImpl(serverEnv.HOMEIO_TELEMETRY_URL, {

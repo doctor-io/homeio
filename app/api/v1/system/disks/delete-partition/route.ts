@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createRequestId, logServerAction, withServerTiming } from "@/lib/server/logging/logger";
-import { deletePartition } from "@/lib/server/modules/system/disk-service";
+import { deletePartition, describeDiskFailure } from "@/lib/server/modules/system/disk-service";
 import type { DiskDeletePartitionRequest } from "@/lib/shared/contracts/disks";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
+  const apiSession = await requireElevatedSession(request);
   if (apiSession.response) return apiSession.response;
   const requestId = createRequestId();
 
@@ -40,15 +40,17 @@ export async function POST(request: NextRequest) {
       },
     );
   } catch (error) {
+    const { status, message } = describeDiskFailure(error, "Failed to delete partition");
+
     logServerAction({
       level: "error",
       layer: "api",
       action: "system.disks.delete-partition.response",
       status: "error",
       requestId,
-      message: "Failed to delete partition",
+      message,
       error,
     });
-    return NextResponse.json({ error: "Failed to delete partition" }, { status: 500 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

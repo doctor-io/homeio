@@ -12,6 +12,7 @@ import type {
   FileServiceErrorCode,
   TrashRestoreRequest,
   TrashRestoreResponse,
+  TrashSummaryResponse,
 } from "@/lib/shared/contracts/files";
 import {
   deleteAllTrashEntriesFromDb,
@@ -481,4 +482,41 @@ export async function emptyTrash() {
   } catch (error) {
     throw mapFsError(error, "Failed to empty Trash");
   }
+}
+
+/** Past this many entries the size is left out rather than slowing the sidebar. */
+const SUMMARY_MAX_ENTRIES = 20_000;
+
+/** What the sidebar shows for the Trash: full or empty, and how much. */
+export async function getTrashSummary(): Promise<TrashSummaryResponse> {
+  let trashRoot: ResolvedFilesPath;
+  try {
+    trashRoot = await assertTrashPath("Trash");
+  } catch (error) {
+    throw mapFsError(error, "Failed to read Trash");
+  }
+
+  const top = await readdir(trashRoot.absolutePath).catch(() => [] as string[]);
+  let totalBytes: number | null = 0;
+  let visited = 0;
+  const pending = top.map((name) => path.join(trashRoot.absolutePath, name));
+
+  while (pending.length > 0 && totalBytes !== null) {
+    const current = pending.pop()!;
+    visited += 1;
+    if (visited > SUMMARY_MAX_ENTRIES) {
+      totalBytes = null;
+      break;
+    }
+    const info = await lstat(current).catch(() => null);
+    if (!info || info.isSymbolicLink()) continue;
+    if (info.isDirectory()) {
+      const children = await readdir(current).catch(() => [] as string[]);
+      for (const child of children) pending.push(path.join(current, child));
+    } else {
+      totalBytes += info.size;
+    }
+  }
+
+  return { itemCount: top.length, totalBytes };
 }

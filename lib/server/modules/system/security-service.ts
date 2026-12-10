@@ -1,8 +1,10 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import * as systemd from "@/lib/server/platform/systemd";
+import * as host from "@/lib/server/platform/host";
+import { isCommandMissing } from "@/lib/server/platform/process";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import {
   SYSTEM_SECURITY_BAN_DURATION_MAX,
@@ -63,45 +65,18 @@ function getExecFailureDetails(error: unknown) {
   };
 }
 
+/** Delegates to the platform, which owns the error type. */
 function isToolUnavailable(error: unknown) {
-  const { stdout, stderr, message } = getExecFailureDetails(error);
-  const haystack = `${message}\n${stdout}\n${stderr}`.toLowerCase();
-  return (
-    haystack.includes("enoent") ||
-    haystack.includes("not found") ||
-    haystack.includes("not-found") ||
-    haystack.includes("could not be found") ||
-    haystack.includes("no such file") ||
-    haystack.includes("unit fail2ban.service could not be found")
-  );
+  return isCommandMissing(error);
 }
 
-async function readCommandOutput(command: string, args: string[]) {
-  const { stdout } = await execFileAsync(command, args);
-  return stdout.trim();
-}
 
-function execFileAsync(command: string, args: string[]) {
-  return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-    execFile(command, args, (error, stdout = "", stderr = "") => {
-      if (error) {
-        const execError = error as Error & { stdout?: string; stderr?: string };
-        execError.stdout = stdout;
-        execError.stderr = stderr;
-        reject(execError);
-        return;
-      }
-
-      resolve({ stdout, stderr });
-    });
-  });
-}
 
 async function readUfwStatus() {
   let stdout = "";
 
   try {
-    stdout = await readCommandOutput("ufw", ["status", "verbose"]);
+    stdout = await host.firewallStatus();
   } catch (error) {
     if (isToolUnavailable(error)) {
       return null;
@@ -129,7 +104,7 @@ async function readUfwStatus() {
 
 async function readFail2BanEnabled() {
   try {
-    const state = await readCommandOutput("systemctl", ["is-enabled", "fail2ban"]);
+    const state = await systemd.isEnabled("fail2ban");
     return state === "enabled";
   } catch (error) {
     const { stdout } = getExecFailureDetails(error);
@@ -220,12 +195,12 @@ async function applyFail2BanSettings(input: {
     await writeFail2BanOverrideFile(input);
 
     if (input.enabled) {
-      await execFileAsync("systemctl", ["enable", "--now", "fail2ban"]);
-      await execFileAsync("systemctl", ["restart", "fail2ban"]);
+      await systemd.enable("fail2ban", { now: true });
+      await systemd.restart("fail2ban");
       return;
     }
 
-    await execFileAsync("systemctl", ["disable", "--now", "fail2ban"]);
+    await systemd.disable("fail2ban", { now: true });
   } catch (error) {
     if (isToolUnavailable(error)) {
       throw new Error("Fail2Ban is not installed or unavailable on this host.");
@@ -240,9 +215,9 @@ async function applyFirewallSettings(input: {
   outgoingPolicy: SystemSecurityPolicy;
 }) {
   try {
-    await execFileAsync("ufw", ["default", input.incomingPolicy, "incoming"]);
-    await execFileAsync("ufw", ["default", input.outgoingPolicy, "outgoing"]);
-    await execFileAsync("ufw", ["--force", input.enabled ? "enable" : "disable"]);
+    await host.setFirewallDefault(input.incomingPolicy, "incoming");
+    await host.setFirewallDefault(input.outgoingPolicy, "outgoing");
+    await host.setFirewallEnabled(input.enabled);
   } catch (error) {
     if (isToolUnavailable(error)) {
       throw new Error("UFW is not installed or unavailable on this host.");
@@ -306,18 +281,32 @@ export function resetSecuritySettingsCacheForTests() {
 
 export async function updateSystemSecuritySettings(input: SystemSecuritySettings) {
   const next = normalizeSecuritySettings(input);
+  // Each dialog saves the whole form; only touch what changed (restarting fail2ban alone takes seconds).
+  const current = await getSystemSecuritySettings();
 
   try {
-    await applyFirewallSettings({
-      enabled: next.firewallEnabled,
-      incomingPolicy: next.firewallIncomingPolicy,
-      outgoingPolicy: next.firewallOutgoingPolicy,
-    });
-    await applyFail2BanSettings({
-      enabled: next.fail2banEnabled,
-      maxRetries: next.fail2banMaxRetries,
-      banDurationSeconds: next.fail2banBanDurationSeconds,
-    });
+    if (
+      next.firewallEnabled !== current.firewallEnabled ||
+      next.firewallIncomingPolicy !== current.firewallIncomingPolicy ||
+      next.firewallOutgoingPolicy !== current.firewallOutgoingPolicy
+    ) {
+      await applyFirewallSettings({
+        enabled: next.firewallEnabled,
+        incomingPolicy: next.firewallIncomingPolicy,
+        outgoingPolicy: next.firewallOutgoingPolicy,
+      });
+    }
+    if (
+      next.fail2banEnabled !== current.fail2banEnabled ||
+      next.fail2banMaxRetries !== current.fail2banMaxRetries ||
+      next.fail2banBanDurationSeconds !== current.fail2banBanDurationSeconds
+    ) {
+      await applyFail2BanSettings({
+        enabled: next.fail2banEnabled,
+        maxRetries: next.fail2banMaxRetries,
+        banDurationSeconds: next.fail2banBanDurationSeconds,
+      });
+    }
   } catch (error) {
     throw new Error(toErrorMessage(error));
   } finally {

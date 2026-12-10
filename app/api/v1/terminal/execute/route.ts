@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { getClientIp } from "@/lib/server/modules/auth/rate-limit";
 import {
   createRequestId,
   logServerAction,
@@ -22,11 +23,6 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 type RateLimitEntry = { count: number; resetAt: number };
 const rateLimitStore = new Map<string, RateLimitEntry>();
 
-function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return request.headers.get("x-real-ip") ?? "loopback";
-}
 
 /** Returns true if the request should be blocked (limit exceeded). */
 function isRateLimited(ip: string): boolean {

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -7,6 +7,7 @@ const SOURCE_ROOTS = ["app", "components", "hooks", "lib", "modules"];
 const FEATURE_MODULES = [
   "modules/apps",
   "modules/files",
+  "modules/onboarding",
   "modules/settings",
   "modules/system",
 ];
@@ -134,28 +135,41 @@ describe("module boundaries", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("keeps components/desktop limited to tests during the migration", () => {
-    const desktopRoot = join(REPO_ROOT, "components", "desktop");
-    const offenders = listSourceFiles(desktopRoot).filter(
-      (filePath) =>
-        !filePath.includes("/__tests__/") &&
-        !filePath.endsWith(".test.ts") &&
-        !filePath.endsWith(".test.tsx"),
+  it("keeps app api routes off the database: queries live in a module's repository", () => {
+    const files = listSourceFiles(join(REPO_ROOT, "app")).filter((filePath) => !isTestFile(filePath));
+
+    const offenders = files.filter((filePath) =>
+      /from "(drizzle-orm|@\/lib\/server\/db\/)/.test(readImports(filePath)),
     );
 
     expect(offenders).toEqual([]);
   });
 
+  it("keeps the legacy components/desktop bucket gone: tests sit next to their module", () => {
+    expect(existsSync(join(REPO_ROOT, "components", "desktop"))).toBe(false);
+  });
+
   /**
    * api/v1 routes that are intentionally exempt from requireApiSession.
-   * Currently limited to the Google Drive OAuth handshake: the browser is
-   * redirected through Google, and Google's redirect back to /callback may
-   * arrive without the homeio session cookie depending on SameSite behaviour.
-   * The allowlist must only ever shrink — never grow.
+   *
+   * The Google Drive OAuth handshake: the browser is redirected through Google,
+   * and Google's redirect back to /callback may arrive without the homeio
+   * session cookie depending on SameSite behaviour.
+   *
+   * And, from v2.0, the pairing claim (M4): a phone spending a code has no
+   * session yet, because a session is what it is asking for. This entry is the
+   * first growth of this list, made deliberately when QR pairing was chosen to
+   * sign the phone in rather than only carry the address. The code is 256 bits,
+   * single use through a conditional UPDATE, expires in 60 seconds, can only be
+   * minted by an already-authenticated operator, and failed claims are rate
+   * limited on the login limiter.
+   *
+   * Otherwise: this list shrinks, it does not grow.
    */
   const V1_AUTH_ALLOWLIST = new Set<string>([
     "app/api/v1/files/google-drive/auth/route.ts",
     "app/api/v1/files/google-drive/callback/route.ts",
+    "app/api/v1/auth/pairing/claim/route.ts",
   ]);
 
   const HTTP_HANDLER_PATTERN =
@@ -175,7 +189,14 @@ describe("module boundaries", () => {
       if (!HTTP_HANDLER_PATTERN.test(source)) continue;
 
       const relativePath = filePath.slice(REPO_ROOT.length + 1);
-      const hasAuth = source.includes("requireApiSession");
+      // `requireElevatedSession` wraps `requireApiSession` and adds a
+      // re-authentication check on top, so a route using it satisfies this
+      // rule by a stricter standard rather than escaping it. `handleApiAction`
+      // calls `requireApiSession` before anything else.
+      const hasAuth =
+        source.includes("requireApiSession") ||
+        source.includes("requireElevatedSession") ||
+        source.includes("handleApiAction");
       const allowlisted = V1_AUTH_ALLOWLIST.has(relativePath);
 
       if (!hasAuth && !allowlisted) {

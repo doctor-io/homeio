@@ -1,326 +1,356 @@
 "use client";
 
-import { Maximize2, Minimize2, Minus, X } from "@/components/icons/platform-icons";
-import { ChevronLeftRegular } from "@fluentui/react-icons";
-import { OverlayActivityContext } from "@/components/ui/overlay-activity";
-import { MobileWindowPageContext, type MobileWindowPage } from "@/components/ui/mobile-window-page";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { cn } from "@/lib/utils";
+import { WindowHeaderSlotsContext } from "@/components/ui/window-leading-slot";
+import { WindowCrashBoundary } from "@/modules/shell/components/window-crash-boundary";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { useCallback, useEffect, useRef, useState } from "react";
+  TASKBAR_CLEARANCE,
+  edgeZone,
+  snapStore,
+  useSnapState,
+  workArea,
+  zoneRect,
+  type SnapLayout,
+  type SnapZone,
+} from "@/modules/shell/window-manager/snap";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+export type WindowState = "open" | "closing" | "minimized";
 
 type WindowProps = {
+  /** Which window this is, for snapping. */
+  id: string;
   title: string;
-  mobile?: boolean;
-  inactive?: boolean;
-  icon?: React.ReactNode;
+  /** Second, quieter part of the title (a path, an app name). */
+  subtitle?: string;
+  icon: HomeioIconName;
   children: React.ReactNode;
+  state: WindowState;
+  isFocused: boolean;
+  zIndex: number;
+  onFocus: () => void;
   onClose: () => void;
-  onMinimize?: () => void;
+  onMinimize: () => void;
+  /** The close animation finished; the shell can unmount the window. */
+  onClosed: () => void;
   defaultWidth?: number;
   defaultHeight?: number;
-  zIndex?: number;
-  dockPosition?: "bottom" | "left" | "right";
-  onFocus?: () => void;
-  isClosing?: boolean;
-  isMinimized?: boolean;
-  animationsEnabled?: boolean;
+  /**
+   * The app draws its own panels on the window glass (a sidebar beside a
+   * content panel), so the frame adds no inset panel of its own.
+   */
+  bare?: boolean;
 };
 
-const BOTTOM_DOCK_CLEARANCE = 88;
-const SIDE_DOCK_CLEARANCE = 80;
+export { TASKBAR_CLEARANCE } from "@/modules/shell/window-manager/snap";
+const SCREEN_GAP = 12;
+
+/** Below this width there is no room for a window to float; it fills the screen. */
+const COMPACT_VIEWPORT_WIDTH = 640;
+
+/** Never shrink a window past the point where its own chrome stops working. */
+const MIN_WINDOW_WIDTH = 420;
+const MIN_WINDOW_HEIGHT = 320;
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** The snap bar cell or screen edge under the pointer while a title bar is dragged. */
+function snapTargetAt(clientX: number, clientY: number): SnapZone | null {
+  const cell = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-snap-zone]");
+  if (cell?.dataset.snapZone) {
+    const [layout, index] = cell.dataset.snapZone.split(":");
+    return { layout: layout as SnapLayout, index: Number(index) };
+  }
+  return edgeZone(clientX, window.innerWidth);
+}
+type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+const EDGES: { edge: Edge; className: string }[] = [
+  { edge: "n", className: "inset-x-4 top-0 h-1.5 cursor-ns-resize" },
+  { edge: "s", className: "inset-x-4 bottom-0 h-1.5 cursor-ns-resize" },
+  { edge: "e", className: "inset-y-4 right-0 w-1.5 cursor-ew-resize" },
+  { edge: "w", className: "inset-y-4 left-0 w-1.5 cursor-ew-resize" },
+  { edge: "nw", className: "top-0 left-0 size-4 cursor-nwse-resize" },
+  { edge: "se", className: "right-0 bottom-0 size-4 cursor-nwse-resize" },
+  { edge: "ne", className: "top-0 right-0 size-4 cursor-nesw-resize" },
+  { edge: "sw", className: "bottom-0 left-0 size-4 cursor-nesw-resize" },
+];
+
+
+/**
+ * Sizes are requests, clamped to what the display can show: a window that
+ * asked for 1100px on a 900px screen used to sit half off the edge. Only ever
+ * shrinks, so a window the user resized down stays where they put it.
+ */
+function fitToWorkArea(rect: Rect): Rect {
+  const area = workArea();
+  const w = Math.max(MIN_WINDOW_WIDTH, Math.min(rect.w, area.width - SCREEN_GAP * 2));
+  const h = Math.max(MIN_WINDOW_HEIGHT, Math.min(rect.h, area.height - SCREEN_GAP * 2));
+  return {
+    w,
+    h,
+    x: Math.min(Math.max(SCREEN_GAP, rect.x), Math.max(SCREEN_GAP, area.width - w - SCREEN_GAP)),
+    y: Math.min(Math.max(SCREEN_GAP, rect.y), Math.max(SCREEN_GAP, area.height - h - SCREEN_GAP)),
+  };
+}
+
+function centred(width: number, height: number): Rect {
+  const area = workArea();
+  return fitToWorkArea({
+    w: width,
+    h: height,
+    x: (area.width - width) / 2,
+    y: (area.height - height) / 2,
+  });
+}
+
+function resizeRect(start: Rect, edge: Edge, dx: number, dy: number): Rect {
+  let { x, y, w, h } = start;
+  if (edge.includes("e")) w = Math.max(MIN_WINDOW_WIDTH, start.w + dx);
+  if (edge.includes("s")) h = Math.max(MIN_WINDOW_HEIGHT, start.h + dy);
+  if (edge.includes("w")) {
+    w = Math.max(MIN_WINDOW_WIDTH, start.w - dx);
+    x = start.x + (start.w - w);
+  }
+  if (edge.includes("n")) {
+    h = Math.max(MIN_WINDOW_HEIGHT, start.h - dy);
+    y = Math.max(0, start.y + (start.h - h));
+  }
+  return { x, y, w, h };
+}
+
+const CONTROL =
+  "flex size-[34px] items-center justify-center rounded-full bg-window-control text-fg transition-colors hover:bg-pressed focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40";
 
 export function Window({
+  id,
   title,
-  mobile = false,
-  inactive = false,
+  subtitle,
   icon,
   children,
+  state,
+  isFocused,
+  zIndex,
+  onFocus,
   onClose,
   onMinimize,
+  onClosed,
   defaultWidth = 900,
-  defaultHeight = 580,
-  zIndex = 100,
-  dockPosition = "bottom",
-  onFocus,
-  isClosing = false,
-  isMinimized = false,
-  animationsEnabled = true,
+  defaultHeight = 600,
+  bare = false,
 }: WindowProps) {
+  const [rect, setRect] = useState<Rect | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [mobilePage, setMobilePage] = useState<MobileWindowPage | null>(null);
-  const [isVisible, setIsVisible] = useState(false);
-  const [position, setPosition] = useState({ x: -1, y: -1 });
-  const [size, setSize] = useState({ w: defaultWidth, h: defaultHeight });
-  const [isDragging, setIsDragging] = useState(false);
-  const [isResizing, setIsResizing] = useState(false);
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const windowRef = useRef<HTMLDivElement>(null);
-  const preMaxState = useRef({ x: 0, y: 0, w: 0, h: 0 });
-  const backSwipe = useRef<{ x: number; y: number } | null>(null);
-
-  // Center on mount
-  useEffect(() => {
-    if (!mobile && position.x === -1) {
-      setPosition({
-        x: Math.max(40, (window.innerWidth - size.w) / 2),
-        y: Math.max(50, (window.innerHeight - size.h) / 2 - 20),
-      });
-    }
-  }, [mobile, position.x, size.w, size.h]);
-
-  useEffect(() => {
-    if (!animationsEnabled) {
-      setIsVisible(true);
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => setIsVisible(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, [animationsEnabled]);
-
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (isMaximized) return;
-      onFocus?.();
-      setIsDragging(true);
-      dragOffset.current = {
-        x: e.clientX - position.x,
-        y: e.clientY - position.y,
-      };
-    },
-    [isMaximized, position, onFocus],
-  );
-
-  const handleResizeMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (isMaximized) return;
-      e.stopPropagation();
-      onFocus?.();
-      setIsResizing(true);
-      dragOffset.current = {
-        x: e.clientX,
-        y: e.clientY,
-      };
-    },
-    [isMaximized, onFocus],
-  );
-
-  useEffect(() => {
-    if (!isDragging && !isResizing) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (isDragging) {
-        setPosition({
-          x: e.clientX - dragOffset.current.x,
-          y: Math.max(0, e.clientY - dragOffset.current.y),
-        });
-      }
-      if (isResizing) {
-        const dx = e.clientX - dragOffset.current.x;
-        const dy = e.clientY - dragOffset.current.y;
-        setSize((prev) => ({
-          w: Math.max(500, prev.w + dx),
-          h: Math.max(350, prev.h + dy),
-        }));
-        dragOffset.current = { x: e.clientX, y: e.clientY };
-      }
-    };
-
-    const handleMouseUp = () => {
-      setIsDragging(false);
-      setIsResizing(false);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging, isResizing]);
-
-  function toggleMaximize() {
-    if (isMaximized) {
-      setPosition({ x: preMaxState.current.x, y: preMaxState.current.y });
-      setSize({ w: preMaxState.current.w, h: preMaxState.current.h });
-      setIsMaximized(false);
-    } else {
-      preMaxState.current = {
-        x: position.x,
-        y: position.y,
-        w: size.w,
-        h: size.h,
-      };
-      setIsMaximized(true);
-    }
+  const [isCompact, setIsCompact] = useState(false);
+  const [isInteracting, setIsInteracting] = useState(false);
+  const [leadingSlot, setLeadingSlot] = useState<HTMLElement | null>(null);
+  const [centerSlot, setCenterSlot] = useState<HTMLElement | null>(null);
+  const headerSlots = useMemo(() => ({ leading: leadingSlot, center: centerSlot }), [leadingSlot, centerSlot]);
+  const snap = useSnapState();
+  const zone = snap.snapped[id];
+  const gesture = useRef<{
+    kind: "move" | Edge;
+    startX: number;
+    startY: number;
+    startRect: Rect;
+  } | null>(null);
+  // Restoring from the taskbar transitions back instead of replaying the
+  // opening animation, so it reads as the same window coming back.
+  const [previousState, setPreviousState] = useState(state);
+  const [restored, setRestored] = useState(false);
+  if (state !== previousState) {
+    setPreviousState(state);
+    setRestored(state === "open" && previousState === "minimized");
   }
 
-  const maximizedStyle =
-    dockPosition === "left"
-      ? {
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: SIDE_DOCK_CLEARANCE,
-          zIndex,
-          width: "auto",
-          height: "auto",
-        }
-      : dockPosition === "right"
-        ? {
-            top: 0,
-            right: SIDE_DOCK_CLEARANCE,
-            bottom: 0,
-            left: 0,
-            zIndex,
-            width: "auto",
-            height: "auto",
-          }
-        : {
-            top: 0,
-            right: 0,
-            bottom: BOTTOM_DOCK_CLEARANCE,
-            left: 0,
-            zIndex,
-            width: "auto",
-            height: "auto",
-          };
+  useEffect(() => {
+    function fit() {
+      setIsCompact(window.innerWidth < COMPACT_VIEWPORT_WIDTH);
+      setRect((previous) => (previous ? fitToWorkArea(previous) : centred(defaultWidth, defaultHeight)));
+    }
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [defaultWidth, defaultHeight]);
 
-  const hidden = inactive || (isMinimized && !mobile);
-  const back = mobilePage?.onBack ?? onClose;
+  const fills = isMaximized || isCompact;
+  const snapped = zone && !fills ? zoneRect(zone, workArea(), snap.ratio) : null;
+
+  const startGesture = useCallback(
+    (kind: "move" | Edge, event: React.PointerEvent<HTMLElement>) => {
+      if (event.button !== 0 || !rect || fills) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      let startRect = rect;
+      if (snapped) {
+        // Dragging a snapped window out takes it back to its floating size,
+        // under the pointer at the same share of the title bar.
+        const share = (event.clientX - snapped.x) / snapped.w;
+        startRect = { ...rect, x: event.clientX - rect.w * share, y: snapped.y };
+        setRect(startRect);
+        snapStore.release(id);
+      }
+      gesture.current = { kind, startX: event.clientX, startY: event.clientY, startRect };
+      if (kind === "move") snapStore.dragStart(id, title);
+      setIsInteracting(true);
+      onFocus();
+    },
+    [fills, id, onFocus, rect, snapped, title],
+  );
+
+  const moveGesture = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    const active = gesture.current;
+    if (!active) return;
+    const dx = event.clientX - active.startX;
+    const dy = event.clientY - active.startY;
+    if (active.kind === "move") {
+      const area = workArea();
+      setRect({
+        ...active.startRect,
+        // Keep enough of the title bar on screen to grab it again.
+        x: Math.min(Math.max(active.startRect.x + dx, 80 - active.startRect.w), area.width - 80),
+        y: Math.min(Math.max(active.startRect.y + dy, 0), area.height - 52),
+      });
+      snapStore.dragOver(snapTargetAt(event.clientX, event.clientY));
+    } else {
+      setRect(resizeRect(active.startRect, active.kind, dx, dy));
+    }
+  }, []);
+
+  const endGesture = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    if (!gesture.current) return;
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    // The floating rect stays as it was dropped, so the window gets that size back when it leaves the zone.
+    if (gesture.current.kind === "move") {
+      const landed = snapStore.dragEnd();
+      if (landed) setRect(gesture.current.startRect);
+    }
+    gesture.current = null;
+    setIsInteracting(false);
+  }, []);
+
+  const placement: React.CSSProperties = fills
+    ? {
+        top: isCompact ? 0 : SCREEN_GAP,
+        left: isCompact ? 0 : SCREEN_GAP,
+        right: isCompact ? 0 : SCREEN_GAP,
+        bottom: TASKBAR_CLEARANCE,
+      }
+    : snapped
+      ? { left: snapped.x, top: snapped.y, width: snapped.w, height: snapped.h }
+      : rect
+      ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h }
+      : { visibility: "hidden" };
 
   return (
-    <div
-      ref={windowRef}
-      role={mobile ? "region" : undefined}
-      aria-label={mobile ? title : undefined}
-      aria-hidden={hidden || undefined}
-      inert={hidden || undefined}
-      className={mobile
-        ? "mobile-window mobile-window-opening absolute z-[110] flex min-h-0 flex-col overflow-hidden bg-[var(--mobile-canvas)]"
-        : `absolute flex flex-col overflow-hidden border border-glass-border ${
-            isMaximized
-              ? "rounded-[calc(var(--radius)+0.5rem)] shadow-[0_18px_42px_rgba(0,0,0,0.28)]"
-              : "rounded-[calc(var(--radius)+0.375rem)] shadow-2xl shadow-black/50"
-          } ${animationsEnabled ? "transition-[opacity,transform] duration-200 ease-out" : ""} ${
-            !animationsEnabled || (isVisible && !isClosing)
-              ? "opacity-100 scale-100 translate-y-0"
-              : "opacity-0 scale-95 translate-y-2"
-          }`}
-      style={hidden ? { display: "none" } : mobile ? undefined : isMaximized ? maximizedStyle : {
-        left: position.x, top: position.y, width: size.w, height: size.h, zIndex,
+    <section
+      role="dialog"
+      aria-label={title}
+      aria-hidden={state === "minimized" || undefined}
+      data-state={state}
+      data-window-id={id}
+      data-restored={restored || undefined}
+      data-focused={isFocused || undefined}
+      className={cn(
+        "homeio-window absolute flex flex-col overflow-hidden border border-window-edge bg-window-glass text-fg",
+        "backdrop-blur-[36px] backdrop-saturate-[1.8]",
+        isCompact ? "rounded-none" : "rounded-[28px]",
+        isFocused ? "shadow-[var(--shadow-window)]" : "shadow-[var(--shadow-float)]",
+        !isInteracting && !snap.resizing && "transition-[left,top,width,height,box-shadow] duration-200 ease-[var(--ease-open)]",
+      )}
+      // Dragged, it rides above the snap preview (200) and under the snap bar (210), as on the canvas.
+      style={{ ...placement, zIndex: snap.drag?.id === id ? 205 : zIndex }}
+      onPointerDownCapture={onFocus}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && state === "closing") onClosed();
       }}
-      onMouseDown={mobile ? undefined : () => onFocus?.()}
     >
-      {mobile ? (
-        <header
-          className="mobile-window-header flex shrink-0 items-center gap-1 border-b border-[var(--mobile-divider)]"
-          onTouchStart={(event) => {
-            const touch = event.touches[0];
-            backSwipe.current = event.touches.length === 1 && touch.clientX >= 24 && !(event.target as Element).closest("button")
-              ? { x: touch.clientX, y: touch.clientY }
-              : null;
-          }}
-          onTouchEnd={(event) => {
-            const start = backSwipe.current;
-            backSwipe.current = null;
-            if (!start || event.touches.length || event.changedTouches.length !== 1) return;
-            const touch = event.changedTouches[0];
-            const dx = touch.clientX - start.x;
-            const dy = touch.clientY - start.y;
-            if (dx >= 80 && dx > Math.abs(dy) * 1.5) back();
-          }}
-          onTouchCancel={() => { backSwipe.current = null; }}
-        >
-          <button type="button" onClick={back} aria-label="Go back" className="mobile-tool">
-            <ChevronLeftRegular className="size-5" aria-hidden="true" />
-          </button>
-          <h1 className="min-w-0 flex-1 truncate text-base font-semibold tracking-[-0.025em]">{mobilePage?.title ?? title}</h1>
-        </header>
-      ) : (
-      <div
-        className="flex items-center justify-between h-11 px-4 bg-popover/80 backdrop-blur-2xl border-b border-glass-border select-none shrink-0"
-        onMouseDown={handleMouseDown}
-        style={{
-          cursor: isDragging ? "grabbing" : isMaximized ? "default" : "grab",
+      <header
+        className={cn(
+          "flex h-[52px] shrink-0 touch-none items-center gap-2.5 pr-2.5 pl-[18px] select-none",
+          fills ? "cursor-default" : isInteracting ? "cursor-grabbing" : "cursor-grab",
+        )}
+        onPointerDown={(event) => {
+          if ((event.target as HTMLElement).closest("button")) return;
+          startGesture("move", event);
+        }}
+        onPointerMove={moveGesture}
+        onPointerUp={endGesture}
+        onPointerCancel={endGesture}
+        onDoubleClick={(event) => {
+          if ((event.target as HTMLElement).closest("button") || isCompact) return;
+          setIsMaximized((value) => !value);
         }}
       >
-        <div className="flex items-center gap-2.5">
-          {/* Traffic lights */}
-          <div className="flex items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={onClose}
-                  className="group size-3 rounded-[var(--radius)] bg-[#ff5f57] hover:brightness-110 transition-all flex items-center justify-center cursor-pointer"
-                  aria-label="Close window"
-                >
-                  <X className="size-2 text-[#4a0002] opacity-0 group-hover:opacity-100 transition-opacity" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>Close</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={onMinimize}
-                  className="group size-3 rounded-[var(--radius)] bg-[#febc2e] hover:brightness-110 transition-all flex items-center justify-center cursor-pointer"
-                  aria-label="Minimize window"
-                >
-                  <Minus className="size-2 text-[#5f4a00] opacity-0 group-hover:opacity-100 transition-opacity" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>Minimize</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={toggleMaximize}
-                  className="group size-3 rounded-[var(--radius)] bg-[#28c840] hover:brightness-110 transition-all flex items-center justify-center cursor-pointer"
-                  aria-label={isMaximized ? "Restore window" : "Maximize window"}
-                >
-                  {isMaximized ? (
-                    <Minimize2 className="size-2 text-[#004a00] opacity-0 group-hover:opacity-100 transition-opacity" />
-                  ) : (
-                    <Maximize2 className="size-2 text-[#004a00] opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>
-                {isMaximized ? "Restore" : "Maximize"}
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        </div>
+        <span ref={setLeadingSlot} className="peer contents" />
+        <span className="flex peer-[:not(:empty)]:hidden">
+          <HomeioIcon name={icon} size={24} />
+        </span>
+        <h2 className="truncate text-[15px] font-bold">{title}</h2>
+        {subtitle ? (
+          <span className="truncate text-sm font-semibold text-fg-2">{subtitle}</span>
+        ) : null}
+        <span ref={setCenterSlot} className="flex min-w-0 flex-1 justify-center" />
+        <button type="button" aria-label="Minimize" className={CONTROL} onClick={onMinimize}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+            <path d="M6 12h12" />
+          </svg>
+        </button>
+        {!isCompact ? (
+          <button
+            type="button"
+            aria-label={isMaximized ? "Restore" : "Maximize"}
+            className={CONTROL}
+            onClick={() => setIsMaximized((value) => !value)}
+          >
+            {isMaximized ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" aria-hidden>
+                <rect x="4" y="8" width="12" height="12" rx="3" />
+                <path d="M8 8V6.5A2.5 2.5 0 0 1 10.5 4H17.5A2.5 2.5 0 0 1 20 6.5V13.5A2.5 2.5 0 0 1 17.5 16H16" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" aria-hidden>
+                <rect x="5" y="5" width="14" height="14" rx="3" />
+              </svg>
+            )}
+          </button>
+        ) : null}
+        <button type="button" aria-label="Close" className={CONTROL} onClick={onClose}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden>
+            <path d="M7 7l10 10M17 7L7 17" />
+          </svg>
+        </button>
+      </header>
 
-        <div className="flex items-center gap-2 absolute left-1/2 -translate-x-1/2">
-          {icon}
-          <span className="text-xs font-medium text-foreground">{title}</span>
-        </div>
-
-        <div className="w-16" />
-      </div>
-
-      )}
-
-      {/* Window content */}
-      <div className={mobile ? "mobile-window-content min-h-0 flex-1 overflow-hidden" : "flex-1 overflow-hidden bg-card/90 backdrop-blur-2xl"}>
-        <OverlayActivityContext.Provider value={!hidden && !isClosing}>
-          <MobileWindowPageContext.Provider value={mobile ? setMobilePage : null}>
+      <div
+        data-window-body
+        className={cn(
+          "relative min-h-0 flex-1 overflow-hidden",
+          bare ? "" : isCompact ? "bg-bg" : "mx-3 mb-3 rounded-[22px] bg-bg",
+        )}
+      >
+        <WindowHeaderSlotsContext.Provider value={headerSlots}>
+          <WindowCrashBoundary title={title} subtitle={subtitle} icon={icon} bare={bare}>
             {children}
-          </MobileWindowPageContext.Provider>
-        </OverlayActivityContext.Provider>
+          </WindowCrashBoundary>
+        </WindowHeaderSlotsContext.Provider>
       </div>
 
-      {/* Resize handle */}
-      {!mobile && !isMaximized && (
-        <div
-          className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize"
-          onMouseDown={handleResizeMouseDown}
-        />
-      )}
-    </div>
+      {!fills && !snapped
+        ? EDGES.map(({ edge, className }) => (
+            <span
+              key={edge}
+              aria-hidden
+              className={cn("absolute touch-none", className)}
+              onPointerDown={(event) => startGesture(edge, event)}
+              onPointerMove={moveGesture}
+              onPointerUp={endGesture}
+              onPointerCancel={endGesture}
+            />
+          ))
+        : null}
+    </section>
   );
 }

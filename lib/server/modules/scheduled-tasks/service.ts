@@ -13,7 +13,7 @@ import type {
 } from "@/lib/shared/contracts/scheduled-tasks";
 import { SHELL_COMMAND_ALLOWLIST } from "@/lib/shared/contracts/scheduled-tasks";
 import { desc, eq, lte, and, isNotNull } from "drizzle-orm";
-import { nextCronRun } from "./cron";
+import { nextCronRun } from "@/lib/shared/cron";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import { runSystemBackupNow } from "@/lib/server/modules/system/backup-service";
 import { findInstalledStackByAppId } from "@/lib/server/modules/apps/stacks-repository";
@@ -221,6 +221,7 @@ export async function runScheduledTask(id: string): Promise<void> {
       title: `Scheduled task failed: ${task.label}`,
       body: output.slice(0, 300),
       kind: "error",
+      category: "maintenance",
     }).catch(() => undefined);
   }
 

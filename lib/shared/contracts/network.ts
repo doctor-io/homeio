@@ -80,3 +80,12 @@ export type NetworkOverview = {
   dnsServers: string[];
   checkedAt: string;
 };
+
+/** Settings › Network › This connection › Address. */
+export type Ipv4Config = { iface: string; method: "auto" | "manual"; address: string | null; prefix: number | null; gateway: string | null; dns: string[] };
+export type FixedAddressRequest = { address: string; prefix: number; gateway: string; dns: string[] };
+
+/** "lan": DNS to this server's address with a Let's Encrypt certificate; "internet": through the Cloudflare Tunnel. */
+export type DomainTarget = "lan" | "internet";
+export type HomeioDomain = { domain: string; target: DomainTarget; status: "working" | "ok" | "failed"; step: string; expiresAt: string | null; error: string | null };
+export type DomainsState = { domains: HomeioDomain[]; lanAvailable: string | null; internetAvailable: string | null; cloudflare: boolean };

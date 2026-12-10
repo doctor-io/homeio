@@ -53,6 +53,7 @@ describe("apps repository", () => {
           stackName: "plex-stack",
           composePath: "/DATA/AppData/plex/docker-compose.yml",
           displayName: "Plex Media Server",
+          iconUrl: "https://example.test/plex.png",
           updatedAt: new Date("2026-02-22T12:00:00.000Z"),
         },
         {
@@ -78,6 +79,7 @@ describe("apps repository", () => {
         updatedAt: "2026-02-22T12:00:00.000Z",
         webUiPort: undefined,
         webUiUrl: null,
+        logoUrl: "https://example.test/plex.png",
         activeOperation: null,
       },
       {
@@ -89,6 +91,7 @@ describe("apps repository", () => {
         updatedAt: "2026-02-22T12:10:00.000Z",
         webUiPort: undefined,
         webUiUrl: null,
+        logoUrl: null,
         activeOperation: null,
       },
     ]);

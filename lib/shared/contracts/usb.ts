@@ -28,3 +28,15 @@ export type UsbSseEvent =
   | { type: "usb.disconnected"; driveId: string }
   | { type: "usb.mounted"; drive: UsbDrive }
   | { type: "usb.unmounted"; driveId: string };
+
+/** "Import photos" on a USB drive: what is new, and how far a running import got. */
+export type PhotoImportStatus = {
+  state: "idle" | "running" | "done" | "failed";
+  /** New photos and videos (for a running import, the ones it is copying). */
+  found: number;
+  bytes: number;
+  /** "Pictures/2026", or "Pictures" when they span several years. */
+  target: string;
+  copied: number;
+  error: string | null;
+};

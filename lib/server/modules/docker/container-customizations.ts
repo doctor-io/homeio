@@ -105,3 +105,9 @@ export async function saveContainerCustomization(
     },
   );
 }
+
+/** Forget a container's name, icon and link, once the container is gone or Homeio manages it. */
+export async function deleteContainerCustomization(containerName: string): Promise<void> {
+  if (!(await hasContainerCustomizationsTable())) return;
+  await db.delete(containerCustomizations).where(eq(containerCustomizations.containerName, containerName));
+}

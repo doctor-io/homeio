@@ -6,7 +6,7 @@ import {
   withServerTiming,
 } from "@/lib/server/logging/logger";
 import { deleteScheduledRebootArtifacts } from "@/lib/server/modules/system/power-schedule";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { emitPowerAction } from "@/lib/server/modules/system/power-action-events";
 import {
   deleteFactoryResetArtifacts,
@@ -16,7 +16,7 @@ import {
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
+  const apiSession = await requireElevatedSession(request);
   if (apiSession.response) return apiSession.response;
   const requestId = createRequestId();
 

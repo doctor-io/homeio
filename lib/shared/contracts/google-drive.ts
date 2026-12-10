@@ -28,3 +28,6 @@ export type DriveUploadedFile = { id: string; name: string };
 export type DriveUploadResponse = { uploaded: DriveUploadedFile[] };
 
 export type DriveFolderEntry = { id: string; name: string };
+
+/** Whose Drive it is and how full; limitBytes is null with no fixed quota. */
+export type DriveAbout = { name: string | null; usedBytes: number; limitBytes: number | null };

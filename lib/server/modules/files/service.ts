@@ -13,10 +13,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import path from "node:path";
 import { setImmediate as setImmediatePromise } from "node:timers/promises";
 import { serverEnv } from "@/lib/server/env";
@@ -32,6 +31,7 @@ import {
   setPathStarredInDb,
 } from "@/lib/server/modules/files/stars-repository";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
+import * as archive from "@/lib/server/platform/archive";
 import type {
   FileInfoResponse,
   FileListEntry,
@@ -374,20 +374,44 @@ async function assertDirectoryPath(
   const resolved = await resolveFilePath(inputPath, includeHidden, {
     allowEmpty: options.allowEmpty ?? true,
   });
-  const info = await lstat(resolved.absolutePath);
-  if (info.isSymbolicLink()) {
-    throw new FileServiceError("Symlinks are not allowed", {
-      code: "symlink_blocked",
-      statusCode: 403,
-    });
-  }
-  if (!info.isDirectory()) {
-    throw new FileServiceError("Path is not a directory", {
-      code: "not_a_directory",
-      statusCode: 400,
-    });
-  }
+  await assertEntryKind(resolved.absolutePath, "directory");
   return resolved;
+}
+
+/** Refuses a symlink, or an entry of the wrong kind: the checks every file operation starts with. */
+async function assertEntryKind(absolutePath: string, kind: "file" | "directory" | "entry") {
+  const info = await lstat(absolutePath);
+  if (info.isSymbolicLink()) {
+    throw new FileServiceError("Symlinks are not allowed", { code: "symlink_blocked", statusCode: 403 });
+  }
+  if (kind === "file" && !info.isFile()) {
+    throw new FileServiceError("Path is not a file", { code: "not_a_file", statusCode: 400 });
+  }
+  if (kind === "directory" && !info.isDirectory()) {
+    throw new FileServiceError("Path is not a directory", { code: "not_a_directory", statusCode: 400 });
+  }
+  if (kind === "entry" && !toEntryType(info)) {
+    throw new FileServiceError("Unsupported file type", { code: "unsupported_file", statusCode: 415 });
+  }
+  return info;
+}
+
+/** A star follows its item when the item is moved or renamed. */
+async function moveStar(fromRelativePath: string, toRelativePath: string) {
+  if (await isPathStarredInDb(fromRelativePath)) {
+    await setPathStarredInDb(fromRelativePath, false);
+    await setPathStarredInDb(toRelativePath, true);
+  }
+}
+
+/** "name (1).ext", "name (2).ext"…: the first name not taken in the folder. */
+async function findFreeName(directoryAbsolutePath: string, baseName: string, isDirectory: boolean) {
+  const ext = isDirectory ? "" : path.extname(baseName);
+  const stem = baseName.slice(0, baseName.length - ext.length);
+  for (let counter = 1; ; counter += 1) {
+    const candidate = `${stem} (${counter})${ext}`;
+    if (!(await pathExists(path.join(directoryAbsolutePath, candidate)))) return candidate;
+  }
 }
 
 function joinRelativePath(baseSegments: string[], leafName: string) {
@@ -415,19 +439,7 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
 
       try {
         resolved = await resolveFilePath(params.path, includeHidden);
-        const info = await lstat(resolved.absolutePath);
-        if (info.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-        if (!info.isDirectory()) {
-          throw new FileServiceError("Path is not a directory", {
-            code: "not_a_directory",
-            statusCode: 400,
-          });
-        }
+        await assertEntryKind(resolved.absolutePath, "directory");
       } catch (error) {
         throw mapFsError(
           error,
@@ -530,19 +542,7 @@ export async function readFileForViewer(params: ReadFileForViewerParams): Promis
         resolved = await resolveFilePath(params.path, Boolean(params.includeHidden), {
           allowEmpty: false,
         });
-        const linkInfo = await lstat(resolved.absolutePath);
-        if (linkInfo.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-        if (!linkInfo.isFile()) {
-          throw new FileServiceError("Path is not a file", {
-            code: "not_a_file",
-            statusCode: 400,
-          });
-        }
+        await assertEntryKind(resolved.absolutePath, "file");
         info = await stat(resolved.absolutePath);
       } catch (error) {
         throw mapFsError(
@@ -557,46 +557,7 @@ export async function readFileForViewer(params: ReadFileForViewerParams): Promis
       const mode = toViewerMode(ext);
       const mimeType = getMimeTypeForExtension(ext);
 
-      if (mode === "text") {
-        if (info.size > MAX_TEXT_READ_BYTES) {
-          return {
-            root: resolved.rootPath,
-            path: resolved.relativePath,
-            name,
-            ext,
-            mode: "too_large",
-            mimeType,
-            sizeBytes: info.size,
-            modifiedAt: info.mtime.toISOString(),
-            mtimeMs: info.mtimeMs,
-            content: null,
-          };
-        }
-
-        try {
-          const content = await readFile(resolved.absolutePath, "utf8");
-          return {
-            root: resolved.rootPath,
-            path: resolved.relativePath,
-            name,
-            ext,
-            mode,
-            mimeType,
-            sizeBytes: info.size,
-            modifiedAt: info.mtime.toISOString(),
-            mtimeMs: info.mtimeMs,
-            content,
-          };
-        } catch (error) {
-          throw mapFsError(
-            error,
-            "Failed to read file",
-            resolved.absolutePath,
-          );
-        }
-      }
-
-      return {
+      const response = (mode: FileReadMode, content: string | null): FileReadResponse => ({
         root: resolved.rootPath,
         path: resolved.relativePath,
         name,
@@ -606,8 +567,17 @@ export async function readFileForViewer(params: ReadFileForViewerParams): Promis
         sizeBytes: info.size,
         modifiedAt: info.mtime.toISOString(),
         mtimeMs: info.mtimeMs,
-        content: null,
-      };
+        content,
+      });
+
+      if (mode !== "text") return response(mode, null);
+      if (info.size > MAX_TEXT_READ_BYTES) return response("too_large", null);
+
+      try {
+        return response(mode, await readFile(resolved.absolutePath, "utf8"));
+      } catch (error) {
+        throw mapFsError(error, "Failed to read file", resolved.absolutePath);
+      }
     },
   );
 }
@@ -642,19 +612,7 @@ export async function writeTextFile(params: WriteTextFileParams): Promise<FileWr
         resolved = await resolveFilePath(params.path, Boolean(params.includeHidden), {
           allowEmpty: false,
         });
-        const linkInfo = await lstat(resolved.absolutePath);
-        if (linkInfo.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-        if (!linkInfo.isFile()) {
-          throw new FileServiceError("Path is not a file", {
-            code: "not_a_file",
-            statusCode: 400,
-          });
-        }
+        await assertEntryKind(resolved.absolutePath, "file");
         currentInfo = await stat(resolved.absolutePath);
       } catch (error) {
         throw mapFsError(
@@ -725,19 +683,7 @@ export async function resolveReadableFileAbsolutePath(input: {
     resolved = await resolveFilePath(input.path, Boolean(input.includeHidden), {
       allowEmpty: false,
     });
-    const linkInfo = await lstat(resolved.absolutePath);
-    if (linkInfo.isSymbolicLink()) {
-      throw new FileServiceError("Symlinks are not allowed", {
-        code: "symlink_blocked",
-        statusCode: 403,
-      });
-    }
-    if (!linkInfo.isFile()) {
-      throw new FileServiceError("Path is not a file", {
-        code: "not_a_file",
-        statusCode: 400,
-      });
-    }
+    await assertEntryKind(resolved.absolutePath, "file");
   } catch (error) {
     throw mapFsError(
       error,
@@ -763,19 +709,7 @@ export async function resolveDownloadableFolderAbsolutePath(input: {
     resolved = await resolveFilePath(input.path, Boolean(input.includeHidden), {
       allowEmpty: false,
     });
-    const linkInfo = await lstat(resolved.absolutePath);
-    if (linkInfo.isSymbolicLink()) {
-      throw new FileServiceError("Symlinks are not allowed", {
-        code: "symlink_blocked",
-        statusCode: 403,
-      });
-    }
-    if (!linkInfo.isDirectory()) {
-      throw new FileServiceError("Path is not a directory", {
-        code: "not_a_directory",
-        statusCode: 400,
-      });
-    }
+    await assertEntryKind(resolved.absolutePath, "directory");
   } catch (error) {
     throw mapFsError(
       error,
@@ -796,13 +730,12 @@ export async function resolveDownloadableFolderAbsolutePath(input: {
   };
 }
 
-export async function createDirectoryEntry(
-  params: CreateEntryParams,
-): Promise<FileCreateResponse> {
+/** Creates an empty folder or file under a folder, refusing to replace anything already there. */
+async function createEntry(params: CreateEntryParams, type: "folder" | "file"): Promise<FileCreateResponse> {
   return withServerTiming(
     {
       layer: "service",
-      action: "files.createDirectory",
+      action: type === "folder" ? "files.createDirectory" : "files.createFile",
       meta: {
         parentPath: params.parentPath ?? "",
         name: params.name,
@@ -831,73 +764,27 @@ export async function createDirectoryEntry(
           });
         }
 
-        await mkdir(targetPath.absolutePath, {
-          recursive: false,
-        });
-
-        return {
-          root: targetPath.rootPath,
-          path: targetPath.relativePath,
-          type: "folder",
-        };
-      } catch (error) {
-        throw mapFsError(error, "Failed to create folder", parentPath?.absolutePath);
-      }
-    },
-  );
-}
-
-export async function createFileEntry(
-  params: CreateEntryParams,
-): Promise<FileCreateResponse> {
-  return withServerTiming(
-    {
-      layer: "service",
-      action: "files.createFile",
-      meta: {
-        parentPath: params.parentPath ?? "",
-        name: params.name,
-        includeHidden: Boolean(params.includeHidden),
-      },
-    },
-    async () => {
-      const includeHidden = Boolean(params.includeHidden);
-      const name = ensureSafeName(params.name, includeHidden);
-      let parentPath: ResolvedFilesPath | undefined;
-
-      try {
-        parentPath = await assertDirectoryPath(params.parentPath, includeHidden, {
-          allowEmpty: true,
-        });
-        const relativePath = joinRelativePath(parentPath.segments, name);
-        const targetPath = await resolveFilePath(relativePath, includeHidden, {
-          allowEmpty: false,
-          allowMissingLeaf: true,
-        });
-
-        if (targetPath.exists || (await pathExists(targetPath.absolutePath))) {
-          throw new FileServiceError("Destination already exists", {
-            code: "destination_exists",
-            statusCode: 409,
-          });
+        if (type === "folder") {
+          await mkdir(targetPath.absolutePath, { recursive: false });
+        } else {
+          await writeFile(targetPath.absolutePath, "", { encoding: "utf8", flag: "wx" });
         }
 
-        await writeFile(targetPath.absolutePath, "", {
-          encoding: "utf8",
-          flag: "wx",
-        });
-
         return {
           root: targetPath.rootPath,
           path: targetPath.relativePath,
-          type: "file",
+          type,
         };
       } catch (error) {
-        throw mapFsError(error, "Failed to create file", parentPath?.absolutePath);
+        throw mapFsError(error, `Failed to create ${type}`, parentPath?.absolutePath);
       }
     },
   );
 }
+
+export const createDirectoryEntry = (params: CreateEntryParams) => createEntry(params, "folder");
+
+export const createFileEntry = (params: CreateEntryParams) => createEntry(params, "file");
 
 async function movePath(
   sourceAbsolutePath: string,
@@ -951,19 +838,8 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
         sourcePath = await resolveFilePath(params.sourcePath, includeHidden, {
           allowEmpty: false,
         });
-        const sourceInfo = await lstat(sourcePath.absolutePath);
-        if (sourceInfo.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-        if (!sourceInfo.isDirectory() && !sourceInfo.isFile()) {
-          throw new FileServiceError("Unsupported file type", {
-            code: "unsupported_file",
-            statusCode: 415,
-          });
-        }
+        const isDirectory = (await assertEntryKind(sourcePath.absolutePath, "entry")).isDirectory();
+        const type = isDirectory ? "folder" : "file";
 
         destinationDirectory = await assertDirectoryPath(
           params.destinationPath,
@@ -989,46 +865,33 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
         const targetExists = targetPath.exists || (await pathExists(targetPath.absolutePath));
 
         if (targetExists) {
-          if (!params.collision || params.collision === "skip") {
-            if (!params.collision) {
-              throw new FileServiceError("Destination already exists", {
-                code: "destination_exists",
-                statusCode: 409,
-              });
-            }
-            // skip: return the existing path without error
-            return {
-              root: targetPath.rootPath,
-              path: targetPath.relativePath,
-              type: sourceInfo.isDirectory() ? "folder" : "file",
-            };
+          if (!params.collision) {
+            throw new FileServiceError("Destination already exists", {
+              code: "destination_exists",
+              statusCode: 409,
+            });
           }
-
+          if (params.collision === "skip") {
+            return { root: targetPath.rootPath, path: targetPath.relativePath, type };
+          }
           if (params.collision === "keep-both") {
-            // Find a unique name: "name (1)", "name (2)", etc.
-            const baseName = path.basename(sourcePath.relativePath);
-            const ext = sourceInfo.isDirectory() ? "" : path.extname(baseName);
-            const stem = sourceInfo.isDirectory() ? baseName : baseName.slice(0, baseName.length - ext.length);
-            let counter = 1;
-            let uniqueRelativePath: string;
-            do {
-              const candidate = `${stem} (${counter})${ext}`;
-              uniqueRelativePath = joinRelativePath(destinationDirectory.segments, candidate);
-              counter++;
-            } while (await pathExists(path.join(destinationDirectory.absolutePath, `${stem} (${counter - 1})${ext}`)));
-            targetPath = await resolveFilePath(uniqueRelativePath, includeHidden, {
+            const freeName = await findFreeName(
+              destinationDirectory.absolutePath,
+              path.basename(sourcePath.relativePath),
+              isDirectory,
+            );
+            targetPath = await resolveFilePath(joinRelativePath(destinationDirectory.segments, freeName), includeHidden, {
               allowEmpty: false,
               allowMissingLeaf: true,
             });
           } else if (params.collision === "replace") {
-            // Delete the existing target first
             await rm(targetPath.absolutePath, { recursive: true, force: true });
           }
         }
 
         if (
           params.operation === "move" &&
-          sourceInfo.isDirectory() &&
+          isDirectory &&
           targetPath.relativePath.startsWith(`${sourcePath.relativePath}/`)
         ) {
           throw new FileServiceError("Cannot move folder into itself", {
@@ -1039,28 +902,16 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
 
         if (params.operation === "copy") {
           await cp(sourcePath.absolutePath, targetPath.absolutePath, {
-            recursive: sourceInfo.isDirectory(),
+            recursive: isDirectory,
             force: params.collision === "replace",
             errorOnExist: params.collision !== "replace",
           });
         } else {
-          await movePath(
-            sourcePath.absolutePath,
-            targetPath.absolutePath,
-            sourceInfo.isDirectory(),
-          );
-          const wasStarred = await isPathStarredInDb(sourcePath.relativePath);
-          if (wasStarred) {
-            await setPathStarredInDb(sourcePath.relativePath, false);
-            await setPathStarredInDb(targetPath.relativePath, true);
-          }
+          await movePath(sourcePath.absolutePath, targetPath.absolutePath, isDirectory);
+          await moveStar(sourcePath.relativePath, targetPath.relativePath);
         }
 
-        return {
-          root: targetPath.rootPath,
-          path: targetPath.relativePath,
-          type: sourceInfo.isDirectory() ? "folder" : "file",
-        };
+        return { root: targetPath.rootPath, path: targetPath.relativePath, type };
       } catch (error) {
         throw mapFsError(
           error,
@@ -1136,11 +987,7 @@ export async function renameEntry(params: RenameEntryParams): Promise<FileRename
           });
         }
 
-        const wasStarred = await isPathStarredInDb(sourcePath.relativePath);
-        if (wasStarred) {
-          await setPathStarredInDb(sourcePath.relativePath, false);
-          await setPathStarredInDb(targetPath.relativePath, true);
-        }
+        await moveStar(sourcePath.relativePath, targetPath.relativePath);
 
         return {
           root: targetPath.rootPath,
@@ -1178,21 +1025,8 @@ export async function getEntryInfo(params: GetEntryInfoParams): Promise<FileInfo
         resolved = await resolveFilePath(params.path, includeHidden, {
           allowEmpty: false,
         });
-        const linkInfo = await lstat(resolved.absolutePath);
-        if (linkInfo.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-
-        const entryType = toEntryType(linkInfo);
-        if (!entryType) {
-          throw new FileServiceError("Unsupported file type", {
-            code: "unsupported_file",
-            statusCode: 415,
-          });
-        }
+        const linkInfo = await assertEntryKind(resolved.absolutePath, "entry");
+        const entryType = toEntryType(linkInfo)!;
 
         const entryName = path.basename(resolved.absolutePath);
         const entryExt = entryType === "file" ? getExtension(entryName) : null;
@@ -1238,21 +1072,7 @@ export async function toggleStarEntry(
         resolved = await resolveFilePath(params.path, includeHidden, {
           allowEmpty: false,
         });
-        const linkInfo = await lstat(resolved.absolutePath);
-        if (linkInfo.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-
-        const entryType = toEntryType(linkInfo);
-        if (!entryType) {
-          throw new FileServiceError("Unsupported file type", {
-            code: "unsupported_file",
-            statusCode: 415,
-          });
-        }
+        await assertEntryKind(resolved.absolutePath, "entry");
 
         const currentlyStarred = await isPathStarredInDb(resolved.relativePath);
         const nextStarred = !currentlyStarred;
@@ -1373,36 +1193,30 @@ export async function searchFiles(params: SearchFilesParams): Promise<FileListRe
       const output: FileListEntry[] = [];
       let truncated = false;
 
-      async function walk(absoluteDir: string, relativeDir: string) {
-        if (output.length >= limit) return;
-        if (Date.now() > deadline) {
-          truncated = true;
-          return;
-        }
+      // Enough results, or out of time (then the answer says it is partial).
+      const shouldStop = () => {
+        if (output.length >= limit) return true;
+        if (Date.now() > deadline) truncated = true;
+        return truncated;
+      };
 
-        let dirEntries: { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }[];
+      async function walk(absoluteDir: string, relativeDir: string) {
+        if (shouldStop()) return;
+
+        let names: string[];
         try {
-          dirEntries = (await readdir(absoluteDir, { withFileTypes: true })).map((d) => ({
-            name: d.name.toString(),
-            isDirectory: () => d.isDirectory(),
-            isFile: () => d.isFile(),
-            isSymbolicLink: () => d.isSymbolicLink(),
-          }));
+          names = await readdir(absoluteDir);
         } catch {
           return;
         }
 
-        for (const entry of dirEntries) {
-          if (output.length >= limit) return;
-          if (Date.now() > deadline) {
-            truncated = true;
-            return;
-          }
+        for (const name of names) {
+          if (shouldStop()) return;
 
-          if (!includeHidden && isHiddenName(entry.name)) continue;
-          if (relativeDir === "" && entry.name === "Trash") continue;
+          if (!includeHidden && isHiddenName(name)) continue;
+          if (relativeDir === "" && name === "Trash") continue;
 
-          const absoluteEntryPath = path.join(absoluteDir, entry.name);
+          const absoluteEntryPath = path.join(absoluteDir, name);
           let info: Awaited<ReturnType<typeof lstat>>;
           try {
             info = await lstat(absoluteEntryPath);
@@ -1414,14 +1228,14 @@ export async function searchFiles(params: SearchFilesParams): Promise<FileListRe
           const type = info.isDirectory() ? "folder" : info.isFile() ? "file" : null;
           if (!type) continue;
 
-          const entryRelativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+          const entryRelativePath = relativeDir ? `${relativeDir}/${name}` : name;
 
-          if (entry.name.toLowerCase().includes(query)) {
+          if (name.toLowerCase().includes(query)) {
             output.push({
-              name: entry.name,
+              name: name,
               path: entryRelativePath,
               type,
-              ext: type === "file" ? getExtension(entry.name) : null,
+              ext: type === "file" ? getExtension(name) : null,
               sizeBytes: type === "file" ? info.size : null,
               modifiedAt: info.mtime.toISOString(),
               mtimeMs: info.mtimeMs,
@@ -1466,6 +1280,67 @@ type UnzipEntryParams = {
   includeHidden?: boolean;
 };
 
+/**
+ * Refuses an archive before extracting it if any entry is absolute, climbs out
+ * with `..` (Zip Slip), lands outside the destination, or is a symbolic link.
+ */
+async function assertSafeZipEntries(zipAbsolutePath: string, destinationAbsolutePath: string) {
+  try {
+    // Joined and split again so an entry name holding a newline is checked piece by piece.
+    const entries = (await archive.listEntries(zipAbsolutePath)).join("\n").split("\n");
+    for (const entry of entries) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      if (
+        trimmed.startsWith("/") ||
+        trimmed.startsWith("\\") ||
+        trimmed.includes("\0") ||
+        /^[a-zA-Z]:/.test(trimmed)
+      ) {
+        throw new FileServiceError("Zip archive contains invalid paths", {
+          code: "invalid_path",
+          statusCode: 400,
+        });
+      }
+      const segments = trimmed.split(/[/\\]/);
+      if (segments.includes("..")) {
+        throw new FileServiceError("Zip archive contains path traversal entries", {
+          code: "invalid_path",
+          statusCode: 400,
+        });
+      }
+      const candidatePath = path.resolve(destinationAbsolutePath, trimmed);
+      const relative = path.relative(destinationAbsolutePath, candidatePath);
+      if (relative !== "" && (relative.startsWith("..") || path.isAbsolute(relative))) {
+        throw new FileServiceError("Zip archive entries escape destination directory", {
+          code: "path_outside_root",
+          statusCode: 400,
+        });
+      }
+    }
+
+    // Check for symbolic links in zip details
+    const zipDetails = await archive.describe(zipAbsolutePath);
+    for (const line of zipDetails.split("\n")) {
+      const lineTrimmed = line.trim();
+      if (!lineTrimmed) continue;
+      if (lineTrimmed.startsWith("l")) {
+        throw new FileServiceError("Zip archive contains symbolic links", {
+          code: "symlink_blocked",
+          statusCode: 403,
+        });
+      }
+    }
+  } catch (err) {
+    if (err instanceof FileServiceError) throw err;
+    throw new FileServiceError("Failed to inspect zip archive", {
+      code: "internal_error",
+      statusCode: 500,
+      cause: err,
+    });
+  }
+}
+
 export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipResponse> {
   return withServerTiming(
     { level: "debug", layer: "service", action: "files.unzipEntry" },
@@ -1475,19 +1350,7 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
 
       try {
         resolved = await resolveFilePath(params.path, includeHidden);
-        const info = await lstat(resolved.absolutePath);
-        if (info.isSymbolicLink()) {
-          throw new FileServiceError("Symlinks are not allowed", {
-            code: "symlink_blocked",
-            statusCode: 403,
-          });
-        }
-        if (!info.isFile()) {
-          throw new FileServiceError("Path is not a file", {
-            code: "not_a_file",
-            statusCode: 400,
-          });
-        }
+        await assertEntryKind(resolved.absolutePath, "file");
       } catch (error) {
         if (error instanceof FileServiceError) throw error;
         throw mapFsError(error, "Failed to access zip file");
@@ -1505,75 +1368,21 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
       const destinationPath =
         resolved.segments.length > 1 ? resolved.segments.slice(0, -1).join("/") : "";
 
-      const execFileAsync = promisify(execFile);
+      await assertSafeZipEntries(resolved.absolutePath, parentAbsolutePath);
 
-      // Pre-inspection: Ensure archive contains no symlinks, absolute paths, or Zip Slip path traversals
       try {
-        const { stdout: zipList } = await execFileAsync("unzip", ["-Z", "-1", resolved.absolutePath]);
-        const entries = zipList.split("\n");
-        for (const entry of entries) {
-          const trimmed = entry.trim();
-          if (!trimmed) continue;
-          if (
-            trimmed.startsWith("/") ||
-            trimmed.startsWith("\\") ||
-            trimmed.includes("\0") ||
-            /^[a-zA-Z]:/.test(trimmed)
-          ) {
-            throw new FileServiceError("Zip archive contains invalid paths", {
-              code: "invalid_path",
-              statusCode: 400,
-            });
-          }
-          const segments = trimmed.split(/[/\\]/);
-          if (segments.includes("..")) {
-            throw new FileServiceError("Zip archive contains path traversal entries", {
-              code: "invalid_path",
-              statusCode: 400,
-            });
-          }
-          const candidatePath = path.resolve(parentAbsolutePath, trimmed);
-          const relative = path.relative(parentAbsolutePath, candidatePath);
-          if (relative !== "" && (relative.startsWith("..") || path.isAbsolute(relative))) {
-            throw new FileServiceError("Zip archive entries escape destination directory", {
-              code: "path_outside_root",
-              statusCode: 400,
-            });
-          }
-        }
-
-        // Check for symbolic links in zip details
-        const { stdout: zipDetails } = await execFileAsync("unzip", ["-Z", resolved.absolutePath]);
-        for (const line of zipDetails.split("\n")) {
-          const lineTrimmed = line.trim();
-          if (!lineTrimmed) continue;
-          if (lineTrimmed.startsWith("l")) {
-            throw new FileServiceError("Zip archive contains symbolic links", {
-              code: "symlink_blocked",
-              statusCode: 403,
-            });
-          }
-        }
+        await archive.extract(resolved.absolutePath, parentAbsolutePath, {
+          // unzip answers 1 for "extracted, with warnings".
+          allowedExitCodes: [1],
+          verbose: true,
+        });
       } catch (err) {
-        if (err instanceof FileServiceError) throw err;
-        throw new FileServiceError("Failed to inspect zip archive", {
+        throw new FileServiceError("Failed to run unzip", {
           code: "internal_error",
           statusCode: 500,
           cause: err,
         });
       }
-
-      await new Promise<void>((resolve, reject) => {
-        const proc = spawn("unzip", ["-o", resolved.absolutePath, "-d", parentAbsolutePath]);
-        proc.on("close", (code) => {
-          // unzip exit code 1 = warnings only (acceptable)
-          if (code === 0 || code === 1) resolve();
-          else reject(new FileServiceError(`unzip exited with code ${String(code)}`, { code: "internal_error", statusCode: 500 }));
-        });
-        proc.on("error", (err) => {
-          reject(new FileServiceError("Failed to run unzip", { code: "internal_error", statusCode: 500, cause: err }));
-        });
-      });
 
       return { destinationPath };
     },
@@ -1582,8 +1391,17 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
 
 export async function uploadFiles(params: UploadFilesParams): Promise<FileUploadResponse> {
   const includeHidden = Boolean(params.includeHidden);
+  // Through mapFsError like every other entry point. Without it a refused
+  // destination — outside the root, a symlink, an absolute path — left
+  // `FilesPathError` to reach the route, which only knows `FileServiceError`
+  // and answered "Failed to upload files" with a 500. The same path on the
+  // listing route says `path_outside_root` with a 400: one tells the person
+  // what they did, the other tells them the server is broken, and sends them
+  // to retry or to open an issue about it.
   const destination = await assertDirectoryPath(params.destinationPath, includeHidden, {
     allowEmpty: true,
+  }).catch((error) => {
+    throw mapFsError(error, "Failed to upload files");
   });
 
   const uploaded: FileUploadResponse["uploaded"] = [];
@@ -1617,7 +1435,7 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
       }
 
       await pipeline(
-        Readable.fromWeb(stream() as import("stream/web").ReadableStream),
+        Readable.fromWeb(stream() as WebReadableStream),
         createWriteStream(targetPath.absolutePath),
       );
       uploaded.push({

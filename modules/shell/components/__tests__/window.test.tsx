@@ -2,140 +2,98 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { useCallback, useState } from "react";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { useMobileWindowPage } from "@/components/ui/mobile-window-page";
-import { Window } from "@/modules/shell/components/window";
+import { TASKBAR_CLEARANCE, Window } from "@/modules/shell/components/window";
+
+function renderWindow(overrides: Partial<React.ComponentProps<typeof Window>> = {}) {
+  const props = {
+    id: "store",
+    title: "App Store",
+    icon: "app-store" as const,
+    state: "open" as const,
+    isFocused: true,
+    zIndex: 100,
+    onFocus: vi.fn(),
+    onClose: vi.fn(),
+    onMinimize: vi.fn(),
+    onClosed: vi.fn(),
+    ...overrides,
+  };
+  render(
+    <Window {...props}>
+      <div>content</div>
+    </Window>,
+  );
+  return props;
+}
 
 describe("Window", () => {
-  it("returns from a child page without closing the mobile window", () => {
-    const onClose = vi.fn();
-    function Store() {
-      const [detail, setDetail] = useState(true);
-      const back = useCallback(() => setDetail(false), []);
-      useMobileWindowPage(detail ? "App details" : null, back);
-      return <div>{detail ? "Details" : "Catalog"}</div>;
+  it("maximizes into the area above the floating taskbar", () => {
+    renderWindow();
+
+    fireEvent.click(screen.getByRole("button", { name: "Maximize" }));
+
+    const style = screen.getByRole("dialog", { name: "App Store" }).getAttribute("style") ?? "";
+    expect(style).toContain("top: 12px");
+    expect(style).toContain("left: 12px");
+    expect(style).toContain("right: 12px");
+    expect(style).toContain(`bottom: ${TASKBAR_CLEARANCE}px`);
+    expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+  });
+
+  it("wires the title bar buttons", () => {
+    const props = renderWindow();
+
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(props.onMinimize).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("stays mounted but hidden from assistive tech while minimized", () => {
+    renderWindow({ state: "minimized" });
+
+    const frame = screen.getByText("content").closest("section");
+    expect(frame?.getAttribute("aria-hidden")).toBe("true");
+    expect(frame?.dataset.state).toBe("minimized");
+  });
+
+  it("reports the end of its close animation", () => {
+    const props = renderWindow({ state: "closing" });
+
+    const frame = screen.getByRole("dialog", { name: "App Store" });
+    // jsdom has no AnimationEvent, so React may listen for the prefixed name.
+    fireEvent.animationEnd(frame);
+    if (props.onClosed.mock.calls.length === 0) {
+      fireEvent(frame, new Event("webkitAnimationEnd", { bubbles: true }));
     }
 
-    render(<Window mobile title="Store" onClose={onClose}><Store /></Window>);
-    expect(screen.getByRole("heading", { name: "App details" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
-    expect(screen.getByRole("heading", { name: "Store" })).toBeTruthy();
-    expect(screen.getByText("Catalog")).toBeTruthy();
-    expect(onClose).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(props.onClosed).toHaveBeenCalledOnce();
   });
 
-  it("hides a portaled dialog with its window and restores the draft", () => {
-    function SourceForm() {
-      const [draft, setDraft] = useState("");
-      return <Dialog open>
-        <DialogContent mobileSheet>
-          <DialogTitle>Add source</DialogTitle>
-          <DialogDescription>Source details</DialogDescription>
-          <input aria-label="Source name" value={draft} onChange={(event) => setDraft(event.target.value)} />
-        </DialogContent>
-      </Dialog>;
+  it("keeps a crash inside the window and reloads it", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let broken = true;
+    function Content() {
+      if (broken) throw new TypeError("Cannot read properties of undefined (reading 'size')");
+      return <div>content</div>;
     }
-    const window = (inactive: boolean) => <Window mobile inactive={inactive} title="Store" onClose={() => {}}><SourceForm /></Window>;
-    const { rerender } = render(window(false));
-    fireEvent.change(screen.getByRole("textbox", { name: "Source name" }), { target: { value: "Example" } });
-
-    rerender(window(true));
-    expect(screen.queryByRole("dialog", { name: "Add source" })).toBeNull();
-    rerender(window(false));
-    expect((screen.getByRole("textbox", { name: "Source name" }) as HTMLInputElement).value).toBe("Example");
-  });
-
-  it("removes inactive confirmations and releases their modal focus", () => {
-    const view = (inactive: boolean) => (
-      <>
-        <Window mobile inactive={inactive} title="Settings" onClose={() => {}}>
-          <AlertDialog open>
-            <AlertDialogContent>
-              <AlertDialogTitle>Restart Homeio</AlertDialogTitle>
-              <AlertDialogDescription>Confirm restart</AlertDialogDescription>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-            </AlertDialogContent>
-          </AlertDialog>
-        </Window>
-        <button type="button">Other tool</button>
-      </>
-    );
-    const { rerender } = render(view(false));
-    expect(screen.getByRole("alertdialog", { name: "Restart Homeio" })).toBeTruthy();
-    rerender(view(true));
-    expect(screen.queryByRole("alertdialog", { name: "Restart Homeio" })).toBeNull();
-    const otherTool = screen.getByRole("button", { name: "Other tool" });
-    otherTool.focus();
-    expect(document.activeElement).toBe(otherTool);
-  });
-
-  it("only navigates back for a deliberate swipe on the mobile header", () => {
-    const onClose = vi.fn();
-    render(<Window mobile title="Files" onClose={onClose}><div>file list</div></Window>);
-
-    const title = screen.getByRole("heading", { name: "Files" });
-    const swipe = (target: Element, start: [number, number], end: [number, number]) => {
-      fireEvent.touchStart(target, { touches: [{ clientX: start[0], clientY: start[1] }] });
-      fireEvent.touchEnd(target, { touches: [], changedTouches: [{ clientX: end[0], clientY: end[1] }] });
-    };
-
-    swipe(title, [10, 30], [120, 30]); // Native edge gesture.
-    swipe(title, [50, 30], [130, 100]); // Mostly vertical.
-    swipe(screen.getByText("file list"), [50, 30], [150, 30]);
-    swipe(screen.getByRole("button", { name: "Go back" }), [50, 30], [150, 30]);
-    expect(onClose).not.toHaveBeenCalled();
-
-    swipe(title, [50, 30], [150, 35]);
-    expect(onClose).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
-    expect(onClose).toHaveBeenCalledTimes(2);
-  });
-
-  it("maximizes into the desktop area above a bottom dock", () => {
     render(
-      <Window
-        title="App Store"
-        onClose={() => {}}
-        dockPosition="bottom"
-        animationsEnabled={false}
-      >
-        <div>content</div>
+      <Window id="files" title="Files" subtitle="/DATA/media" icon="files" state="open" isFocused zIndex={1}
+        onFocus={vi.fn()} onClose={vi.fn()} onMinimize={vi.fn()} onClosed={vi.fn()}>
+        <Content />
       </Window>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Maximize window" }));
+    expect(screen.getByRole("heading", { name: "Files stopped working" })).toBeTruthy();
+    expect(screen.getByText(/while showing \/DATA\/media/)).toBeTruthy();
+    expect(screen.getByText("TypeError: Cannot read properties of undefined (reading 'size')")).toBeTruthy();
+    // The title bar still works, so the window can be closed.
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
 
-    const container = screen.getByText("content").closest("div.absolute");
-    expect(container).toBeTruthy();
-    expect(container?.getAttribute("style")).toContain("top: 0px");
-    expect(container?.getAttribute("style")).toContain("right: 0px");
-    expect(container?.getAttribute("style")).toContain("bottom: 88px");
-    expect(container?.getAttribute("style")).toContain("left: 0px");
-  });
-
-  it("maximizes around a side dock", () => {
-    render(
-      <Window
-        title="Monitor"
-        onClose={() => {}}
-        dockPosition="left"
-        animationsEnabled={false}
-      >
-        <div>monitor</div>
-      </Window>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Maximize window" }));
-
-    const container = screen.getByText("monitor").closest("div.absolute");
-    expect(container).toBeTruthy();
-    expect(container?.getAttribute("style")).toContain("top: 0px");
-    expect(container?.getAttribute("style")).toContain("right: 0px");
-    expect(container?.getAttribute("style")).toContain("bottom: 0px");
-    expect(container?.getAttribute("style")).toContain("left: 80px");
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "Reload Files" }));
+    expect(screen.getByText("content")).toBeTruthy();
+    error.mockRestore();
   });
 });

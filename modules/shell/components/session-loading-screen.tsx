@@ -5,8 +5,8 @@ import { StatusScreen } from "./status-screen";
 export function SessionLoadingScreen() {
   return (
     <StatusScreen
-      title="Loading session..."
-      body="Preparing your desktop, restoring preferences, and reconnecting Homeio services now."
+      title="Opening your desktop"
+      body="Restoring your windows and preferences, and reconnecting to Homeio."
     />
   );
 }

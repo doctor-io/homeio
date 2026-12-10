@@ -1,5 +1,6 @@
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
+import { EMPTY_SELECTION, type Selection } from "@/modules/files/lib/selection";
 
 export type ViewMode = "grid" | "list";
 export type SortBy = "name" | "modified" | "size";
@@ -19,31 +20,55 @@ export type RenameDialogState = {
   name: string;
   error: string | null;
 };
-export type PasteConflictState = {
-  pendingSourcePaths: string[];
-  conflictName: string;
-  destinationPath: string;
+/** A copy or move of several items into one folder, from Paste or "Move to…". */
+export type TransferJob = {
+  sourcePaths: string[];
+  names: string[];
   operation: "copy" | "move";
+  destinationPath: string;
+  /** Started from the clipboard: a finished move empties it. */
+  fromClipboard: boolean;
+};
+/** A transfer stopped on an item whose name is already taken. */
+export type PasteConflictState = {
+  job: TransferJob;
+  /** Index in `job.sourcePaths` of the item in conflict. */
+  index: number;
+  conflictName: string;
+};
+/** The "Move to…" / "Copy to…" picker. */
+export type TransferDialogState = {
+  operation: "copy" | "move";
+  entries: FileEntry[];
+};
+
+export type ContextMenuState = {
+  x: number;
+  y: number;
+  /** The item that was right-clicked. */
+  entry: FileEntry;
+  /** What the menu acts on: the whole selection when the item was part of it. */
+  targets: FileEntry[];
 };
 
 export type FileManagerState = {
   currentPath: string[];
   viewMode: ViewMode;
-  selectedFile: string | null;
-  selectedFiles: Set<string>;
+  /** Keyed by entry path. */
+  selection: Selection;
   searchQuery: string;
   debouncedSearchQuery: string;
   sortBy: SortBy;
   sortDir: "asc" | "desc";
-  showContextMenu: { x: number; y: number; entry: FileEntry } | null;
+  showContextMenu: ContextMenuState | null;
   showBackgroundContextMenu: { x: number; y: number } | null;
+  /** Items waiting for "Delete for good" to be confirmed. */
+  confirmDeleteForever: FileEntry[] | null;
   openFile: OpenFileState | null;
   fileDrafts: Record<string, string>;
   editorNotice: string | null;
   statusNotice: string | null;
-  showNetworkDialog: boolean;
   showGoogleDriveDialog: boolean;
-  showUsbDialog: boolean;
   clipboardState: ClipboardState | null;
   isEmptyingTrash: boolean;
   includeHidden: boolean;
@@ -56,6 +81,7 @@ export type FileManagerState = {
   globalSearch: boolean;
   uploadProgress: { loaded: number; total: number } | null;
   pasteConflict: PasteConflictState | null;
+  transferDialog: TransferDialogState | null;
   searchDisplayLimit: number;
 };
 
@@ -64,21 +90,19 @@ export const SEARCH_DISPLAY_LIMIT = 100;
 export const initialState: FileManagerState = {
   currentPath: [],
   viewMode: "grid",
-  selectedFile: null,
-  selectedFiles: new Set(),
+  selection: EMPTY_SELECTION,
   searchQuery: "",
   debouncedSearchQuery: "",
   sortBy: "name",
   sortDir: "asc",
   showContextMenu: null,
   showBackgroundContextMenu: null,
+  confirmDeleteForever: null,
   openFile: null,
   fileDrafts: {},
   editorNotice: null,
   statusNotice: null,
-  showNetworkDialog: false,
   showGoogleDriveDialog: false,
-  showUsbDialog: false,
   clipboardState: null,
   isEmptyingTrash: false,
   includeHidden: false,
@@ -91,6 +115,7 @@ export const initialState: FileManagerState = {
   globalSearch: false,
   uploadProgress: null,
   pasteConflict: null,
+  transferDialog: null,
   searchDisplayLimit: SEARCH_DISPLAY_LIMIT,
 };
 
@@ -98,15 +123,15 @@ export type FileManagerAction =
   | { type: "NAVIGATE_TO_PATH"; path: string[] }
   | { type: "NAVIGATE_UP" }
   | { type: "SET_VIEW_MODE"; mode: ViewMode }
-  | { type: "SELECT_FILE"; path: string | null }
-  | { type: "TOGGLE_FILE_SELECTION"; path: string }
-  | { type: "SET_SELECTED_FILES"; files: Set<string> }
+  | { type: "SET_SELECTION"; selection: Selection }
   | { type: "CLEAR_SELECTION" }
   | { type: "SET_SEARCH_QUERY"; query: string }
   | { type: "SET_DEBOUNCED_SEARCH_QUERY"; query: string }
   | { type: "SET_SORT_BY"; by: SortBy }
   | { type: "TOGGLE_SORT_DIR" }
-  | { type: "SHOW_CONTEXT_MENU"; x: number; y: number; entry: FileEntry }
+  | { type: "SHOW_CONTEXT_MENU"; menu: ContextMenuState }
+  | { type: "ASK_DELETE_FOREVER"; entries: FileEntry[] }
+  | { type: "CANCEL_DELETE_FOREVER" }
   | { type: "HIDE_CONTEXT_MENU" }
   | { type: "SHOW_BACKGROUND_CONTEXT_MENU"; x: number; y: number }
   | { type: "HIDE_BACKGROUND_CONTEXT_MENU" }
@@ -116,12 +141,8 @@ export type FileManagerAction =
   | { type: "INIT_FILE_DRAFT"; key: string; value: string }
   | { type: "SET_EDITOR_NOTICE"; notice: string | null }
   | { type: "SET_STATUS_NOTICE"; notice: string | null }
-  | { type: "SHOW_NETWORK_DIALOG" }
-  | { type: "HIDE_NETWORK_DIALOG" }
   | { type: "SHOW_GOOGLE_DRIVE_DIALOG" }
   | { type: "HIDE_GOOGLE_DRIVE_DIALOG" }
-  | { type: "SHOW_USB_DIALOG" }
-  | { type: "HIDE_USB_DIALOG" }
   | { type: "SET_CLIPBOARD"; sourcePaths: string[]; names: string[]; operation: "copy" | "move" }
   | { type: "CLEAR_CLIPBOARD" }
   | { type: "SET_IS_EMPTYING_TRASH"; value: boolean }
@@ -145,6 +166,8 @@ export type FileManagerAction =
   | { type: "CLEAR_UPLOAD_PROGRESS" }
   | { type: "SHOW_PASTE_CONFLICT"; conflict: PasteConflictState }
   | { type: "HIDE_PASTE_CONFLICT" }
+  | { type: "OPEN_TRANSFER_DIALOG"; dialog: TransferDialogState }
+  | { type: "CLOSE_TRANSFER_DIALOG" }
   | { type: "LOAD_MORE_SEARCH" };
 
 export function fileManagerReducer(
@@ -156,8 +179,7 @@ export function fileManagerReducer(
       return {
         ...state,
         currentPath: action.path,
-        selectedFile: null,
-        selectedFiles: new Set(),
+        selection: EMPTY_SELECTION,
         searchQuery: "",
         openFile: null,
         statusNotice: null,
@@ -169,28 +191,17 @@ export function fileManagerReducer(
       return {
         ...state,
         currentPath: state.currentPath.slice(0, -1),
-        selectedFile: null,
-        selectedFiles: new Set(),
+        selection: EMPTY_SELECTION,
         openFile: null,
         showContextMenu: null,
         showBackgroundContextMenu: null,
       };
     case "SET_VIEW_MODE":
       return { ...state, viewMode: action.mode };
-    case "SELECT_FILE":
-      return { ...state, selectedFile: action.path };
-    case "TOGGLE_FILE_SELECTION": {
-      const selectedFiles = new Set(state.selectedFiles);
-      if (selectedFiles.delete(action.path)) {
-        return { ...state, selectedFile: [...selectedFiles].at(-1) ?? null, selectedFiles };
-      }
-      selectedFiles.add(action.path);
-      return { ...state, selectedFile: action.path, selectedFiles };
-    }
-    case "SET_SELECTED_FILES":
-      return { ...state, selectedFiles: action.files };
+    case "SET_SELECTION":
+      return { ...state, selection: action.selection };
     case "CLEAR_SELECTION":
-      return { ...state, selectedFile: null, selectedFiles: new Set() };
+      return { ...state, selection: EMPTY_SELECTION };
     case "SET_SEARCH_QUERY":
       return { ...state, searchQuery: action.query, searchDisplayLimit: SEARCH_DISPLAY_LIMIT };
     case "SET_DEBOUNCED_SEARCH_QUERY":
@@ -202,9 +213,13 @@ export function fileManagerReducer(
     case "SHOW_CONTEXT_MENU":
       return {
         ...state,
-        showContextMenu: { x: action.x, y: action.y, entry: action.entry },
+        showContextMenu: action.menu,
         showBackgroundContextMenu: null,
       };
+    case "ASK_DELETE_FOREVER":
+      return { ...state, confirmDeleteForever: action.entries, showContextMenu: null };
+    case "CANCEL_DELETE_FOREVER":
+      return { ...state, confirmDeleteForever: null };
     case "HIDE_CONTEXT_MENU":
       return { ...state, showContextMenu: null };
     case "SHOW_BACKGROUND_CONTEXT_MENU":
@@ -219,8 +234,7 @@ export function fileManagerReducer(
       return {
         ...state,
         openFile: { path: action.path, entry: action.entry },
-        selectedFile: action.entry.path,
-        selectedFiles: new Set([action.entry.path]),
+        selection: { selected: new Set([action.entry.path]), anchor: action.entry.path, focus: action.entry.path },
         editorNotice: null,
       };
     case "CLOSE_FILE":
@@ -234,18 +248,10 @@ export function fileManagerReducer(
       return { ...state, editorNotice: action.notice };
     case "SET_STATUS_NOTICE":
       return { ...state, statusNotice: action.notice };
-    case "SHOW_NETWORK_DIALOG":
-      return { ...state, showNetworkDialog: true };
-    case "HIDE_NETWORK_DIALOG":
-      return { ...state, showNetworkDialog: false };
     case "SHOW_GOOGLE_DRIVE_DIALOG":
       return { ...state, showGoogleDriveDialog: true };
     case "HIDE_GOOGLE_DRIVE_DIALOG":
       return { ...state, showGoogleDriveDialog: false };
-    case "SHOW_USB_DIALOG":
-      return { ...state, showUsbDialog: true };
-    case "HIDE_USB_DIALOG":
-      return { ...state, showUsbDialog: false };
     case "SET_CLIPBOARD":
       return {
         ...state,
@@ -303,6 +309,10 @@ export function fileManagerReducer(
       return { ...state, pasteConflict: action.conflict };
     case "HIDE_PASTE_CONFLICT":
       return { ...state, pasteConflict: null };
+    case "OPEN_TRANSFER_DIALOG":
+      return { ...state, transferDialog: action.dialog, showContextMenu: null };
+    case "CLOSE_TRANSFER_DIALOG":
+      return { ...state, transferDialog: null };
     case "LOAD_MORE_SEARCH":
       return { ...state, searchDisplayLimit: state.searchDisplayLimit + SEARCH_DISPLAY_LIMIT };
     default:

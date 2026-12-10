@@ -1,10 +1,9 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile, access } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
+import * as storage from "@/lib/server/platform/storage";
 import type {
   DiskDevice,
   DiskFilesystem,
@@ -13,8 +12,56 @@ import type {
   DiskPartition,
 } from "@/lib/shared/contracts/disks";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
+import { isCommandMissing, ProcessError } from "@/lib/server/platform/process";
 
-const execFileAsync = promisify(execFile);
+/**
+ * The request is the problem: a device path that is not one, a label with a
+ * newline in it, a partition that is mounted, the disk the system boots from.
+ *
+ * Every one of these was a plain `Error` whose only distinguishing feature was
+ * how its message began. One route checked three prefixes and answered 400;
+ * the other five checked nothing and answered 500 with a fixed sentence, so
+ * "you gave me a bad path" reached the browser as "the server broke" and the
+ * reason was dropped on the floor. A type says it once, for all of them.
+ */
+export class DiskRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DiskRequestError";
+  }
+}
+
+/**
+ * The status and message a disk route should answer with.
+ *
+ * A tool's own words beat a fixed sentence: "The file /dev/nvme0n1p1 does not
+ * exist" tells the user what to do, "Failed to format partition" does not. It
+ * is the last line that carries it — mkfs opens with its version banner.
+ */
+export function describeDiskFailure(
+  error: unknown,
+  fallback: string,
+): { status: number; message: string } {
+  if (error instanceof DiskRequestError) {
+    return { status: 400, message: error.message };
+  }
+
+  if (error instanceof ProcessError) {
+    // Its own diagnosis when it has one — the last line, because mkfs opens
+    // with a version banner. A timeout and a missing binary say so in the
+    // message rather than on stderr, so those pass through too. What is left
+    // is Node's "Command failed", which says less than naming the operation.
+    const said = error.stderr.split("\n").map((line) => line.trim()).filter(Boolean).pop();
+    if (said) return { status: 500, message: said };
+    if (error.timedOut || error.code === "ENOENT") {
+      return { status: 500, message: error.message };
+    }
+    return { status: 500, message: fallback };
+  }
+
+  return { status: 500, message: fallback };
+}
+
 // The Disks tab polls every few seconds per open window. Plugging a disk in
 // shows up within DISK_LIST_TTL_MS; Homeio's own disk commands drop the cache.
 const DISK_LIST_TTL_MS = 5_000;
@@ -29,8 +76,12 @@ type LsblkChild = {
   label: string | null;
   uuid: string | null;
   mountpoint: string | null;
+  // lsblk ≥ 2.37: every mount of the device. `mountpoint` alone is one of them
+  // at random (a bind mount, not /), which put app data outside /DATA.
+  mountpoints?: (string | null)[];
   ro: boolean | string;
   parttype: string | null;
+  children?: LsblkChild[];
 };
 
 type LsblkDevice = {
@@ -71,13 +122,25 @@ function mediaTypeFromDevice(dev: LsblkDevice): DiskMediaType {
 // ─── list ─────────────────────────────────────────────────────────────────────
 
 async function readLsblk(): Promise<LsblkOutput> {
-  const result = await execFileAsync("lsblk", [
-    "--json",
-    "--bytes",
-    "--output",
-    "NAME,MODEL,VENDOR,SERIAL,SIZE,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINT,TRAN,RM,RO,ROTA,PARTTYPE",
-  ]);
-  return JSON.parse(result.stdout) as LsblkOutput;
+  const columns = [
+    "NAME", "MODEL", "VENDOR", "SERIAL", "SIZE", "TYPE", "FSTYPE",
+    "LABEL", "UUID", "MOUNTPOINT", "TRAN", "RM", "RO", "ROTA", "PARTTYPE",
+  ];
+  let stdout: string;
+  try {
+    stdout = await storage.listBlockDevices([...columns, "MOUNTPOINTS"]);
+  } catch (error) {
+    // util-linux before 2.37 (Raspberry Pi OS bullseye) has no MOUNTPOINTS column.
+    if (isCommandMissing(error)) throw error;
+    stdout = await storage.listBlockDevices(columns);
+  }
+  return JSON.parse(stdout) as LsblkOutput;
+}
+
+/** The mount to show for a device: / or /DATA when it holds them, else lsblk's pick. */
+function primaryMountpoint(c: LsblkChild): string | null {
+  const all = (c.mountpoints ?? []).filter((m): m is string => !!m);
+  return all.find((m) => m === "/") ?? all.find((m) => m === "/DATA") ?? c.mountpoint ?? all[0] ?? null;
 }
 
 const cachedLsblk = memoizeAsync(readLsblk, DISK_LIST_TTL_MS);
@@ -87,10 +150,10 @@ export function invalidateDiskList() {
   cachedLsblk.invalidate();
 }
 
-/** Runs a command that changes disks, then drops the cached disk list. */
-async function runDiskCommand(command: string, args: string[]) {
+/** Runs a change to the disks, then drops the cached disk list. */
+async function changeDisks<T>(change: () => Promise<T>): Promise<T> {
   try {
-    return await execFileAsync(command, args);
+    return await change();
   } finally {
     invalidateDiskList();
   }
@@ -98,9 +161,9 @@ async function runDiskCommand(command: string, args: string[]) {
 
 function describeDiskListFailure(error: unknown) {
   if (process.platform !== "linux") {
-    return `Disk management needs Linux; this machine runs ${process.platform}.`;
+    return "Disk management needs a Linux server.";
   }
-  if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+  if (isCommandMissing(error)) {
     return isContainerRuntime()
       ? "lsblk is missing from this container image, so disks cannot be listed."
       : "lsblk is not installed. Install util-linux (for example: sudo apt install util-linux) to list disks.";
@@ -138,9 +201,13 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
     if (/^(loop|ram|zram|nbd)/.test(dev.name)) continue;
     if (!dev.size) continue;
 
-    const partitions: DiskPartition[] = (dev.children ?? [])
-      .filter((c) => c.type === "part" || c.type === "lvm" || c.type === "crypt")
-      .map((c) => {
+    // LVM and LUKS volumes sit under their partition (Ubuntu puts / on
+    // nvme0n1p3 → ubuntu--vg-ubuntu--lv), so walk the whole tree.
+    const flatten = (children: LsblkChild[] = [], parent: string | null = null): { c: LsblkChild; parent: string | null }[] =>
+      children.flatMap((c) => [{ c, parent }, ...flatten(c.children, c.name)]);
+    const partitions: DiskPartition[] = flatten(dev.children)
+      .filter(({ c }) => c.type === "part" || c.type === "lvm" || c.type === "crypt")
+      .map(({ c, parent }) => {
         const info = parsePartitionInfo(c.name);
         return {
           name: c.name,
@@ -150,8 +217,9 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
           label: c.label ?? null,
           uuid: c.uuid ?? null,
           sizeBytes: c.size ?? null,
-          mountpoint: c.mountpoint ?? null,
+          mountpoint: primaryMountpoint(c),
           type: c.type,
+          parent,
           ro: c.ro === true || c.ro === "1",
         };
       });
@@ -174,16 +242,6 @@ function parseDisks(parsed: LsblkOutput): DiskDevice[] {
 }
 
 // ─── format ───────────────────────────────────────────────────────────────────
-
-const MKFS_COMMAND: Record<DiskFilesystem, string> = {
-  ext4: "mkfs.ext4",
-  ext3: "mkfs.ext3",
-  btrfs: "mkfs.btrfs",
-  xfs: "mkfs.xfs",
-  ntfs: "mkfs.ntfs",
-  vfat: "mkfs.vfat",
-  exfat: "mkfs.exfat",
-};
 
 const LABEL_FLAG: Record<DiskFilesystem, string> = {
   ext4: "-L",
@@ -236,16 +294,48 @@ async function checkDeviceNotMounted(deviceOrDisk: string, isWholeDisk = false):
 
       if (matches) {
         if (SYSTEM_CRITICAL_MOUNTPOINTS.has(mountPoint)) {
-          throw new Error(`Cannot modify system device containing critical mountpoint (${mountPoint})`);
+          throw new DiskRequestError(`Cannot modify system device containing critical mountpoint (${mountPoint})`);
         }
-        throw new Error(
+        throw new DiskRequestError(
           `Cannot modify active mounted device (${mountDevice} mounted on ${mountPoint}). Unmount it first.`,
         );
       }
     }
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith("Cannot modify")) throw err;
+    if (err instanceof DiskRequestError) throw err;
     // /proc/mounts might not exist on macOS in local dev
+  }
+  await checkDeviceNotInUse(deviceOrDisk, isWholeDisk);
+}
+
+/**
+ * Not mounted is not the same as free. Ubuntu's root sits on an LVM volume
+ * inside nvme0n1p3, so /proc/mounts names /dev/mapper/…, never the partition,
+ * and the partition looks idle while formatting it would erase the system.
+ * The kernel lists every LVM, LUKS or RAID volume built on a device under its
+ * holders; swap shows up in /proc/swaps.
+ */
+async function checkDeviceNotInUse(deviceOrDisk: string, isWholeDisk = false): Promise<void> {
+  const name = deviceOrDisk.replace("/dev/", "");
+  const names = [name];
+  if (isWholeDisk) {
+    const entries = await readdir(`/sys/class/block/${name}`).catch(() => [] as string[]);
+    names.push(...entries.filter((entry) => entry.startsWith(name)));
+  }
+  for (const entry of names) {
+    const holders = await readdir(`/sys/class/block/${entry}/holders`).catch(() => [] as string[]);
+    if (holders.length) {
+      throw new DiskRequestError(
+        `Cannot modify /dev/${entry}: it holds another volume (${holders.join(", ")}), such as LVM, encryption or RAID`,
+      );
+    }
+  }
+  const swaps = await readFile("/proc/swaps", "utf8").catch(() => "");
+  for (const line of swaps.split("\n").slice(1)) {
+    const swapDevice = line.trim().split(/\s+/)[0];
+    if (swapDevice && names.some((entry) => swapDevice === `/dev/${entry}`)) {
+      throw new DiskRequestError(`Cannot modify ${swapDevice}: it is in use as swap`);
+    }
   }
 }
 
@@ -255,24 +345,21 @@ export async function formatPartition(
   label?: string,
 ): Promise<void> {
   if (!VALID_PARTITION_RE.test(device)) {
-    throw new Error("Invalid partition device path");
+    throw new DiskRequestError("Invalid partition device path");
   }
 
   await checkDeviceNotMounted(device, false);
 
-  const cmd = MKFS_COMMAND[filesystem];
   const flag = LABEL_FLAG[filesystem];
   const args: string[] = [];
 
   if (filesystem === "ntfs") args.push("--fast");
   if (label) {
-    if (/[\r\n\0]/.test(label)) throw new Error("Invalid characters in partition label");
+    if (/[\r\n\0]/.test(label)) throw new DiskRequestError("Invalid characters in partition label");
     args.push(flag, label);
   }
 
-  args.push(device);
-
-  await runDiskCommand(cmd, args);
+  await changeDisks(() => storage.format(device, filesystem, args));
 }
 
 // ─── mount ────────────────────────────────────────────────────────────────────
@@ -283,21 +370,22 @@ export async function mountPartition(
   addToFstab = false,
 ): Promise<void> {
   if (!VALID_PARTITION_RE.test(device)) {
-    throw new Error("Invalid partition device path");
+    throw new DiskRequestError("Invalid partition device path");
   }
   if (SYSTEM_CRITICAL_MOUNTPOINTS.has(mountPoint)) {
-    throw new Error(`Cannot mount partition over critical system directory: ${mountPoint}`);
+    throw new DiskRequestError(`Cannot mount partition over critical system directory: ${mountPoint}`);
   }
   if (!VALID_MOUNTPOINT_RE.test(mountPoint) || mountPoint.includes("..")) {
-    throw new Error("Mount point must be a safe, absolute path without control characters");
+    throw new DiskRequestError("Mount point must be a safe, absolute path without control characters");
   }
   if (/[\r\n\t\s]/.test(device) || /[\r\n\t\s]/.test(mountPoint)) {
-    throw new Error("Device and mount point cannot contain whitespace or newline characters");
+    throw new DiskRequestError("Device and mount point cannot contain whitespace or newline characters");
   }
 
+  await checkDeviceNotInUse(device);
   const target = resolveMountTarget(mountPoint);
   await mkdir(target, { recursive: true });
-  await runDiskCommand("mount", [device, target]);
+  await changeDisks(() => storage.mount(device, target));
 
   if (addToFstab) {
     await appendFstabEntry(device, target);
@@ -306,7 +394,7 @@ export async function mountPartition(
 
 async function appendFstabEntry(device: string, mountPoint: string): Promise<void> {
   if (/[\r\n\t\s]/.test(device) || /[\r\n\t\s]/.test(mountPoint)) {
-    throw new Error("Invalid characters in fstab entry");
+    throw new DiskRequestError("Invalid characters in fstab entry");
   }
 
   let existing = "";
@@ -339,12 +427,12 @@ async function appendFstabEntry(device: string, mountPoint: string): Promise<voi
 
 export async function unmountPartition(device: string): Promise<void> {
   if (SYSTEM_CRITICAL_MOUNTPOINTS.has(device)) {
-    throw new Error(`Cannot unmount critical system directory: ${device}`);
+    throw new DiskRequestError(`Cannot unmount critical system directory: ${device}`);
   }
   if (!VALID_PARTITION_RE.test(device) && !VALID_MOUNTPOINT_RE.test(device)) {
-    throw new Error("Invalid device or mount path");
+    throw new DiskRequestError("Invalid device or mount path");
   }
-  await runDiskCommand("umount", [device]);
+  await changeDisks(() => storage.unmount(device));
 }
 
 // ─── create partition ─────────────────────────────────────────────────────────
@@ -354,51 +442,42 @@ export async function createPartition(
   start: string,
   end: string,
 ): Promise<void> {
-  if (!VALID_DISK_RE.test(disk)) throw new Error("Invalid disk device path");
+  if (!VALID_DISK_RE.test(disk)) throw new DiskRequestError("Invalid disk device path");
   if (!/^[0-9]+(?:\.[0-9]+)?(?:[kKMGTPE]?i?B|%)?$/.test(start.trim()) ||
       !/^[0-9]+(?:\.[0-9]+)?(?:[kKMGTPE]?i?B|%)?$/.test(end.trim())) {
-    throw new Error("Invalid partition boundaries");
+    throw new DiskRequestError("Invalid partition boundaries");
   }
 
   // Ensure GPT table exists (safe — no-op if already present)
   try {
-    await runDiskCommand("parted", ["--script", disk, "mklabel", "gpt"]);
+    await changeDisks(() => storage.createPartitionTable(disk));
   } catch {
     // Disk may already have a partition table
   }
 
-  await runDiskCommand("parted", [
-    "--script",
-    "--align",
-    "optimal",
-    disk,
-    "mkpart",
-    "primary",
-    start.trim(),
-    end.trim(),
-  ]);
+  await changeDisks(() => storage.createPartition(disk, start.trim(), end.trim()));
 }
 
 // ─── delete partition ─────────────────────────────────────────────────────────
 
 export async function deletePartition(device: string): Promise<void> {
-  if (!VALID_PARTITION_RE.test(device)) throw new Error("Invalid partition device path");
+  if (!VALID_PARTITION_RE.test(device)) throw new DiskRequestError("Invalid partition device path");
 
   await checkDeviceNotMounted(device, false);
 
   const name = device.replace("/dev/", "");
   const info = parsePartitionInfo(name);
-  if (!info) throw new Error(`Cannot determine partition number from ${device}`);
+  if (!info) throw new DiskRequestError(`Cannot determine partition number from ${device}`);
 
   const disk = `/dev/${info.disk}`;
-  await runDiskCommand("parted", ["--script", disk, "rm", String(info.number)]);
+  await changeDisks(() => storage.removePartition(disk, info.number));
 }
 
 // ─── wipe disk ────────────────────────────────────────────────────────────────
 
 export async function wipeDisk(disk: string): Promise<void> {
   if (!VALID_DISK_RE.test(disk)) {
-    throw new Error("Invalid disk device path");
+    throw new DiskRequestError("Invalid disk device path");
   }
 
   // 1. Guard against mounted partitions in /proc/mounts
@@ -413,11 +492,11 @@ export async function wipeDisk(disk: string): Promise<void> {
     for (const part of matched.partitions) {
       if (part.mountpoint) {
         if (SYSTEM_CRITICAL_MOUNTPOINTS.has(part.mountpoint)) {
-          throw new Error(
+          throw new DiskRequestError(
             `Cannot wipe system disk containing the operating system (${part.mountpoint})`,
           );
         }
-        throw new Error(
+        throw new DiskRequestError(
           `Cannot wipe disk with active mounted partition (${part.device} on ${part.mountpoint}). Unmount all partitions first.`,
         );
       }
@@ -425,5 +504,5 @@ export async function wipeDisk(disk: string): Promise<void> {
   }
 
   // wipefs removes all filesystem and partition table signatures
-  await runDiskCommand("wipefs", ["--all", "--force", disk]);
+  await changeDisks(() => storage.wipeSignatures(disk));
 }

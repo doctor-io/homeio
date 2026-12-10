@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // promisify(execFile) resolves to { stdout, stderr }; a plain mock has no
@@ -24,15 +27,24 @@ vi.mock("@/lib/server/logging/logger", () => ({
 
 import { getComposeRuntimeInfo } from "@/lib/server/modules/docker/compose-runner";
 
-const input = { composePath: "/stacks/app/docker-compose.yml", envPath: "/stacks/app/.env", stackName: "app" };
+let input = { composePath: "", envPath: "", stackName: "app" };
 
 function psOutput(entries: Record<string, unknown>[]) {
   return entries.map((entry) => JSON.stringify(entry)).join("\n");
 }
 
 describe("getComposeRuntimeInfo", () => {
-  beforeEach(() => {
+  // The runner refuses to spawn when the stack is gone, so point it at a real file.
+  beforeEach(async () => {
     calls.length = 0;
+    const stackDir = await mkdtemp(path.join(os.tmpdir(), "compose-runtime-info-"));
+    input = {
+      composePath: path.join(stackDir, "docker-compose.yml"),
+      envPath: path.join(stackDir, ".env"),
+      stackName: "app",
+    };
+    await writeFile(input.composePath, "services: {}\n", "utf8");
+    await writeFile(input.envPath, "", "utf8");
   });
 
   it("lists stopped containers too and reports a crash with its exit code", async () => {

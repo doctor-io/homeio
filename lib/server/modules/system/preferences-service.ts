@@ -1,11 +1,19 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import { SYSTEM_TIMEZONE_OPTIONS, type SystemPreferences } from "@/lib/shared/contracts/system";
+import * as systemd from "@/lib/server/platform/systemd";
+import * as host from "@/lib/server/platform/host";
+import { ProcessError } from "@/lib/server/platform/process";
+import { isCommandMissing } from "@/lib/server/platform/process";
 
-const ALLOWED_TIMEZONE_SET = new Set<string>(SYSTEM_TIMEZONE_OPTIONS);
+const ALLOWED_TIMEZONE_SET = new Set<string>([
+  ...SYSTEM_TIMEZONE_OPTIONS,
+  // Every IANA zone this runtime knows, so a server in Algiers or Montreal can
+  // use its own; the short list above only orders the common ones first.
+  ...(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []),
+]);
 const PREFERENCES_CACHE_TTL_MS = 30_000;
 
 function normalizeHostname(input: string) {
@@ -24,26 +32,7 @@ function normalizeHostname(input: string) {
   return hostname;
 }
 
-async function readCommandOutput(command: string, args: string[]) {
-  const { stdout } = await execFileAsync(command, args);
-  return stdout.trim();
-}
 
-function execFileAsync(command: string, args: string[]) {
-  return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-    execFile(command, args, (error, stdout = "", stderr = "") => {
-      if (error) {
-        const execError = error as Error & { stdout?: string; stderr?: string };
-        execError.stdout = stdout;
-        execError.stderr = stderr;
-        reject(execError);
-        return;
-      }
-
-      resolve({ stdout, stderr });
-    });
-  });
-}
 
 function resolveTimezoneFilePath() {
   return process.env.HOMEIO_TIMEZONE_FILE_PATH ?? "/etc/timezone";
@@ -53,14 +42,14 @@ function resolveHostsFilePath() {
   return process.env.HOMEIO_HOSTS_FILE_PATH ?? "/etc/hosts";
 }
 
+/** Delegates to the platform, which owns the error type. */
 function isCommandUnavailable(error: unknown) {
-  if (!(error instanceof Error)) return false;
-  const message = error.message.toLowerCase();
-  return message.includes("enoent") || message.includes("no such file");
+  return isCommandMissing(error);
 }
 
 function isOperationNotPermitted(error: unknown) {
   if (!(error instanceof Error)) return false;
+  if (error instanceof ProcessError && error.code === "EPERM") return true;
   const message = error.message.toLowerCase();
   return message.includes("operation not permitted") || message.includes("eperm");
 }
@@ -80,18 +69,18 @@ function isIgnorableAvahiError(error: unknown) {
 
 async function readHostname() {
   try {
-    const hostname = await readCommandOutput("hostnamectl", ["--static"]);
+    const hostname = await host.getHostname();
     if (hostname.length > 0) return hostname;
   } catch {
     // fallback below
   }
 
-  return readCommandOutput("hostname", []);
+  return host.getHostnameLegacy();
 }
 
 async function readTimezone() {
   try {
-    const timezone = await readCommandOutput("timedatectl", ["show", "--property=Timezone", "--value"]);
+    const timezone = await host.getTimezone();
     if (timezone.length > 0) return timezone;
   } catch {
     // fallback below
@@ -138,7 +127,7 @@ async function syncHostsFile(hostname: string) {
 
 async function restartAvahiDaemon() {
   try {
-    await execFileAsync("systemctl", ["restart", "avahi-daemon"]);
+    await systemd.restart("avahi-daemon");
   } catch (error) {
     if (isIgnorableAvahiError(error)) {
       return;
@@ -184,13 +173,15 @@ async function applySystemPreferences(input: SystemPreferences) {
     throw new Error("Invalid timezone. Choose one of the supported timezone options.");
   }
 
-  if (hostname !== current.hostname) {
+  // Compared normalised: a name the system spells with capitals is the same
+  // name, and renaming it would restart avahi for nothing.
+  if (hostname !== normalizeHostname(current.hostname)) {
     try {
-      await execFileAsync("hostnamectl", ["set-hostname", hostname]);
+      await host.setHostname(hostname);
     } catch (error) {
       if (!isCommandUnavailable(error)) throw error;
       try {
-        await execFileAsync("hostname", [hostname]);
+        await host.setHostnameLegacy(hostname);
       } catch (fallbackError) {
         if (!isOperationNotPermitted(fallbackError)) throw fallbackError;
         // container without SYS_ADMIN — system hostname unchanged, hosts file still updated below
@@ -202,7 +193,7 @@ async function applySystemPreferences(input: SystemPreferences) {
 
   if (timezone !== current.timezone) {
     try {
-      await execFileAsync("timedatectl", ["set-timezone", timezone]);
+      await host.setTimezone(timezone);
     } catch (error) {
       if (!isCommandUnavailable(error)) throw error;
       try {

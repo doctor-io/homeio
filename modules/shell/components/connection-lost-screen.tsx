@@ -83,7 +83,7 @@ function copyWithSelection(text: string) {
 // navigator.clipboard is missing on plain http (how Homeio is often opened on
 // the LAN) and some browsers refuse it outright, so fall back to the older
 // copy command before giving up.
-async function copyText(text: string) {
+export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -121,20 +121,20 @@ function RestartCommand({ label, command }: { label: string; command: string }) 
 
   return (
     <div className="text-left">
-      <p className="mb-1.5 text-[11px] tracking-[0.08em] text-foreground/48 uppercase">{label}</p>
-      <div className="flex items-center gap-2 rounded-[var(--system-radius-control)] border border-white/8 bg-black/30 py-1.5 pl-3 pr-1.5">
-        <code className="min-w-0 flex-1 truncate font-mono text-[13px] text-foreground/88">
-          <span className="select-none text-foreground/38">$ </span>
+      <p className="mb-1.5 text-[13px] font-bold text-fg-2">{label}</p>
+      <div className="flex items-center gap-2 rounded-[14px] bg-[#1b1c22] py-1.5 pr-1.5 pl-3 dark:bg-[#0e0f12]">
+        <code className="min-w-0 flex-1 truncate font-mono text-[13px] text-[#e6e8ee]">
+          <span className="select-none text-[#a9aeb8]">$ </span>
           <span ref={commandRef}>{command}</span>
         </code>
         <button
           type="button"
           onClick={() => void copy()}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-[calc(var(--system-radius-control)-2px)] px-2.5 py-1.5 text-xs text-foreground/70 transition hover:bg-white/8 hover:text-foreground"
+          className="inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-[#e6e8ee] transition hover:bg-white/10"
           aria-label={`Copy ${command}`}
         >
           {copyState === "copied" ? (
-            <CheckGlyph className="size-3.5 text-status-green" />
+            <CheckGlyph className="size-3.5 text-ok" />
           ) : (
             <CopyGlyph className="size-3.5" />
           )}
@@ -142,7 +142,7 @@ function RestartCommand({ label, command }: { label: string; command: string }) 
         </button>
       </div>
       {copyState === "manual" ? (
-        <p className="mt-1.5 text-[11px] text-foreground/50" role="status">
+        <p className="mt-1.5 text-xs font-semibold text-fg-2" role="status">
           Your browser blocked copying. The command is selected — press Ctrl+C (⌘C on a Mac).
         </p>
       ) : null}
@@ -189,6 +189,7 @@ export function ConnectionLostScreen({
   onCheckNow,
 }: ConnectionLostScreenProps) {
   const [now, setNow] = useState(() => Date.now());
+  const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
@@ -210,117 +211,120 @@ export function ConnectionLostScreen({
       // The desktop stays underneath, blurred, so nothing seems to vanish. The
       // blur sits on this element: on a child, the fading parent would cut it
       // off from the desktop and nothing would be blurred.
-      className="animate-homeio-connection-fade-in fixed inset-0 z-[100000] overflow-y-auto bg-background/70 text-white backdrop-blur-3xl"
+      className="animate-homeio-connection-fade-in fixed inset-0 z-[100000] overflow-y-auto bg-scrim font-sans text-fg backdrop-blur-[24px] backdrop-saturate-[1.4]"
       data-testid="connection-lost-screen"
     >
-      <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_36%,rgba(56,189,248,0.07)_0%,transparent_38%),radial-gradient(circle_at_50%_100%,rgba(255,96,0,0.12)_0%,transparent_44%)]" />
-      <div className="fixed inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,rgba(0,0,0,0.14)_52%,rgba(0,0,0,0.42)_100%)]" />
-
-      <div className="relative flex min-h-full items-center justify-center px-4 py-12 sm:px-6">
-        <div className="animate-homeio-connection-rise w-full max-w-md text-center">
-          <div className="relative mx-auto mb-5 flex size-24 items-center justify-center">
+      <div className="flex min-h-full items-center justify-center px-4 py-12">
+        <section className="animate-homeio-in flex w-full max-w-[480px] flex-col items-center gap-4 rounded-[32px] border border-window-edge bg-window-glass px-9 pt-9 pb-7 text-center shadow-[var(--shadow-panel)] backdrop-blur-[40px] backdrop-saturate-[1.8]">
+          <span className="relative flex size-24 items-center justify-center">
+            <span
+              aria-hidden
+              className={`absolute inset-0 rounded-full border-2 ${
+                restored ? "border-ok/30" : isBrowserOffline ? "border-warn/30" : "border-accent-fill/20"
+              }`}
+            />
+            <span
+              aria-hidden
+              className={`absolute inset-3.5 rounded-full border-2 ${
+                restored ? "border-ok/45" : isBrowserOffline ? "border-warn/45" : "border-accent-fill/35"
+              }`}
+            />
             {!restored
-              ? [0, 1.2, 2.4].map((delay) => (
+              ? [0, 1.2].map((delay) => (
                   <span
                     key={delay}
                     aria-hidden
-                    className={`animate-homeio-signal-ripple absolute inset-0 rounded-[var(--system-radius-hero)] border ${
-                      isBrowserOffline ? "border-amber-300/35" : "border-sky-300/35"
+                    className={`animate-homeio-signal-ripple absolute inset-0 rounded-full border ${
+                      isBrowserOffline ? "border-warn/40" : "border-accent-fill/40"
                     }`}
                     style={{ animationDelay: `${delay}s` }}
                   />
                 ))
               : null}
-            <div
-              className={`system-hero-surface flex size-24 items-center justify-center transition-[box-shadow] duration-700 ${
-                restored
-                  ? "shadow-[0_0_56px_rgba(74,222,128,0.28)]"
-                  : "animate-homeio-breathe-glow"
-              }`}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- a blob URL, fetched before the server went away */}
-              <img
-                src={logoSrc}
-                alt="Homeio"
-                width={64}
-                height={64}
-                className={`relative z-10 size-[3.65rem] transition-[filter,opacity] duration-700 ${
-                  restored ? "" : "animate-homeio-breathe opacity-85 saturate-[0.55]"
-                }`}
-              />
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element -- a blob URL, fetched before the server went away */}
+            <img
+              src={logoSrc}
+              alt=""
+              width={58}
+              height={58}
+              className={restored ? "" : "animate-homeio-float"}
+            />
             {restored || isBrowserOffline ? (
               <span
                 aria-hidden
-                className={`animate-homeio-badge-pop absolute -bottom-1.5 -right-1.5 z-20 flex size-8 items-center justify-center rounded-full border-2 border-background/80 ${
-                  restored ? "bg-status-green text-black/80" : "bg-amber-400 text-black/75"
+                className={`animate-homeio-badge-pop absolute right-1 bottom-1 flex size-8 items-center justify-center rounded-full border-[3px] border-surface text-white ${
+                  restored ? "bg-ok" : "bg-warn"
                 }`}
               >
                 {restored ? <CheckGlyph className="size-4" /> : <WifiOffGlyph className="size-4" />}
               </span>
             ) : null}
-          </div>
+          </span>
 
-          <div className="system-pill-surface mx-auto mb-4 w-fit px-3 py-1 text-[10px] tracking-[0.24em] text-foreground/58 uppercase">
-            {restored ? "Connected" : isBrowserOffline ? "No network" : "Connection lost"}
-          </div>
-
-          <p
-            id="connection-lost-title"
-            className="text-[1.48rem] font-medium tracking-[-0.03em] text-foreground"
-            aria-live="polite"
-          >
-            {copy.title}
-          </p>
-          <p id="connection-lost-body" className="mx-auto mt-1 max-w-sm text-sm leading-6 text-muted-foreground/78">
-            {copy.body}
-          </p>
-
-          {!restored ? (
-            <div className="mt-6 flex flex-col items-center gap-3">
-              <div className="system-pill-surface inline-flex items-center gap-2.5 py-1.5 pl-3 pr-1.5 text-xs text-foreground/70">
-                <span className="relative flex size-2">
-                  <span
-                    className={`absolute inline-flex size-full rounded-full opacity-60 motion-safe:animate-ping ${
-                      isBrowserOffline ? "bg-amber-400" : "bg-sky-400"
-                    }`}
-                  />
-                  <span
-                    className={`relative inline-flex size-2 rounded-full ${
-                      isBrowserOffline ? "bg-amber-400" : "bg-sky-400"
-                    }`}
-                  />
-                </span>
+          <div className="flex flex-col gap-1.5">
+            <h1
+              id="connection-lost-title"
+              className="text-[28px] leading-tight font-extrabold tracking-[-0.02em]"
+              aria-live="polite"
+            >
+              {copy.title}
+            </h1>
+            <p id="connection-lost-body" className="text-[15px] font-medium text-fg-2">
+              {copy.body}
+            </p>
+            {!restored && lostSince ? (
+              <p className="text-[13px] font-semibold text-fg-3 tabular-nums">
                 {/* No countdown to the next check: with a try every two
                     seconds it only loops 3, 2, 1 and reads as a glitch. */}
-                <span className="tabular-nums">
-                  {lostSince ? `Offline for ${formatDuration(elapsedMs)}` : "Offline"}
-                  {" · reconnecting automatically"}
-                </span>
+                Offline for {formatDuration(elapsedMs)} · reconnecting automatically
+              </p>
+            ) : null}
+          </div>
+
+          {!restored ? (
+            <>
+              <div
+                role="progressbar"
+                aria-label="Reconnecting"
+                className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3"
+              >
+                <div className="animate-homeio-slide h-1.5 w-2/5 rounded-full bg-accent-fill" />
+              </div>
+              <div className="mt-1 flex flex-wrap justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={onCheckNow}
-                  className="rounded-full bg-white/8 px-2.5 py-1 text-[11px] font-medium text-foreground/85 transition hover:bg-white/14"
+                  className="h-11 rounded-full bg-accent-fill px-6 text-[15px] font-extrabold text-white transition-colors hover:bg-accent-hover"
                 >
                   Try now
                 </button>
+                {!isLongWait && !isBrowserOffline ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowHelp((value) => !value)}
+                    aria-expanded={showHelp}
+                    className="h-11 rounded-full bg-surface-2 px-5 text-[15px] font-bold text-fg transition-colors hover:bg-surface-3"
+                  >
+                    What to check
+                  </button>
+                ) : null}
               </div>
-            </div>
+            </>
           ) : null}
 
-          {isLongWait ? (
-            <div className="system-floating-surface animate-homeio-connection-rise mt-6 space-y-3 p-4 text-left">
-              <p className="text-sm font-medium text-foreground/90">Restart Homeio on the server</p>
+          {(isLongWait || showHelp) && !restored ? (
+            <div className="animate-homeio-in flex w-full flex-col gap-3 rounded-[20px] bg-bg p-4 text-left">
+              <p className="text-[15px] font-extrabold">Restart Homeio on the server</p>
               {commands.map((entry) => (
                 <RestartCommand key={entry.command} label={entry.label} command={entry.command} />
               ))}
-              <p className="text-xs leading-5 text-foreground/50">
+              <p className="text-[13px] font-medium text-fg-2">
                 If the server itself doesn&apos;t respond, check that the machine is powered on
                 and connected to your network.
               </p>
             </div>
           ) : null}
-        </div>
+        </section>
       </div>
     </div>
   );

@@ -7,6 +7,9 @@ BLUE='\033[0;34m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
+SCRIPT_NAME="update.sh"
+HOMEIO_VERBOSE="${HOMEIO_VERBOSE:-false}"
+
 APP_NAME="home-server"
 INSTALL_DIR="${HOMEIO_INSTALL_DIR:-/opt/home-server}"
 ENV_FILE="${HOMEIO_ENV_FILE:-${INSTALL_DIR}/.env}"
@@ -53,6 +56,12 @@ if [[ "${UPLOAD_SERVICE_UNIT}" != *.service ]]; then
 	UPLOAD_SERVICE_UNIT="${UPLOAD_SERVICE_UNIT}.service"
 fi
 
+# The version whose system part (packages, nginx, units) this machine has.
+# Homeio compares it with its own version at start: an update run by an older
+# updater (1.x runs its own copy) leaves it behind, and Homeio then runs this
+# script with --system-only once to catch up.
+SYSTEM_VERSION_FILE="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}"
+
 BACKUP_DIR=""
 PREVIOUS_GIT_REV=""
 ROLLBACK_READY="false"
@@ -66,6 +75,21 @@ print_warn() { echo -e "${YELLOW}[*]${NC} $1"; }
 
 command_exists() {
 	command -v "$1" >/dev/null 2>&1
+}
+
+detect_arch() {
+	case "$(uname -m)" in
+		x86_64)
+			echo "x64"
+			;;
+		aarch64)
+			echo "arm64"
+			;;
+		*)
+			print_error "Unsupported architecture: $(uname -m). Supported: x86_64, aarch64."
+			exit 1
+			;;
+	esac
 }
 
 # The tag of the release GitHub marks as Latest, or nothing when it cannot be
@@ -98,7 +122,7 @@ resolve_repo_ref() {
 }
 
 require_root() {
-	[[ "${EUID}" -eq 0 ]] || { print_error "Run this updater as root (for example: sudo bash update.sh)."; exit 1; }
+	[[ "${EUID}" -eq 0 ]] || { print_error "Run this script as root (for example: sudo bash ${SCRIPT_NAME})."; exit 1; }
 }
 
 hash_file() {
@@ -133,6 +157,62 @@ backend = systemd
 CONF
 }
 
+# smartctl is what lets Monitor and Settings say whether a disk is healthy
+# (systeminformation reads SMART through it). Without recommends: those pull
+# in a mail server. In a container there is no raw disk to read and smartd
+# would only fail at every boot, so it is turned off there.
+ensure_disk_health_tool() {
+	if ! command_exists smartctl; then
+		print_status "Installing smartmontools (disk health)..."
+		apt-get update -qq >/dev/null 2>&1 || true
+		apt-get install -y -qq --no-install-recommends smartmontools >/dev/null 2>&1 || {
+			print_warn "Could not install smartmontools; disk health will show as unknown."
+			return 0
+		}
+	fi
+	if systemd-detect-virt --container --quiet 2>/dev/null; then
+		systemctl disable --now smartd >/dev/null 2>&1 || true
+	fi
+}
+
+# Files downloads a folder as a zip by streaming `zip -r -`; older installs
+# never got the binary.
+ensure_zip_tool() {
+	command_exists zip && return 0
+	print_status "Installing zip (folder downloads)..."
+	apt-get update -qq >/dev/null 2>&1 || true
+	apt-get install -y -qq --no-install-recommends zip >/dev/null 2>&1 ||
+		print_warn "Could not install zip; downloading a folder will fail."
+}
+
+# Machines (virtual machines) run on libvirt + QEMU. Only where the server can
+# actually run them: hardware virtualization present, not inside a container.
+# Without recommends: those pull in a desktop's worth of packages.
+ensure_machines_tools() {
+	[[ -e /dev/kvm ]] || return 0
+	systemd-detect-virt --container --quiet 2>/dev/null && return 0
+	local packages=(qemu-utils libvirt-daemon-system libvirt-clients xz-utils ipxe-qemu)
+	if [[ "$(uname -m)" == "aarch64" ]]; then
+		packages+=(qemu-system-arm qemu-efi-aarch64)
+	else
+		packages+=(qemu-system-x86 ovmf swtpm swtpm-tools)
+	fi
+	local missing=()
+	local p
+	for p in "${packages[@]}"; do
+		dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || missing+=("$p")
+	done
+	if (( ${#missing[@]} > 0 )); then
+		print_status "Installing virtual machine tools (Machines)..."
+		apt-get update -qq >/dev/null 2>&1 || true
+		apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null 2>&1 || {
+			print_warn "Could not install the virtual machine tools; Machines will say so."
+			return 0
+		}
+	fi
+	systemctl enable --now libvirtd >/dev/null 2>&1 || true
+}
+
 ensure_security_dependencies() {
 	print_status "Ensuring security dependencies (ufw, fail2ban)..."
 
@@ -142,8 +222,13 @@ ensure_security_dependencies() {
 	dpkg-query -W -f='${Status}' python3-systemd 2>/dev/null | grep -q "install ok installed" || packages+=("python3-systemd")
 
 	if (( ${#packages[@]} > 0 )); then
-		apt-get update -qq >/dev/null
-		apt-get install -y -qq "${packages[@]}" >/dev/null
+		if [[ "${HOMEIO_VERBOSE}" == "true" ]]; then
+			apt-get update -y
+			apt-get install -y "${packages[@]}"
+		else
+			apt-get update -qq >/dev/null
+			apt-get install -y -qq "${packages[@]}" >/dev/null
+		fi
 	fi
 
 	configure_fail2ban_backend
@@ -179,6 +264,17 @@ create_backup() {
 }
 
 deploy_from_git() {
+	# Never sit waiting for a username. This script is piped into `sudo bash`
+	# with the services already stopped, so a prompt on stdin is an outage that
+	# waits for someone to notice it. Fail fast and let the error path roll back.
+	#
+	# Git prompts for credentials whenever it cannot make sense of the server's
+	# answer, which is not always an auth problem: a host whose network mangles
+	# git's protocol v2 exchange produces "expected flush after ref listing" and
+	# then a username prompt for a public repository. `git config --global
+	# http.version HTTP/1.1`, or `protocol.version 0`, fixes that end.
+	export GIT_TERMINAL_PROMPT=0
+
 	if [[ -d "${INSTALL_DIR}/.git" ]]; then
 		print_status "Updating from git (${REPO_BRANCH})..."
 		git -C "${INSTALL_DIR}" fetch --depth=1 origin "${REPO_BRANCH}" --quiet
@@ -231,14 +327,11 @@ run_database_migrations() {
 
 install_go() {
 	local arch go_arch
-	case "$(uname -m)" in
-		x86_64)  arch="amd64" ;;
-		aarch64) arch="arm64" ;;
-		*) print_error "Unsupported architecture: $(uname -m)"; exit 1 ;;
-	esac
-	go_arch="${arch}"
+	arch="$(detect_arch)"
+	go_arch="amd64"
+	[[ "${arch}" == "arm64" ]] && go_arch="arm64"
 
-	if command -v go >/dev/null 2>&1; then
+	if command_exists go; then
 		local current
 		current="$(go version 2>/dev/null | awk '{print $3}' | sed 's/^go//')"
 		if [[ "${current}" == "${GO_VERSION}" ]]; then
@@ -265,20 +358,19 @@ install_go() {
 
 build_upload_server() {
 	print_status "Building upload server (Go)..."
-	export PATH="/usr/local/go/bin:${PATH}"
-	# systemd-run starts the updater in a sparse environment with no $HOME.
-	# `go build` refuses to run without GOCACHE/XDG_CACHE_HOME/HOME, so set
-	# sane defaults here. Keeps build_upload_server safe regardless of how
-	# update.sh was invoked.
+
+	# Go refuses to build without a cache directory, and a transient systemd
+	# unit has no HOME to derive one from — that is how an in-app update once
+	# left the server stuck on "Applying Homeio update…" forever.
 	export HOME="${HOME:-/root}"
 	export GOCACHE="${GOCACHE:-${HOME}/.cache/go-build}"
 	export GOPATH="${GOPATH:-${HOME}/go}"
+	mkdir -p "${GOCACHE}" "${GOPATH}"
 
 	local src="${INSTALL_DIR}/services/upload-server"
-	[[ -d "${src}" ]] || { print_warn "Upload server source not found at ${src}; skipping."; return; }
+	[[ -d "${src}" ]] || { print_error "Upload server source not found at ${src}"; exit 1; }
 
 	mkdir -p "${INSTALL_DIR}/bin"
-	mkdir -p "${GOCACHE}" "${GOPATH}"
 
 	local build_log
 	build_log="$(mktemp)"
@@ -290,6 +382,7 @@ build_upload_server() {
 		exit 1
 	fi
 	rm -f "${build_log}"
+
 	print_status "Upload server built: ${INSTALL_DIR}/bin/upload-server"
 }
 
@@ -460,152 +553,33 @@ configure_reverse_proxy() {
 
 	print_status "Configuring nginx reverse proxy on :${PUBLIC_PORT} -> 127.0.0.1:${APP_PORT}..."
 
+	# The page itself ships in the repository, at
+	# packages/os/overlay-common/var/lib/homeio-maintenance/. It used to be a
+	# heredoc in this script *and* in the other one, and the two had drifted:
+	# update.sh overwrote install.sh's copy on the first update, so the
+	# installer's version was never seen by anyone and never maintained.
+	#
+	# The checkout is on disk by the time this runs — the repository sync is a
+	# step earlier in both scripts — so it is a copy, not a generated file.
 	mkdir -p "${maintenance_root}"
-	cat >"${maintenance_file}" <<'EOF'
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="cache-control" content="no-store" />
-    <title>Homeio is restarting</title>
-    <style>
-      :root {
-        color-scheme: dark;
-        --bg: #07111c;
-        --panel: rgba(10, 24, 39, 0.82);
-        --border: rgba(148, 163, 184, 0.18);
-        --text: #f8fafc;
-        --muted: #94a3b8;
-        --accent: #38bdf8;
-        --warn: #f59e0b;
-        --error: #ef4444;
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        background:
-          radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.16), transparent 38%),
-          radial-gradient(circle at 80% 70%, rgba(14, 165, 233, 0.12), transparent 42%),
-          var(--bg);
-        color: var(--text);
-        font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-      }
-      .panel {
-        width: min(92vw, 32rem);
-        padding: 2rem;
-        border-radius: 1.5rem;
-        border: 1px solid var(--border);
-        background: var(--panel);
-        backdrop-filter: blur(14px);
-        box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
-        text-align: center;
-      }
-      .spinner {
-        width: 3rem;
-        height: 3rem;
-        margin: 0 auto 1rem;
-        border-radius: 999px;
-        border: 3px solid rgba(148, 163, 184, 0.24);
-        border-top-color: var(--accent);
-        animation: spin 0.9s linear infinite;
-      }
-      .spinner.warn { border-top-color: var(--warn); }
-      h1 {
-        margin: 0;
-        font-size: 1.35rem;
-      }
-      p {
-        margin: 0.75rem 0 0;
-        line-height: 1.6;
-        color: var(--muted);
-      }
-      .status {
-        margin-top: 1rem;
-        font-size: 0.85rem;
-        color: var(--muted);
-      }
-      .log-hint {
-        display: none;
-        margin-top: 1.25rem;
-        padding: 0.75rem 1rem;
-        border-radius: 0.75rem;
-        background: rgba(245, 158, 11, 0.1);
-        border: 1px solid rgba(245, 158, 11, 0.25);
-        font-size: 0.8rem;
-        color: var(--warn);
-        text-align: left;
-        line-height: 1.6;
-      }
-      .log-hint code {
-        display: block;
-        margin-top: 0.4rem;
-        font-family: monospace;
-        word-break: break-all;
-        color: #fde68a;
-      }
-      @keyframes spin { to { transform: rotate(360deg); } }
-    </style>
-  </head>
-  <body>
-    <main class="panel">
-      <div class="spinner" id="spinner" aria-hidden="true"></div>
-      <h1>Homeio is restarting</h1>
-      <p>
-        The update is being applied. This page will automatically reload when
-        <code>/api/health</code> is available again.
-      </p>
-      <div class="status" id="status">Waiting for Homeio...</div>
-      <div class="log-hint" id="log-hint">
-        The update is taking longer than expected — it may still be building, or an error may have occurred.
-        Check the update log for details:
-        <code>sudo tail -f /var/log/homeio-self-update.log</code>
-        To manually restart the service:
-        <code>sudo systemctl restart home-server</code>
-      </div>
-    </main>
-    <script>
-      const statusEl = document.getElementById("status");
-      const spinnerEl = document.getElementById("spinner");
-      const logHintEl = document.getElementById("log-hint");
-      const startedAt = Date.now();
-      const WARN_AFTER_MS = 5 * 60 * 1000; // 5 minutes
-
-      async function checkHealth() {
-        try {
-          const response = await fetch("/api/health", { cache: "no-store" });
-          if (response.ok) {
-            statusEl.textContent = "Homeio is back. Reloading...";
-            window.location.reload();
-            return;
-          }
-        } catch (_) {
-          // Ignore while the backend is still down.
-        }
-
-        const elapsed = Date.now() - startedAt;
-        if (elapsed >= WARN_AFTER_MS) {
-          statusEl.textContent = "Still waiting — the update may have failed.";
-          spinnerEl.classList.add("warn");
-          logHintEl.style.display = "block";
-        } else {
-          const mins = Math.floor(elapsed / 60000);
-          const secs = Math.floor((elapsed % 60000) / 1000);
-          statusEl.textContent = `Waiting for Homeio… (${mins}m ${secs}s)`;
-        }
-
-        window.setTimeout(checkHealth, 2000);
-      }
-      window.setTimeout(checkHealth, 1500);
-    </script>
-  </body>
-</html>
-EOF
+	local maintenance_src="${INSTALL_DIR}/packages/os/overlay-common/var/lib/homeio-maintenance/__homeio_unavailable.html"
+	if [[ -f "${maintenance_src}" ]]; then
+		cp "${maintenance_src}" "${maintenance_file}"
+	else
+		# An older checkout predates the file. The page is what a visitor sees
+		# while the app restarts, so its absence is cosmetic — nginx falls back
+		# to its own 502 — and is not worth failing an install or an update for.
+		print_warn "Maintenance page not found at ${maintenance_src}; nginx will serve its default 502."
+	fi
 
 	cat >"${nginx_conf}" <<EOF
+# Remote access: Caddy on this machine terminates HTTPS and comes in over
+# loopback saying so. Anyone else gets the scheme nginx itself saw.
+map "\$remote_addr:\$http_x_forwarded_proto" \$homeio_forwarded_proto {
+    default \$scheme;
+    "127.0.0.1:https" https;
+}
+
 upstream homeio_backend {
     server 127.0.0.1:${APP_PORT};
     # Idle connections kept per nginx worker for reuse. With too few, every
@@ -634,7 +608,8 @@ server {
     proxy_send_timeout 7200s;
     proxy_connect_timeout 300s;
 
-    proxy_intercept_errors on;
+    # error_page covers nginx's own 502 when Homeio is down. Upstream errors pass
+    # through untouched, so an API's JSON reason (a 502 from the relay) reaches the page.
     error_page 502 503 504 /__homeio_unavailable.html;
 
     location = /__homeio_unavailable.html {
@@ -684,11 +659,11 @@ server {
         return 403 '{"error":"This action is not available in demo mode."}';
     }
 
-    # The Terminal window's shell runs over a WebSocket. Everything else
+    # The Terminal window's shell and the machine consoles run over WebSockets. Everything else
     # drops the Connection header to keep upstream connections alive, which
     # would strip the upgrade, so this path forwards it. \$http_host keeps
     # the port: the server checks it against the page's Origin.
-    location = /api/terminal {
+    location ~ ^/api/(terminal|v1/machines/[a-z0-9-]+/console)\$ {
         proxy_pass http://homeio_backend;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
@@ -696,7 +671,7 @@ server {
         proxy_set_header Host \$http_host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
         proxy_buffering off;
     }
 
@@ -710,7 +685,7 @@ server {
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
         proxy_set_header Connection "";
 
         gzip off;
@@ -750,7 +725,13 @@ rollback_release() {
 
 	if [[ -n "${BACKUP_DIR}" && -d "${BACKUP_DIR}" ]]; then
 		print_status "Restoring backup from ${BACKUP_DIR}..."
-		rsync -a --delete "${BACKUP_DIR}/" "${INSTALL_DIR}/"
+		# The backup leaves .git out, so a plain --delete would wipe it and the
+		# next update would clone the latest release over a newer database.
+		# Point git back at the old revision and keep .git through the restore.
+		if [[ -n "${PREVIOUS_GIT_REV}" && -d "${INSTALL_DIR}/.git" ]]; then
+			git -C "${INSTALL_DIR}" checkout --force "${PREVIOUS_GIT_REV}" --quiet || true
+		fi
+		rsync -a --delete --exclude ".git" "${BACKUP_DIR}/" "${INSTALL_DIR}/"
 	elif [[ -n "${PREVIOUS_GIT_REV}" && -d "${INSTALL_DIR}/.git" ]]; then
 		print_status "Restoring previous git revision ${PREVIOUS_GIT_REV}..."
 		git -C "${INSTALL_DIR}" checkout --force "${PREVIOUS_GIT_REV}" --quiet
@@ -832,7 +813,35 @@ print_summary() {
 	fi
 }
 
+mark_system_version() {
+	local version
+	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
+	[[ -n "${version}" ]] || return 0
+	mkdir -p "$(dirname "${SYSTEM_VERSION_FILE}")"
+	printf '%s\n' "${version}" >"${SYSTEM_VERSION_FILE}"
+}
+
+# The system part of an update, for code that is already in place and built:
+# what an older updater did not know to do. The app keeps running.
+system_only() {
+	require_root
+	ensure_service_shutdown_behavior
+	ensure_security_dependencies
+	ensure_disk_health_tool
+	ensure_zip_tool
+	ensure_machines_tools
+	configure_reverse_proxy
+	restart_dbus_helper_service
+	restart_upload_server_service
+	mark_system_version
+	print_status "System part of the update applied."
+}
+
 main() {
+	if [[ "${1:-}" == "--system-only" ]]; then
+		system_only
+		return
+	fi
 	require_root
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
@@ -842,6 +851,10 @@ main() {
 
 	ROLLBACK_READY="true"
 	trap 'on_error ${LINENO} $?' ERR
+	# A step that fails with an explicit `exit 1` (the build, the health check)
+	# never fires ERR: without this the update stopped there, Homeio stayed
+	# stopped and nothing was rolled back.
+	trap 'rc=$?; [[ ${rc} -ne 0 ]] && on_error "${LINENO}" "${rc}"' EXIT
 
 	ensure_service_shutdown_behavior
 	stop_upload_server
@@ -850,6 +863,9 @@ main() {
 	deploy_from_git
 
 	ensure_security_dependencies
+	ensure_disk_health_tool
+	ensure_zip_tool
+	ensure_machines_tools
 	install_go
 	install_dependencies_if_needed
 	run_database_migrations
@@ -866,6 +882,7 @@ main() {
 	fi
 
 	ROLLBACK_READY="false"
+	mark_system_version
 	print_summary
 }
 

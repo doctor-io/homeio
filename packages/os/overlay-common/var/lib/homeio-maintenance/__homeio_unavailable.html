@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="cache-control" content="no-store" />
+    <title>Homeio is restarting</title>
+    <!--
+      nginx serves this page whenever Homeio does not answer (an update, a restart).
+      It follows the "Restarting the server" board (CSys_restart) and loads nothing:
+      Homeio is down, so the icon is inline and the blurred wallpaper is a gradient.
+    -->
+    <style>
+      :root {
+        color-scheme: light dark;
+        --base: #c9a27a;
+        --wash: radial-gradient(circle at 18% 22%, #e9cfae 0, transparent 46%),
+          radial-gradient(circle at 82% 78%, #b98a5e 0, transparent 50%);
+        --veil: rgba(250, 244, 236, 0.52);
+        --card: rgba(255, 255, 255, 0.94);
+        --edge: rgba(255, 255, 255, 0.95);
+        --shadow: rgba(40, 24, 8, 0.3);
+        --text: #111318;
+        --sub: #4b515c;
+        --track: #e6e8ee;
+        --warn-bg: #fdf1dc;
+        --warn-fg: #8a5100;
+        --inset: #f4f5f8;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --base: #0b0b0e;
+          --wash: radial-gradient(circle at 20% 25%, #1d2a44 0, transparent 45%),
+            radial-gradient(circle at 80% 75%, #2a1c30 0, transparent 50%);
+          --veil: rgba(6, 7, 10, 0.55);
+          --card: rgba(24, 25, 30, 0.94);
+          --edge: rgba(255, 255, 255, 0.08);
+          --shadow: rgba(0, 0, 0, 0.5);
+          --text: #f2f3f5;
+          --sub: #b4b9c2;
+          --track: #33363f;
+          --warn-bg: rgba(245, 158, 11, 0.16);
+          --warn-fg: #f5b454;
+          --inset: #121317;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 16px;
+        background: var(--wash), var(--base);
+        color: var(--text);
+        font-family: Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background: var(--veil);
+      }
+      .card {
+        position: relative;
+        width: min(560px, 100%);
+        padding: 36px 36px 30px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+        text-align: center;
+        border-radius: 32px;
+        background: var(--card);
+        border: 1px solid var(--edge);
+        box-shadow: 0 30px 80px var(--shadow);
+        animation: rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      }
+      .box { width: 96px; height: 96px; animation: float 5s ease-in-out infinite; }
+      h1 { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+      p { margin: 6px 0 0; font-size: 15px; font-weight: 500; line-height: 1.45; color: var(--sub); }
+      .bar { align-self: stretch; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+      .bar span { display: block; width: 40%; height: 6px; border-radius: 3px; background: #1a66e0; animation: slide 1.4s ease-in-out infinite; }
+      .bar.warn span { background: #f59e0b; }
+      .foot { font-size: 13px; font-weight: 600; color: var(--sub); }
+      .help {
+        display: none;
+        align-self: stretch;
+        padding: 14px 16px;
+        border-radius: 20px;
+        background: var(--warn-bg);
+        color: var(--warn-fg);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.5;
+        text-align: left;
+      }
+      .help code {
+        display: block;
+        margin-top: 6px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: var(--inset);
+        color: var(--text);
+        font-family: "JetBrains Mono", ui-monospace, monospace;
+        font-size: 12.5px;
+        word-break: break-all;
+      }
+      @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+      @keyframes rise { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
+      @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="status" aria-label="Homeio is restarting">
+      <svg class="box" viewBox="0 0 240 240" aria-hidden="true">
+        <defs>
+          <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F8FA" /><stop offset="1" stop-color="#D9DDE4" /></linearGradient>
+          <linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B2F38" /><stop offset="1" stop-color="#16181D" /></linearGradient>
+          <linearGradient id="bay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A3F4A" /><stop offset="1" stop-color="#262A32" /></linearGradient>
+          <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#5B9BFF" stop-opacity="0.85" /><stop offset="1" stop-color="#1A66E0" stop-opacity="0" /></radialGradient>
+        </defs>
+        <g transform="translate(0 -14)">
+          <ellipse cx="120" cy="214" rx="86" ry="10" fill="#000000" fill-opacity="0.16" />
+          <rect x="36" y="68" width="168" height="140" rx="16" fill="url(#body)" />
+          <rect x="50" y="82" width="140" height="112" rx="10" fill="url(#face)" />
+          <rect x="60" y="94" width="58" height="40" rx="6" fill="url(#bay)" />
+          <rect x="60" y="142" width="58" height="40" rx="6" fill="url(#bay)" />
+          <circle cx="108" cy="124" r="3" fill="#22C55E" />
+          <circle cx="108" cy="172" r="3" fill="#22C55E" />
+          <circle cx="155" cy="124" r="30" fill="url(#glow)" />
+          <rect x="137" y="106" width="36" height="36" rx="11" fill="#1A66E0" />
+          <path d="M146 125 L155 117 L164 125 L164 133 L159 133 L159 128 L151 128 L151 133 L146 133 Z" fill="#FFFFFF" />
+          <rect x="134" y="160" width="42" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.12" />
+          <rect x="134" y="168" width="42" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.12" />
+          <rect x="134" y="176" width="28" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.12" />
+        </g>
+      </svg>
+      <div>
+        <h1>Homeio is restarting</h1>
+        <p>Back in a moment. This page reconnects by itself.</p>
+      </div>
+      <div class="bar" id="bar" aria-hidden="true"><span></span></div>
+      <span class="foot" id="status">Waiting for Homeio…</span>
+      <div class="help" id="help">
+        This is taking longer than usual. It may still be building, or the update may have failed. The log shows which:
+        <code>sudo tail -f /var/log/homeio-self-update.log</code>
+        To start Homeio again by hand:
+        <code>sudo systemctl restart home-server</code>
+      </div>
+    </main>
+    <script>
+      const statusEl = document.getElementById("status");
+      const barEl = document.getElementById("bar");
+      const helpEl = document.getElementById("help");
+      const startedAt = Date.now();
+      const WARN_AFTER_MS = 5 * 60 * 1000;
+
+      async function checkHealth() {
+        try {
+          const response = await fetch("/api/health", { cache: "no-store" });
+          if (response.ok) {
+            statusEl.textContent = "Homeio is back. Reloading…";
+            window.location.reload();
+            return;
+          }
+        } catch (_) {
+          // Still down.
+        }
+
+        const elapsed = Date.now() - startedAt;
+        const mins = Math.floor(elapsed / 60000);
+        const secs = Math.floor((elapsed % 60000) / 1000);
+        statusEl.textContent = `Waiting ${mins ? `${mins} min ` : ""}${secs} s`;
+        if (elapsed >= WARN_AFTER_MS) {
+          barEl.classList.add("warn");
+          helpEl.style.display = "block";
+        }
+        window.setTimeout(checkHealth, 2000);
+      }
+      window.setTimeout(checkHealth, 1500);
+    </script>
+  </body>
+</html>

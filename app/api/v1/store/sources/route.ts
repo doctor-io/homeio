@@ -1,11 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { z } from "zod";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { createRequestId, logServerAction, withServerTiming } from "@/lib/server/logging/logger";
 import {
   addStoreCatalogSource,
   isStoreSourceClientError,
@@ -20,45 +17,24 @@ const createSourceSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
-
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "store.sources.list.get",
-        requestId,
-      },
-      async () => {
-        const sources = await listStoreCatalogSources();
-        return NextResponse.json(
-          { data: sources },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
+  return handleApiAction(
+    request,
+    {
+      action: "store.sources.list.get",
+      failure: "Unable to load store sources",
+    },
+    async () => {
+      const sources = await listStoreCatalogSources();
+      return NextResponse.json(
+        { data: sources },
+        {
+          headers: {
+            "Cache-Control": "no-store",
           },
-        );
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "store.sources.list.get.response",
-      status: "error",
-      requestId,
-      message: "Unable to load store sources",
-      error,
-    });
-
-    return NextResponse.json(
-      { error: "Unable to load store sources" },
-      { status: 500 },
-    );
-  }
+        },
+      );
+    },
+  );
 }
 
 export async function POST(request: NextRequest) {

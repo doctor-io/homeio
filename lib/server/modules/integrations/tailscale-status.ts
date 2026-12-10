@@ -1,17 +1,18 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
 import { access, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import * as systemd from "@/lib/server/platform/systemd";
+import * as tailscale from "@/lib/server/platform/tailscale";
+import { clearTailscaleConfig } from "@/lib/server/modules/integrations/tailscale-config";
+import { isCommandMissing } from "@/lib/server/platform/process";
 import type {
   TailscaleInstallResult,
   TailscaleStatusPublic,
 } from "@/lib/shared/contracts/tailscale";
 
-const execFileAsync = promisify(execFile);
 
 async function hasTunDevice() {
   try {
@@ -32,8 +33,9 @@ type TailscaleStatusJson = {
   };
 };
 
+/** Delegates to the platform, which owns the error type. */
 function isMissingCommand(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+  return isCommandMissing(error);
 }
 
 async function toStatus(data: TailscaleStatusJson): Promise<TailscaleStatusPublic> {
@@ -59,10 +61,7 @@ export async function getLocalTailscaleStatus(): Promise<TailscaleStatusPublic> 
   const tunAvailable = await hasTunDevice();
 
   try {
-    const { stdout } = await execFileAsync("tailscale", ["status", "--json"], {
-      timeout: 5000,
-      maxBuffer: 1024 * 1024,
-    });
+    const stdout = await tailscale.status();
     return toStatus(JSON.parse(stdout) as TailscaleStatusJson);
   } catch (error) {
     if (isMissingCommand(error)) {
@@ -119,13 +118,7 @@ async function runInstall(authKey?: string): Promise<TailscaleInstallResult> {
 
   if (!currentStatus.installed) {
     try {
-      const installResult = await execFileAsync("sh", [
-        "-c",
-        "curl -fsSL https://tailscale.com/install.sh | sh",
-      ], {
-        timeout: 120_000,
-        maxBuffer: 4 * 1024 * 1024,
-      });
+      const installResult = await tailscale.install();
       stdout += installResult.stdout;
       stderr += installResult.stderr;
     } catch (err) {
@@ -149,20 +142,13 @@ async function runInstall(authKey?: string): Promise<TailscaleInstallResult> {
     };
   }
 
-  await execFileAsync("systemctl", ["reset-failed", "tailscaled"], { timeout: 10_000 });
-  await execFileAsync("systemctl", ["enable", "--now", "tailscaled"], { timeout: 30_000 });
+  await systemd.resetFailed("tailscaled");
+  await systemd.enable("tailscaled", { now: true });
 
   const tmpKeyFile = join(tmpdir(), `ts-key-${randomBytes(8).toString("hex")}`);
   await writeFile(tmpKeyFile, authKey, { mode: 0o600 });
   try {
-    const upResult = await execFileAsync("tailscale", [
-      "up",
-      `--auth-key=file:${tmpKeyFile}`,
-      "--accept-dns=true",
-    ], {
-      timeout: 120_000,
-      maxBuffer: 1024 * 1024,
-    });
+    const upResult = await tailscale.up(tmpKeyFile);
     stdout += upResult.stdout;
     stderr += upResult.stderr;
   } finally {
@@ -175,4 +161,11 @@ async function runInstall(authKey?: string): Promise<TailscaleInstallResult> {
     stdout,
     stderr,
   };
+}
+
+/** Leaves the tailnet and forgets the stored auth key; Tailscale itself stays installed. */
+export async function disconnectTailscale(): Promise<TailscaleStatusPublic> {
+  await tailscale.logout();
+  await clearTailscaleConfig();
+  return getLocalTailscaleStatus();
 }

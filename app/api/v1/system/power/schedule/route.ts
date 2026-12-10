@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import type { NextRequest } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { logServerAction } from "@/lib/server/logging/logger";
 import {
   getScheduledRebootConfig,
   setScheduledRebootConfig,
@@ -36,90 +32,52 @@ function isSchedulePayload(value: unknown): value is SchedulePayload {
 }
 
 export async function GET(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "system.power.schedule.get",
+      failure: "Failed to load scheduled reboot configuration",
+    },
+    async () => {
+      const config = await getScheduledRebootConfig();
 
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "system.power.schedule.get",
-        requestId,
-      },
-      async () => {
-        const config = await getScheduledRebootConfig();
-
-        return NextResponse.json({ data: config });
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "system.power.schedule.get.response",
-      status: "error",
-      requestId,
-      message: "Failed to load scheduled reboot configuration",
-      error,
-    });
-
-    return NextResponse.json({ error: "Failed to load scheduled reboot configuration" }, { status: 500 });
-  }
+      return NextResponse.json({ data: config });
+    },
+  );
 }
 
 export async function PUT(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "system.power.schedule.put",
+      failure: "Failed to save scheduled reboot configuration",
+    },
+    async ({ session, requestId }) => {
+      const body = await request.json().catch(() => null);
+      if (!isSchedulePayload(body)) {
+        return NextResponse.json({ error: "Invalid scheduled reboot payload" }, { status: 400 });
+      }
 
-  try {
-    return await withServerTiming(
-      {
+      await setScheduledRebootConfig(body);
+
+      logServerAction({
         layer: "api",
-        action: "system.power.schedule.put",
+        action: "system.power.schedule.put.saved",
+        status: "success",
         requestId,
-      },
-      async () => {
-        const session = apiSession.session;
+        message: "Scheduled reboot updated",
+        meta: {
+          userId: session.userId,
+          username: session.username,
+          enabled: body.enabled,
+          frequency: body.frequency,
+          dayOfWeek: body.dayOfWeek,
+          time: body.time,
+        },
+      });
 
-        const body = await request.json().catch(() => null);
-        if (!isSchedulePayload(body)) {
-          return NextResponse.json({ error: "Invalid scheduled reboot payload" }, { status: 400 });
-        }
-
-        await setScheduledRebootConfig(body);
-
-        logServerAction({
-          layer: "api",
-          action: "system.power.schedule.put.saved",
-          status: "success",
-          requestId,
-          message: "Scheduled reboot updated",
-          meta: {
-            userId: session.userId,
-            username: session.username,
-            enabled: body.enabled,
-            frequency: body.frequency,
-            dayOfWeek: body.dayOfWeek,
-            time: body.time,
-          },
-        });
-
-        return NextResponse.json({ data: body });
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "system.power.schedule.put.response",
-      status: "error",
-      requestId,
-      message: "Failed to save scheduled reboot configuration",
-      error,
-    });
-
-    return NextResponse.json({ error: "Failed to save scheduled reboot configuration" }, { status: 500 });
-  }
+      return NextResponse.json({ data: body });
+    },
+  );
 }

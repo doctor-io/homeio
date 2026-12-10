@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, eq, lt, ne, not, or, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { appOperations, appStacks } from "@/lib/server/db/schema";
+import { legacyDockerAppDataRoot } from "@/lib/server/storage/data-root";
 import type {
   InstalledStackConfig,
   InstalledStackStatus,
@@ -37,20 +38,21 @@ function toOperationStatus(status: string): StoreOperationStatus {
   return "error";
 }
 
-function toOperationAction(action: string): StoreOperationAction {
-  if (
-    action === "install" ||
-    action === "update" ||
-    action === "redeploy" ||
-    action === "uninstall" ||
-    action === "start" ||
-    action === "stop" ||
-    action === "restart" ||
-    action === "check-updates"
-  ) {
-    return action;
-  }
-  return "redeploy";
+// A Record so adding an action to StoreOperationAction fails here until it is listed.
+const OPERATION_ACTIONS: Record<StoreOperationAction, true> = {
+  install: true,
+  update: true,
+  redeploy: true,
+  uninstall: true,
+  start: true,
+  stop: true,
+  restart: true,
+  "check-updates": true,
+  adopt: true,
+};
+
+export function toOperationAction(action: string): StoreOperationAction {
+  return Object.hasOwn(OPERATION_ACTIONS, action) ? (action as StoreOperationAction) : "redeploy";
 }
 
 function parseEnvJson(value: unknown): Record<string, string> {
@@ -87,6 +89,9 @@ function mapStackRow(row: {
   webUiPort: number | null;
   webUiUrl: string | null;
   tunnelSubdomain: string | null;
+  publicAccess?: string | null;
+  publicRateLimit?: number | null;
+  appDataRoot: string | null;
   envJson: unknown;
   displayName: string | null;
   iconUrl: string | null;
@@ -104,6 +109,10 @@ function mapStackRow(row: {
     webUiPort: row.webUiPort,
     webUiUrl: row.webUiUrl ?? null,
     tunnelSubdomain: row.tunnelSubdomain ?? null,
+    publicAccess: row.publicAccess === "signed-in" ? "signed-in" : "anyone",
+    publicRateLimit: row.publicRateLimit ?? null,
+    // Installs since 2.0 record their folder; older ones may sit where a Docker install used to put them.
+    appDataRoot: row.appDataRoot ?? legacyDockerAppDataRoot(),
     env: parseEnvJson(row.envJson),
     displayName: row.displayName ?? null,
     iconUrl: row.iconUrl ?? null,
@@ -196,6 +205,11 @@ export async function upsertInstalledStack(input: {
   webUiPort: number | null;
   env: Record<string, string>;
   markInstalledAt?: boolean;
+  /** Only on a fresh install: a recorded root is never moved. */
+  appDataRoot?: string;
+  /** The store's name and logo, kept so the app is still named and drawn if it leaves the catalogue. */
+  displayName?: string | null;
+  iconUrl?: string | null;
 }) {
   if (!(await hasTable("app_stacks"))) return;
 
@@ -209,6 +223,9 @@ export async function upsertInstalledStack(input: {
       status: input.status,
       webUiPort: input.webUiPort,
       envJson: input.env,
+      appDataRoot: input.appDataRoot ?? null,
+      displayName: input.displayName ?? null,
+      iconUrl: input.iconUrl ?? null,
       installedAt: input.markInstalledAt ? sql`NOW()` : null,
       updatedAt: sql`NOW()`,
     })
@@ -221,6 +238,10 @@ export async function upsertInstalledStack(input: {
         status: input.status,
         webUiPort: input.webUiPort,
         envJson: input.env,
+        appDataRoot: sql`COALESCE(${appStacks.appDataRoot}, ${input.appDataRoot ?? null})`,
+        // A name or icon the user set wins over the store's.
+        displayName: sql`COALESCE(${appStacks.displayName}, ${input.displayName ?? null})`,
+        iconUrl: sql`COALESCE(${appStacks.iconUrl}, ${input.iconUrl ?? null})`,
         installedAt: input.markInstalledAt
           ? sql`CASE WHEN ${appStacks.installedAt} IS NULL THEN NOW() ELSE ${appStacks.installedAt} END`
           : sql`${appStacks.installedAt}`,
@@ -319,14 +340,20 @@ export async function patchInstalledStackMeta(
     iconUrl?: string | null;
     webUiUrl?: string | null;
     tunnelSubdomain?: string | null;
+    publicAccess?: "anyone" | "signed-in";
+    publicRateLimit?: number | null;
+    composePath?: string;
   },
 ) {
   if (!(await hasTable("app_stacks"))) return;
   if (
+    input.composePath === undefined &&
     input.displayName === undefined &&
     input.iconUrl === undefined &&
     input.webUiUrl === undefined &&
-    input.tunnelSubdomain === undefined
+    input.tunnelSubdomain === undefined &&
+    input.publicAccess === undefined &&
+    input.publicRateLimit === undefined
   ) {
     return;
   }
@@ -334,12 +361,15 @@ export async function patchInstalledStackMeta(
   type SetValues = Record<string, unknown>;
   const set: SetValues = { updatedAt: sql`NOW()` };
 
+  if (input.composePath !== undefined) set.composePath = input.composePath;
   if (input.displayName !== undefined) set.displayName = input.displayName;
   if (input.iconUrl !== undefined) set.iconUrl = input.iconUrl ?? null;
   if (input.webUiUrl !== undefined) set.webUiUrl = input.webUiUrl ?? null;
   if (input.tunnelSubdomain !== undefined) {
     set.tunnelSubdomain = input.tunnelSubdomain ?? null;
   }
+  if (input.publicAccess !== undefined) set.publicAccess = input.publicAccess;
+  if (input.publicRateLimit !== undefined) set.publicRateLimit = input.publicRateLimit;
 
   await db.update(appStacks).set(set).where(eq(appStacks.appId, appId));
 }

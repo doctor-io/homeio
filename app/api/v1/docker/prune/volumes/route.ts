@@ -1,58 +1,34 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import type { NextRequest } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { pruneDockerVolumes } from "@/lib/server/modules/docker/maintenance-service";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "docker.prune.volumes.post",
+      failure: "Failed to prune Docker volumes",
+    },
+    async ({ session, requestId }) => {
+      const result = await pruneDockerVolumes();
 
-  try {
-    return await withServerTiming(
-      {
+      logServerAction({
         layer: "api",
-        action: "docker.prune.volumes.post",
+        action: "docker.prune.volumes.post.completed",
+        status: "success",
         requestId,
-      },
-      async () => {
-        const session = apiSession.session;
+        message: "Completed Docker volume prune",
+        meta: {
+          userId: session.userId,
+          username: session.username,
+        },
+      });
 
-        const result = await pruneDockerVolumes();
-
-        logServerAction({
-          layer: "api",
-          action: "docker.prune.volumes.post.completed",
-          status: "success",
-          requestId,
-          message: "Completed Docker volume prune",
-          meta: {
-            userId: session.userId,
-            username: session.username,
-          },
-        });
-
-        return NextResponse.json({ data: result });
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "docker.prune.volumes.post.response",
-      status: "error",
-      requestId,
-      message: "Failed to prune Docker volumes",
-      error,
-    });
-
-    return NextResponse.json({ error: "Failed to prune Docker volumes" }, { status: 500 });
-  }
+      return NextResponse.json({ data: result });
+    },
+  );
 }

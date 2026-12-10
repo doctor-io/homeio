@@ -22,6 +22,12 @@ import {
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
 import { isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
+import {
+  collectDockerConflictSources,
+  detectComposeConflicts,
+  listListeningTcpPorts,
+  publishedHostPorts,
+} from "@/lib/server/modules/store/compose-conflicts";
 import { CUSTOM_STORE_SOURCE_ID } from "@/lib/shared/contracts/apps";
 import type {
   InstalledStackConfig,
@@ -30,7 +36,7 @@ import type {
   StoreAppSourceKind,
   StoreOperationAction,
 } from "@/lib/shared/contracts/apps";
-import { startStoreOperation } from "@/lib/server/modules/apps/operations";
+import { StoreOperationError, startStoreOperation } from "@/lib/server/modules/apps/operations";
 import { patchInstalledStackMeta } from "@/lib/server/modules/apps/stacks-repository";
 
 function includesSearch(text: string, search: string) {
@@ -66,10 +72,12 @@ function toSummary(
   return {
     id: template.appId,
     name: installed?.displayName ?? template.name,
+    tagline: template.tagline ?? null,
     description: toSummaryDescription(template.description),
     platform: template.platform,
     categories: template.categories,
     logoUrl: installed?.iconUrl ?? template.logoUrl,
+    heroImageUrl: template.screenshots[0] ?? null,
     repositoryUrl: template.repositoryUrl,
     stackFile: template.stackFile,
     status: installed?.status ?? "not_installed",
@@ -86,7 +94,7 @@ function toSummary(
 }
 
 
-async function resolveInstalledImage(installed: InstalledStackConfig | null | undefined) {
+async function readInstalledPrimaryService(installed: InstalledStackConfig | null | undefined) {
   if (!installed || installed.status === "not_installed") {
     return null;
   }
@@ -98,15 +106,74 @@ async function resolveInstalledImage(installed: InstalledStackConfig | null | un
   });
 
   try {
-    const composeContent = await readFile(composePath, "utf8");
-    const parsed = parseComposeFile(composeContent);
-    if (!parsed) {
-      return null;
-    }
-
-    return extractPrimaryServiceWithName(parsed, installed.appId)?.service.image ?? null;
+    const parsed = parseComposeFile(await readFile(composePath, "utf8"));
+    return parsed ? extractPrimaryServiceWithName(parsed, installed.appId)?.service ?? null : null;
   } catch {
     return null;
+  }
+}
+
+async function resolveInstalledImage(installed: InstalledStackConfig | null | undefined) {
+  return (await readInstalledPrimaryService(installed))?.image ?? null;
+}
+
+/**
+ * On the server's network the app binds its port on the host itself, so a port
+ * Homeio's nginx (80, 443), SSH or another app holds makes it restart forever,
+ * or take the port from nginx at the next boot. Refuse the move up front.
+ */
+async function assertServerNetworkPortFree(appId: string, composeSource: string, webUiPort?: number) {
+  const parsed = parseComposeFile(composeSource);
+  if (!parsed || extractPrimaryServiceWithName(parsed, appId)?.service.networkMode !== "host") return;
+
+  const installed = await findInstalledStackByAppId(appId);
+  const current = await readInstalledPrimaryService(installed);
+  // Already on the server's network: the port it listens on is its own.
+  if (current?.networkMode === "host") return;
+
+  const port = webUiPort ?? installed?.webUiPort;
+  // A port the app publishes today is held by its own docker-proxy and freed by the move.
+  const ownPorts = current ? publishedHostPorts(current) : [];
+  if (typeof port === "number" && !ownPorts.includes(port) && (await listListeningTcpPorts()).has(port)) {
+    throw new StoreOperationError(
+      `Port ${port} is already in use on this server, so the app cannot listen on it on the server's network. Keep the app's own network, or change the port it listens on.`,
+      "port_in_use",
+      409,
+    );
+  }
+}
+
+/**
+ * A fresh install whose ports are taken used to be accepted, then fail in the
+ * background. Refuse it before it is queued, in a sentence that names the port.
+ */
+async function assertInstallPortsFree(appId: string, composeSource: string, webUiPort?: number) {
+  // A reinstall's own containers hold its ports; the run checks those.
+  if (await findInstalledStackByAppId(appId)) return;
+
+  const parsed = parseComposeFile(composeSource);
+  const primary = parsed ? extractPrimaryServiceWithName(parsed, appId)?.service : null;
+  const hostNetwork = primary?.networkMode === "host";
+  const port = webUiPort ?? (primary ? publishedHostPorts(primary)[0] : undefined);
+  if (!hostNetwork && typeof port === "number" && port < 1024) {
+    throw new StoreOperationError(
+      `Port ${port} is below 1024, and Homeio keeps those for the server. Choose a port from 1024 up.`,
+      "port_in_use",
+      409,
+    );
+  }
+  if (hostNetwork && typeof port === "number" && (await listListeningTcpPorts()).has(port)) {
+    throw new StoreOperationError(`Port ${port} is already in use on this server. Choose another port.`, "port_in_use", 409);
+  }
+
+  const [conflict] = detectComposeConflicts({
+    composeContent: composeSource,
+    appId,
+    installedStacks: await listInstalledStacksFromDb(),
+    ...(await collectDockerConflictSources()),
+  });
+  if (conflict) {
+    throw new StoreOperationError(`${conflict.detail}. Choose another one.`, conflict.code, 409);
   }
 }
 
@@ -284,8 +351,11 @@ export async function startAppLifecycleAction(input: {
         action: input.action,
       },
     },
-    async () =>
-      startStoreOperation({
+    async () => {
+      if (input.action === "install" && input.composeSource !== undefined) {
+        await assertInstallPortsFree(input.appId, input.composeSource, input.webUiPort);
+      }
+      return startStoreOperation({
         appId: input.appId,
         action: input.action,
         displayName: input.displayName,
@@ -294,7 +364,8 @@ export async function startAppLifecycleAction(input: {
         composeSource: input.composeSource,
         removeVolumes: input.removeVolumes,
         resetToCatalog: input.resetToCatalog,
-      }),
+      });
+    },
   );
 }
 
@@ -328,6 +399,9 @@ export async function saveAppSettings(input: {
     async () => {
       const { appId, displayName, iconUrl, env, webUiPort, webUiUrl, composeSource } =
         input;
+
+      // Before anything is saved, so a refused move leaves the settings untouched.
+      if (composeSource !== undefined) await assertServerNetworkPortFree(appId, composeSource, webUiPort);
 
       // webUiUrl only changes the link we render, so it never warrants a redeploy.
       if (displayName !== undefined || iconUrl !== undefined || webUiUrl !== undefined) {

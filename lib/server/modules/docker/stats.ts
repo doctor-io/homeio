@@ -1,32 +1,18 @@
 import "server-only";
 
 import { request } from "node:http";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { serverEnv } from "@/lib/server/env";
 import { LruCache } from "@/lib/server/cache/lru";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import { logServerAction } from "@/lib/server/logging/logger";
-import type { DockerInfo } from "@/lib/shared/contracts/docker";
+import type { ContainerStats, DockerInfo } from "@/lib/shared/contracts/docker";
+import * as dockerPlatform from "@/lib/server/platform/docker";
 
-const execFileAsync = promisify(execFile);
 
 const STATS_CACHE_KEY = "all";
 const statsCache = new LruCache<ContainerStats[]>(1, 5_000);
 
-export type ContainerStats = {
-  id: string;
-  name: string;
-  state: string;
-  cpuPercent: number;
-  memoryUsed: number;
-  memoryLimit: number;
-  memoryPercent: number;
-  networkRx: number;
-  networkTx: number;
-  blockRead: number;
-  blockWrite: number;
-};
+export type { ContainerStats };
 
 export type DockerStatsResult = {
   containers: ContainerStats[];
@@ -40,10 +26,33 @@ type DockerContainer = {
   State: string;
   Status: string;
   Image?: string;
+  ImageID?: string;
   Labels?: Record<string, string>;
+  /**
+   * Published port bindings, as Docker reports them. Always came back in the
+   * response; only the type left them out, so nothing could read the one thing
+   * that says which host ports are actually taken.
+   */
+  Ports?: {
+    IP?: string;
+    PrivatePort: number;
+    PublicPort?: number;
+    Type?: string;
+  }[];
 };
 
 export type { DockerContainer };
+
+/** The host ports a container publishes, once each: Docker lists IPv4 and IPv6 bindings apart. */
+export function publishedPorts(container: Pick<DockerContainer, "Ports">) {
+  const seen = new Map<string, { port: number; protocol: string }>();
+  for (const binding of container.Ports ?? []) {
+    if (!binding.PublicPort) continue;
+    const protocol = binding.Type ?? "tcp";
+    seen.set(`${binding.PublicPort}/${protocol}`, { port: binding.PublicPort, protocol });
+  }
+  return [...seen.values()].sort((a, b) => a.port - b.port);
+}
 
 type DockerStatsResponse = {
   cpu_stats: {
@@ -82,7 +91,7 @@ type DockerStatsResponse = {
 /**
  * Make HTTP request to Docker socket
  */
-function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
+export function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -112,6 +121,11 @@ function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
           body += chunk;
         });
         res.on("end", () => {
+          // start/stop/restart answer 204 (or 304 when already there) with no body.
+          if (body.length === 0) {
+            resolve(undefined as T);
+            return;
+          }
           try {
             const parsed = JSON.parse(body);
             resolve(parsed as T);
@@ -228,6 +242,28 @@ export async function listContainers(): Promise<DockerContainer[]> {
   }
 }
 
+export type ContainerAction = "start" | "stop" | "restart";
+
+/** Start, stop or restart a container by name or id. */
+export async function runContainerAction(nameOrId: string, action: ContainerAction) {
+  await dockerRequest<void>(
+    `/containers/${encodeURIComponent(nameOrId)}/${action}`,
+    "POST",
+  );
+}
+
+/** The restart policy of a container ("unless-stopped", "always", "no"…), or null when it can't be read. */
+export async function getContainerRestartPolicy(nameOrId: string): Promise<string | null> {
+  try {
+    const info = await dockerRequest<{ HostConfig?: { RestartPolicy?: { Name?: string } } }>(
+      `/containers/${encodeURIComponent(nameOrId)}/json`,
+    );
+    return info.HostConfig?.RestartPolicy?.Name ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Get stats for a specific container
  */
@@ -262,7 +298,7 @@ async function collectAllContainersStats(): Promise<ContainerStats[]> {
     "/containers/json?all=true",
   );
 
-  const statsPromises = containers.map(async (container) => {
+  const statsPromises = containers.map(async (container): Promise<ContainerStats | null> => {
     const stats = await getContainerStats(container.Id);
 
     if (!stats) {
@@ -284,6 +320,8 @@ async function collectAllContainersStats(): Promise<ContainerStats[]> {
       networkTx: network.tx,
       blockRead: blockIO.read,
       blockWrite: blockIO.write,
+      status: container.Status,
+      publishedPorts: publishedPorts(container),
     } satisfies ContainerStats;
   });
 
@@ -326,24 +364,23 @@ type DockerDaemonInfo = {
   Images: number;
 };
 
-/**
- * Fetch Docker engine metadata from the /info endpoint.
- * Returns null when the daemon socket is unreachable.
- */
 // `docker compose version` spawns the docker CLI and its compose plugin (three
 // processes) and only changes when Docker is upgraded: ask every 10 minutes.
 const COMPOSE_VERSION_TTL_MS = 10 * 60_000;
 
 const readComposeVersion = memoizeAsync(async () => {
   try {
-    const { stdout } = await execFileAsync("docker", ["compose", "version", "--short"]);
-    return stdout.trim();
+    return (await dockerPlatform.composeVersion()) ?? "--";
   } catch {
     // compose plugin not installed or unavailable
     return "--";
   }
 }, COMPOSE_VERSION_TTL_MS);
 
+/**
+ * Fetch Docker engine metadata from the /info endpoint.
+ * Returns null when the daemon socket is unreachable.
+ */
 export async function getDockerInfo(): Promise<DockerInfo | null> {
   try {
     const [info, composeVersion] = await Promise.all([

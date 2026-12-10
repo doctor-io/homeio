@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createRequestId, logServerAction, withServerTiming } from "@/lib/server/logging/logger";
-import { createPartition } from "@/lib/server/modules/system/disk-service";
+import { createPartition, describeDiskFailure } from "@/lib/server/modules/system/disk-service";
 import type { DiskCreatePartitionRequest } from "@/lib/shared/contracts/disks";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
@@ -40,15 +40,17 @@ export async function POST(request: NextRequest) {
       },
     );
   } catch (error) {
+    const { status, message } = describeDiskFailure(error, "Failed to create partition");
+
     logServerAction({
       level: "error",
       layer: "api",
       action: "system.disks.create-partition.response",
       status: "error",
       requestId,
-      message: "Failed to create partition",
+      message,
       error,
     });
-    return NextResponse.json({ error: "Failed to create partition" }, { status: 500 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

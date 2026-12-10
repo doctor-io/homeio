@@ -1,3 +1,5 @@
+import type { AppPublicAccess } from "@/lib/shared/contracts/apps";
+
 /** What the UI is allowed to know about the tunnel configuration. */
 export type CloudflareTunnelConfigPublic = {
   enabled: boolean;
@@ -39,6 +41,7 @@ export type CloudflareTunnelStatus = {
 export type CloudflareTunnelAppExposure = {
   appId: string;
   name: string;
+  iconUrl: string | null;
   /** Port the app's web UI listens on, null when it has none. */
   port: number | null;
   /** Subdomain in use, or the suggestion to prefill when not exposed yet. */
@@ -46,10 +49,18 @@ export type CloudflareTunnelAppExposure = {
   exposed: boolean;
   /** The public address this app resolves to, null until it is exposed. */
   publicUrl: string | null;
+  /** "signed-in" sends it through Homeio, which asks for a Homeio sign-in first. */
+  access: AppPublicAccess;
+  /** Requests a minute one address may send; null for no limit. */
+  rateLimit: number | null;
 };
 
 export type CloudflareTunnelExposureSaveRequest = {
   appId: string;
   exposed: boolean;
   subdomain?: string;
+  /** Omit to keep the current choice. */
+  access?: AppPublicAccess;
+  /** Omit to keep, null to remove the limit. */
+  rateLimit?: number | null;
 };

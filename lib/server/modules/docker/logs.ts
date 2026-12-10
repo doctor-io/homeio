@@ -23,8 +23,9 @@ export type DockerLogLine = {
 export function streamDockerContainerLogs(
   containerName: string,
   tail = 200,
+  follow = true,
 ): Promise<IncomingMessage> {
-  const path = `/containers/${encodeURIComponent(containerName)}/logs?follow=1&stdout=1&stderr=1&timestamps=1&tail=${tail}`;
+  const path = `/containers/${encodeURIComponent(containerName)}/logs?follow=${follow ? 1 : 0}&stdout=1&stderr=1&timestamps=1&tail=${tail}`;
 
   return new Promise((resolve, reject) => {
     const req = request(
@@ -55,6 +56,8 @@ export function streamDockerContainerLogs(
     );
 
     req.on("error", reject);
+    // A one-off read must not hang forever on a stuck Docker; live streams stay open.
+    if (!follow) req.setTimeout(5_000, () => req.destroy(new Error("Docker logs timed out")));
     req.end();
   });
 }
@@ -86,6 +89,11 @@ export function parseDockerLogLine(
   raw: string,
   stream: "stdout" | "stderr",
 ): DockerLogLine {
+  // A blank line arrives as the timestamp alone, once trailing space is trimmed.
+  if (/^\d{4}-\d{2}-\d{2}T\S*Z$/.test(raw)) {
+    return { timestamp: raw, stream, message: "" };
+  }
+
   // Timestamp is the first space-delimited token when timestamps=1
   const spaceIdx = raw.indexOf(" ");
   if (spaceIdx > 0) {
@@ -142,8 +150,24 @@ export function createDockerLogParser(
       for (const line of lines) {
         const trimmed = line.trimEnd();
         if (trimmed.length === 0) continue;
-        onLine(parseDockerLogLine(trimmed, stream));
+        const parsed = parseDockerLogLine(trimmed, stream);
+        // Apps print blank lines between messages (Laravel does); they say nothing.
+        if (parsed.message.trim().length === 0) continue;
+        onLine(parsed);
       }
     }
   };
+}
+
+/** The last `tail` lines of a container, read once (no follow). */
+export async function readDockerContainerLogs(containerName: string, tail: number): Promise<DockerLogLine[]> {
+  const res = await streamDockerContainerLogs(containerName, tail, false);
+  const lines: DockerLogLine[] = [];
+  const parse = createDockerLogParser((line) => lines.push(line));
+  await new Promise<void>((resolve, reject) => {
+    res.on("data", (chunk: Buffer) => parse(chunk));
+    res.on("end", () => resolve());
+    res.on("error", reject);
+  });
+  return lines;
 }

@@ -24,7 +24,29 @@ vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
 
 vi.mock("@/lib/server/modules/apps/operations", () => ({
   startStoreOperation: vi.fn(),
+  StoreOperationError: class StoreOperationError extends Error {
+    constructor(message: string, public code: string, public statusCode: number) {
+      super(message);
+    }
+  },
 }));
+
+vi.mock("@/lib/server/modules/docker/stats", () => ({
+  listContainers: vi.fn(async () => []),
+}));
+
+// /proc/net/tcp with nginx listening on 0.0.0.0:80 (0x0050).
+const procNetTcp = vi.hoisted(() => ({ value: "" }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    readFile: vi.fn((file: unknown, ...rest: unknown[]) =>
+      file === "/proc/net/tcp"
+        ? Promise.resolve(procNetTcp.value)
+        : (actual.readFile as (...a: unknown[]) => Promise<unknown>)(file, ...rest)),
+  };
+});
 
 import {
   findStoreCatalogTemplateByAppId,
@@ -38,10 +60,12 @@ import { startStoreOperation } from "@/lib/server/modules/apps/operations";
 import {
   findInstalledStackByAppId,
   listInstalledStacksFromDb,
+  patchInstalledStackMeta,
 } from "@/lib/server/modules/apps/stacks-repository";
 import {
   getStoreAppDetail,
   getStoreCatalogView,
+  saveAppSettings,
   startAppLifecycleAction,
 } from "@/lib/server/modules/store/service";
 
@@ -225,6 +249,50 @@ describe("store service", () => {
     vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValueOnce(null);
     const missing = await getStoreAppDetail("missing");
     expect(missing).toBeNull();
+  });
+
+  it("refuses to move an app onto the server's network on a port the server already uses", async () => {
+    procNetTcp.value = [
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1",
+    ].join("\n");
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    const compose = "services:\n  vaultwarden:\n    image: vaultwarden/server\n    network_mode: host\n";
+
+    await expect(
+      saveAppSettings({ appId: "vaultwarden", displayName: "Vault", composeSource: compose, webUiPort: 80 }),
+    ).rejects.toThrow("Port 80 is already in use on this server");
+    expect(patchInstalledStackMeta).not.toHaveBeenCalled();
+    expect(startStoreOperation).not.toHaveBeenCalled();
+
+    vi.mocked(startStoreOperation).mockResolvedValueOnce({ operationId: "op" });
+    await saveAppSettings({ appId: "vaultwarden", composeSource: compose, webUiPort: 8080 });
+    expect(startStoreOperation).toHaveBeenCalled();
+  });
+
+  it("refuses a fresh install on a taken or reserved port before queuing it", async () => {
+    procNetTcp.value = [
+      "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+      "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1",
+      "   1: 0100007F:1538 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1",
+    ].join("\n");
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    vi.mocked(listInstalledStacksFromDb).mockResolvedValue([]);
+    const publish = (port: string) => `services:\n  whoami:\n    image: traefik/whoami\n    ports:\n      - "${port}:80"\n`;
+
+    await expect(startAppLifecycleAction({ appId: "whoami", action: "install", composeSource: publish("80") }))
+      .rejects.toThrow("Port 80 is below 1024");
+    // SSH listens on 22 (0x0016): with host network the port check is the server's own.
+    await expect(startAppLifecycleAction({
+      appId: "whoami", action: "install", webUiPort: 22,
+      composeSource: "services:\n  whoami:\n    image: traefik/whoami\n    network_mode: host\n",
+    })).rejects.toThrow("Port 22 is already in use on this server");
+    // Postgres on 127.0.0.1:5432 (0x1538) still blocks a container publishing 5432.
+    await expect(startAppLifecycleAction({ appId: "whoami", action: "install", composeSource: publish("5432") }))
+      .rejects.toThrow("Port 5432 is already in use on this server");
+    await expect(startAppLifecycleAction({ appId: "whoami", action: "install", composeSource: publish("8090") }))
+      .resolves.toBeUndefined();
+    expect(startStoreOperation).toHaveBeenCalledTimes(1);
   });
 
   it("proxies lifecycle action start", async () => {

@@ -172,6 +172,26 @@ export type SystemUpdateApplyAcceptedResponse = {
   accepted: true;
 };
 
+export type SystemUpdateLog = {
+  /** Lines written since `offset`, oldest first. */
+  lines: string[];
+  /**
+   * Byte position to ask from next time. The caller holds it, not the server:
+   * the update restarts Homeio, so anything the server remembered about this
+   * read would be gone by the time the caller comes back for more.
+   */
+  nextOffset: number;
+  /** Whether a homeio-self-update unit is still activating or active. */
+  running: boolean;
+  /**
+   * False when there is no log to read — in a container, where the in-app
+   * updater is disabled outright, or before the first update has ever run.
+   */
+  available: boolean;
+  /** Why there is nothing to show, when `available` is false. */
+  unavailableReason: string | null;
+};
+
 export type SystemSecuritySettings = {
   firewallEnabled: boolean;
   firewallIncomingPolicy: SystemSecurityPolicy;
@@ -203,16 +223,50 @@ export type SystemBackupSummary = {
   status: "completed" | "failed";
 };
 
+/** Whether an action can work on this host, and if not, why not. */
+export type SystemFeatureAvailability = {
+  available: boolean;
+  reason: string | null;
+};
+
 export type SystemBackupListResponse = {
   settings: SystemBackupSettings;
   backups: SystemBackupSummary[];
   backupRoot: string;
+  availability: {
+    runNow: SystemFeatureAvailability;
+    restore: SystemFeatureAvailability;
+  };
 };
 
 export type SystemRestoreAcceptedResponse = {
   action: "restore";
   accepted: true;
   backupId: string;
+  /** Names this attempt, so the outcome read back later is this one's. */
+  restoreId: string;
+};
+
+/** The last step the restore script entered before it stopped. */
+export type SystemRestoreStep =
+  | "starting"
+  | "stopping"
+  | "extracting"
+  | "checking-dump"
+  | "rehearsing"
+  | "replacing-files"
+  | "loading-database"
+  | "restarting-apps";
+
+export type SystemRestoreOutcome = {
+  restoreId: string;
+  backupId: string;
+  status: "running" | "failed" | "completed";
+  step: SystemRestoreStep;
+  exitCode: number | null;
+  at: string;
+  /** What happened and what it touched, in words for the person. */
+  message: string;
 };
 
 export type MetricsHistoryRange = "15m" | "1h" | "24h";
@@ -262,7 +316,7 @@ export type SystemMetricsSnapshot = {
   };
 };
 
-export type SystemPowerAction = "reboot" | "shutdown" | "factory-reset" | "restore" | "update";
+export type SystemPowerAction = "reboot" | "restart" | "shutdown" | "factory-reset" | "restore" | "update";
 
 // Sent to every open desktop when one session starts an action that takes
 // Homeio down, so they all switch to the recovery screen instead of just
@@ -275,4 +329,40 @@ export type SystemPowerActionEvent = {
 export type SystemStreamEvent = {
   type: "metrics.updated" | "heartbeat" | "system.power-action";
   data: SystemMetricsSnapshot | { timestamp: string } | SystemPowerActionEvent;
+};
+
+export type HostProcess = {
+  pid: number;
+  name: string;
+  command: string;
+  user: string | null;
+  /** running, sleeping, blocked… as the OS reports it. */
+  state: string | null;
+  /** Percent of one CPU's worth of the whole machine, as `ps` reports it. */
+  cpu: number;
+  memoryBytes: number;
+  startedAt: string | null;
+};
+
+export type HostProcessList = {
+  total: number;
+  running: number;
+  processes: HostProcess[];
+  /** Inside the Docker image only Homeio's own processes are visible. */
+  containerOnly: boolean;
+};
+
+/** A computer "Wake PC" can wake, saved in Settings › Power. */
+export type WakeDevice = { id: string; name: string; mac: string };
+
+/** Settings › Backup › Copy backups elsewhere: a copy of each backup on a network share. */
+export type OffsiteBackup = {
+  enabled: boolean;
+  shareId: string | null;
+  folder: string;
+  encrypt: boolean;
+  hasPassword: boolean;
+  keep: number;
+  lastCopyAt: string | null;
+  lastError: string | null;
 };

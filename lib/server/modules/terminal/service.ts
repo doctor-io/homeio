@@ -14,6 +14,18 @@ import type {
 } from "@/lib/shared/contracts/terminal";
 
 const COMMAND_TIMEOUT_MS = 12_000;
+
+/** Full-screen programs need a live terminal; what to run here instead. */
+const SCREEN_PROGRAMS: Record<string, string> = {
+  htop: "top -b -n 1",
+  top: "top -b -n 1",
+  watch: "the command on its own",
+  nano: "cat <file>",
+  vi: "cat <file>",
+  vim: "cat <file>",
+  less: "cat <file>",
+  more: "cat <file>",
+};
 const MAX_OUTPUT_BYTES = 128_000;
 
 const executeSchema = z.object({
@@ -234,6 +246,21 @@ Note: commands run in non-interactive mode with a timeout.`,
   ];
 }
 
+/**
+ * Deliberately outside `lib/server/platform`, and listed as an exception in
+ * `platform-boundary.test.ts`.
+ *
+ * Everywhere else in the server, what gets run is decided when the code is
+ * written, so an allowlist of binaries is the right guard. Here the whole
+ * feature is "run the command the operator typed", and the guard that fits
+ * that is ALLOWED_COMMANDS above — checked before this is ever reached.
+ * Wrapping it in the platform allowlist as well would mean a second command
+ * list that can disagree with the first, and this codebase has already paid
+ * for one of those.
+ *
+ * `shell: false` is the other half: the command and its arguments stay
+ * separate, so nothing in an argument can become a command.
+ */
 function executeExternalCommand(
   command: string,
   args: string[],
@@ -316,6 +343,21 @@ export async function executeTerminalCommand(
         });
       }
 
+      const screenAlternative = SCREEN_PROGRAMS[command];
+      if (screenAlternative && !(command === "top" && args.includes("-b"))) {
+        return {
+          cwd,
+          lines: [
+            toOutputLine(
+              "warn",
+              `${command} needs a live screen, which this install does not have. Try ${screenAlternative} instead.`,
+            ),
+          ],
+          exitCode: 1,
+          durationMs: Number((performance.now() - startedAt).toFixed(2)),
+        };
+      }
+
       if (!ALLOWED_COMMANDS.has(command)) {
         throw new TerminalServiceError(
           `Command '${command}' is not allowed in this terminal`,
@@ -386,15 +428,6 @@ export async function executeTerminalCommand(
             code: "timeout",
             statusCode: 408,
           });
-        }
-
-        if (result.exitCode !== 0 && !result.stderr) {
-          lines.push(
-            toOutputLine(
-              "error",
-              `Command exited with code ${result.exitCode}`,
-            ),
-          );
         }
 
         return {

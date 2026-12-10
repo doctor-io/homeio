@@ -84,4 +84,34 @@ export type CurrentUserData = {
   username: string;
   isDemoMode?: boolean;
   twoFactor: TwoFactorStatus;
+  /** False until this account has been shown the desktop tour. */
+  hasSeenTour: boolean;
+  /** This session is behind the lock screen, on the server's side. */
+  locked?: boolean;
+};
+
+/** A session as Settings › Users › Signed-in devices shows it. */
+export type SignedInDevice = {
+  id: string;
+  userAgent: string | null;
+  ip: string | null;
+  signedInAt: string;
+  lastSeenAt: string;
+  /** The browser asking. */
+  current: boolean;
+};
+
+export type AccountOverview = {
+  devices: SignedInDevice[];
+  /** Null until the password is changed after setup. */
+  passwordChangedAt: string | null;
+};
+
+/** One sign-in attempt, for Settings › Security › Recent sign-ins. */
+export type SignInEvent = {
+  at: string;
+  username: string;
+  ip: string | null;
+  userAgent: string | null;
+  outcome: "success" | "failed" | "blocked";
 };

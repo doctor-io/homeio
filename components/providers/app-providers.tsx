@@ -2,8 +2,8 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
+import { ElevationProvider } from "@/modules/auth/elevation/elevation-provider";
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -21,19 +21,11 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
-      <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={queryClient}>
+      <ElevationProvider>
         {children}
-        <Toaster
-          position="bottom-center"
-          offset="max(5.75rem, calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 0.75rem))"
-          mobileOffset={{
-            bottom: "calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 0.75rem)",
-            left: "max(1rem, env(safe-area-inset-left))",
-            right: "max(1rem, env(safe-area-inset-right))",
-          }}
-        />
-      </QueryClientProvider>
-    </ThemeProvider>
+        <Toaster position="bottom-center" offset="5.75rem" />
+      </ElevationProvider>
+    </QueryClientProvider>
   );
 }

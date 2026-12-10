@@ -1,24 +1,40 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { compare, prerelease, valid } from "semver";
 import { logServerAction, withServerTiming } from "@/lib/server/logging/logger";
+import * as systemd from "@/lib/server/platform/systemd";
+import { run } from "@/lib/server/platform/process";
 import { readUpdateChannel, withLockedUpdateChannel, writeUpdateChannel } from "@/lib/server/modules/system/update-channel-repository";
 import type {
   SystemUpdateApplyAcceptedResponse,
   SystemUpdateChannel,
   SystemUpdateChannelSettings,
+  SystemUpdateLog,
   SystemUpdateStatus,
 } from "@/lib/shared/contracts/system";
 
-const execFileAsync = promisify(execFile);
 
 const DEFAULT_REPO_URL = process.env.HOMEIO_REPO_URL ?? "https://github.com/doctor-io/homeio.git";
-const UPDATE_LOG_PATH = "/var/log/homeio-self-update.log";
+const UPDATE_LOG_PATH =
+  process.env.HOMEIO_UPDATE_LOG_PATH ?? "/var/log/homeio-self-update.log";
+
+/**
+ * Written to the log before each run. The script appends, so the file holds
+ * every update this machine has ever done; the marker is what lets a reader
+ * start at the current one instead of replaying history.
+ */
+const UPDATE_LOG_MARKER = "=== homeio update";
+
+/**
+ * How far back to read when no offset is given. Enough for a whole update —
+ * they run to a few hundred lines — without loading a log that has been
+ * growing since the machine was installed.
+ */
+const UPDATE_LOG_TAIL_BYTES = 256 * 1024;
+
 const RELEASE_TAG = /^v?\d{1,3}\.\d{1,3}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,32})?$/;
 const GITHUB_API_HEADERS = {
   Accept: "application/vnd.github+json",
@@ -76,13 +92,26 @@ function updateChannelDisabledReason() {
   return null;
 }
 
+const BETA_BUILD_REASON = "Beta versions receive every beta until the stable release.";
+
+/**
+ * A beta build follows Beta whatever is saved: on Stable it would wait for the
+ * final release and never get the next beta. Once a stable version is
+ * installed, the saved channel applies again.
+ */
+async function isBetaBuild() {
+  return prerelease(await readCurrentVersion()) !== null;
+}
+
 export async function getSystemUpdateChannel(): Promise<SystemUpdateChannelSettings> {
   const disabledReason = updateChannelDisabledReason();
-  return { channel: disabledReason ? "stable" : await readUpdateChannel(), disabledReason };
+  if (disabledReason) return { channel: "stable", disabledReason };
+  if (await isBetaBuild()) return { channel: "beta", disabledReason: BETA_BUILD_REASON };
+  return { channel: await readUpdateChannel(), disabledReason: null };
 }
 
 export async function setSystemUpdateChannel(channel: SystemUpdateChannel): Promise<SystemUpdateChannelSettings> {
-  const disabledReason = updateChannelDisabledReason();
+  const disabledReason = updateChannelDisabledReason() ?? ((await isBetaBuild()) ? BETA_BUILD_REASON : null);
   if (disabledReason) throw new SystemUpdateConflictError(disabledReason);
   await writeUpdateChannel(channel);
   return { channel, disabledReason };
@@ -317,7 +346,7 @@ export async function scheduleSystemUpdate(expectedVersion?: string): Promise<Sy
   }
 
   try {
-    await execFileAsync("which", ["systemd-run"]);
+    await run("which", ["systemd-run"]);
   } catch {
     throw new Error(
       "systemd-run is not available on this host. Automated in-app update requires systemd. Please update Homeio manually or via git pull.",
@@ -333,7 +362,9 @@ export async function scheduleSystemUpdate(expectedVersion?: string): Promise<Sy
 
   // A settings save must wait until systemd accepts this release, or win the
   // lock first and cause the stale request to fail without starting an update.
-  return withLockedUpdateChannel(async (currentChannel) => {
+  const betaBuild = await isBetaBuild();
+  return withLockedUpdateChannel(async (savedChannel) => {
+    const currentChannel = betaBuild ? "beta" : savedChannel;
     if (currentChannel !== channel) {
       throw new SystemUpdateConflictError("The update channel has changed. Check for updates again.");
     }
@@ -355,14 +386,11 @@ async function launchSystemUpdate(updateScriptPath: string, targetRef: string): 
   // Check immediately before launching, while release-mode requests hold the
   // settings row lock. Another update may have started during the GitHub lookup.
   try {
-    const { stdout } = await execFileAsync("systemctl", [
-      "list-units",
-      "--state=activating,active",
-      "--no-pager",
-      "--no-legend",
-      "homeio-self-update-*.service",
+    const running = await systemd.listUnits("homeio-self-update-*.service", [
+      "activating",
+      "active",
     ]);
-    if (stdout.trim().length > 0) {
+    if (running.length > 0) {
       throw new Error("A system update is already in progress. Wait for it to complete before starting another.");
     }
   } catch (error) {
@@ -373,8 +401,13 @@ async function launchSystemUpdate(updateScriptPath: string, targetRef: string): 
   }
 
   const unitName = `homeio-self-update-${Date.now()}`;
+  // The marker goes in before the script does, so a reader that attaches late
+  // — which is every reader, since the page reloads when the service restarts
+  // — can still find where this run started.
+  const marker = `${UPDATE_LOG_MARKER} ${unitName} ===`;
   const command = [
     "mkdir -p /var/log",
+    `echo ${shellEscape(marker)} >> ${shellEscape(UPDATE_LOG_PATH)}`,
     "sleep 2",
     `${shellEscape(updateScriptPath)} >> ${shellEscape(UPDATE_LOG_PATH)} 2>&1`,
   ].join("; ");
@@ -396,28 +429,135 @@ async function launchSystemUpdate(updateScriptPath: string, targetRef: string): 
   // nor $HOME are defined"); without /usr/local/go on PATH the build can't find
   // the toolchain at all. Set both explicitly so update.sh runs the same way it
   // would in an interactive root shell.
-  await execFileAsync("systemd-run", [
-    "--quiet",
-    "--no-block",
-    `--unit=${unitName}`,
-    "--collect",
-    "--property=Type=exec",
-    "--property=KillMode=control-group",
-    "--property=TimeoutStopSec=30s",
-    "--property=SendSIGKILL=yes",
-    "--setenv=HOME=/root",
-    "--setenv=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    // update.sh defaults to main. Without this it would install whatever main
-    // holds rather than the version the update check announced.
-    `--setenv=HOMEIO_REPO_BRANCH=${targetRef}`,
-    `--setenv=HOMEIO_REPO_URL=${DEFAULT_REPO_URL}`,
-    "bash",
-    "-lc",
-    command,
-  ]);
+  await systemd.runDetachedCommand(command, {
+    unit: unitName,
+    flags: ["--quiet", "--collect"],
+    properties: [
+      "Type=exec",
+      "KillMode=control-group",
+      "TimeoutStopSec=30s",
+      "SendSIGKILL=yes",
+    ],
+    env: {
+      HOME: "/root",
+      PATH: "/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      // update.sh defaults to main. Without this it would install whatever main
+      // holds rather than the version the update check announced.
+      HOMEIO_REPO_BRANCH: targetRef,
+      HOMEIO_REPO_URL: DEFAULT_REPO_URL,
+    },
+  });
 
   return {
     action: "update",
     accepted: true,
+  };
+}
+
+/** Whether a transient update unit is still activating or active. */
+export async function isUpdateRunning(): Promise<boolean> {
+  try {
+    const units = await systemd.listUnits("homeio-self-update-*.service", [
+      "activating",
+      "active",
+    ]);
+    return units.length > 0;
+  } catch {
+    // systemctl being unavailable says nothing about the update itself. The
+    // caller shows lines either way; "not running" only stops the polling, and
+    // the log ending is the better signal for that.
+    return false;
+  }
+}
+
+/**
+ * The update log from `fromOffset`, or from the current run when none is given.
+ *
+ * The offset travels to the caller and back rather than living here, because
+ * the thing being watched restarts the process doing the watching: by the time
+ * the browser reconnects, any position this module had held is gone.
+ */
+export async function readUpdateLog(fromOffset?: number): Promise<SystemUpdateLog> {
+  const running = await isUpdateRunning();
+
+  if (isContainerRuntime()) {
+    return {
+      lines: [],
+      nextOffset: 0,
+      running: false,
+      available: false,
+      unavailableReason:
+        "Homeio runs in a container here, where the in-app updater is disabled. Update with `docker compose pull && docker compose up -d`, and follow `docker compose logs -f`.",
+    };
+  }
+
+  let size: number;
+  try {
+    size = (await stat(UPDATE_LOG_PATH)).size;
+  } catch {
+    return {
+      lines: [],
+      nextOffset: 0,
+      running,
+      available: false,
+      unavailableReason: "No update has been run on this server yet.",
+    };
+  }
+
+  // A log that shrank was rotated or truncated under us; the held offset now
+  // points into a different file, so start over rather than read garbage.
+  const held = typeof fromOffset === "number" && fromOffset >= 0 && fromOffset <= size
+    ? fromOffset
+    : undefined;
+
+  const start = held ?? Math.max(0, size - UPDATE_LOG_TAIL_BYTES);
+
+  if (start >= size) {
+    return { lines: [], nextOffset: size, running, available: true, unavailableReason: null };
+  }
+
+  let text: string;
+  try {
+    const handle = await open(UPDATE_LOG_PATH, "r");
+    try {
+      const buffer = Buffer.alloc(size - start);
+      await handle.read(buffer, 0, buffer.length, start);
+      text = buffer.toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    logServerAction({
+      level: "warn",
+      layer: "service",
+      action: "system.updates.log.read",
+      status: "error",
+      message: "Could not read the update log",
+      error,
+    });
+    return {
+      lines: [],
+      nextOffset: held ?? 0,
+      running,
+      available: false,
+      unavailableReason: "The update log could not be read.",
+    };
+  }
+
+  let lines = text.split("\n");
+
+  // Only when starting fresh: drop everything before the last marker so the
+  // caller sees this update rather than every update the machine has done.
+  if (held === undefined) {
+    const lastMarker = lines.findLastIndex((line) => line.startsWith(UPDATE_LOG_MARKER));
+    if (lastMarker >= 0) lines = lines.slice(lastMarker + 1);
+  }
+
+  return {
+    lines: lines.map((line) => line.trimEnd()).filter((line) => line.length > 0),
+    nextOffset: size,
+    running,
+    available: true,
+    unavailableReason: null,
   };
 }

@@ -1,22 +1,28 @@
 "use client";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Cloud, Loader2, Trash2, X } from "@/components/icons/platform-icons";
+import { HomeioIcon } from "@/components/icons/homeio-icon";
+import { Loader2 } from "@/components/icons/platform-icons";
 import { useEffect, useRef } from "react";
 import { useGoogleDriveConnections, useRemoveGoogleDriveConnection } from "@/modules/files/hooks/useGoogleDrive";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/shared/query-keys";
+import type { HomeioIconName } from "@/components/icons/icon-assets";
+
+// "Connect Google Drive" from the canvas: what connecting does, in three
+// lines, then Google's own consent screen in a popup.
 
 type GoogleDriveDialogProps = {
   isOpen: boolean;
   onClose: () => void;
 };
+
+const POINTS: { icon: HomeioIconName; title: string; detail: string }[] = [
+  { icon: "files", title: "Browse and open your Drive files", detail: "Preview, upload, download and delete them from Homeio" },
+  { icon: "cloud-on-demand", title: "Nothing is copied to the server", detail: "Files are fetched when you open them" },
+  { icon: "secret-key", title: "Disconnect any time", detail: "From this window. The key is stored encrypted." },
+];
+
+const pill = "h-11 rounded-full px-5 text-[15px] font-bold whitespace-nowrap transition-colors disabled:opacity-50";
 
 export function GoogleDriveDialog({ isOpen, onClose }: GoogleDriveDialogProps) {
   const connectionsQuery = useGoogleDriveConnections();
@@ -36,6 +42,8 @@ export function GoogleDriveDialog({ isOpen, onClose }: GoogleDriveDialogProps) {
     return () => window.removeEventListener("message", handleMessage);
   }, [queryClient]);
 
+  if (!isOpen) return null;
+
   function handleConnect() {
     const popup = window.open(
       "/api/v1/files/google-drive/auth",
@@ -49,115 +57,103 @@ export function GoogleDriveDialog({ isOpen, onClose }: GoogleDriveDialogProps) {
   const isConfigured = connectionsQuery.data?.configured ?? true;
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        showCloseButton={false}
-        className="max-w-[min(96vw,36rem)] gap-0 overflow-hidden rounded-[calc(var(--radius)+0.75rem)] border-glass-border bg-popover/96 p-0 shadow-2xl shadow-black/45 backdrop-blur-2xl"
+    <div
+      className="homeio-anim-overlay absolute inset-0 z-[205] flex items-center justify-center bg-scrim px-4 backdrop-blur-[4px]"
+      data-state="open"
+      onClick={onClose}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Connect Google Drive"
+        data-state="open"
+        className="homeio-anim-dialog flex max-h-full w-full max-w-[520px] flex-col gap-[18px] overflow-y-auto rounded-[28px] bg-surface p-7 font-sans text-fg shadow-[var(--shadow-panel)]"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            onClose();
+          }
+        }}
       >
-        <DialogHeader className="sr-only">
-          <DialogTitle>Google Drive</DialogTitle>
-          <DialogDescription>Connect and manage Google Drive accounts.</DialogDescription>
-        </DialogHeader>
-
-        {/* Window chrome title bar */}
-        <div className="flex h-11 shrink-0 select-none items-center gap-0 border-b border-glass-border/50 bg-popover/70 backdrop-blur-2xl">
-          {/* Traffic lights */}
-          <div className="flex items-center gap-1.5 px-4">
-            <button
-              onClick={onClose}
-              className="group flex size-3 cursor-pointer items-center justify-center rounded-full bg-[#ff5f57] transition-all hover:brightness-110"
-              aria-label="Close"
-            >
-              <X className="size-[7px] text-[#6a0002] opacity-0 transition-opacity group-hover:opacity-100" />
-            </button>
-            <span className="size-3 rounded-full bg-white/10" />
-            <span className="size-3 rounded-full bg-white/10" />
-          </div>
-
-          {/* Centered title */}
-          <div className="flex flex-1 items-center justify-center gap-1.5">
-            <Cloud className="size-3.5 text-sky-400" />
-            <span className="text-xs font-medium text-foreground/80">Google Drive</span>
-          </div>
-
-          {/* Right gutter — balances traffic lights */}
-          <div className="w-[76px]" />
+        <div className="flex flex-col items-start gap-2.5">
+          <HomeioIcon name="google-drive" size={72} />
+          <h1 className="text-[28px] leading-tight font-extrabold tracking-[-0.02em]">Connect Google Drive</h1>
+          <span className="text-[15px] font-semibold text-fg-2">
+            Your Drive appears in Files next to the folders on this server.
+          </span>
         </div>
 
-        {/* Body */}
-        <div className="min-h-[16rem] p-5">
-          {connectionsQuery.isLoading ? (
-            <div className="flex items-center justify-center py-10">
-              <Loader2 className="size-6 animate-spin text-muted-foreground" />
-            </div>
-          ) : !isConfigured ? (
-            <div className="rounded-lg border border-glass-border/60 bg-background/40 p-4 text-sm text-muted-foreground">
-              <p className="font-medium text-foreground">Google Drive not configured</p>
-              <p className="mt-1">
-                Add <code className="rounded bg-background/60 px-1 py-0.5 text-xs font-mono">GOOGLE_CLIENT_ID</code>{" "}
-                and{" "}
-                <code className="rounded bg-background/60 px-1 py-0.5 text-xs font-mono">GOOGLE_CLIENT_SECRET</code>{" "}
-                to your environment variables.
-              </p>
-            </div>
-          ) : connections.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-4 py-8 text-center">
-              <Cloud className="size-12 text-muted-foreground/30" />
-              <div>
-                <p className="font-medium text-foreground">No accounts connected</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Connect a Google account to access your Drive files.
-                </p>
+        {connectionsQuery.isLoading ? (
+          <Loader2 className="size-6 animate-spin self-center text-fg-3" />
+        ) : !isConfigured ? (
+          <div className="rounded-[18px] bg-warn-soft p-4 text-sm font-semibold text-warn-ink">
+            Google Drive isn’t set up on this server yet: it needs <code className="font-mono">GOOGLE_CLIENT_ID</code> and{" "}
+            <code className="font-mono">GOOGLE_CLIENT_SECRET</code> in its environment.
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3.5 rounded-[20px] bg-bg p-4">
+            {POINTS.map((point) => (
+              <div key={point.title} className="flex items-center gap-3">
+                <HomeioIcon name={point.icon} size={36} />
+                <span className="flex flex-col">
+                  <span className="text-[15px] font-extrabold">{point.title}</span>
+                  <span className="text-[13px] font-semibold text-fg-2">{point.detail}</span>
+                </span>
               </div>
-            </div>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {connections.map((conn) => (
-                <li
-                  key={conn.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-glass-border/60 bg-background/40 px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-foreground">
-                      {conn.displayName ?? conn.email}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">{conn.email}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeConnection.mutate(conn.id)}
-                    disabled={removeConnection.isPending}
-                    title="Disconnect"
-                    className="shrink-0 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-background/50 hover:text-status-red disabled:opacity-40"
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {/* Footer */}
-        {isConfigured && (
-          <div className="border-t border-glass-border/60 bg-popover/70 px-5 py-4">
-            <button
-              type="button"
-              onClick={handleConnect}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-sky-500/15 px-4 text-sm font-medium text-sky-400 transition-colors hover:bg-sky-500/25"
-            >
-              <Cloud className="size-4" />
-              Connect Google Account
-            </button>
+            ))}
           </div>
         )}
 
-        {connectionsQuery.error && isConfigured ? (
-          <div className="border-t border-glass-border bg-status-red/8 px-5 py-3 text-xs text-status-red">
-            {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : "Unknown error"}
-          </div>
+        {connections.length > 0 ? (
+          <ul className="flex flex-col gap-2">
+            {connections.map((connection) => (
+              <li key={connection.id} className="flex items-center gap-3 rounded-[18px] bg-bg px-4 py-3">
+                <HomeioIcon name="google-drive" size={30} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[15px] font-extrabold">{connection.displayName ?? connection.email}</span>
+                  <span className="truncate text-[13px] font-semibold text-fg-2">{connection.email}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => removeConnection.mutate(connection.id)}
+                  disabled={removeConnection.isPending}
+                  className="h-9 shrink-0 rounded-full px-3.5 text-sm font-bold text-danger-ink transition-colors hover:bg-danger-soft disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+              </li>
+            ))}
+          </ul>
         ) : null}
-      </DialogContent>
-    </Dialog>
+
+        {isConfigured ? (
+          <span className="text-[13px] font-semibold text-fg-2">
+            Google will ask you to let Homeio see, edit, create and delete your Drive files.
+          </span>
+        ) : null}
+        {connectionsQuery.error && isConfigured ? (
+          <p className="text-[13px] font-semibold text-danger-ink">
+            {connectionsQuery.error instanceof Error ? connectionsQuery.error.message : "That didn’t work. Try again."}
+          </p>
+        ) : null}
+
+        <div className="flex justify-end gap-2.5">
+          <button type="button" onClick={onClose} className={`${pill} bg-surface-2 hover:bg-surface-3`}>
+            {connections.length > 0 ? "Done" : "Cancel"}
+          </button>
+          {isConfigured ? (
+            <button
+              type="button"
+              onClick={handleConnect}
+              className={`${pill} flex items-center gap-2 bg-accent-fill font-extrabold text-white hover:brightness-110`}
+            >
+              <HomeioIcon name="google-drive" size={22} />
+              {connections.length > 0 ? "Add another account" : "Continue to Google"}
+            </button>
+          ) : null}
+        </div>
+      </section>
+    </div>
   );
 }

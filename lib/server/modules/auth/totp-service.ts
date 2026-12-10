@@ -490,10 +490,10 @@ async function attemptTotpLogin(params: {
   }
 
   if (!codeValid) {
-    throw new TotpServiceError("Invalid verification code", {
-      code: "invalid_totp",
-      statusCode: 401,
-    });
+    // Not six digits: it was a backup code, so don't tell them to check their clock.
+    throw TOTP_CODE_PATTERN.test(stripped)
+      ? new TotpServiceError("Invalid verification code", { code: "invalid_totp", statusCode: 401 })
+      : new TotpServiceError("Invalid backup code", { code: "invalid_backup_code", statusCode: 401 });
   }
 
   if (consumedBackupHash !== null && user.totpBackupCodes) {
@@ -580,7 +580,7 @@ export async function completeTotpLogin(params: {
     );
     return result;
   } catch (error) {
-    if (error instanceof TotpServiceError && error.code === "invalid_totp") {
+    if (error instanceof TotpServiceError && (error.code === "invalid_totp" || error.code === "invalid_backup_code")) {
       recordPartialAuthFailure(
         params.partialAuthToken,
         verified.expiresAtEpochSeconds,
