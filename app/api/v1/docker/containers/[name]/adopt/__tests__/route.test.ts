@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/server/modules/docker/unmanaged-containers", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/server/modules/docker/unmanaged-containers")>()),
+  ...(await importOriginal<object>()),
   listUnmanagedContainers: vi.fn(),
 }));
 vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({ findInstalledStackByAppId: vi.fn(), upsertInstalledStack: vi.fn() }));
