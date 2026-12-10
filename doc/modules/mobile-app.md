@@ -13,7 +13,7 @@ button on someone's phone. Keep these stable, or add a new route beside them.
 |---|---|
 | `GET /api/health`, unauthenticated | Telling whether a server answers. Read with `no-cors`: only reachability counts |
 | `POST /api/auth/login`, then `POST /api/v1/auth/login/totp` when `requiresTotp` | Sign-in. The session cookie stays in the phone's cookie store |
-| `homeio://pair?server=<origin>&code=<code>` | The QR under Settings → Users and access |
+| `homeio://pair?server=<origin>&code=<code>` | The QR under Settings → Account and access |
 
 ## Never break these
 
