@@ -261,9 +261,9 @@ function isTextExtension(extension: string | null) {
 
 export function getMimeTypeForExtension(extension: string | null) {
   if (!extension) return null;
-  if (extension in IMAGE_MIME_BY_EXTENSION) return IMAGE_MIME_BY_EXTENSION[extension];
-  if (extension in VIDEO_MIME_BY_EXTENSION) return VIDEO_MIME_BY_EXTENSION[extension];
-  if (extension in AUDIO_MIME_BY_EXTENSION) return AUDIO_MIME_BY_EXTENSION[extension];
+  if (extension in IMAGE_MIME_BY_EXTENSION) return IMAGE_MIME_BY_EXTENSION[extension] ?? null;
+  if (extension in VIDEO_MIME_BY_EXTENSION) return VIDEO_MIME_BY_EXTENSION[extension] ?? null;
+  if (extension in AUDIO_MIME_BY_EXTENSION) return AUDIO_MIME_BY_EXTENSION[extension] ?? null;
   if (extension === "pdf") return "application/pdf";
   if (TEXT_EXTENSIONS.has(extension)) return "text/plain; charset=utf-8";
   return null;

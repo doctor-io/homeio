@@ -5,10 +5,13 @@ vi.mock("@/lib/server/modules/network/service", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   getNetworkStatus: vi.fn(),
@@ -33,7 +36,7 @@ describe("GET /api/v1/network/status", () => {
       source: "helper",
     });
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/network/status"));
     const json = (await response.json()) as {
       data: { connected: boolean };
       meta: { source: string };
@@ -46,10 +49,10 @@ describe("GET /api/v1/network/status", () => {
 
   it("returns mapped service errors", async () => {
     vi.mocked(getNetworkStatus).mockRejectedValueOnce(
-      new NetworkServiceError("helper unavailable", "helper_unavailable", 503),
+      new NetworkServiceError("helper unavailable", { code: "helper_unavailable", statusCode: 503 }),
     );
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/network/status"));
     const json = (await response.json()) as { code: string };
 
     expect(response.status).toBe(503);

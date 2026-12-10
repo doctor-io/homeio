@@ -10,7 +10,7 @@ import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
 describe("POST /api/v1/store/apps/:appId/redeploy", () => {
   it("starts a redeploy operation", async () => {
     vi.mocked(startAppLifecycleAction).mockResolvedValueOnce({
-      operationId: "op-redeploy",
+      operationId: "00000000-0000-4000-8000-000000000002",
     });
 
     const response = await POST(
@@ -33,7 +33,7 @@ describe("POST /api/v1/store/apps/:appId/redeploy", () => {
     const json = (await response.json()) as { operationId: string };
 
     expect(response.status).toBe(202);
-    expect(json.operationId).toBe("op-redeploy");
+    expect(json.operationId).toBe("00000000-0000-4000-8000-000000000002");
     expect(startAppLifecycleAction).toHaveBeenCalledWith({
       appId: "homepage",
       action: "redeploy",

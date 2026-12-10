@@ -148,7 +148,7 @@ function parseHostPortFromMapping(value: string): number | null {
   const trimmed = value.trim().replace(/^['"]|['"]$/g, "");
   if (!trimmed) return null;
 
-  const [mappingPart] = trimmed.split("/");
+  const [mappingPart = ""] = trimmed.split("/");
   const segments = mappingPart.split(":").filter(Boolean);
   if (segments.length === 0) return null;
 

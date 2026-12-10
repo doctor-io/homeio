@@ -19,8 +19,8 @@
   "scripts": {
     "dev": "node --import tsx server.ts",
     "dev:website": "cd ../homeio-website && npm run dev -- --port 3100",
-    "build": "next build && npm run build:server",
-    "build:server": "tsc -p tsconfig.server.json && tsc-alias -p tsconfig.server.json",
+    "build": "next build && npm run typecheck && npm run build:server",
+    "build:server": "node node_modules/typescript7/lib/tsc.js -p tsconfig.server.json && tsc-alias -p tsconfig.server.json",
     "start": "NODE_ENV=production node dist-server/server.js",
     "lint": "eslint .",
     "test": "vitest run",
@@ -31,7 +31,8 @@
     "db:init": "tsx ./scripts/db-migrate.ts",
     "db:reset": "tsx ./scripts/db-reset.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "typecheck": "node node_modules/typescript7/lib/tsc.js --noEmit"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
@@ -52,7 +53,7 @@
   "dependencies": {
     "@fluentui/react-icons": "^2.0.321",
     "@hookform/resolvers": "^3.9.1",
-    "@lydell/node-pty": "^1.2.0-beta.3",
+    "@lydell/node-pty": "^1.2.0-beta.18",
     "@novnc/novnc": "1.7.0",
     "@radix-ui/react-accordion": "1.2.12",
     "@radix-ui/react-alert-dialog": "1.1.15",
@@ -151,7 +152,8 @@
     "tsc-alias": "^1.8.16",
     "tsx": "^4.23.15",
     "tw-animate-css": "1.3.3",
-    "typescript": "5.7.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript7": "npm:typescript@^7.0.2",
     "vitest": "^4.1.12"
   }
 }

@@ -25,7 +25,7 @@ export function parseDefaultRouteInterface(text: string): string | null {
     const fields = line.trim().split(/\s+/);
     if (fields.length < 8) continue;
     const [iface, destination, , , , , metricField, mask] = fields;
-    if (destination !== "00000000" || mask !== "00000000") continue;
+    if (!iface || destination !== "00000000" || mask !== "00000000") continue;
     const metric = Number(metricField);
     if (!best || metric < best.metric) best = { iface, metric };
   }

@@ -10,9 +10,13 @@ const nextConfig = {
     serverActions: {
       bodySizeLimit: "10gb",
     },
-    // Next 16.3 made the tsc CLI the default, which type-checks test files
-    // too. Keep checking only the app, as 16.2 did.
-    useTypeScriptCli: false,
+  },
+  typescript: {
+    // `npm run build` runs `npm run typecheck` right after `next build`: tsc 7
+    // (native) over the project, tests excluded as tsconfig.json says. Next's own checker
+    // would load the `typescript` package, which is the TypeScript 6
+    // compatibility build kept for ESLint, so it is skipped here.
+    ignoreBuildErrors: true,
   },
   // "standalone" is set via NEXT_OUTPUT env var during Docker builds only
   ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" } : {}),

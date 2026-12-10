@@ -13,6 +13,7 @@ describe("GET /api/v1/system/metrics", () => {
       timestamp: "2026-02-22T12:00:00.000Z",
       hostname: "pi",
       platform: "linux",
+      architecture: "arm64",
       uptimeSeconds: 100,
       cpu: {
         oneMinute: 0.2,
@@ -63,7 +64,7 @@ describe("GET /api/v1/system/metrics", () => {
       },
     });
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/system/metrics"));
     const json = (await response.json()) as { data: { hostname: string } };
 
     expect(response.status).toBe(200);

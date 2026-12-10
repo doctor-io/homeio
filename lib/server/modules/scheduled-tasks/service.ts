@@ -68,6 +68,7 @@ export async function createScheduledTask(
       nextRunAt: nextRunAt ?? undefined,
     })
     .returning();
+  if (!row) throw new Error("Scheduled task was not saved");
   return toRecord(row);
 }
 

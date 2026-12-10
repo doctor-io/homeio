@@ -5,10 +5,12 @@
       "dom.iterable",
       "esnext"
     ],
-    "allowJs": true,
-    "target": "ES6",
+    "allowJs": false,
+    "target": "ES2022",
     "skipLibCheck": true,
     "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
     "noEmit": true,
     "esModuleInterop": true,
     "module": "esnext",
@@ -45,6 +47,8 @@
     "node_modules",
     "**/__tests__/**",
     "**/*.test.ts",
-    "**/*.test.tsx"
+    "**/*.test.tsx",
+    "apps",
+    "services/dbus-helper"
   ]
 }

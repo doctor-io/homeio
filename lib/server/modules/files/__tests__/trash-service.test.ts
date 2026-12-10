@@ -219,7 +219,7 @@ describe("trash service", () => {
 
     let trashResolveCount = 0;
     vi.mocked(resolvePathWithinFilesRoot).mockImplementation(async (input) => {
-      if (input.inputPath === "Trash/race.txt") {
+      if (input?.inputPath === "Trash/race.txt") {
         trashResolveCount += 1;
         if (trashResolveCount === 2) {
           const transientNotFound = new Error("transient not found") as Error & {
@@ -256,12 +256,10 @@ describe("trash service", () => {
     await writeFile(path.join(mockDataRoot, "Trash", "missing.txt"), "x", "utf8");
     vi.mocked(getTrashEntryFromDb).mockResolvedValueOnce(null);
 
-    await expect(restoreFromTrash("Trash/missing.txt", "keep-both")).rejects.toMatchObject<
-      Partial<TrashServiceError>
-    >({
+    await expect(restoreFromTrash("Trash/missing.txt", "keep-both")).rejects.toMatchObject({
       code: "trash_meta_missing",
       statusCode: 404,
-    });
+    } satisfies Partial<TrashServiceError>);
   });
 
   it("sums the Trash for the sidebar, folders included", async () => {

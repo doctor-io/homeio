@@ -195,10 +195,10 @@ describe("local sharing service", () => {
       addLocalFolderShare({
         path: "Media",
       }),
-    ).rejects.toMatchObject<Partial<LocalSharingError>>({
+    ).rejects.toMatchObject({
       code: "permission_denied",
       statusCode: 403,
-    });
+    } satisfies Partial<LocalSharingError>);
 
     expect(deleteLocalShareFromDb).toHaveBeenCalledWith("local-1");
   });
@@ -216,10 +216,10 @@ describe("local sharing service", () => {
       addLocalFolderShare({
         path: "Media",
       }),
-    ).rejects.toMatchObject<Partial<LocalSharingError>>({
+    ).rejects.toMatchObject({
       code: "share_exists",
       statusCode: 409,
-    });
+    } satisfies Partial<LocalSharingError>);
 
     expect(execFile).not.toHaveBeenCalled();
   });

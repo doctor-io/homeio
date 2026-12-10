@@ -84,7 +84,7 @@ export function decryptSecret(packed: string): string {
   if (parts.length !== PACKED_PART_COUNT) {
     throw new Error(INVALID_FORMAT_MESSAGE);
   }
-  const [ivPart, cipherPart, tagPart] = parts;
+  const [ivPart = "", cipherPart = "", tagPart = ""] = parts;
 
   const iv = Buffer.from(ivPart, "base64");
   const ciphertext = Buffer.from(cipherPart, "base64");

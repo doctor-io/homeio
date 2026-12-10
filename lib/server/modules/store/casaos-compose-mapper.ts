@@ -212,7 +212,7 @@ function parseFirstPublishedPort(service: ComposeService): number | null {
 
   for (const entry of ports) {
     if (typeof entry === "string") {
-      const [mappingPart] = entry.split("/");
+      const [mappingPart = ""] = entry.split("/");
       const segments = mappingPart.split(":").filter(Boolean);
       const published = segments.length >= 2 ? segments[segments.length - 2] : segments[0];
       const parsed = parsePortNumber(published);
@@ -266,7 +266,8 @@ function resolveMainServiceName(services: Record<string, ComposeService>, casaos
   }
 
   const entries = Object.entries(services);
-  if (entries.length === 0) {
+  const [firstEntry] = entries;
+  if (!firstEntry) {
     throw new Error("Compose file does not define any services");
   }
 
@@ -276,7 +277,7 @@ function resolveMainServiceName(services: Record<string, ComposeService>, casaos
       index,
       score: scorePrimaryServiceCandidate({ name, service, appId }),
     }))
-    .sort((left, right) => right.score - left.score || left.index - right.index)[0]?.name ?? entries[0][0];
+    .sort((left, right) => right.score - left.score || left.index - right.index)[0]?.name ?? firstEntry[0];
 }
 
 function resolveEnvDefinitions(service: ComposeService) {
@@ -332,6 +333,9 @@ function parseComposeContentToAppDefinition(composePath: string, content: string
   const appId = slugify(composeName) || slugify(path.basename(path.dirname(composePath))) || "app";
   const mainServiceName = resolveMainServiceName(services, casaos, appId);
   const mainService = services[mainServiceName];
+  if (!mainService) {
+    throw new Error(`Compose file does not define the service ${mainServiceName}: ${composePath}`);
+  }
 
   const description = resolveLocalizedValue(casaos.description) ?? DEFAULT_DESCRIPTION;
   const note =

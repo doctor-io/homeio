@@ -5,10 +5,13 @@ vi.mock("@/lib/server/modules/files/trash-service", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   restoreFromTrash: vi.fn(),
@@ -47,7 +50,7 @@ describe("POST /api/v1/files/trash/restore", () => {
 
   it("maps destination conflict errors", async () => {
     vi.mocked(restoreFromTrash).mockRejectedValueOnce(
-      new TrashServiceError("exists", "destination_exists", 409),
+      new TrashServiceError("exists", { code: "destination_exists", statusCode: 409 }),
     );
 
     const response = await POST(

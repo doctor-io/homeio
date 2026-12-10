@@ -13,12 +13,14 @@ describe("GET /api/v1/apps", () => {
       {
         id: "1",
         name: "Plex",
+        stackName: "plex",
+        composePath: "/DATA/AppData/plex/docker-compose.yml",
         status: "running",
         updatedAt: "2026-02-22T12:00:00.000Z",
       },
     ]);
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/apps"));
     const json = (await response.json()) as {
       data: unknown[];
       meta: { count: number };
@@ -33,7 +35,7 @@ describe("GET /api/v1/apps", () => {
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(listInstalledApps).mockRejectedValueOnce(new Error("db down"));
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/apps"));
     const json = (await response.json()) as { error: string };
 
     expect(response.status).toBe(500);
