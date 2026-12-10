@@ -71,6 +71,42 @@ export type UnmanagedContainer = {
   isHomeio: boolean;
 };
 
+export type ContainerMount = {
+  kind: "volume" | "bind";
+  /** Volume name, or host path for a bind mount. */
+  source: string;
+  target: string;
+  readOnly: boolean;
+  /** Volume size from Docker; null for bind mounts and when Docker doesn't know. */
+  sizeBytes: number | null;
+};
+
+/** How a container Homeio did not deploy runs, for the takeover and remove dialogs. */
+export type UnmanagedContainerDetails = {
+  name: string;
+  image: string;
+  imageSizeBytes: number | null;
+  /** Another container runs the same image. */
+  imageUsedElsewhere: boolean;
+  /** "9443 → 9443", host port first. */
+  ports: string[];
+  mounts: ContainerMount[];
+  /** Restart policy; null for "no". */
+  restart: string | null;
+  /** Environment values set on top of the image's own. */
+  envCount: number;
+  /** Folder of the compose file that started it, when compose did. */
+  composeWorkingDir: string | null;
+  /** Containers of the same compose project, this one first; just this one when none. */
+  projectContainers: string[];
+};
+
+export type RemoveContainerResult = {
+  /** Volumes Docker refused to delete, usually because another container uses them. */
+  keptVolumes: string[];
+  imageKept: boolean;
+};
+
 /** What an operator can change about a container Homeio did not deploy. */
 export type ContainerCustomization = {
   displayName: string | null;

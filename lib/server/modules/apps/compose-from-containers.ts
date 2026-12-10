@@ -37,6 +37,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 const literal = (value: string) => value.replaceAll("$", "$$$$");
 const seconds = (nanos?: number) => (nanos ? `${nanos / 1e9}s` : undefined);
 
+/** The environment values a container sets on top of its image's own. */
+export function extraEnv(container: Pick<InspectedContainer, "Config">, image: InspectedImage): string[] {
+  const imageEnv = new Set(image.Config?.Env ?? []);
+  return (container.Config.Env ?? []).filter((entry) => !imageEnv.has(entry));
+}
+
 function serviceOf(project: string, { Config, HostConfig, Mounts, Name, NetworkSettings }: InspectedContainer, image: InspectedImage) {
   const defaults = image.Config ?? {};
   const service: Record<string, unknown> = { image: Config.Image, container_name: Name.replace(/^\//, "") };
@@ -52,8 +58,7 @@ function serviceOf(project: string, { Config, HostConfig, Mounts, Name, NetworkS
   if (HostConfig.ExtraHosts?.length) service.extra_hosts = HostConfig.ExtraHosts;
   if (HostConfig.Devices?.length) service.devices = HostConfig.Devices.map((d) => `${d.PathOnHost}:${d.PathInContainer}`);
 
-  const imageEnv = new Set(defaults.Env ?? []);
-  const env = (Config.Env ?? []).filter((entry) => !imageEnv.has(entry)).map(literal);
+  const env = extraEnv({ Config }, image).map(literal);
   if (env.length) service.environment = env;
 
   const labels = Object.entries(Config.Labels ?? {}).filter(([key, value]) => !key.startsWith("com.docker.compose.") && defaults.Labels?.[key] !== value);
