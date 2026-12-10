@@ -218,6 +218,7 @@ install_packages() {
 			libudev-dev \
 			tar \
 			xz-utils \
+			zip \
 			unzip \
 			procps \
 			postgresql \
@@ -238,6 +239,7 @@ install_packages() {
 			libudev-dev \
 			tar \
 			xz-utils \
+			zip \
 			unzip \
 			procps \
 			postgresql \

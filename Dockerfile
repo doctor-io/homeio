@@ -61,7 +61,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # than Alpine ships security fixes: a freshly pulled base still carries the
 # openssl libraries at the version that was current when the tag was built.
 RUN apk upgrade --no-cache && \
-    apk add --no-cache git unzip docker-cli docker-cli-compose lsblk && \
+    apk add --no-cache git zip unzip docker-cli docker-cli-compose lsblk && \
     mkdir -p /DATA
 
 # Nothing here runs npm: the entrypoint execs node directly, and the one feature

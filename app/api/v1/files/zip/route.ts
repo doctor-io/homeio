@@ -47,28 +47,40 @@ export async function GET(request: NextRequest) {
 
       // Stream the zip output directly using system zip
       // `zip -r - <folderName>` in the parent directory writes to stdout
+      const proc = spawn("zip", ["-r", "-", resolved.folderName], {
+        cwd: resolved.parentAbsolutePath,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+
+      proc.stderr.on("data", (chunk: Buffer) => {
+        logServerAction({
+          level: "warn",
+          layer: "api",
+          action: "files.zip.get",
+          requestId,
+          message: `zip stderr: ${chunk.toString()}`,
+        });
+      });
+
+      // Wait for the first byte before answering: a missing zip binary or a
+      // zip that dies at once gets an error reply, not an empty 200.
+      const firstChunk = await new Promise<Buffer>((resolve, reject) => {
+        proc.stdout.once("data", (chunk: Buffer) => {
+          proc.stdout.pause();
+          resolve(chunk);
+        });
+        proc.once("error", reject);
+        proc.once("close", (code) => {
+          reject(new Error(`zip exited with code ${code} before any output`));
+        });
+      });
+
       const zipStream = new ReadableStream({
         start(controller) {
-          const proc = spawn(
-            "zip",
-            ["-r", "-", resolved.folderName],
-            { cwd: resolved.parentAbsolutePath },
-          );
-
+          controller.enqueue(firstChunk);
           proc.stdout.on("data", (chunk: Buffer) => {
             controller.enqueue(chunk);
           });
-
-          proc.stderr.on("data", (chunk: Buffer) => {
-            logServerAction({
-              level: "warn",
-              layer: "api",
-              action: "files.zip.get",
-              requestId,
-              message: `zip stderr: ${chunk.toString()}`,
-            });
-          });
-
           proc.on("close", (code) => {
             if (code === 0) {
               controller.close();
@@ -76,10 +88,10 @@ export async function GET(request: NextRequest) {
               controller.error(new Error(`zip exited with code ${code}`));
             }
           });
-
-          proc.on("error", (err) => {
-            controller.error(err);
-          });
+          proc.stdout.resume();
+        },
+        cancel() {
+          proc.kill();
         },
       });
 
