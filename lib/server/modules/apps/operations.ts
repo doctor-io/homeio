@@ -19,6 +19,7 @@ import {
   sanitizeStackName,
 } from "@/lib/server/modules/docker/compose-runner";
 import { invalidateInstalledAppsCache } from "@/lib/server/modules/apps/service";
+import { runAdoptOperation } from "@/lib/server/modules/apps/adopt-containers";
 import { listContainers } from "@/lib/server/modules/docker/stats";
 import { findStoreCatalogTemplateByAppId } from "@/lib/server/modules/store/catalog";
 import {
@@ -65,6 +66,8 @@ type OperationParams = {
   composeSource?: string;
   removeVolumes?: boolean;
   resetToCatalog?: boolean;
+  /** adopt: the container to take over. */
+  containerName?: string;
 };
 
 type OperationSubscriber = (event: StoreOperationEvent) => void;
@@ -1212,6 +1215,7 @@ const NOTIFIED_ACTIONS: Partial<
   update: (appLabel) => ({ title: "App updated", body: `${appLabel} runs its new version`, kind: "success" }),
   uninstall: (appLabel) => ({ title: "App removed", body: `${appLabel} is removed`, kind: "info" }),
   redeploy: (appLabel) => ({ title: "App restarted", body: `${appLabel} restarted with its new settings`, kind: "success" }),
+  adopt: (appLabel) => ({ title: "App taken over", body: `${appLabel} is now managed by Homeio`, kind: "success" }),
 };
 
 async function executeStoreOperation(operationId: string, params: OperationParams) {
@@ -1238,6 +1242,8 @@ async function executeStoreOperation(operationId: string, params: OperationParam
       await runUninstallOperation(operationId, params);
     } else if (params.action === "check-updates") {
       await runCheckUpdatesOperation(operationId, params);
+    } else if (params.action === "adopt") {
+      await runAdoptOperation(operationId, params, (percent, step, message) => emitStep(operationId, params, percent, step, message));
     } else {
       await runRuntimeLifecycleOperation(operationId, params);
     }

@@ -20,6 +20,7 @@ const OPERATION_LABELS: Record<StoreOperationAction, string> = {
   stop: "Stopping…",
   restart: "Restarting…",
   "check-updates": "Checking for updates…",
+  adopt: "Taking over…",
 };
 
 /**
