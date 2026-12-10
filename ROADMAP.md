@@ -5,7 +5,7 @@ This document outlines what's shipping now and what's planned for future release
 **Current stable release:** [v2.0.0](https://github.com/doctor-io/homeio/releases)  
 **Next:** v2.1 (reverse proxy, SSL, disk health) · v2.2 (multi-user)
 
-> **Versioning note:** there is no v1.8 or v1.9. v2.0 bundles six feature tracks that ship together, so v2.0 follows the 1.x line (last published: v1.10.3; 1.11 shipped inside 2.0).
+> **Versioning note:** v2.0 follows v1.12.0. 1.11.1 was never published on its own; its changes ship inside 2.0.
 
 ---
 

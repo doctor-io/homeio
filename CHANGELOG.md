@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-10
 
 A new interface on top of everything you already run: remote access with your own `name.homeio.me` address, Photos, virtual machines, the Homeio Store, assistants that act when you allow it, and a first-run wizard. Your apps, files and settings carry over. 1.11 was never published, so its changes (below) reach users in this release.
 
@@ -15,12 +15,13 @@ A new interface on top of everything you already run: remote access with your ow
 - **Remote access at `name.homeio.me`**, from the first-run wizard or Settings → Network: HTTPS and nothing to set up on the router, each app on its own address. The homeio.me account signs in with an email code. Free for 30 days, then €4.99 a month or €39 a year (the first 100 subscribers keep €29 a year); managed at homeio.me/account.
 - **Photos:** a Photos app indexed from your Pictures folder, with albums, a map with place names, faces and search by content, all on your server and offline.
 - **Machines:** virtual machines on your server, Home Assistant OS in a few clicks, USB sticks passed through, each with its own address on your network.
+- **The Homeio app for Android**, attached to this release as `homeio.apk`: your server at home or through Remote access, photo backup, alerts. Requires Homeio 2.0.
 - **Updating from 1.12:** after Update now, Homeio finishes the system part by itself (web server, virtual machine tools) and shows a short *Welcome to 2.0* that skips what 1.12 already set.
 - **New interface.** Desktop shell, one lock and sign-in screen, light and dark; Files, App Store, app windows, Monitor, Terminal, Settings and the system tools redrawn; windows snap and split; a window that crashes offers a reload while the rest of the desktop keeps running.
 - **First-run wizard.** Time zone, storage, remote access, two-factor sign-in, a first app, or a restore from a backup.
 - **Homeio Store.** The official catalogue, reviewed and refreshed every six hours. CasaOS stores remain a source you can add.
 - **Custom apps** from Compose, a URL, `docker run` or a form, validated before they reach disk, with conflict checks.
-- **Containers Homeio did not deploy:** name, icon, link, start, stop, restart and live logs.
+- **Containers Homeio did not deploy:** name, icon, link, start, stop, restart and live logs. Right-click one to let Homeio manage it as an app (its data stays where it is, and it is put back as it was if it does not start), or to remove it.
 - **Per-app restart policy** that Homeio acts on, off until set.
 - **Automatic app updates**, off by default.
 - **AI assistants over MCP.** Read-only keys see the server; keys that can act need your approval for each request.
@@ -46,6 +47,9 @@ A new interface on top of everything you already run: remote access with your ow
 ### Changed
 
 - **App updates keep the installed database image.** A new major version of Postgres or Redis can refuse existing data, and a rollback cannot always read what the new one wrote.
+- **Backups keep the system, not your files.** The nightly backup holds the database, app data, app definitions and settings; Documents, Downloads, Media, Pictures, USB drives, network shares and the Trash are left out, so seven copies no longer fill the disk. A restore no longer erases them either.
+- **The lock screen is enforced by the server:** while the desktop is locked the API answers 423 and the terminal, consoles and app gateway refuse, until the password is entered.
+- **Uninstalling an app and deleting its data asks for your password**, like a restore.
 - **The Docker image runs as root**, like a script install, and app data goes to the mounted `/DATA`.
 - **On Docker installs from 1.10**, compose files lost with the old image are rebuilt from the running containers at first start.
 
@@ -53,6 +57,11 @@ A new interface on top of everything you already run: remote access with your ow
 
 - **The terminal works in the Docker image.** Its native module only existed for glibc and never loaded on the Alpine image; it is now built for musl.
 - **Sign-in loop** when a session expired.
+- **Folder downloads** work again: `zip` is installed on the Docker image and on script installs, and a zip that cannot start answers an error instead of an empty file.
+- **Restoring a backup with apps installed** no longer stops halfway after emptying `/DATA`.
+- **Storage chosen at install** maps to the right disk, so app data stays inside `/DATA` and inside backups.
+- **Ports are checked before an install or a network change:** a published port below 1024, one used by another app or one the server listens on (80, 443, 5432…) is refused with a clear message, and a failed redeploy puts the previous configuration back.
+- **An app that exits at once is no longer reported as installed and running.**
 - **Network readouts (#66, #69):** a wired server with an idle Wi-Fi radio no longer shows as offline.
 - **Failed updates roll back:** a build or health check that fails now restores the previous version instead of leaving it half updated.
 - Apps open on their `homeio.me` address when you browse through Remote access, instead of `host:port`.
