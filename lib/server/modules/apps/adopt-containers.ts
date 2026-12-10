@@ -40,6 +40,17 @@ export function adoptRenameMessage(label: string) {
   return `Homeio already has an app called ${label}. Rename this one first with Name, icon and link.`;
 }
 
+/** The name the app gets: the one given in Homeio, or the Docker name when that one has no letters or digits. */
+export function adoptLabelFor(container: { name: string; displayName: string | null }) {
+  const given = container.displayName?.trim() ?? "";
+  return /[a-z0-9]/i.test(given) ? given : container.name;
+}
+
+export class AdoptConflictError extends Error {
+  readonly code = "app_exists";
+  readonly statusCode = 409;
+}
+
 async function docker(apiPath: string, method = "POST") {
   const response = await dockerCall(apiPath, { method });
   // 304: already stopped or started.
