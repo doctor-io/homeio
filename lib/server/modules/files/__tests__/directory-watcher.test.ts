@@ -39,6 +39,23 @@ describe("directory watcher", () => {
     stop?.();
   });
 
+  // Under load the events of one burst arrive spread out: the window must restart on each one.
+  it("collapses a burst that outlasts one debounce window", async () => {
+    const onChange = vi.fn();
+    const stop = watchDirectory(folder, onChange);
+    await armed();
+
+    for (const name of ["a", "b", "c", "d"]) {
+      await writeFile(path.join(folder, name), name);
+      await new Promise((resolve) => setTimeout(resolve, WATCH_DEBOUNCE_MS / 2.5));
+    }
+    await firstCall(onChange);
+    await settle();
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop?.();
+  });
+
   it("shares one watch between viewers and drops it after the last one", async () => {
     const first = vi.fn();
     const second = vi.fn();
