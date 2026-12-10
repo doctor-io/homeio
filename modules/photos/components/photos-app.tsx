@@ -89,7 +89,7 @@ export function PhotosApp() {
     albumsTotal: albums.data?.length ?? 0,
     status: s,
   });
-  const empty = emptyState({ searching, inAlbum: albumId !== null, section });
+  const empty = emptyState({ searching, inAlbum: albumId !== null, section, scanning: s?.scanning });
   const title = searching ? `“${query}”` : livePerson ? (livePerson.name ?? "Add a name") : (liveAlbum?.name ?? mapPick?.label ?? PHOTO_SECTIONS.find((x) => x.id === section)!.label);
 
   return (

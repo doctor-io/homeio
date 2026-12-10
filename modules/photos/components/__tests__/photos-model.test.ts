@@ -85,5 +85,7 @@ describe("photos model", () => {
     expect(emptyState({ searching: false, inAlbum: false, section: "timeline" }).title).toBe("No photos yet");
     expect(emptyState({ searching: false, inAlbum: false, section: "favorites" }).title).toBe("No favorites yet");
     expect(emptyState({ searching: false, inAlbum: false, section: "videos" }).title).toBe("No videos yet");
+    expect(emptyState({ searching: false, inAlbum: false, section: "timeline", scanning: true }).title).toBe("Looking for your photos");
+    expect(emptyState({ searching: true, inAlbum: false, section: "timeline", scanning: true }).title).toBe("Nothing found");
   });
 });

@@ -2,6 +2,7 @@
 
 import type { PhotoAlbum, PhotoItem, PhotoLibraryStatus, PhotoPerson, PhotoSmartStatus } from "@/lib/shared/contracts/photos";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 export type PhotoFilter = "all" | "favorites" | "videos";
 
@@ -61,11 +62,22 @@ export function useEditAlbum() {
 
 /** Counts and scan progress; polls while a scan runs, so new photos appear as they are read. */
 export function usePhotoStatus() {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const status = useQuery({
     queryKey: ["photos", "status"],
     queryFn: () => json<PhotoLibraryStatus>("/api/v1/photos/status"),
     refetchInterval: (query) => (query.state.data?.scanning ? 2500 : 60_000),
   });
+  // The lists were read before the scan found anything: re-read them when the library grows or shrinks.
+  const count = status.data ? status.data.photos + status.data.videos : undefined;
+  const seen = useRef(count);
+  useEffect(() => {
+    if (count === undefined || count === seen.current) return;
+    const first = seen.current === undefined;
+    seen.current = count;
+    if (!first) void queryClient.invalidateQueries({ queryKey: ["photos", "list"] });
+  }, [count, queryClient]);
+  return status;
 }
 
 export function useToggleFavorite() {
