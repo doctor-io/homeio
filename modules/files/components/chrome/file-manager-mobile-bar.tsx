@@ -197,11 +197,12 @@ export function FileManagerMobileBar({
             <MoreHorizontal24Filled aria-hidden="true" />
           </button>
           {menuOpen && (
+            <div className="menu-shadow absolute right-0 top-full z-[200] mt-1.5">
             <div
               role="menu"
               data-mobile-overlay=""
               style={{ ["--ios-menu-origin" as string]: "top right", maxHeight: menuMaxHeight ?? undefined }}
-              className={cn("ios-menu absolute right-0 top-full z-[200] mt-1.5 max-h-[min(70dvh,32rem)] w-60 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
+              className={cn("ios-menu max-h-[min(70dvh,32rem)] w-60 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
             >
               {canCreate && (
                 <>
@@ -241,6 +242,7 @@ export function FileManagerMobileBar({
               {isTrashView && (
                 <MenuItem icon={<Delete24Regular className="size-3.5" />} label="Empty Trash" danger disabled={!canEmptyTrash} onClick={run(onEmptyTrash)} />
               )}
+            </div>
             </div>
           )}
           <input

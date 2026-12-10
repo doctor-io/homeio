@@ -66,9 +66,12 @@ export function FileManagerContextMenu({
   onUnzip: () => void;
 }) {
   return (
+    // The wrapper casts the shadow and spans down to the bottom edge, so the
+    // menu can be cut to a squircle (a mask would cut its own shadow) and
+    // still cap its height to the room below it.
+    <div className="menu-shadow pointer-events-none absolute bottom-2 z-[200]" style={{ left: x, top: y }}>
     <div
-      className={cn("ios-menu absolute z-[200] max-h-[min(70vh,28rem)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
-      style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)` }}
+      className={cn("ios-menu pointer-events-auto max-h-[min(70vh,28rem,100%)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
       onClick={(e) => e.stopPropagation()}
       // Escape, and Android Back through the shell, close the menu first.
       data-mobile-overlay=""
@@ -128,6 +131,7 @@ export function FileManagerContextMenu({
         <MenuItem icon={<Trash2 className="size-3.5 text-status-red" />} label="Move to Trash" danger onClick={() => { onMoveToTrash(); onClose(); }} />
       )}
     </div>
+    </div>
   );
 }
 
@@ -149,9 +153,12 @@ export function FileManagerBackgroundContextMenu({
   onPaste: () => void;
 }) {
   return (
+    // The wrapper casts the shadow and spans down to the bottom edge, so the
+    // menu can be cut to a squircle (a mask would cut its own shadow) and
+    // still cap its height to the room below it.
+    <div className="menu-shadow pointer-events-none absolute bottom-2 z-[200]" style={{ left: x, top: y }}>
     <div
-      className={cn("ios-menu absolute z-[200] max-h-[min(70vh,28rem)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
-      style={{ left: x, top: y, maxHeight: `calc(100% - ${y + 8}px)` }}
+      className={cn("ios-menu pointer-events-auto max-h-[min(70vh,28rem,100%)] min-w-44 overflow-y-auto py-1.5", FILES_MENU_SHELL)}
       onClick={(e) => e.stopPropagation()}
       // Escape, and Android Back through the shell, close the menu first.
       data-mobile-overlay=""
@@ -166,6 +173,7 @@ export function FileManagerBackgroundContextMenu({
       <Divider />
       <MenuItem icon={<FolderOpen className="size-3.5" />} label="New Folder" onClick={() => { onNewFolder(); onClose(); }} />
       <MenuItem icon={<FileText className="size-3.5" />} label="New File" onClick={() => { onNewFile(); onClose(); }} />
+    </div>
     </div>
   );
 }
