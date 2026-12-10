@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
 import {
   addLocalFolderShare,
   listLocalFolderShares,
@@ -20,143 +15,71 @@ const createLocalShareSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "files.shared.folders.get",
+      level: "debug",
+      failure: "Unable to load shared folders",
+      failureCode: "internal_error",
+      knownErrors: [LocalSharingError],
+    },
+    async () => {
+      const data = await listLocalFolderShares();
 
-  try {
-    return await withServerTiming(
-      {
-        level: "debug",
-        layer: "api",
-        action: "files.shared.folders.get",
-        requestId,
-      },
-      async () => {
-        const data = await listLocalFolderShares();
-
-        return NextResponse.json(
-          {
-            data,
-            meta: {
-              count: data.length,
-            },
-          },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
-        );
-      },
-    );
-  } catch (error) {
-    if (error instanceof LocalSharingError) {
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data,
+          meta: {
+            count: data.length,
+          },
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "files.shared.folders.get.response",
-      status: "error",
-      requestId,
-      message: "Unable to load shared folders",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to load shared folders",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }
 
 export async function POST(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
-
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "files.shared.folders.post",
-        requestId,
-      },
-      async () => {
-        const payload = await request.json();
-        const parsed = createLocalShareSchema.safeParse(payload);
-        if (!parsed.success) {
-          return NextResponse.json(
-            {
-              error: "Invalid shared folder payload",
-              code: "invalid_path",
-            },
-            {
-              status: 400,
-            },
-          );
-        }
-
-        const data = await addLocalFolderShare(parsed.data);
-
+  return handleApiAction(
+    request,
+    {
+      action: "files.shared.folders.post",
+      failure: "Unable to share folder",
+      failureCode: "internal_error",
+      knownErrors: [LocalSharingError],
+    },
+    async () => {
+      const payload = await request.json();
+      const parsed = createLocalShareSchema.safeParse(payload);
+      if (!parsed.success) {
         return NextResponse.json(
           {
-            data,
+            error: "Invalid shared folder payload",
+            code: "invalid_path",
           },
           {
-            headers: {
-              "Cache-Control": "no-store",
-            },
+            status: 400,
           },
         );
-      },
-    );
-  } catch (error) {
-    if (error instanceof LocalSharingError) {
+      }
+
+      const data = await addLocalFolderShare(parsed.data);
+
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data,
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "files.shared.folders.post.response",
-      status: "error",
-      requestId,
-      message: "Unable to share folder",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to share folder",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }

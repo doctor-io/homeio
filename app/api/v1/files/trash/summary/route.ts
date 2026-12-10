@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   getTrashSummary,
   TrashServiceError,
@@ -13,63 +8,27 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
-
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "files.trash.summary.get",
-        requestId,
-      },
-      async () => {
-        const data = await getTrashSummary();
-        return NextResponse.json(
-          {
-            data,
-          },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
-        );
-      },
-    );
-  } catch (error) {
-    if (error instanceof TrashServiceError) {
+  return handleApiAction(
+    request,
+    {
+      action: "files.trash.summary.get",
+      failure: "Unable to read Trash",
+      failureCode: "internal_error",
+      knownErrors: [TrashServiceError],
+    },
+    async () => {
+      const data = await getTrashSummary();
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data,
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "files.trash.summary.get.response",
-      status: "error",
-      requestId,
-      message: "Unable to read Trash",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to read Trash",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }
 

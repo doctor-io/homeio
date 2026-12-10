@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { StoreOperationError } from "@/lib/server/modules/apps/operations";
 
 export const runtime = "nodejs";
@@ -17,68 +12,20 @@ type Context = {
 };
 
 export async function POST(request: Request, context: Context) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
   const { appId } = await context.params;
 
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "apps.stop.post",
-        requestId,
-        meta: {
-          appId,
-        },
-      },
-      async () => {
-        const result = await startAppLifecycleAction({
-          appId,
-          action: "stop",
-        });
-
-        return NextResponse.json(
-          {
-            operationId: result.operationId,
-            status: "queued",
-            appId,
-          },
-          { status: 202 },
-        );
-      },
-    );
-  } catch (error) {
-    if (error instanceof StoreOperationError) {
-      return NextResponse.json(
-        {
-          error: error.message,
-          code: error.code,
-        },
-        { status: error.statusCode },
-      );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "apps.stop.post.response",
-      status: "error",
-      requestId,
-      message: "Unable to stop app",
-      error,
-      meta: {
-        appId,
-      },
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to stop app",
-        code: "internal_error",
-      },
-      { status: 500 },
-    );
-  }
+  return handleApiAction(
+    request,
+    {
+      action: "apps.stop.post",
+      failure: "Unable to stop app",
+      failureCode: "internal_error",
+      meta: { appId },
+      knownErrors: [StoreOperationError],
+    },
+    async () => {
+      const result = await startAppLifecycleAction({ appId, action: "stop" });
+      return NextResponse.json({ operationId: result.operationId, status: "queued", appId }, { status: 202 });
+    },
+  );
 }
-

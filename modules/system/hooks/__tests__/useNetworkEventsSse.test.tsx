@@ -31,6 +31,7 @@ class MockEventSource {
 
   emit(type: string, payload: unknown) {
     const event = {
+      type,
       data: typeof payload === "string" ? payload : JSON.stringify(payload),
     } as MessageEvent;
 

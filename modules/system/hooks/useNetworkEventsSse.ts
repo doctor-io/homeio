@@ -1,12 +1,9 @@
 "use client";
 
-import {
-  POWER_ACTION_STATE_CHANGED_EVENT,
-  readPersistedPowerActionState,
-} from "@/lib/desktop/reboot-state";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { usePowerActionActive } from "@/modules/system/hooks/usePowerActionActive";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type ParsedNetworkEvent = {
@@ -19,7 +16,6 @@ type ParsedNetworkEvent = {
 
 const INVALIDATION_DEBOUNCE_MS = 600;
 const INVALIDATION_COOLDOWN_MS = 4_000;
-const ERROR_LOG_COOLDOWN_MS = 30_000;
 
 function parseNetworkEventPayload(data: string): ParsedNetworkEvent | null {
   try {
@@ -64,41 +60,10 @@ function networkEventSignature(
 
 export function useNetworkEventsSse(enabled = true) {
   const queryClient = useQueryClient();
-  const initialPowerActionActive =
-    typeof window !== "undefined" &&
-    readPersistedPowerActionState(window.localStorage) !== null;
-  const [isPowerActionActive, setIsPowerActionActive] = useState(
-    initialPowerActionActive,
-  );
+  const isPowerActionActive = usePowerActionActive();
   const [status, setStatus] = useState<ConnectionStatus>(
-    enabled && !initialPowerActionActive ? "connecting" : "disconnected",
+    enabled && !isPowerActionActive ? "connecting" : "disconnected",
   );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const syncPowerActionState = () => {
-      setIsPowerActionActive(
-        readPersistedPowerActionState(window.localStorage) !== null,
-      );
-    };
-
-    syncPowerActionState();
-
-    window.addEventListener("storage", syncPowerActionState);
-    window.addEventListener(
-      POWER_ACTION_STATE_CHANGED_EVENT,
-      syncPowerActionState,
-    );
-
-    return () => {
-      window.removeEventListener("storage", syncPowerActionState);
-      window.removeEventListener(
-        POWER_ACTION_STATE_CHANGED_EVENT,
-        syncPowerActionState,
-      );
-    };
-  }, []);
 
   useEffect(() => {
     if (!enabled || isPowerActionActive) {
@@ -111,9 +76,7 @@ export function useNetworkEventsSse(enabled = true) {
     let refreshQueued = false;
     let queuedNeedsNetworks = false;
     let lastInvalidateAt = 0;
-    let lastConnectionSignature = "";
-    let lastDeviceSignature = "";
-    let lastErrorLogAt = 0;
+    const lastSignatures = new Map<string, string>();
 
     source.onopen = () => {
       setStatus("connected");
@@ -159,56 +122,26 @@ export function useNetworkEventsSse(enabled = true) {
       refreshTimeout = setTimeout(flushRefresh, INVALIDATION_DEBOUNCE_MS);
     };
 
-    const onConnectionChanged = (event: MessageEvent) => {
-      const payload = parseNetworkEventPayload(event.data);
-      const signature = networkEventSignature(
-        "network.connection.changed",
-        payload,
-      );
-      if (signature === lastConnectionSignature) return;
-      lastConnectionSignature = signature;
+    // NetworkManager repeats the same state; only a change is worth a refetch.
+    const onNetworkEvent = (event: MessageEvent) => {
+      const signature = networkEventSignature(event.type, parseNetworkEventPayload(event.data));
+      if (lastSignatures.get(event.type) === signature) return;
+      lastSignatures.set(event.type, signature);
       scheduleRefresh(true);
     };
 
-    const onDeviceStateChanged = (event: MessageEvent) => {
-      const payload = parseNetworkEventPayload(event.data);
-      const signature = networkEventSignature(
-        "network.device.state.changed",
-        payload,
-      );
-      if (signature === lastDeviceSignature) return;
-      lastDeviceSignature = signature;
-      scheduleRefresh(true);
-    };
+    const onError = () => setStatus("disconnected");
 
-    const onError = () => {
-      setStatus("disconnected");
-      const now = Date.now();
-      if (now - lastErrorLogAt < ERROR_LOG_COOLDOWN_MS) {
-        return;
-      }
-      lastErrorLogAt = now;
-    };
-
-    source.addEventListener("network.connection.changed", onConnectionChanged);
-    source.addEventListener(
-      "network.device.state.changed",
-      onDeviceStateChanged,
-    );
+    source.addEventListener("network.connection.changed", onNetworkEvent);
+    source.addEventListener("network.device.state.changed", onNetworkEvent);
     source.addEventListener("error", onError);
 
     return () => {
       if (refreshTimeout !== null) {
         clearTimeout(refreshTimeout);
       }
-      source.removeEventListener(
-        "network.connection.changed",
-        onConnectionChanged,
-      );
-      source.removeEventListener(
-        "network.device.state.changed",
-        onDeviceStateChanged,
-      );
+      source.removeEventListener("network.connection.changed", onNetworkEvent);
+      source.removeEventListener("network.device.state.changed", onNetworkEvent);
       source.removeEventListener("error", onError);
       source.close();
 

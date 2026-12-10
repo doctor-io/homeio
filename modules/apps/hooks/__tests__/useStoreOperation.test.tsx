@@ -126,6 +126,8 @@ describe("useStoreOperation", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.installedApps });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.storeApp("plex") });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.storeOperation("op-1") });
+    // A finished takeover moves a container out of "not deployed by Homeio".
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["docker", "unmanaged-containers"] });
 
     unmount();
     expect(source.closed).toBe(true);

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { toString as qrCodeToString } from "qrcode";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
 import {
   createPairingCode,
   purgeStalePairingCodes,
@@ -11,11 +11,6 @@ import {
   requestOrigin,
 } from "@/lib/server/modules/auth/pairing-origin";
 import { getLocalTailscaleStatus } from "@/lib/server/modules/integrations/tailscale-status";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
 
 export const runtime = "nodejs";
 
@@ -30,68 +25,52 @@ function pairingUrl(origin: string, code: string) {
 }
 
 export async function POST(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
+  return handleApiAction(
+    request,
+    {
+      action: "auth.pairing.create",
+      failure: "Unable to create a pairing code",
+      failureCode: "internal_error",
+    },
+    async ({ session }) => {
+      void purgeStalePairingCodes().catch(() => {});
 
-  try {
-    return await withServerTiming(
-      { layer: "api", action: "auth.pairing.create", requestId },
-      async () => {
-        void purgeStalePairingCodes().catch(() => {});
+      const { code, expiresAt } = await createPairingCode(session.userId);
 
-        const { code, expiresAt } = await createPairingCode(apiSession.session.userId);
+      // Whatever reaches this browser reaches the phone on the same network,
+      // and guessing a public hostname from the server side gets it wrong
+      // behind a tunnel — with one exception: a browser on the machine itself
+      // reports localhost, which on a phone is the phone. Only then is the
+      // tailnet name worth the cost of asking for it.
+      const browserOrigin = requestOrigin(request);
+      const dnsName = isPhoneReachable(browserOrigin)
+        ? null
+        : await getLocalTailscaleStatus()
+            .then((status) => status.dnsName)
+            .catch(() => null);
 
-        // Whatever reaches this browser reaches the phone on the same network,
-        // and guessing a public hostname from the server side gets it wrong
-        // behind a tunnel — with one exception: a browser on the machine itself
-        // reports localhost, which on a phone is the phone. Only then is the
-        // tailnet name worth the cost of asking for it.
-        const browserOrigin = requestOrigin(request);
-        const dnsName = isPhoneReachable(browserOrigin)
-          ? null
-          : await getLocalTailscaleStatus()
-              .then((status) => status.dnsName)
-              .catch(() => null);
+      const { origin, reachable, reason } = choosePairingOrigin(browserOrigin, dnsName);
+      const url = pairingUrl(origin, code);
 
-        const { origin, reachable, reason } = choosePairingOrigin(browserOrigin, dnsName);
-        const url = pairingUrl(origin, code);
-
-        return NextResponse.json(
-          {
-            data: {
-              url,
-              // The card shows this, because a QR nobody can read is the one
-              // place a wrong address hides until someone scans it.
-              origin,
-              reachable,
-              reason,
-              expiresAt: expiresAt.toISOString(),
-              qrSvg: await qrCodeToString(url, {
-                type: "svg",
-                errorCorrectionLevel: "M",
-                margin: 1,
-              }),
-            },
+      return NextResponse.json(
+        {
+          data: {
+            url,
+            // The card shows this, because a QR nobody can read is the one
+            // place a wrong address hides until someone scans it.
+            origin,
+            reachable,
+            reason,
+            expiresAt: expiresAt.toISOString(),
+            qrSvg: await qrCodeToString(url, {
+              type: "svg",
+              errorCorrectionLevel: "M",
+              margin: 1,
+            }),
           },
-          { headers: { "Cache-Control": "no-store" } },
-        );
-      },
-    );
-  } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "auth.pairing.create.response",
-      status: "error",
-      requestId,
-      message: "Unable to create a pairing code",
-      error,
-    });
-
-    return NextResponse.json(
-      { error: "Unable to create a pairing code", code: "internal_error" },
-      { status: 500 },
-    );
-  }
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    },
+  );
 }

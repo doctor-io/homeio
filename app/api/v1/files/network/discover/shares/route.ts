@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
 import {
   discoverShares,
   NetworkStorageError,
@@ -23,77 +18,41 @@ const discoverSharesSchema = z.object({
 startNetworkStorageWatcher();
 
 export async function POST(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
-
-  try {
-    return await withServerTiming(
-      {
-        layer: "api",
-        action: "files.network.discover.shares.post",
-        requestId,
-      },
-      async () => {
-        const payload = await request.json();
-        const parsed = discoverSharesSchema.safeParse(payload);
-        if (!parsed.success) {
-          return NextResponse.json(
-            {
-              error: "Invalid share discovery payload",
-              code: "invalid_path",
-            },
-            {
-              status: 400,
-            },
-          );
-        }
-
-        const data = await discoverShares(parsed.data);
-
+  return handleApiAction(
+    request,
+    {
+      action: "files.network.discover.shares.post",
+      failure: "Unable to discover SMB shares",
+      failureCode: "internal_error",
+      knownErrors: [NetworkStorageError],
+    },
+    async () => {
+      const payload = await request.json();
+      const parsed = discoverSharesSchema.safeParse(payload);
+      if (!parsed.success) {
         return NextResponse.json(
           {
-            data,
+            error: "Invalid share discovery payload",
+            code: "invalid_path",
           },
           {
-            headers: {
-              "Cache-Control": "no-store",
-            },
+            status: 400,
           },
         );
-      },
-    );
-  } catch (error) {
-    if (error instanceof NetworkStorageError) {
+      }
+
+      const data = await discoverShares(parsed.data);
+
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data,
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "files.network.discover.shares.post.response",
-      status: "error",
-      requestId,
-      message: "Unable to discover SMB shares",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to discover SMB shares",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }

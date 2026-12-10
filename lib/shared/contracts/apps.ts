@@ -8,7 +8,9 @@ export type StoreOperationAction =
   | "start"
   | "stop"
   | "restart"
-  | "check-updates";
+  | "check-updates"
+  /** Take over a container Homeio did not deploy. */
+  | "adopt";
 
 export type StoreOperationStatus = "queued" | "running" | "success" | "error";
 

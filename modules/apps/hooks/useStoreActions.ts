@@ -191,6 +191,7 @@ const ACTION_OUTCOME_LABEL: Record<StoreOperationAction, string> = {
   stop: "stop",
   restart: "restart",
   "check-updates": "check for updates on",
+  adopt: "take over",
 };
 
 const ACTION_SUCCESS_LABEL: Record<StoreOperationAction, string> = {
@@ -202,6 +203,7 @@ const ACTION_SUCCESS_LABEL: Record<StoreOperationAction, string> = {
   stop: "stopped",
   restart: "restarted",
   "check-updates": "checked for updates",
+  adopt: "taken over",
 };
 
 function mapOperationToState(operation: StoreOperation): AppOperationState {

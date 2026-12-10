@@ -132,6 +132,7 @@ export {
   Settings2,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   Shuffle,
   SignalHigh,

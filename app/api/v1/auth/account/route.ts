@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
-import { db } from "@/lib/server/db/drizzle";
-import { users } from "@/lib/server/db/schema";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { listSignedInDevices } from "@/lib/server/modules/auth/devices";
+import { findPasswordChangedAt } from "@/lib/server/modules/auth/repository";
 import { getClientIp } from "@/lib/server/modules/auth/rate-limit";
 import type { AccountOverview } from "@/lib/shared/contracts/auth";
 
@@ -14,9 +12,9 @@ export async function GET(request: Request) {
   const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
   const { userId, sessionId } = apiSession.session;
-  const [devices, [user]] = await Promise.all([
+  const [devices, passwordChangedAt] = await Promise.all([
     listSignedInDevices(userId, sessionId),
-    db.select({ passwordChangedAt: users.passwordChangedAt }).from(users).where(eq(users.id, userId)),
+    findPasswordChangedAt(userId),
   ]);
   // This browser's row may not have recorded its device yet: the request says it.
   const ip = getClientIp(request);
@@ -26,7 +24,7 @@ export async function GET(request: Request) {
         ? { ...device, userAgent: device.userAgent ?? request.headers.get("user-agent"), ip: device.ip ?? (ip === "unknown" ? null : ip) }
         : device,
     ),
-    passwordChangedAt: user?.passwordChangedAt?.toISOString() ?? null,
+    passwordChangedAt: passwordChangedAt?.toISOString() ?? null,
   };
   return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
 }

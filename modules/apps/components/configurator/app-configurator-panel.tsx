@@ -9,20 +9,15 @@ import { HealthPolicyCard } from "@/modules/apps/components/health-policy-card";
 import { ConfiguratorHeader } from "@/modules/apps/components/configurator/configurator-header";
 import { ImportUrlView } from "@/modules/apps/components/configurator/import-url-view";
 import {
-  buildInitialComposeDraft,
-  buildInitialDockerRunState,
   buildInstallPayloadFromClassic,
   buildSettingsPayloadFromClassic,
   classicStateToCompose,
-  createDefaultClassicState,
   safeComposeToClassicState,
-  toAppId,
   type ClassicConfigState,
   type ConfiguratorView,
   type DockerRunState,
 } from "@/modules/apps/components/configurator/configurator-mapper";
 import { DockerRunView } from "@/modules/apps/components/configurator/docker-run-view";
-import { useAppCompose } from "@/modules/apps/hooks/useAppCompose";
 import {
   ComposeConflictsError,
   ComposeRisksError,
@@ -33,7 +28,7 @@ import {
   type SaveAppSettingsInput,
 } from "@/modules/apps/hooks/useStoreActions";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
-import { useStoreApp } from "@/modules/apps/hooks/useStoreApp";
+import { useConfiguratorSeed } from "@/modules/apps/components/configurator/use-configurator-seed";
 import { Loader2 } from "@/components/icons/platform-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -59,31 +54,56 @@ export type AppConfiguratorPanelProps = {
   onClose?: () => void;
 };
 
-function parseDashboardUrl(input: string | undefined) {
-  const browserHost =
-    typeof window !== "undefined" && window.location.hostname.trim().length > 0
-      ? window.location.hostname
-      : "localhost";
-
-  if (!input) {
-    return {
-      host: browserHost,
-      port: undefined as number | undefined,
-    };
+function submitErrorMessage(error: unknown) {
+  // Not acknowledgeable: the install would genuinely fail. Say which app
+  // owns the port rather than letting compose report it minutes later.
+  if (error instanceof ComposeConflictsError) {
+    return error.conflicts.map((conflict) => conflict.detail).join(" · ");
   }
+  return error instanceof Error ? error.message : "Unable to submit app configuration.";
+}
 
-  try {
-    const parsed = new URL(input);
-    return {
-      host: parsed.hostname || browserHost,
-      port: parsed.port ? Number.parseInt(parsed.port, 10) : undefined,
-    };
-  } catch {
-    return {
-      host: browserHost,
-      port: undefined as number | undefined,
-    };
-  }
+type InstallOperation = { status: string; step?: string | null; progressPercent: number };
+
+function InstallProgress({ operation }: { operation: InstallOperation }) {
+  const label =
+    operation.status === "success"
+      ? "Installation complete"
+      : operation.status === "error"
+        ? "Installation failed"
+        : operation.step || "Installing…";
+  const barColor =
+    operation.status === "success"
+      ? "bg-status-green"
+      : operation.status === "error"
+        ? "bg-status-red"
+        : "bg-primary";
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium text-foreground">{label}</span>
+        <span className="text-2xs tabular-nums text-muted-foreground shrink-0">
+          {operation.progressPercent}%
+        </span>
+      </div>
+      <div className="h-1 w-full overflow-hidden rounded-full bg-white/8">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+          style={{ width: `${operation.progressPercent}%` }}
+        />
+      </div>
+      {operation.status === "success" ? (
+        <span className="text-2xs text-status-green">
+          Installed successfully — closing window…
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function submitButtonLabel(context: AppConfiguratorContext, isSaving: boolean) {
+  if (context === "installed_edit") return isSaving ? "Saving..." : "Save";
+  return isSaving ? "Installing..." : "Install";
 }
 
 function defaultViewForContext(
@@ -110,122 +130,21 @@ export function AppConfiguratorPanel({
   actions,
   onClose,
 }: AppConfiguratorPanelProps) {
-  const derivedTargetAppId = target
-    ? target.appId || toAppId(target.appName)
-    : undefined;
-  const queryAppId =
-    context === "custom_install"
-      ? null
-      : (template?.id ?? derivedTargetAppId ?? null);
-
-  const detailQuery = useStoreApp(queryAppId);
-  const fetchedDetail = (detailQuery.data ?? undefined) || undefined;
-
-  const effectiveTemplate = useMemo(() => {
-    if (context === "catalog_install") {
-      return template ?? fetchedDetail;
-    }
-
-    if (context === "installed_edit") {
-      return fetchedDetail ?? template;
-    }
-
-    return undefined;
-  }, [context, fetchedDetail, template]);
-
-  const composeSource = context === "installed_edit" ? "installed" : "catalog";
-  const shouldFetchCompose = Boolean(
-    queryAppId && context !== "custom_install",
-  );
-  const composeQuery = useAppCompose(
-    queryAppId ?? undefined,
-    shouldFetchCompose,
-    composeSource,
-  );
-  const composeResponse = composeQuery.data;
-  const composeData = composeResponse?.primary;
-  const primaryServiceName = composeResponse?.primaryServiceName;
-
-  const dashboard = parseDashboardUrl(target?.dashboardUrl);
-  const seedTitle =
-    effectiveTemplate?.installedConfig?.displayName ??
-    effectiveTemplate?.name ??
-    target?.appName ??
-    customDefaults?.name ??
-    "";
-  const seedIconUrl =
-    effectiveTemplate?.installedConfig?.iconUrl ??
-    effectiveTemplate?.logoUrl ??
-    customDefaults?.iconUrl ??
-    "";
-  const seedPort = effectiveTemplate?.webUiPort ?? dashboard.port;
-  const seedHost = dashboard.host;
-  const seedWebUiLink = effectiveTemplate?.installedConfig?.webUiUrl ?? "";
-
-  const fallbackAppId = toAppId(seedTitle || "custom-app") || "custom-app";
-  const appId = queryAppId ?? fallbackAppId;
-
-  const initialComposeDraft = useMemo(
-    () =>
-      composeResponse?.compose ??
-      buildInitialComposeDraft({
-        appId,
-        template: effectiveTemplate,
-        composeData,
-        dockerImageFallback: `${appId}/${appId}:latest`,
-      }),
-    [appId, composeData, composeResponse?.compose, effectiveTemplate],
-  );
-
-  const initialParsed = useMemo(
-    () =>
-      safeComposeToClassicState({
-        composeDraft: initialComposeDraft,
-        seed: {
-          title: seedTitle,
-          iconUrl: seedIconUrl,
-          fallbackPort: seedPort,
-          fallbackHost: seedHost,
-          webUiLink: seedWebUiLink,
-        },
-        appId,
-        primaryServiceName,
-      }),
-    [
-      appId,
-      initialComposeDraft,
-      primaryServiceName,
-      seedHost,
-      seedIconUrl,
-      seedPort,
-      seedTitle,
-      seedWebUiLink,
-    ],
-  );
-
-  const initialClassicState: ClassicConfigState =
-    initialParsed.state ??
-    createDefaultClassicState({
-      title: seedTitle,
-      iconUrl: seedIconUrl,
-      fallbackPort: seedPort,
-      fallbackHost: seedHost,
-      webUiLink: seedWebUiLink,
-    });
-
-  const initialDockerRunState = useMemo(
-    () =>
-      buildInitialDockerRunState({
-        title: initialClassicState.title || "my-app",
-        iconUrl: initialClassicState.iconUrl,
-        port: initialClassicState.webUi.port,
-      }),
-    [
-      initialClassicState.iconUrl,
-      initialClassicState.title,
-      initialClassicState.webUi.port,
-    ],
-  );
+  const {
+    queryAppId,
+    appId,
+    detailQuery,
+    composeQuery,
+    effectiveTemplate,
+    primaryServiceName,
+    seedTitle,
+    seedPort,
+    seedHost,
+    initialComposeDraft,
+    initialParsed,
+    initialClassicState,
+    initialDockerRunState,
+  } = useConfiguratorSeed({ context, target, template, customDefaults });
 
   const [activeView, setActiveView] = useState<ConfiguratorView>(
     defaultViewForContext(context),
@@ -347,14 +266,7 @@ export function AppConfiguratorPanel({
   }
 
   const title = titleForContext(context, classicState.title || seedTitle);
-  const buttonLabel =
-    context === "installed_edit"
-      ? isSaving
-        ? "Saving..."
-        : "Save"
-      : isSaving
-        ? "Installing..."
-        : "Install";
+  const buttonLabel = submitButtonLabel(context, isSaving);
 
   // "classic" view edits form fields directly — the compose YAML is derived
   // from those fields, so a parse error on the underlying draft is irrelevant
@@ -380,6 +292,43 @@ export function AppConfiguratorPanel({
     context === "catalog_install" &&
     !effectiveTemplate &&
     detailQuery.isLoading;
+
+  // Custom apps: imported to the store, or installed from a docker run line or a compose file.
+  async function submitCustomInstall(acknowledgeRisks: boolean) {
+    if (activeView === "import_url") {
+      const result = (await importCustomApp({
+        url: importState.url.trim(),
+        name: importState.name.trim() || undefined,
+        ref: importState.ref.trim() || undefined,
+        acknowledgeRisks,
+      })) as { data?: { appId: string } } | undefined;
+      setPendingRisks(null);
+      setDidSave(true);
+      // Import adds the app to the store rather than installing it, so there
+      // is no operation to follow — the store list is where it shows up.
+      setInstallingAppId(result?.data?.appId ?? null);
+      return;
+    }
+    const input: InstallCustomAppInput =
+      activeView === "docker_run"
+        ? {
+            name: dockerRunState.name.trim(),
+            iconUrl: dockerRunState.iconUrl.trim() || undefined,
+            repositoryUrl: dockerRunState.repositoryUrl.trim() || undefined,
+            sourceType: "docker-run",
+            source: dockerRunState.source,
+            acknowledgeRisks,
+          }
+        : {
+            name: classicState.title.trim() || "Custom App",
+            iconUrl: classicState.iconUrl.trim() || undefined,
+            sourceType: "docker-compose",
+            source: composeDraft,
+            acknowledgeRisks,
+          };
+    const result = (await installCustomApp(input)) as { appId: string } | undefined;
+    setInstallingAppId(result?.appId ?? null);
+  }
 
   async function handleSubmit(acknowledgeRisks = false) {
     if (isSaving || !canSubmit) return;
@@ -412,39 +361,8 @@ export function AppConfiguratorPanel({
             composeSource: composeDraft,
           }),
         );
-      } else if (activeView === "import_url") {
-        const result = (await importCustomApp({
-          url: importState.url.trim(),
-          name: importState.name.trim() || undefined,
-          ref: importState.ref.trim() || undefined,
-          acknowledgeRisks,
-        })) as { data?: { appId: string } } | undefined;
-        setPendingRisks(null);
-        setDidSave(true);
-        // Import adds the app to the store rather than installing it, so there
-        // is no operation to follow — the store list is where it shows up.
-        setInstallingAppId(result?.data?.appId ?? null);
-        return;
-      } else if (activeView === "docker_run") {
-        const result = (await installCustomApp({
-          name: dockerRunState.name.trim(),
-          iconUrl: dockerRunState.iconUrl.trim() || undefined,
-          repositoryUrl: dockerRunState.repositoryUrl.trim() || undefined,
-          sourceType: "docker-run",
-          source: dockerRunState.source,
-          acknowledgeRisks,
-        })) as { appId: string } | undefined;
-        setInstallingAppId(result?.appId ?? null);
-        return;
       } else {
-        const result = (await installCustomApp({
-          name: classicState.title.trim() || "Custom App",
-          iconUrl: classicState.iconUrl.trim() || undefined,
-          sourceType: "docker-compose",
-          source: composeDraft,
-          acknowledgeRisks,
-        })) as { appId: string } | undefined;
-        setInstallingAppId(result?.appId ?? null);
+        await submitCustomInstall(acknowledgeRisks);
         return;
       }
 
@@ -453,19 +371,8 @@ export function AppConfiguratorPanel({
     } catch (error) {
       // A refusal to install unseen is not an error to report — it is a
       // question to put to the user, with the list the server sent back.
-      if (error instanceof ComposeRisksError) {
-        setPendingRisks(error.risks);
-      } else if (error instanceof ComposeConflictsError) {
-        // Not acknowledgeable: the install would genuinely fail. Say which app
-        // owns the port rather than letting compose report it minutes later.
-        setSaveError(error.conflicts.map((conflict) => conflict.detail).join(" · "));
-      } else {
-        setSaveError(
-          error instanceof Error
-            ? error.message
-            : "Unable to submit app configuration.",
-        );
-      }
+      if (error instanceof ComposeRisksError) setPendingRisks(error.risks);
+      else setSaveError(submitErrorMessage(error));
     } finally {
       setIsSaving(false);
     }
@@ -556,37 +463,7 @@ export function AppConfiguratorPanel({
 
       <footer className="flex flex-col border-t border-glass-border px-3 py-2.5 gap-2">
         {installingAppId && installingOperation ? (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-foreground">
-                {installingOperation.status === "success"
-                  ? "Installation complete"
-                  : installingOperation.status === "error"
-                    ? "Installation failed"
-                    : installingOperation.step || "Installing…"}
-              </span>
-              <span className="text-2xs tabular-nums text-muted-foreground shrink-0">
-                {installingOperation.progressPercent}%
-              </span>
-            </div>
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/8">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  installingOperation.status === "success"
-                    ? "bg-status-green"
-                    : installingOperation.status === "error"
-                      ? "bg-status-red"
-                      : "bg-primary"
-                }`}
-                style={{ width: `${installingOperation.progressPercent}%` }}
-              />
-            </div>
-            {installingOperation.status === "success" ? (
-              <span className="text-2xs text-status-green">
-                Installed successfully — closing window…
-              </span>
-            ) : null}
-          </div>
+          <InstallProgress operation={installingOperation} />
         ) : pendingRisks ? (
           <ComposeRiskNotice
             risks={pendingRisks}

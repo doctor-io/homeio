@@ -11,6 +11,7 @@ import { db } from "@/lib/server/db/drizzle";
 import {
   findStoreOperationById,
   listInstalledStacksFromDb,
+  toOperationAction,
 } from "@/lib/server/modules/apps/stacks-repository";
 
 function makeSelectChain(rows: unknown[]) {
@@ -76,5 +77,13 @@ describe("store repository", () => {
       finishedAt: null,
       updatedAt: "2026-02-23T00:01:00.000Z",
     });
+  });
+});
+
+describe("toOperationAction", () => {
+  it("keeps every known action, the takeover included", () => {
+    expect(toOperationAction("adopt")).toBe("adopt");
+    expect(toOperationAction("check-updates")).toBe("check-updates");
+    expect(toOperationAction("something-old")).toBe("redeploy");
   });
 });

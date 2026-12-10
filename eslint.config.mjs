@@ -29,6 +29,15 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Guard rails against god functions: warnings, so they flag drift without blocking a commit.
+    // Tests are exempt: a describe block is long by nature.
+    ignores: ["**/__tests__/**", "**/*.test.ts", "**/*.test.tsx"],
+    rules: {
+      complexity: ["warn", 20],
+      "max-lines-per-function": ["warn", { max: 120, skipBlankLines: true, skipComments: true }],
+    },
+  },
   globalIgnores([
     ".next/**",
     "out/**",

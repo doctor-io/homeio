@@ -5,7 +5,7 @@ import {
   withServerTiming,
 } from "@/lib/server/logging/logger";
 import { getAllContainersStats } from "@/lib/server/modules/docker/stats";
-import { toSseChunk } from "@/lib/server/realtime/sse";
+import { toSseChunk, SSE_HEADERS } from "@/lib/server/realtime/sse";
 import type { DockerStatsPayload } from "@/lib/shared/contracts/docker";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
@@ -127,12 +127,7 @@ export async function GET(request: Request) {
       });
 
       return new Response(stream, {
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache, no-transform",
-          Connection: "keep-alive",
-          "X-Accel-Buffering": "no",
-        },
+        headers: SSE_HEADERS,
       });
     },
   );

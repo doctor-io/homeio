@@ -19,6 +19,7 @@ import {
   sanitizeStackName,
 } from "@/lib/server/modules/docker/compose-runner";
 import { invalidateInstalledAppsCache } from "@/lib/server/modules/apps/service";
+import { runAdoptOperation } from "@/lib/server/modules/apps/adopt-containers";
 import { listContainers } from "@/lib/server/modules/docker/stats";
 import { findStoreCatalogTemplateByAppId } from "@/lib/server/modules/store/catalog";
 import {
@@ -65,6 +66,8 @@ type OperationParams = {
   composeSource?: string;
   removeVolumes?: boolean;
   resetToCatalog?: boolean;
+  /** adopt: the container to take over. */
+  containerName?: string;
 };
 
 type OperationSubscriber = (event: StoreOperationEvent) => void;
@@ -519,6 +522,20 @@ function emitEvent(event: StoreOperationEvent) {
   }
 }
 
+/** Reports a running operation's step and progress. */
+function emitStep(operationId: string, params: OperationParams, progressPercent: number, step: string, message: string) {
+  return patchOperationAndEmit({
+    operationId,
+    appId: params.appId,
+    action: params.action,
+    status: "running",
+    eventType: "operation.step",
+    progressPercent,
+    step,
+    message,
+  });
+}
+
 async function patchOperationAndEmit(input: {
   operationId: string;
   appId: string;
@@ -580,98 +597,142 @@ async function patchOperationAndEmit(input: {
   });
 }
 
-async function runInstallOrRedeployOperation(
+const findTemplate = async (appId: string) =>
+  (await findStoreCatalogTemplateByAppId(appId)) ?? (await findCustomStoreTemplateByAppId(appId));
+
+type ComposeStack = { composePath: string; envPath: string; stackName: string };
+
+/**
+ * The end every deploy shares: pull with progress, `docker compose up -d`, then
+ * wait for the containers to settle. A web UI that never answered is logged,
+ * not failed: plenty of apps take longer than the probe to open their port.
+ */
+async function pullUpAndAwaitHealth(
   operationId: string,
   params: OperationParams,
-  existingStack: InstalledStackConfig | null,
+  stack: ComposeStack,
+  options: {
+    pull: { startPercent: number; endPercent: number; message: string };
+    finalizeMessage: string;
+    completedLabel: string;
+    webUiUrl: string | null;
+  },
 ) {
-  const template =
-    (await findStoreCatalogTemplateByAppId(params.appId)) ??
-    (await findCustomStoreTemplateByAppId(params.appId));
-  if (!template) {
-    throw new Error(`Template not found for appId "${params.appId}"`);
-  }
+  const { pull } = options;
+  const compose = { composePath: stack.composePath, envPath: stack.envPath, stackName: stack.stackName };
 
-  if (params.action === "redeploy" && !existingStack) {
-    throw new Error(`Cannot redeploy "${params.appId}" because it is not installed`);
-  }
+  await emitStep(operationId, params, pull.startPercent, "pull-images", pull.message);
+  await pullImagesWithProgress(compose, {
+    startPercent: pull.startPercent,
+    endPercent: pull.endPercent,
+    onProgress: async (percent) => {
+      await emitStep(operationId, params, percent, "pull-images", pull.message);
+    },
+  });
 
-  let composeSourceInput = params.composeSource;
+  await emitStep(operationId, params, 85, "compose-up", "Applying docker compose up -d");
+  await runComposeUp(compose);
+
+  await emitStep(operationId, params, 95, "health-check", options.finalizeMessage);
+  const deploymentHealth = await waitForDeploymentHealth({
+    operationId,
+    appId: params.appId,
+    action: params.action,
+    ...compose,
+    webUiUrl: options.webUiUrl,
+  });
+
+  if (deploymentHealth.webUiReachable === false) {
+    logServerAction({
+      level: "warn",
+      layer: "service",
+      action: "store.apps.operation.health-check",
+      status: "error",
+      message: `Web UI probe did not respond before ${options.completedLabel} completed`,
+      meta: { operationId, appId: params.appId, action: params.action },
+    });
+  }
+}
+
+type StoreTemplate = NonNullable<Awaited<ReturnType<typeof findTemplate>>>;
+
+/**
+ * The compose to deploy and the env to deploy it with. A compose the person
+ * edited wins, then the installed app's own (a reinstall or redeploy keeps it
+ * unless asked to reset to the catalog), then the catalog's.
+ */
+async function resolveDeploySource(
+  params: OperationParams,
+  existingStack: InstalledStackConfig | null,
+  template: StoreTemplate,
+) {
+  const isBlank = (value: string | undefined) => typeof value !== "string" || value.trim().length === 0;
+  let customCompose = params.composeSource;
   if (
     existingStack &&
     !params.resetToCatalog &&
     (params.action === "install" || params.action === "redeploy") &&
-    (typeof composeSourceInput !== "string" || composeSourceInput.trim().length === 0)
+    isBlank(customCompose)
   ) {
-    try {
-      composeSourceInput = await readFile(
-        resolveInstalledComposePath({
-          appId: existingStack.appId,
-          composePath: existingStack.composePath,
-          stackName: existingStack.stackName,
-        }),
-        "utf8",
-      );
-    } catch {
-      // Keep catalog/template compose fallback when installed compose is unavailable.
-    }
+    const installedComposePath = resolveInstalledComposePath({
+      appId: existingStack.appId,
+      composePath: existingStack.composePath,
+      stackName: existingStack.stackName,
+    });
+    // Keep the catalog compose when the installed one cannot be read.
+    customCompose = await readFile(installedComposePath, "utf8").catch(() => customCompose);
   }
 
-  const hasComposeSource = typeof composeSourceInput === "string" &&
-    composeSourceInput.trim().length > 0;
   const requestedEnv = params.env ?? {};
-  const templateComposeSource = hasComposeSource ? null : await resolveStoreComposeSource(params.appId);
 
-  let composeSourcePrimary:
-    | ReturnType<typeof extractPrimaryServiceWithName>
-    | null = null;
-
-  if (hasComposeSource) {
-    const parsedCompose = parseComposeFile(composeSourceInput as string);
-    if (!parsedCompose) {
-      throw new Error("Invalid compose source");
-    }
-
-    composeSourcePrimary = extractPrimaryServiceWithName(parsedCompose, params.appId);
-    if (!composeSourcePrimary) {
-      throw new Error("Invalid compose source");
-    }
-  }
-
-  let effectiveEnv: Record<string, string>;
-  if (hasComposeSource) {
-    const composeEnv = composeSourcePrimary?.service.environment ?? {};
-    effectiveEnv = {
-      ...(existingStack?.env ?? {}),
-      ...composeEnv,
-      ...requestedEnv,
-    };
-  } else {
+  if (isBlank(customCompose)) {
     const allowedEnvKeys = template.env.map((definition) => definition.name);
     const templateDefaults = Object.fromEntries(
       template.env
         .filter((definition) => typeof definition.default === "string")
         .map((definition) => [definition.name, definition.default as string]),
     );
-    effectiveEnv = mergeEnv(
-      allowedEnvKeys,
-      templateDefaults,
-      existingStack?.env ?? {},
-      requestedEnv,
-    );
+    return {
+      composeContent: await resolveStoreComposeSource(params.appId),
+      primary: null,
+      env: withComposeInterpolationEnv(
+        mergeEnv(allowedEnvKeys, templateDefaults, existingStack?.env ?? {}, requestedEnv),
+        params.appId,
+      ),
+    };
   }
-  effectiveEnv = withComposeInterpolationEnv(effectiveEnv, params.appId);
 
-  const composeSourcePort = hasComposeSource
-    ? parseFirstPublishedPort(composeSourcePrimary?.service.ports)
-    : null;
+  const parsedCompose = parseComposeFile(customCompose as string);
+  const primary = parsedCompose ? extractPrimaryServiceWithName(parsedCompose, params.appId) : null;
+  if (!primary) {
+    throw new Error("Invalid compose source");
+  }
+
+  return {
+    composeContent: customCompose as string,
+    primary,
+    env: withComposeInterpolationEnv(
+      { ...(existingStack?.env ?? {}), ...(primary.service.environment ?? {}), ...requestedEnv },
+      params.appId,
+    ),
+  };
+}
+
+/** The web UI port to publish: asked for, kept, or the compose's or catalog's; refused when another app holds it. */
+async function resolveWebUiPort(
+  params: OperationParams,
+  existingStack: InstalledStackConfig | null,
+  template: StoreTemplate,
+  primary: Awaited<ReturnType<typeof resolveDeploySource>>["primary"],
+) {
+  const composeSourcePort = primary ? parseFirstPublishedPort(primary.service.ports) : null;
   const requestedPort =
     typeof params.webUiPort === "number"
       ? params.webUiPort
       : existingStack?.webUiPort ?? composeSourcePort ?? template.port ?? null;
 
   if (requestedPort !== null) {
-    assertValidPort(requestedPort, composeSourcePrimary?.service.networkMode === "host");
+    assertValidPort(requestedPort, primary?.service.networkMode === "host");
 
     const occupied = await findStackByWebUiPort(requestedPort, {
       excludeAppId: params.appId,
@@ -681,6 +742,27 @@ async function runInstallOrRedeployOperation(
     }
   }
 
+  return requestedPort;
+}
+
+async function runInstallOrRedeployOperation(
+  operationId: string,
+  params: OperationParams,
+  existingStack: InstalledStackConfig | null,
+) {
+  const template = await findTemplate(params.appId);
+  if (!template) {
+    throw new Error(`Template not found for appId "${params.appId}"`);
+  }
+
+  if (params.action === "redeploy" && !existingStack) {
+    throw new Error(`Cannot redeploy "${params.appId}" because it is not installed`);
+  }
+
+  const source = await resolveDeploySource(params, existingStack, template);
+  const effectiveEnv = source.env;
+  const requestedPort = await resolveWebUiPort(params, existingStack, template, source.primary);
+
   const stackName =
     existingStack?.stackName ?? sanitizeStackName(params.appId, params.displayName ?? template.name);
   const isFreshInstall = params.action === "install" && !existingStack;
@@ -688,16 +770,7 @@ async function runInstallOrRedeployOperation(
     ? "app_target_path"
     : "legacy_named_source";
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 8,
-    step: "render",
-    message: "Materializing compose files",
-  });
+  await emitStep(operationId, params, 8, "render", "Materializing compose files");
 
   // A new app goes to the folder chosen at first run; an installed one stays
   // where its data already is, whatever that choice became since.
@@ -713,104 +786,23 @@ async function runInstallOrRedeployOperation(
     const materialized = await materializeInlineStackFiles({
       appId: params.appId,
       stackName,
-      composeContent: hasComposeSource ? (composeSourceInput as string) : (templateComposeSource as string),
+      composeContent: source.composeContent,
       env: effectiveEnv,
       webUiPort: requestedPort,
       storageMappingStrategy,
       appDataRoot,
     });
 
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 15,
-      step: "pull-images",
-      message: "Pulling images",
-    });
-
-    await pullImagesWithProgress(
-      {
-        composePath: materialized.composePath,
-        envPath: materialized.envPath,
-        stackName: materialized.stackName,
-      },
-      {
-        startPercent: 15,
-        endPercent: 80,
-        onProgress: async (percent) => {
-          await patchOperationAndEmit({
-            operationId,
-            appId: params.appId,
-            action: params.action,
-            status: "running",
-            eventType: "operation.step",
-            progressPercent: percent,
-            step: "pull-images",
-            message: "Pulling images",
-          });
-        },
-      },
-    );
-
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 85,
-      step: "compose-up",
-      message: "Applying docker compose up -d",
-    });
-
-    await runComposeUp({
-      composePath: materialized.composePath,
-      envPath: materialized.envPath,
-      stackName: materialized.stackName,
-    });
-
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 95,
-      step: "health-check",
-      message: "Finalizing deployment",
-    });
-
-    const deploymentHealth = await waitForDeploymentHealth({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      composePath: materialized.composePath,
-      envPath: materialized.envPath,
-      stackName: materialized.stackName,
+    await pullUpAndAwaitHealth(operationId, params, materialized, {
+      pull: { startPercent: 15, endPercent: 80, message: "Pulling images" },
+      finalizeMessage: "Finalizing deployment",
+      completedLabel: "deployment",
       webUiUrl: buildLocalWebUiUrl({
         webUiPort: materialized.webUiPort,
         scheme: template.scheme,
         index: template.index,
       }),
     });
-
-    if (deploymentHealth.webUiReachable === false) {
-      logServerAction({
-        level: "warn",
-        layer: "service",
-        action: "store.apps.operation.health-check",
-        status: "error",
-        message: "Web UI probe did not respond before deployment completed",
-        meta: {
-          operationId,
-          appId: params.appId,
-          action: params.action,
-        },
-      });
-    }
 
     await upsertInstalledStack({
       appId: params.appId,
@@ -907,16 +899,7 @@ async function runUpdateOperation(
     stackName: existingStack.stackName,
   };
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 8,
-    step: "load-installed-compose",
-    message: "Loading installed compose source",
-  });
+  await emitStep(operationId, params, 8, "load-installed-compose", "Loading installed compose source");
 
   let installedComposeSource: string;
   try {
@@ -925,16 +908,7 @@ async function runUpdateOperation(
     throw new Error("Installed compose source is unavailable");
   }
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 16,
-    step: "load-store-compose",
-    message: "Loading store compose source",
-  });
+  await emitStep(operationId, params, 16, "load-store-compose", "Loading store compose source");
 
   const storeComposeSource = await resolveStoreComposeSource(params.appId);
   const installedDocument = parseComposeDocument(installedComposeSource, "installed");
@@ -968,16 +942,7 @@ async function runUpdateOperation(
   }
 
   if (updatedImageCount === 0) {
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 95,
-      step: "up-to-date",
-      message: "Installed compose images are already up to date",
-    });
+    await emitStep(operationId, params, 95, "up-to-date", "Installed compose images are already up to date");
     return;
   }
 
@@ -991,108 +956,23 @@ async function runUpdateOperation(
   let backupPrepared = false;
 
   try {
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 24,
-      step: "write-compose",
-      message: "Updating compose image references",
-    });
+    await emitStep(operationId, params, 24, "write-compose", "Updating compose image references");
 
     await copyFile(resolvedComposePath, backupPath);
     backupPrepared = true;
     await writeFile(resolvedComposePath, nextComposeSource, "utf8");
 
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 32,
-      step: "pull-images",
-      message: "Pulling updated images",
-    });
-
-    await pullImagesWithProgress(
-      composeInput,
-      {
-        startPercent: 32,
-        endPercent: 83,
-        onProgress: async (percent) => {
-          await patchOperationAndEmit({
-            operationId,
-            appId: params.appId,
-            action: params.action,
-            status: "running",
-            eventType: "operation.step",
-            progressPercent: percent,
-            step: "pull-images",
-            message: "Pulling updated images",
-          });
-        },
-      },
-    );
-
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 85,
-      step: "compose-up",
-      message: "Applying docker compose up -d",
-    });
-
-    await runComposeUp(composeInput);
-
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 95,
-      step: "health-check",
-      message: "Finalizing update",
-    });
-
-    const updateTemplate =
-      (await findStoreCatalogTemplateByAppId(params.appId)) ??
-      (await findCustomStoreTemplateByAppId(params.appId));
-
-    const deploymentHealth = await waitForDeploymentHealth({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      composePath: composeInput.composePath,
-      envPath: composeInput.envPath,
-      stackName: composeInput.stackName,
+    const updateTemplate = await findTemplate(params.appId);
+    await pullUpAndAwaitHealth(operationId, params, composeInput, {
+      pull: { startPercent: 32, endPercent: 83, message: "Pulling updated images" },
+      finalizeMessage: "Finalizing update",
+      completedLabel: "update",
       webUiUrl: buildLocalWebUiUrl({
         webUiPort: existingStack.webUiPort,
         scheme: updateTemplate?.scheme,
         index: updateTemplate?.index,
       }),
     });
-
-    if (deploymentHealth.webUiReachable === false) {
-      logServerAction({
-        level: "warn",
-        layer: "service",
-        action: "store.apps.operation.health-check",
-        status: "error",
-        message: "Web UI probe did not respond before update completed",
-        meta: {
-          operationId,
-          appId: params.appId,
-          action: params.action,
-        },
-      });
-    }
   } catch (error) {
     if (backupPrepared) {
       try {
@@ -1175,16 +1055,7 @@ async function runUninstallOperation(operationId: string, params: OperationParam
   }
 
   if (stack.status === "not_installed") {
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 90,
-      step: "noop",
-      message: "Application already uninstalled",
-    });
+    await emitStep(operationId, params, 90, "noop", "Application already uninstalled");
     await deleteInstalledStackByAppId(params.appId);
     return;
   }
@@ -1216,30 +1087,12 @@ async function runUninstallOperation(operationId: string, params: OperationParam
       );
     }
 
-    await patchOperationAndEmit({
-      operationId,
-      appId: params.appId,
-      action: params.action,
-      status: "running",
-      eventType: "operation.step",
-      progressPercent: 90,
-      step: "record-only",
-      message: "No files and no containers left; removing Homeio's record",
-    });
+    await emitStep(operationId, params, 90, "record-only", "No files and no containers left; removing Homeio's record");
     await deleteInstalledStackByAppId(params.appId);
     return;
   }
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 35,
-    step: "compose-down",
-    message: "Running docker compose down",
-  });
+  await emitStep(operationId, params, 35, "compose-down", "Running docker compose down");
 
   await runComposeDown({
     composePath: stack.composePath,
@@ -1267,16 +1120,7 @@ async function runUninstallOperation(operationId: string, params: OperationParam
     appDataRoot: stack.appDataRoot,
   });
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 95,
-    step: "cleanup",
-    message: "Removing installed stack record",
-  });
+  await emitStep(operationId, params, 95, "cleanup", "Removing installed stack record");
 
   await deleteInstalledStackByAppId(params.appId);
 }
@@ -1298,16 +1142,7 @@ async function runRuntimeLifecycleOperation(operationId: string, params: Operati
     stackName: stack.stackName,
   };
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 40,
-    step: "compose-action",
-    message: `Running compose ${params.action}`,
-  });
+  await emitStep(operationId, params, 40, "compose-action", `Running compose ${params.action}`);
 
   if (params.action === "start") {
     await runComposeStart(composeInput);
@@ -1317,16 +1152,7 @@ async function runRuntimeLifecycleOperation(operationId: string, params: Operati
     await runComposeRestart(composeInput);
   }
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 85,
-    step: "status-refresh",
-    message: "Refreshing runtime status",
-  });
+  await emitStep(operationId, params, 85, "status-refresh", "Refreshing runtime status");
 
   await getComposeRuntimeInfo(composeInput);
 }
@@ -1338,16 +1164,7 @@ async function runCheckUpdatesOperation(operationId: string, params: OperationPa
     throw new Error(`Cannot check updates for "${params.appId}" because it is not installed`);
   }
 
-  await patchOperationAndEmit({
-    operationId,
-    appId: params.appId,
-    action: params.action,
-    status: "running",
-    eventType: "operation.step",
-    progressPercent: 45,
-    step: "inspect-images",
-    message: "Checking Docker image updates",
-  });
+  await emitStep(operationId, params, 45, "inspect-images", "Checking Docker image updates");
 
   const [catalogTemplate, customTemplate] = await Promise.all([
     findStoreCatalogTemplateByAppId(params.appId),
@@ -1390,6 +1207,17 @@ async function runCheckUpdatesOperation(operationId: string, params: OperationPa
   });
 }
 
+/** The actions that leave a notification, and the one they leave on success; start, stop and the rest stay quiet. */
+const NOTIFIED_ACTIONS: Partial<
+  Record<StoreOperationAction, (appLabel: string) => { title: string; body: string; kind: "success" | "info" }>
+> = {
+  install: (appLabel) => ({ title: "App installed", body: `${appLabel} is installed and running`, kind: "success" }),
+  update: (appLabel) => ({ title: "App updated", body: `${appLabel} runs its new version`, kind: "success" }),
+  uninstall: (appLabel) => ({ title: "App removed", body: `${appLabel} is removed`, kind: "info" }),
+  redeploy: (appLabel) => ({ title: "App restarted", body: `${appLabel} restarted with its new settings`, kind: "success" }),
+  adopt: (appLabel) => ({ title: "App taken over", body: `${appLabel} is now managed by Homeio`, kind: "success" }),
+};
+
 async function executeStoreOperation(operationId: string, params: OperationParams) {
   await patchOperationAndEmit({
     operationId,
@@ -1414,6 +1242,8 @@ async function executeStoreOperation(operationId: string, params: OperationParam
       await runUninstallOperation(operationId, params);
     } else if (params.action === "check-updates") {
       await runCheckUpdatesOperation(operationId, params);
+    } else if (params.action === "adopt") {
+      await runAdoptOperation(operationId, params, (percent, step, message) => emitStep(operationId, params, percent, step, message));
     } else {
       await runRuntimeLifecycleOperation(operationId, params);
     }
@@ -1444,15 +1274,10 @@ async function executeStoreOperation(operationId: string, params: OperationParam
       errorMessage: null,
     });
 
-    const appLabel = params.displayName ?? params.appId;
-    if (params.action === "install") {
-      void createNotification({ title: "App installed", body: `${appLabel} is installed and running`, kind: "success", category: "apps" }).catch(() => undefined);
-    } else if (params.action === "update") {
-      void createNotification({ title: "App updated", body: `${appLabel} runs its new version`, kind: "success", category: "apps" }).catch(() => undefined);
-    } else if (params.action === "uninstall") {
-      void createNotification({ title: "App removed", body: `${appLabel} is removed`, kind: "info", category: "apps" }).catch(() => undefined);
-    } else if (params.action === "redeploy") {
-      void createNotification({ title: "App restarted", body: `${appLabel} restarted with its new settings`, kind: "success", category: "apps" }).catch(() => undefined);
+    const notice = NOTIFIED_ACTIONS[params.action];
+    if (notice) {
+      const { title, body, kind } = notice(params.displayName ?? params.appId);
+      void createNotification({ title, body, kind, category: "apps" }).catch(() => undefined);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Operation failed";
@@ -1470,8 +1295,8 @@ async function executeStoreOperation(operationId: string, params: OperationParam
       errorMessage: message,
     });
 
-    const appLabel = params.displayName ?? params.appId;
-    if (params.action === "install" || params.action === "update" || params.action === "uninstall" || params.action === "redeploy") {
+    if (NOTIFIED_ACTIONS[params.action]) {
+      const appLabel = params.displayName ?? params.appId;
       void createNotification({ title: "App action failed", body: `Failed to ${params.action} ${appLabel}: ${message}`, kind: "error", category: "apps" }).catch(() => undefined);
     }
   } finally {

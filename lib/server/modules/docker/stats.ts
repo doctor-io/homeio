@@ -26,6 +26,7 @@ type DockerContainer = {
   State: string;
   Status: string;
   Image?: string;
+  ImageID?: string;
   Labels?: Record<string, string>;
   /**
    * Published port bindings, as Docker reports them. Always came back in the

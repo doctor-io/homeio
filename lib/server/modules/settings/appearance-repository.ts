@@ -37,3 +37,14 @@ export async function readAppearanceSettings(): Promise<AppearanceSettings> {
     return DEFAULT_APPEARANCE_SETTINGS;
   }
 }
+
+/** Stores the appearance settings, already sanitized by the caller. */
+export async function saveAppearanceSettings(appearance: AppearanceSettings): Promise<void> {
+  await db
+    .insert(settings)
+    .values({ id: "singleton", appearanceJson: appearance })
+    .onConflictDoUpdate({
+      target: settings.id,
+      set: { appearanceJson: appearance, updatedAt: new Date() },
+    });
+}

@@ -67,4 +67,71 @@ describe("composeFromContainers", () => {
     expect(shared.services.web.networks).toEqual(["default", "proxy"]);
     expect(shared.networks).toEqual({ proxy: { external: true } });
   });
+
+  it("puts the web port's line first, so a later port override edits that line", () => {
+    const parsed = load(
+      composeFromContainers(
+        "portainer",
+        [{ container: { ...container, HostConfig: { RestartPolicy: {}, PortBindings: { "8000/tcp": [{ HostPort: "8000" }], "9443/tcp": [{ HostPort: "9443" }] } } }, image: {} }],
+        { webPort: 9443 },
+      ),
+    ) as { services: Record<string, { ports: string[] }> };
+    expect(parsed.services.web.ports).toEqual(["9443:9443", "8000:8000"]);
+  });
+
+  it("escapes $ in healthcheck commands", () => {
+    const test = ["CMD-SHELL", "pg_isready -U $" + "{POSTGRES_USER}"];
+    const parsed = load(
+      composeFromContainers("db", [{ container: { ...container, Config: { ...container.Config, Healthcheck: { Test: test } } }, image: {} }]),
+    ) as { services: Record<string, { healthcheck: { test: string[] } }> };
+    expect(parsed.services.web.healthcheck.test).toEqual(["CMD-SHELL", "pg_isready -U $$" + "{POSTGRES_USER}"]);
+  });
+
+  it("keeps fixed addresses, GPUs and the other host settings an app relies on", () => {
+    const parsed = load(
+      composeFromContainers("pihole", [
+        {
+          container: {
+            ...container,
+            Id: "abcdef1234567890",
+            Config: { ...container.Config, Hostname: "pihole", MacAddress: "02:42:c0:a8:01:35" },
+            HostConfig: {
+              NetworkMode: "lan",
+              RestartPolicy: {},
+              ShmSize: 268435456,
+              CapDrop: ["ALL"],
+              SecurityOpt: ["no-new-privileges"],
+              Sysctls: { "net.ipv4.ip_forward": "1" },
+              Tmpfs: { "/run": "" },
+              Dns: ["1.1.1.1"],
+              Ulimits: [{ Name: "nofile", Soft: 1024, Hard: 2048 }],
+              DeviceRequests: [{ Driver: "nvidia", Count: -1, Capabilities: [["gpu"]] }],
+            },
+            NetworkSettings: { Networks: { lan: { IPAMConfig: { IPv4Address: "192.168.1.53" } } } },
+          },
+          image: {},
+        },
+      ]),
+    ) as { services: Record<string, Record<string, unknown>> };
+    expect(parsed.services.web).toMatchObject({
+      hostname: "pihole",
+      mac_address: "02:42:c0:a8:01:35",
+      shm_size: 268435456,
+      cap_drop: ["ALL"],
+      security_opt: ["no-new-privileges"],
+      sysctls: { "net.ipv4.ip_forward": "1" },
+      tmpfs: ["/run"],
+      dns: ["1.1.1.1"],
+      ulimits: { nofile: { soft: 1024, hard: 2048 } },
+      deploy: { resources: { reservations: { devices: [{ driver: "nvidia", count: "all", capabilities: ["gpu"] }] } } },
+      networks: { lan: { ipv4_address: "192.168.1.53" } },
+    });
+  });
+
+  it("leaves out Docker's default hostname", () => {
+    const parsed = load(
+      composeFromContainers("x", [{ container: { ...container, Id: "abcdef1234567890", Config: { ...container.Config, Hostname: "abcdef123456" } }, image: {} }]),
+    ) as { services: Record<string, Record<string, unknown>> };
+    expect(parsed.services.web.hostname).toBeUndefined();
+  });
 });

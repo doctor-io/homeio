@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/server/modules/auth/api";
-import {
-  createRequestId,
-  logServerAction,
-  withServerTiming,
-} from "@/lib/server/logging/logger";
+import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   NetworkServiceError,
   getNetworkStatus,
@@ -13,69 +8,33 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const apiSession = await requireApiSession(request);
-  if (apiSession.response) return apiSession.response;
-  const requestId = createRequestId();
-
-  try {
-    return await withServerTiming(
-      {
-        level: "debug",
-        layer: "api",
-        action: "network.status.get",
+  return handleApiAction(
+    request,
+    {
+      action: "network.status.get",
+      level: "debug",
+      failure: "Unable to load network status",
+      failureCode: "internal_error",
+      knownErrors: [NetworkServiceError],
+    },
+    async ({ requestId }) => {
+      const result = await getNetworkStatus({
         requestId,
-      },
-      async () => {
-        const result = await getNetworkStatus({
-          requestId,
-        });
+      });
 
-        return NextResponse.json(
-          {
-            data: result.data,
-            meta: {
-              source: result.source,
-            },
-          },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
-        );
-      },
-    );
-  } catch (error) {
-    if (error instanceof NetworkServiceError) {
       return NextResponse.json(
         {
-          error: error.message,
-          code: error.code,
+          data: result.data,
+          meta: {
+            source: result.source,
+          },
         },
         {
-          status: error.statusCode,
+          headers: {
+            "Cache-Control": "no-store",
+          },
         },
       );
-    }
-
-    logServerAction({
-      level: "error",
-      layer: "api",
-      action: "network.status.get.response",
-      status: "error",
-      requestId,
-      message: "Unable to load network status",
-      error,
-    });
-
-    return NextResponse.json(
-      {
-        error: "Unable to load network status",
-        code: "internal_error",
-      },
-      {
-        status: 500,
-      },
-    );
-  }
+    },
+  );
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  POWER_ACTION_STATE_CHANGED_EVENT,
   readPersistedPowerActionState,
   writePersistedPowerActionState,
 } from "@/lib/desktop/reboot-state";
@@ -13,6 +12,7 @@ import type {
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { usePowerActionActive } from "@/modules/system/hooks/usePowerActionActive";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
@@ -31,42 +31,11 @@ function parseMetricsEvent(rawData: string): SystemMetricsSnapshot | null {
 
 export function useSystemSse(enabled = true) {
   const queryClient = useQueryClient();
-  const initialPowerActionActive =
-    typeof window !== "undefined" &&
-    readPersistedPowerActionState(window.localStorage) !== null;
-  const [isPowerActionActive, setIsPowerActionActive] = useState(
-    initialPowerActionActive,
-  );
+  const isPowerActionActive = usePowerActionActive();
   const [status, setStatus] = useState<ConnectionStatus>(
-    enabled && !initialPowerActionActive ? "connecting" : "disconnected",
+    enabled && !isPowerActionActive ? "connecting" : "disconnected",
   );
   const [openAttempt, setOpenAttempt] = useState(0);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const syncPowerActionState = () => {
-      setIsPowerActionActive(
-        readPersistedPowerActionState(window.localStorage) !== null,
-      );
-    };
-
-    syncPowerActionState();
-
-    window.addEventListener("storage", syncPowerActionState);
-    window.addEventListener(
-      POWER_ACTION_STATE_CHANGED_EVENT,
-      syncPowerActionState,
-    );
-
-    return () => {
-      window.removeEventListener("storage", syncPowerActionState);
-      window.removeEventListener(
-        POWER_ACTION_STATE_CHANGED_EVENT,
-        syncPowerActionState,
-      );
-    };
-  }, []);
 
   useEffect(() => {
     if (!enabled || isPowerActionActive) {

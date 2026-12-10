@@ -38,20 +38,21 @@ function toOperationStatus(status: string): StoreOperationStatus {
   return "error";
 }
 
-function toOperationAction(action: string): StoreOperationAction {
-  if (
-    action === "install" ||
-    action === "update" ||
-    action === "redeploy" ||
-    action === "uninstall" ||
-    action === "start" ||
-    action === "stop" ||
-    action === "restart" ||
-    action === "check-updates"
-  ) {
-    return action;
-  }
-  return "redeploy";
+// A Record so adding an action to StoreOperationAction fails here until it is listed.
+const OPERATION_ACTIONS: Record<StoreOperationAction, true> = {
+  install: true,
+  update: true,
+  redeploy: true,
+  uninstall: true,
+  start: true,
+  stop: true,
+  restart: true,
+  "check-updates": true,
+  adopt: true,
+};
+
+export function toOperationAction(action: string): StoreOperationAction {
+  return Object.hasOwn(OPERATION_ACTIONS, action) ? (action as StoreOperationAction) : "redeploy";
 }
 
 function parseEnvJson(value: unknown): Record<string, string> {

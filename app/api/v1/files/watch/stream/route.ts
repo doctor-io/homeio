@@ -1,4 +1,4 @@
-import { toSseChunk } from "@/lib/server/realtime/sse";
+import { sseResponse } from "@/lib/server/realtime/sse";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
 import { watchDirectory } from "@/lib/server/modules/files/directory-watcher";
@@ -37,49 +37,23 @@ export async function GET(request: Request) {
     }
   }
 
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      let closed = false;
-      const send = (event: string, payload: unknown) => {
-        if (!closed) controller.enqueue(encoder.encode(toSseChunk(event, payload)));
-      };
-
-      const unsubscribers: (() => void)[] = [];
-      const watching: string[] = [];
-      for (const target of targets) {
-        const unsubscribe = watchDirectory(target.absolutePath, () =>
-          send("files.changed", { path: target.path }),
-        );
-        if (unsubscribe) {
-          unsubscribers.push(unsubscribe);
-          watching.push(target.path);
-        }
+  return sseResponse(request.signal, (send) => {
+    const unsubscribers: (() => void)[] = [];
+    const watching: string[] = [];
+    for (const target of targets) {
+      const unsubscribe = watchDirectory(target.absolutePath, () =>
+        send("files.changed", { path: target.path }),
+      );
+      if (unsubscribe) {
+        unsubscribers.push(unsubscribe);
+        watching.push(target.path);
       }
-      unsubscribers.push(subscribeToUsbEvents((event) => send(event.type, event)));
-      send("files.watching", { paths: watching });
+    }
+    unsubscribers.push(subscribeToUsbEvents((event) => send(event.type, event)));
+    send("files.watching", { paths: watching });
 
-      const heartbeat = setInterval(() => {
-        send("heartbeat", { timestamp: new Date().toISOString() });
-      }, 30_000);
-
-      const close = () => {
-        if (closed) return;
-        closed = true;
-        for (const unsubscribe of unsubscribers) unsubscribe();
-        clearInterval(heartbeat);
-        controller.close();
-      };
-      request.signal.addEventListener("abort", close);
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
+    return () => {
+      for (const unsubscribe of unsubscribers) unsubscribe();
+    };
   });
 }
