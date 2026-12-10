@@ -195,7 +195,12 @@ export async function runAdoptOperation(
   // would recreate the renamed originals and leave nothing to roll back to.
   let stackName = sanitizeStackName(params.appId, label);
   if (group.some((entry) => entry.composeProject === stackName)) stackName = `${stackName}-homeio`;
-  const composeContent = composeFromContainers(stackName, inspected.map(({ container, image }) => ({ container, image })));
+  const webUiPort = portOf(target.dashboardUrl) ?? target.webUiPort;
+  const composeContent = composeFromContainers(
+    stackName,
+    inspected.map(({ container, image }) => ({ container, image })),
+    { webPort: webUiPort ?? undefined },
+  );
 
   await emit(30, "saved", `Saving ${label} as a Homeio app`);
   const dir = path.join(resolveStoreStacksRoot(), params.appId);
@@ -215,7 +220,7 @@ export async function runAdoptOperation(
       stackName,
       composePath: compose.composePath,
       status: "installed",
-      webUiPort: portOf(target.dashboardUrl) ?? target.webUiPort,
+      webUiPort,
       env: {},
       markInstalledAt: true,
       displayName: label,
