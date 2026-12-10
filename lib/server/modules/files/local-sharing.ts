@@ -59,6 +59,8 @@ export class LocalSharingError extends Error {
 function sanitizeShareName(input: string, fallback: string) {
   const sanitized = input
     .trim()
+    // Bounded first: the trailing [-_]+$ is quadratic on long dash runs.
+    .slice(0, 256)
     .replace(/[^a-zA-Z0-9_-]/g, "-")
     .replace(/-+/g, "-")
     .replace(/^[-_]+|[-_]+$/g, "")
