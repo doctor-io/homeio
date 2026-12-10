@@ -124,7 +124,8 @@ async function saveApp(appId: string, label: string, iconUrl: string | null, com
       name: label,
       iconUrl: iconUrl ?? undefined,
       sourceType: "docker-compose",
-      sourceText: composeContent,
+      // The store reads a custom app's id from a top-level name; the stack file keeps it for compose.
+      sourceText: composeContent.replace(/^name: .*\n/m, ""),
       acknowledgeRisks: true,
     });
     if (template.appId !== appId) throw new Error(`Saved as ${template.appId}, expected ${appId}`);

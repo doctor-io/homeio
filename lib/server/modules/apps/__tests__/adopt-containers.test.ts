@@ -127,6 +127,10 @@ describe("runAdoptOperation", () => {
       expect.objectContaining({ appId: "custom-portainer", status: "installed", webUiPort: 9443, markInstalledAt: true }),
     );
     expect(upsertCustomStoreTemplate).toHaveBeenCalledWith(expect.objectContaining({ name: "Portainer", acknowledgeRisks: true, sourceType: "docker-compose" }));
+    // The store reads a custom app's id from a top-level name: the template's copy must not carry one.
+    const sourceText = vi.mocked(upsertCustomStoreTemplate).mock.calls[0][0].sourceText;
+    expect(sourceText).not.toMatch(/^name:/m);
+    expect(sourceText).toContain("container_name: portainer");
     expect(deleteContainerCustomization).toHaveBeenCalledWith("portainer");
     expect(emit.mock.calls.map((c) => (c as unknown as [number, string])[1])).toEqual(["read", "saved", "rebuild", "check"]);
   });
