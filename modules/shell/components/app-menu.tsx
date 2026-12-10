@@ -12,6 +12,7 @@ import {
   RotateCcw,
   ScrollText,
   Settings2,
+  ShieldCheck,
   Square,
   TerminalSquare,
   Trash2,
@@ -25,18 +26,20 @@ import { runBackupNowRequest } from "@/modules/settings/hooks/backend/api";
 import { type AppGridMenuAction, useAppGridController } from "@/modules/apps/components/app-grid-controller";
 import { appAddressLabel, resolveAppActionTarget, type AppActionTarget, type AppItem } from "@/modules/apps/components/app-grid-presenters";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
+import { AdoptContainerDialog } from "@/modules/apps/components/adopt-container-dialog";
 import { ContainerCustomizeDialog } from "@/modules/apps/components/container-customize-dialog";
+import { RemoveContainerDialog } from "@/modules/apps/components/remove-container-dialog";
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { useContainerAction } from "@/modules/apps/hooks/useUnmanagedContainers";
 import { useState } from "react";
 import { toast } from "sonner";
 
 /** The menu's own actions on top of the app grid's: tabs of the app window, and the rename dialog. */
-export type AppMenuAction = AppGridMenuAction | "network" | "customize" | "pin" | "backup";
+export type AppMenuAction = AppGridMenuAction | "network" | "customize" | "pin" | "backup" | "adopt" | "remove-container";
 
 /**
  * What right-clicking an app does, wherever the app is shown (launcher, desktop).
- * `dialogs` holds the uninstall and rename dialogs those actions open: render it once.
+ * `dialogs` holds the dialogs those actions open (uninstall, rename, take over, remove): render it once.
  */
 export function useAppMenu({
   onOpenApp,
@@ -49,6 +52,8 @@ export function useAppMenu({
   beforeOpen?: () => void;
 }) {
   const [customizing, setCustomizing] = useState<AppItem | null>(null);
+  const [adopting, setAdopting] = useState<AppItem | null>(null);
+  const [removing, setRemoving] = useState<AppItem | null>(null);
   const containerAction = useContainerAction();
   const controller = useAppGridController({
     onOpenTerminal: (target) => {
@@ -81,6 +86,14 @@ export function useAppMenu({
     }
     if (action === "customize") {
       setCustomizing(app);
+      return;
+    }
+    if (action === "adopt") {
+      setAdopting(app);
+      return;
+    }
+    if (action === "remove-container") {
+      setRemoving(app);
       return;
     }
     // Settings, network and logs are tabs of the app window now.
@@ -118,6 +131,24 @@ export function useAppMenu({
           onOpenChange={(open) => !open && setCustomizing(null)}
         />
       ) : null}
+      {adopting?.containerName ? (
+        <AdoptContainerDialog
+          containerName={adopting.containerName}
+          displayName={adopting.name}
+          iconUrl={adopting.logoUrl}
+          open
+          onOpenChange={(open) => !open && setAdopting(null)}
+        />
+      ) : null}
+      {removing?.containerName ? (
+        <RemoveContainerDialog
+          containerName={removing.containerName}
+          displayName={removing.name}
+          iconUrl={removing.logoUrl}
+          open
+          onOpenChange={(open) => !open && setRemoving(null)}
+        />
+      ) : null}
       <UninstallAppDialog
         open={controller.uninstallDialogOpen}
         appName={controller.uninstallDialogAppName}
@@ -131,6 +162,25 @@ export function useAppMenu({
   );
 
   return { controller, run, isBusy, pinnedApps, dialogs };
+}
+
+/** The end of a container's menu: hand it to Homeio, or delete it. */
+function TakeOverItems({ disabled, busy, onAction }: { disabled: boolean; busy: boolean; onAction: (action: AppMenuAction) => void }) {
+  return (
+    <>
+      <ContextMenuSeparator />
+      <ContextMenuItem className="text-link" disabled={disabled} onSelect={() => onAction("adopt")}>
+        <ShieldCheck /> Manage with Homeio…
+      </ContextMenuItem>
+      <ContextMenuItem variant="destructive" disabled={disabled || busy} onSelect={() => onAction("remove-container")}>
+        <Trash2 /> Remove…
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <p className="px-2.5 pt-1 pb-2 text-[12.5px] leading-snug font-semibold text-fg-2">
+        Started outside Homeio. Let Homeio manage it to change its settings and uninstall it here.
+      </p>
+    </>
+  );
 }
 
 /** The menu for one app (board "Right-click an app"); goes inside a <ContextMenu> after its trigger. */
@@ -238,11 +288,12 @@ export function AppMenuContent({
             <TerminalSquare /> Open a terminal inside
           </ContextMenuItem>
           {/* Homeio's own container and database stay up: stopping them would stop this page. */}
-          {app.isHomeio ? null : lifecycle}
-          <ContextMenuSeparator />
-          <p className="px-2.5 pt-1 pb-2 text-[12.5px] leading-snug font-semibold text-fg-2">
-            Started outside Homeio, so its settings, updates and uninstall stay with whoever runs it.
-          </p>
+          {app.isHomeio ? null : (
+            <>
+              {lifecycle}
+              <TakeOverItems disabled={!app.containerName} busy={busy} onAction={onAction} />
+            </>
+          )}
         </>
       )}
     </ContextMenuContent>
