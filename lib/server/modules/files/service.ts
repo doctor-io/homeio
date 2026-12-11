@@ -1389,6 +1389,21 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
   );
 }
 
+/**
+ * One folder of an uploaded folder's tree, created if missing. Its parent was
+ * checked first, so creating levels in order never walks through a symlink;
+ * files of the same folder race to create it, hence EEXIST is fine.
+ */
+async function ensureUploadFolder(relativePath: string, includeHidden: boolean) {
+  const folder = await resolveFilePath(relativePath, includeHidden, { allowEmpty: false, allowMissingLeaf: true });
+  if (!folder.exists) {
+    await mkdir(folder.absolutePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  await assertEntryKind(folder.absolutePath, "directory");
+}
+
 export async function uploadFiles(params: UploadFilesParams): Promise<FileUploadResponse> {
   const includeHidden = Boolean(params.includeHidden);
   // Through mapFsError like every other entry point. Without it a refused
@@ -1409,18 +1424,24 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
 
   await Promise.all(
     params.files.map(async ({ name, size, stream }) => {
-      let safeName: string;
+      // A folder upload names each file by its path inside the folder: "photos/2024/a.jpg".
+      let safeSegments: string[];
       try {
-        safeName = ensureSafeName(name, includeHidden);
+        safeSegments = name.split("/").map((segment) => ensureSafeName(segment, includeHidden));
       } catch {
         skipped.push(name);
         return;
       }
+      const safeName = safeSegments[safeSegments.length - 1];
 
-      const relativePath = joinRelativePath(destination.segments, safeName);
       let targetPath: ResolvedFilesPath;
       try {
-        targetPath = await resolveFilePath(relativePath, includeHidden, {
+        const parentSegments = [...destination.segments];
+        for (const folder of safeSegments.slice(0, -1)) {
+          parentSegments.push(folder);
+          await ensureUploadFolder(parentSegments.join("/"), includeHidden);
+        }
+        targetPath = await resolveFilePath(joinRelativePath(parentSegments, safeName), includeHidden, {
           allowEmpty: false,
           allowMissingLeaf: true,
         });

@@ -36,6 +36,7 @@ import type { FileEntry } from "@/modules/files/components/file-manager-presente
 import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
 import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, TransferDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
 import type { Selection } from "@/modules/files/lib/selection";
+import { filesFromDrop } from "@/modules/files/lib/upload-paths";
 
 type FileManagerViewProps = {
   rootRef: RefObject<HTMLDivElement | null>;
@@ -441,7 +442,7 @@ export function FileManagerView({
             event.preventDefault();
             dispatch({ type: "SET_DRAG_OVER", value: false });
             if (isTrashView || isStarredView) return;
-            startUpload(Array.from(event.dataTransfer.files));
+            void filesFromDrop(event.dataTransfer).then(startUpload, () => toast.error("Couldn’t read the dropped folder."));
           }}
           onEntryClick={onEntryClick}
           onEntryContextMenu={onPositionEntryContextMenu}

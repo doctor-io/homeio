@@ -1,6 +1,9 @@
 "use client";
 
 import {
+  ChevronDownIcon,
+  FileUp,
+  FolderUp,
   Globe,
   Loader2,
   PanelLeftIcon,
@@ -12,6 +15,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -19,7 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from "react";
 
 type SortBy = "name" | "modified" | "size";
 
@@ -104,6 +108,15 @@ export function FileManagerToolbar({
   onUploadInputChange,
 }: ToolbarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const setFolderInput = (input: HTMLInputElement | null) => {
+    folderInputRef.current = input;
+    input?.setAttribute("webkitdirectory", "");
+  };
+  const pickUploads = (event: ChangeEvent<HTMLInputElement>) => {
+    onUploadInputChange(Array.from(event.target.files ?? []));
+    event.target.value = "";
+  };
   const searchRef = useRef<HTMLInputElement>(null);
   const showSearch = searchOpen || searchQuery.length > 0;
 
@@ -243,28 +256,43 @@ export function FileManagerToolbar({
 
       {canUpload ? (
         <>
-          <button
-            type="button"
-            onClick={() => uploadInputRef.current?.click()}
-            disabled={uploadFilesPending}
-            aria-label="Upload files"
-            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent-fill px-5 text-[15px] font-bold text-white transition-[filter] hover:brightness-110 disabled:opacity-60"
-          >
-            {uploadFilesPending ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-            <span className="hidden @3xl/files:inline">Upload</span>
-          </button>
-          <input
-            ref={uploadInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              onUploadInputChange(Array.from(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                disabled={uploadFilesPending}
+                aria-label="Upload"
+                className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent-fill px-5 text-[15px] font-bold text-white transition-[filter] hover:brightness-110 disabled:opacity-60"
+              >
+                {uploadFilesPending ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
+                <span className="hidden @3xl/files:inline">Upload</span>
+                <ChevronDownIcon className="-mr-1 size-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[300px] p-1.5">
+              <UploadMenuItem icon={<FileUp className="size-[18px]" />} title="Upload files" detail="One or more files" onSelect={() => uploadInputRef.current?.click()} />
+              <UploadMenuItem icon={<FolderUp className="size-[18px]" />} title="Upload folder" detail="With everything inside it" onSelect={() => folderInputRef.current?.click()} />
+              <DropdownMenuSeparator />
+              <p className="px-3 pt-1.5 pb-2 text-[13px] font-semibold text-fg-2">You can also drop files and folders on the window.</p>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <input ref={uploadInputRef} type="file" multiple className="hidden" onChange={pickUploads} />
+          {/* webkitdirectory isn't in React's input types; every current browser supports it. */}
+          <input ref={setFolderInput} type="file" multiple className="hidden" onChange={pickUploads} />
         </>
       ) : null}
     </div>
+  );
+}
+
+function UploadMenuItem({ icon, title, detail, onSelect }: { icon: ReactNode; title: string; detail: string; onSelect: () => void }) {
+  return (
+    <DropdownMenuItem onSelect={onSelect} className="h-[60px] gap-3 rounded-2xl px-3">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">{icon}</span>
+      <span className="flex flex-col gap-0.5">
+        <span className="text-[15px] font-bold">{title}</span>
+        <span className="text-[13px] font-medium text-fg-2">{detail}</span>
+      </span>
+    </DropdownMenuItem>
   );
 }
