@@ -187,7 +187,7 @@ function HomeioMeCard({ onOpenNetwork }: { onOpenNetwork: () => void }) {
         <Row
           icon="secret-key"
           label="Premium"
-          hint={account.status === "trial" ? "4.99 € a month or 39 € a year · the days left are kept" : "Remote access comes back as soon as you pay"}
+          hint={account.status === "trial" ? `${remote.price} · the days left are kept` : "Remote access comes back as soon as you pay"}
         >
           <RowButton tone="primary" href={ACCOUNT_PAGE}>
             Choose a plan

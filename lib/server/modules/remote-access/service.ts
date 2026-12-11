@@ -9,7 +9,7 @@ import { resolveHomeioOriginPort, resolveOriginHost } from "@/lib/server/modules
 import { REMOTE_ACCESS_ZONE, toSubdomain } from "@/lib/shared/app-address";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
-import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 
 /**
  * Remote access (beta): <name>.homeio.me through the Homeio relay.
@@ -261,6 +261,23 @@ async function answersFromOutside(domain: string) {
   return ok;
 }
 
+let priceCache = { at: 0, ok: false, price: REMOTE_ACCESS_PRICE_FALLBACK };
+
+/** The Premium price as the relay reads it from Stripe: an hour once known, a minute after a failure. */
+async function readPrice(): Promise<string> {
+  if (Date.now() - priceCache.at < (priceCache.ok ? 3_600_000 : 60_000)) return priceCache.price;
+  const { status, body } = await relayCall("/relay/prices").catch(() => ({ status: 0, body: {} as Record<string, unknown> }));
+  const p = body as { currency?: string; monthly?: { amount?: number }; yearly?: { amount?: number } };
+  const ok = status === 200 && typeof p.currency === "string" && typeof p.monthly?.amount === "number" && typeof p.yearly?.amount === "number";
+  const money = (n: number) => `${n % 1 ? n.toFixed(2) : n} ${p.currency === "eur" ? "€" : p.currency!.toUpperCase()}`;
+  priceCache = {
+    at: Date.now(),
+    ok,
+    price: ok ? `${money(p.monthly!.amount!)} a month or ${money(p.yearly!.amount!)} a year` : priceCache.ok ? priceCache.price : REMOTE_ACCESS_PRICE_FALLBACK,
+  };
+  return priceCache.price;
+}
+
 export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
   const { name, apps } = await readRemoteAccess();
   if (name && Date.now() - reportedAt > 3_600_000) void reportToRelay(); // picks up a new version after an update
@@ -274,8 +291,8 @@ export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
         enabled: apps.includes(s.appId),
       }))
     : [];
-  const account = await readAccount();
-  if (!name) return { enabled: false, name: null, domain: null, connected: false, error: null, apps: [], account };
+  const [account, price] = await Promise.all([readAccount(), readPrice()]);
+  if (!name) return { enabled: false, name: null, domain: null, connected: false, error: null, apps: [], account, price };
 
   const domain = domainOf(name);
   const [frpc, caddy] = await Promise.all([isRunning(FRPC.name), isRunning(CADDY.name)]);
@@ -287,7 +304,7 @@ export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
       : !frpc || !caddy
         ? "The tunnel is stopped on this server."
         : "The relay does not answer.";
-  return { enabled: true, name, domain, connected, error, apps: appList, account };
+  return { enabled: true, name, domain, connected, error, apps: appList, account, price };
 }
 
 let reportedAt = 0;

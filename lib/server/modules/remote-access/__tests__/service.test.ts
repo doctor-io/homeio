@@ -10,7 +10,7 @@ vi.mock("@/lib/server/modules/system/settings-store", () => ({
 vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({ listInstalledStacksFromDb: async () => [] }));
 vi.mock("@/lib/server/modules/integrations/app-gate", () => ({ clearAppGateCache: () => undefined }));
 
-const { caddyConfig, enableRemoteAccess, frpcConfig, isRemoteHost, readAccount, remoteGateHosts, verifyAccountSignIn } = await import(
+const { caddyConfig, enableRemoteAccess, frpcConfig, getRemoteAccessStatus, isRemoteHost, readAccount, remoteGateHosts, verifyAccountSignIn } = await import(
   "@/lib/server/modules/remote-access/service"
 );
 
@@ -88,5 +88,19 @@ describe("defaultGateway", () => {
     const table = "Iface\tDestination\tGateway \tFlags\neth0\t00000000\t016BA8C0\t0003\neth0\t006BA8C0\t00000000\t0001\n";
     expect(defaultGateway(table)).toBe("192.168.107.1");
     expect(defaultGateway("Iface\tDestination\tGateway\neth0\t006BA8C0\t00000000\n")).toBeNull();
+  });
+});
+
+describe("Premium price", () => {
+  it("shows the price the relay reads from Stripe, so a new price needs no release", async () => {
+    stored.remoteAccessJson = {};
+    stored.remoteAccessAccountSecret = null;
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/relay/prices")
+        ? Response.json({ currency: "eur", monthly: { amount: 2.5 }, yearly: { amount: 24 } })
+        : Response.json({}, { status: 404 }),
+    );
+    expect((await getRemoteAccessStatus()).price).toBe("2.50 € a month or 24 € a year");
+    vi.unstubAllGlobals();
   });
 });

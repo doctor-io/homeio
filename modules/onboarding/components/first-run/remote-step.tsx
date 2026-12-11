@@ -2,7 +2,7 @@
 
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Check } from "@/components/icons/platform-icons";
-import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { cn } from "@/lib/utils";
 import type { FirstRunAnswers, RemoteView } from "@/modules/onboarding/components/first-run/first-run-model";
 import { RISE_340, StepError, StepFooter, WIZARD_FIELD, WizardField, errorMessage, sendJson } from "@/modules/onboarding/components/first-run/wizard-parts";
@@ -63,6 +63,7 @@ export function RemoteStep({
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [price, setPrice] = useState(REMOTE_ACCESS_PRICE_FALLBACK);
   const codeRef = useRef<HTMLInputElement>(null);
 
   const shownDomain = domain || `${name || "your-name"}.homeio.me`;
@@ -73,6 +74,7 @@ export function RemoteStep({
     void Promise.all([readData<RemoteAccessAccount>(`${API}/account`), readData<RemoteAccessStatus>(API)]).then(([acc, status]) => {
       setAccount(acc);
       if (acc) setEmail(acc.email);
+      if (status?.price) setPrice(status.price);
       if (status?.enabled && status.domain) {
         setDomain(status.domain);
         setName(status.name ?? "");
@@ -203,7 +205,7 @@ export function RemoteStep({
             </ul>
           </div>
           <p className="text-[13px] leading-snug font-semibold text-fg-2">
-            After the trial, 4.99 € a month or 39 € a year. No card until then. Homeio itself stays free and open source. Tailscale and Cloudflare are in Settings › Network.
+            After the trial, {price}. No card until then. Homeio itself stays free and open source. Tailscale and Cloudflare are in Settings › Network.
           </p>
         </div>
         <StepFooter
