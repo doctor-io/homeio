@@ -133,6 +133,17 @@ function parseFirstPublishedPort(service: Record<string, unknown>) {
   return null;
 }
 
+// A plain `labels: { icon: url }` (or `- icon=url`) on the main service, so a custom app needs no x-casaos.
+function labelIcon(service: Record<string, unknown>) {
+  const labels = service.labels;
+  const value = Array.isArray(labels)
+    ? labels.find((entry) => typeof entry === "string" && entry.startsWith("icon="))?.slice(5)
+    : labels && typeof labels === "object"
+      ? (labels as Record<string, unknown>).icon
+      : undefined;
+  return (typeof value === "string" && normalize(value)) || undefined;
+}
+
 function augmentCustomComposeMetadata(input: {
   appId: string;
   name: string;
@@ -165,7 +176,7 @@ function augmentCustomComposeMetadata(input: {
     icon:
       typeof existingCasaos.icon === "string" && existingCasaos.icon.trim().length > 0
         ? existingCasaos.icon
-        : input.iconUrl,
+        : normalize(input.iconUrl) ?? labelIcon(services[mainService] ?? {}),
     category:
       typeof existingCasaos.category === "string" && existingCasaos.category.trim().length > 0
         ? existingCasaos.category
