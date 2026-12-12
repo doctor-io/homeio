@@ -1,6 +1,8 @@
 "use client";
 
+import { AppTile } from "@/components/icons/homeio-icon";
 import { Loader2 } from "@/components/icons/platform-icons";
+import { isHttpUrl } from "@/lib/shared/contracts/desktop-links";
 import { cn } from "@/lib/utils";
 import {
   buildSettingsPayloadFromClassic,
@@ -11,11 +13,14 @@ import {
 import type { AppWindowData } from "@/modules/apps/components/app-window/app-window-model";
 import { HealthPolicyCard } from "@/modules/apps/components/health-policy-card";
 import { ComposeEditor } from "@/modules/apps/components/store/compose-editor";
-import { ComposeForm } from "@/modules/apps/components/store/compose-form";
+import { ComposeForm, FIELD } from "@/modules/apps/components/store/compose-form";
 import { readCompose } from "@/modules/apps/components/store/custom-app-model";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useAppCompose } from "@/modules/apps/hooks/useAppCompose";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+
+// Store icons are served by Homeio itself, so a path on this server is as valid as a URL (the settings route accepts both).
+const isIconAddress = (value: string) => value === "" || isHttpUrl(value) || /^\/(?!\/)/.test(value);
 
 const isHost = (state: ClassicConfigState) => state.network.trim().toLowerCase() === "host";
 const networkOf = (state: ClassicConfigState) => (isHost(state) ? "host" : state.network);
@@ -55,6 +60,32 @@ export function countChanges(before: ClassicConfigState, after: ClassicConfigSta
   return Math.max(removed, added);
 }
 
+function IconField({ value, valid, onChange }: { value: string; valid: boolean; onChange: (next: string) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-4 rounded-[22px] bg-surface px-[18px] py-4 shadow-[var(--shadow-hairline)]">
+      <AppTile src={valid && value.trim() ? value.trim() : null} size={56} className="shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.14)]" />
+      <div className="flex min-w-0 flex-1 flex-col gap-[5px]">
+        <label htmlFor={id} className="text-[13px] font-bold">
+          Icon
+        </label>
+        <input
+          id={id}
+          aria-describedby={`${id}-hint`}
+          aria-invalid={!valid}
+          className={FIELD}
+          value={value}
+          placeholder="https://…/icon.png"
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <span id={`${id}-hint`} className="text-[13px] font-semibold text-fg-2">
+          {valid ? "An image address. Leave it empty for the default icon." : "Use an address starting with http:// or https://."}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function SettingsEditor({
   data,
   initialCompose,
@@ -72,6 +103,11 @@ function SettingsEditor({
   const [mode, setMode] = useState<"form" | "file">("form");
   const [draft, setDraft] = useState(initialCompose);
   const [formState, setFormState] = useState(initialState);
+  const [iconUrl, setIconUrl] = useState(initialState.iconUrl);
+  const icon = iconUrl.trim();
+  const iconValid = isIconAddress(icon);
+  // Only the tile changes: saved without touching the container.
+  const iconChanged = icon !== initialState.iconUrl.trim();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Typed in the file: an edit the form can't see (a command, a label) still counts.
@@ -93,7 +129,8 @@ function SettingsEditor({
     mode === "form" && isHost(parsed) ? { ...parsed, webUi: formState.webUi } : parsed;
   const counted = parsedDraft ? countChanges(initialState, withWebPort(parsedDraft)) : 0;
   const movesToHost = Boolean(parsedDraft && isHost(parsedDraft)) && !isHost(initialState);
-  const changes = counted > 0 ? counted : fileEdited && draft.trim() !== initialCompose.trim() ? 1 : 0;
+  const containerChanges = counted > 0 ? counted : fileEdited && draft.trim() !== initialCompose.trim() ? 1 : 0;
+  const changes = containerChanges + (iconChanged ? 1 : 0);
 
   function switchMode(next: "form" | "file") {
     if (next === "form") {
@@ -117,6 +154,7 @@ function SettingsEditor({
     setFileEdited(false);
     setDraft(initialCompose);
     setFormState(initialState);
+    setIconUrl(initialState.iconUrl);
     setError(null);
   }
 
@@ -137,7 +175,7 @@ function SettingsEditor({
       await saveAppSettings(
         buildSettingsPayloadFromClassic({
           appId: data.appId,
-          current: withWebPort(parsed.state),
+          current: { ...withWebPort(parsed.state), iconUrl: icon },
           initial: initialState,
           composeSource: draft,
           initialComposeSource: initialCompose,
@@ -182,6 +220,8 @@ function SettingsEditor({
         </div>
       </div>
 
+      <IconField value={iconUrl} valid={iconValid} onChange={setIconUrl} />
+
       {mode === "form" ? (
         <ComposeForm
           state={formState}
@@ -216,7 +256,9 @@ function SettingsEditor({
         <span className="min-w-0 flex-1 text-sm font-bold">
           {changes === 0
             ? "No changes"
-            : `${changes} ${changes === 1 ? "change" : "changes"} · ${movesToHost ? "the app moves to the server’s network; " : ""}saving recreates the container, so it is offline for a moment`}
+            : containerChanges === 0
+              ? `${changes} ${changes === 1 ? "change" : "changes"}`
+              : `${changes} ${changes === 1 ? "change" : "changes"} · ${movesToHost ? "the app moves to the server’s network; " : ""}saving recreates the container, so it is offline for a moment`}
         </span>
         <button
           type="button"
@@ -229,11 +271,11 @@ function SettingsEditor({
         <button
           type="button"
           onClick={() => void save()}
-          disabled={changes === 0 || saving || data.busy || !reading.ok}
+          disabled={changes === 0 || saving || data.busy || !reading.ok || !iconValid}
           className="flex h-11 items-center gap-2 rounded-full bg-accent-fill px-5 text-sm font-extrabold text-white hover:brightness-110 disabled:opacity-50"
         >
           {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-          Save and restart
+          {containerChanges === 0 ? "Save" : "Save and restart"}
         </button>
       </div>
     </div>
