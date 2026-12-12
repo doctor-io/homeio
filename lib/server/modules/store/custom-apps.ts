@@ -294,6 +294,24 @@ export async function listCustomStoreTemplates() {
   );
 }
 
+/**
+ * The row behind a store id. The store lists a custom app under its compose
+ * `name:` when the file has one, which differs from the row's own
+ * `custom-<slug>` key: matching only the key made Get, Remove and Check source
+ * answer "Custom app not found" for such apps.
+ */
+async function findRow(appId: string) {
+  const [row] = await db
+    .select()
+    .from(customStoreApps)
+    .where(eq(customStoreApps.appId, appId))
+    .limit(1);
+  if (row) return row;
+
+  const rows = await db.select().from(customStoreApps);
+  return rows.find((candidate) => mapRow(candidate).appId === appId) ?? null;
+}
+
 export async function findCustomStoreTemplateByAppId(appId: string) {
   return withServerTiming(
     {
@@ -305,13 +323,7 @@ export async function findCustomStoreTemplateByAppId(appId: string) {
     async () => {
       if (!(await hasCustomStoreAppsTable())) return null;
 
-      const rows = await db
-        .select()
-        .from(customStoreApps)
-        .where(eq(customStoreApps.appId, appId))
-        .limit(1);
-
-      const row = rows[0];
+      const row = await findRow(appId);
       return row ? mapRow(row) : null;
     },
   );
@@ -426,14 +438,20 @@ export async function deleteCustomStoreTemplate(appId: string) {
         throw new Error("Custom app not found");
       }
 
-      const installed = await findInstalledStackByAppId(appId);
+      const row = await findRow(appId);
+      if (!row) {
+        throw new Error("Custom app not found");
+      }
+
+      // Installs are keyed by the store id, not the row key.
+      const installed = await findInstalledStackByAppId(mapRow(row).appId);
       if (installed && installed.status !== "not_installed") {
         throw new Error("Uninstall this app before removing its custom definition");
       }
 
       const rows = await db
         .delete(customStoreApps)
-        .where(eq(customStoreApps.appId, appId))
+        .where(eq(customStoreApps.appId, row.appId))
         .returning();
 
       if (rows.length === 0) {
