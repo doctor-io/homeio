@@ -145,6 +145,35 @@ func isSafeName(name string, allowHidden bool) bool {
 	return true
 }
 
+// rawFileName is the filename as the client sent it: part.FileName() keeps only
+// the last path element, which would flatten a folder upload.
+func rawFileName(part *multipart.Part) string {
+	_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+	if err != nil || params["filename"] == "" {
+		return part.FileName()
+	}
+	return params["filename"]
+}
+
+// ensureFolders creates each folder level under dir in order, so a level is only
+// made inside a parent already checked to be a real directory (never a symlink).
+func ensureFolders(dir string, folders []string) (string, error) {
+	for _, folder := range folders {
+		dir = filepath.Join(dir, folder)
+		if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%s is not a folder", folder)
+		}
+	}
+	return dir, nil
+}
+
 type uploadedEntry struct {
 	Name      string `json:"name"`
 	Path      string `json:"path"`
@@ -202,18 +231,25 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		fileName := part.FileName()
+		// A folder upload names each file by its path inside the folder ("photos/2024/a.jpg").
+		uploadName := rawFileName(part)
+		segments := strings.Split(uploadName, "/")
+		fileName := segments[len(segments)-1]
 
-		if !isSafeName(fileName, includeHidden) {
+		safe := true
+		for _, segment := range segments {
+			safe = safe && isSafeName(segment, includeHidden)
+		}
+		if !safe {
 			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
 		destAbs, err := resolveFilesPath(destRel)
 		if err != nil {
 			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
@@ -221,29 +257,36 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		info, err := os.Lstat(destAbs)
 		if err != nil || !info.IsDir() {
 			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
-		targetAbs := filepath.Join(destAbs, fileName)
+		parentAbs, err := ensureFolders(destAbs, segments[:len(segments)-1])
+		if err != nil {
+			_, _ = io.Copy(io.Discard, part)
+			skipped = append(skipped, uploadName)
+			continue
+		}
+
+		targetAbs := filepath.Join(parentAbs, fileName)
 		root := filepath.Clean(filesRoot)
 		if !strings.HasPrefix(targetAbs, root+string(filepath.Separator)) {
 			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
 		// Skip if already exists (mirrors TypeScript behaviour).
 		if _, err := os.Lstat(targetAbs); err == nil {
 			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
 		f, err := os.OpenFile(targetAbs, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
 		if err != nil {
 			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
@@ -251,7 +294,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		f.Close()
 		if copyErr != nil {
 			_ = os.Remove(targetAbs)
-			skipped = append(skipped, fileName)
+			skipped = append(skipped, uploadName)
 			continue
 		}
 
