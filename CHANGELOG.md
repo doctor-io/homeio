@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.10-beta.1] - 2026-12-12
+
+### Added
+
+- **Upload a whole folder in Files** ([#102](https://github.com/doctor-io/homeio/issues/102)): the Upload button offers Upload files or Upload folder, and folders dropped on the window are uploaded with everything inside, subfolders included.
+- **Custom apps take their icon from a plain `icon` label** on the main service of a Compose file, without needing `x-casaos`.
+
+### Changed
+
+- **Remote access costs €1.99 a month or €19 a year** after the 30-day trial. The price now comes from homeio.me, so it can change without a Homeio update.
+
+### Fixed
+
+- **Photos** shows the pictures found by the first scan without reopening the app, and says it is still looking while the scan runs.
+- **An expired session** sends the desktop back to the sign-in page instead of showing "Unauthorized" in a window.
+- **Files** refreshes a folder once after a burst of changes instead of twice.
+- **Install script:** a reinstall restarts the services instead of leaving the old ones running, and `HOMEIO_REPO_URL` is kept when it hands over to the update script (thanks Rishikesh Anand).
+- **Dependencies:** tar 8 replaces the vulnerable tar 7. The type-check and the server build use TypeScript 7 (thanks Lucas Romano, [#96](https://github.com/doctor-io/homeio/pull/96)).
+
 ## [2.0.0] - 2026-12-10
 
 A new interface on top of everything you already run: remote access with your own `name.homeio.me` address, Photos, virtual machines, the Homeio Store, assistants that act when you allow it, and a first-run wizard. Your apps, files and settings carry over. 1.11 was never published, so its changes (below) reach users in this release.
