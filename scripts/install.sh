@@ -846,6 +846,16 @@ STORE_STACKS_ROOT=/var/lib/home-server/stacks
 STORE_APP_DATA_ROOT=/DATA/AppData
 EOF
 
+	# The Terminal opens as the account that ran the installer through sudo, not
+	# root (#103). Run straight as root, it stays root; Settings › Advanced changes it.
+	# Same accounts as Settings lists: people's accounts, uid 1000 to 59999.
+	local installer_user="${SUDO_USER:-}" installer_uid
+	installer_uid="$(id -u "${installer_user:-root}" 2>/dev/null || echo 0)"
+	if [[ -n "${installer_user}" && "${installer_uid}" -ge 1000 && "${installer_uid}" -lt 60000 ]]; then
+		set_env_key "HOMEIO_TERMINAL_USER" "${installer_user}" "${ENV_FILE}"
+		print_status "The Terminal will open as ${installer_user}"
+	fi
+
 	# Store for downstream steps
 	EFFECTIVE_DB_USER="${db_user}"
 	EFFECTIVE_DB_PASSWORD="${db_password}"

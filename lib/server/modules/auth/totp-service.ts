@@ -348,6 +348,33 @@ export async function disableTotp(params: {
   return { enabled: false };
 }
 
+/**
+ * A fresh 2FA check for a signed-in user about to do something that needs more
+ * than the session, such as switching the terminal to root. True when 2FA is
+ * off: the password the caller also checks is then all there is to ask.
+ * Authenticator codes only, single use: a backup code is for getting back in.
+ */
+export async function confirmTotpCode(userId: string, code: string): Promise<boolean> {
+  const user = await findUserWithTotpById(userId);
+  if (!user) return false;
+  if (!user.totpEnabled || !user.totpSecret) return true;
+  if (!TOTP_CODE_PATTERN.test(code.replace(/[\s-]+/g, "")) || isTotpCodeReplayed(user.id, code)) return false;
+  let valid = false;
+  try {
+    valid = verifyTotp(decryptSecret(user.totpSecret), code);
+  } catch {
+    return false;
+  }
+  if (valid) markTotpCodeUsed(user.id, code);
+  return valid;
+}
+
+/** Whether this user has to give a 2FA code for {@link confirmTotpCode}. */
+export async function hasTotpEnabled(userId: string): Promise<boolean> {
+  const user = await findUserWithTotpById(userId);
+  return Boolean(user?.totpEnabled && user.totpSecret);
+}
+
 export type CompleteTotpLoginResult = {
   sessionToken: string;
   sessionExpiresAt: Date;

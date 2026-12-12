@@ -288,6 +288,13 @@
       "when": 1794100000000,
       "tag": "0041_session_lock",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1794200000000,
+      "tag": "0042_terminal_account",
+      "breakpoints": true
     }
   ]
 }

@@ -337,6 +337,8 @@ export const settings = pgTable("settings", {
   wakeDevicesJson: jsonb("wake_devices_json").notNull().default([]),
   // Settings 2.1. *Secret columns hold an encrypted JSON string (secrets.ts).
   quietHoursJson: jsonb("quiet_hours_json").notNull().default({}),
+  /** The Linux account the Terminal opens as (#103); null keeps the account Homeio runs as. */
+  terminalAccount: text("terminal_account"),
   smtpJson: jsonb("smtp_json").notNull().default({}),
   smtpPasswordSecret: text("smtp_password_secret"),
   webhooksSecret: text("webhooks_secret"),
