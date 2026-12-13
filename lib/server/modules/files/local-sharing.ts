@@ -5,6 +5,7 @@ import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import * as sharing from "@/lib/server/platform/sharing";
+import * as systemd from "@/lib/server/platform/systemd";
 import { isCommandMissing } from "@/lib/server/platform/process";
 import {
   deleteLocalShareFromDb,
@@ -99,8 +100,10 @@ async function isMountPoint(absolutePath: string) {
 
 async function isUsersharePresent(shareName: string) {
   try {
-    await sharing.netUsershare(["info", shareName]);
-    return true;
+    // Samba 4.17 (Debian 12) exits 0 for a missing share too, with no output:
+    // trusting the exit code skipped every `usershare add`.
+    const { stdout } = await sharing.netUsershare(["info", shareName]);
+    return stdout.trim().startsWith("[");
   } catch {
     return false;
   }
@@ -392,6 +395,18 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
   }
 }
 
+/**
+ * install.sh disables smbd so Samba only runs once something is shared; this
+ * is where it gets turned on. Without it, every share stopped answering on 445
+ * at the first reboot.
+ */
+async function ensureSambaRunning() {
+  if (!(await systemd.isAvailable())) return; // Docker: no systemd here
+  await systemd.enable("smbd", { now: true });
+  // wsdd2 only lists the server under Network in Windows; sharing works without it.
+  await systemd.enable("wsdd2", { now: true }).catch(() => undefined);
+}
+
 async function ensureUsershareExported(shareName: string, exportAbsolutePath: string) {
   const exported = await isUsersharePresent(shareName);
   if (!exported) {
@@ -653,6 +668,26 @@ export async function listLocalFolderShares(): Promise<LocalFolderShareStatus[]>
   );
 }
 
+/**
+ * After a reboot the bind mounts behind the shares are gone and smbd is off:
+ * put both back. One share failing (its drive unplugged) leaves the others.
+ */
+export async function restoreLocalFolderShares() {
+  const records = await listLocalSharesFromDb();
+  if (records.length === 0) return;
+  await ensureSambaRunning();
+  for (const record of records) {
+    try {
+      const source = await resolveSourcePath(record.sourcePath);
+      const exportTarget = await resolveExportPath(record.sharedPath);
+      await ensureShareMounted(source.absolutePath, exportTarget.absolutePath);
+      await ensureUsershareExported(record.shareName, exportTarget.absolutePath);
+    } catch (error) {
+      console.error(`[files] Could not restore the share ${record.shareName}:`, error);
+    }
+  }
+}
+
 export async function addLocalFolderShare(
   input: CreateLocalFolderShareRequest,
 ): Promise<LocalFolderShareStatus> {
@@ -682,6 +717,7 @@ export async function addLocalFolderShare(
       try {
         const exportTarget = await resolveExportPath(reserved.sharedPath);
         await ensureShareMounted(source.absolutePath, exportTarget.absolutePath);
+        await ensureSambaRunning();
         await ensureUsershareExported(
           reserved.shareName,
           exportTarget.absolutePath,

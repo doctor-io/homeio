@@ -77,6 +77,7 @@ import { execFile } from "node:child_process";
 import {
   addLocalFolderShare,
   removeLocalFolderShare,
+  restoreLocalFolderShares,
   type LocalSharingError,
 } from "@/lib/server/modules/files/local-sharing";
 import {
@@ -84,6 +85,7 @@ import {
   getLocalShareBySourcePathFromDb,
   getLocalShareFromDb,
   insertLocalShareInDb,
+  listLocalSharesFromDb,
 } from "@/lib/server/modules/files/local-shares-repository";
 
 type ExecFileCallback = (error: Error | null, stdout: string, stderr: string) => void;
@@ -124,6 +126,48 @@ describe("local sharing service", () => {
     if (mockDataRoot) {
       await rm(mockDataRoot, { recursive: true, force: true });
     }
+  });
+
+  it("does nothing at boot when no folder is shared", async () => {
+    vi.mocked(listLocalSharesFromDb).mockResolvedValueOnce([]);
+
+    await restoreLocalFolderShares();
+
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it("starts smbd, re-mounts and re-exports saved shares at boot", async () => {
+    vi.mocked(listLocalSharesFromDb).mockResolvedValueOnce([
+      {
+        id: "local-1",
+        shareName: "Media",
+        sourcePath: "Media",
+        sharedPath: "Shared/Media",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]);
+    const calls: string[] = [];
+    vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+      const { args, callback } = getExecInvocation(restArgs);
+      calls.push([command, ...args].join(" "));
+      // `net usershare info` answers a missing share like Samba 4.17 does: exit 0, no output.
+      if (command === "mountpoint") {
+        const error = Object.assign(new Error("missing"), { code: 1, stderr: "missing" });
+        callback(error, "", "missing");
+      } else {
+        callback(null, "", "");
+      }
+      return {} as never;
+    });
+
+    await restoreLocalFolderShares();
+
+    expect(calls).toContain("systemctl enable --now smbd");
+    expect(calls).toContain(
+      `mount --bind ${path.join(mockDataRoot, "Media")} ${path.join(mockDataRoot, "Shared/Media")}`,
+    );
+    expect(calls.some((call) => call.startsWith("net usershare add Media "))).toBe(true);
   });
 
   it("rolls back reserved share and deletes db row when mount fails", async () => {
