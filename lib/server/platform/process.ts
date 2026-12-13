@@ -62,6 +62,8 @@ export const ALLOWED_BINARIES = {
   virsh: "virtual machines (Machines), through libvirt",
   "qemu-img": "creating, converting and growing virtual machine disks",
   xz: "unpacking the Home Assistant OS disk image",
+  ffprobe: "reading a video's date, size and place for Photos",
+  ffmpeg: "taking one frame of a video as its Photos thumbnail",
   bash: "restore and factory-reset scripts, which are shell by nature",
   sh: "vendor install scripts",
 } as const;
