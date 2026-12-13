@@ -17,6 +17,8 @@
   },
   "private": true,
   "scripts": {
+    "release:version": "node scripts/next-version.mjs --write",
+    "release:beta": "node scripts/next-version.mjs --beta --write",
     "dev": "node --import tsx server.ts",
     "dev:website": "cd ../homeio-website && npm run dev -- --port 3100",
     "build": "next build && npm run typecheck && npm run build:server",
