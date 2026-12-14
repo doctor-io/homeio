@@ -1,8 +1,7 @@
-import { createReadStream } from "node:fs";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { type NextRequest, NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
+import { fileStream } from "@/lib/server/http/file-stream";
 import { serverEnv } from "@/lib/server/env";
 import {
   FileServiceError,
@@ -50,9 +49,7 @@ export async function GET(request: NextRequest) {
       });
       const ext = path.extname(resolved.path).slice(1).toLowerCase() || null;
       const mimeType = getMimeTypeForExtension(ext) ?? "application/octet-stream";
-      const stream = createReadStream(resolved.absolutePath);
-
-      return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+      return new NextResponse(fileStream(resolved.absolutePath), {
         headers: {
           "Content-Type": mimeType,
           "Content-Disposition": toAttachmentFilename(resolved.path),

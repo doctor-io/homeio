@@ -1,7 +1,6 @@
-import { createReadStream } from "node:fs";
-import { Readable } from "node:stream";
 import { type NextRequest, NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
+import { fileStream } from "@/lib/server/http/file-stream";
 import { serverEnv } from "@/lib/server/env";
 import {
   FileServiceError,
@@ -71,8 +70,7 @@ export async function GET(request: NextRequest) {
           const end = endStr ? parseInt(endStr, 10) : fileSize - 1;
           const chunkSize = end - start + 1;
 
-          const stream = createReadStream(absolutePath, { start, end });
-          return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+          return new NextResponse(fileStream(absolutePath, { start, end }), {
             status: 206,
             headers: {
               "Content-Range": `bytes ${start}-${end}/${fileSize}`,
@@ -84,8 +82,7 @@ export async function GET(request: NextRequest) {
           });
         }
 
-        const stream = createReadStream(absolutePath);
-        return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+        return new NextResponse(fileStream(absolutePath), {
           status: 200,
           headers: {
             "Accept-Ranges": "bytes",
@@ -96,9 +93,7 @@ export async function GET(request: NextRequest) {
         });
       }
 
-      const stream = createReadStream(resolved.absolutePath);
-
-      return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+      return new NextResponse(fileStream(resolved.absolutePath), {
         status: 200,
         headers: {
           "Cache-Control": "no-store",
