@@ -7,7 +7,7 @@ const isAvailable = vi.fn(async () => true);
 vi.mock("@/lib/server/platform/process", () => ({ run: (...args: unknown[]) => run(...args) }));
 vi.mock("@/lib/server/platform/systemd", () => ({ isAvailable: () => isAvailable() }));
 
-import { syncSambaLogin } from "@/lib/server/modules/files/samba-login";
+import { letShareLoginsWrite, syncSambaLogin } from "@/lib/server/modules/files/samba-login";
 
 function getentAnswers(line: string | null) {
   run.mockImplementation(async (binary: string) => {
@@ -30,6 +30,8 @@ describe("syncSambaLogin", () => {
     expect(calls()).toEqual([
       "getent passwd cameron",
       "useradd --system --no-create-home --shell /usr/sbin/nologin --comment Homeio share login cameron",
+      "groupadd -f -r homeio-share",
+      "usermod -aG homeio-share cameron",
       "smbpasswd -a -s cameron",
       "smbpasswd -e cameron",
     ]);
@@ -41,7 +43,13 @@ describe("syncSambaLogin", () => {
   it("reuses an existing person's account", async () => {
     getentAnswers("cameron:x:1000:1000:Cameron:/home/cameron:/bin/bash");
     await syncSambaLogin("cameron", "pw");
-    expect(calls()).toEqual(["getent passwd cameron", "smbpasswd -a -s cameron", "smbpasswd -e cameron"]);
+    expect(calls()).toEqual([
+      "getent passwd cameron",
+      "groupadd -f -r homeio-share",
+      "usermod -aG homeio-share cameron",
+      "smbpasswd -a -s cameron",
+      "smbpasswd -e cameron",
+    ]);
   });
 
   it("never gives a system account like root a Samba password", async () => {
@@ -60,5 +68,28 @@ describe("syncSambaLogin", () => {
     isAvailable.mockResolvedValue(false);
     await syncSambaLogin("cameron", "pw");
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("letShareLoginsWrite", () => {
+  beforeEach(() => {
+    run.mockReset();
+    isAvailable.mockResolvedValue(true);
+  });
+
+  it("gives the share group write, now and for what comes later", async () => {
+    run.mockResolvedValue({ stdout: "# file: /DATA/Media\nuser::rwx\n", stderr: "", exitCode: 0 });
+    await letShareLoginsWrite("/DATA/Media");
+    expect(calls()).toEqual([
+      "groupadd -f -r homeio-share",
+      "getfacl -p /DATA/Media",
+      "setfacl -R -m g:homeio-share:rwX,d:g:homeio-share:rwX /DATA/Media",
+    ]);
+  });
+
+  it("does not walk a folder that already has it", async () => {
+    run.mockResolvedValue({ stdout: "default:group:homeio-share:rwx\n", stderr: "", exitCode: 0 });
+    await letShareLoginsWrite("/DATA/Media");
+    expect(calls()).not.toContain("setfacl -R -m g:homeio-share:rwX,d:g:homeio-share:rwX /DATA/Media");
   });
 });

@@ -14,6 +14,8 @@ import * as systemd from "@/lib/server/platform/systemd";
  */
 
 const MARKER = "Homeio share login";
+/** Every share login is in it, and every shared folder lets it write. */
+export const SHARE_GROUP = "homeio-share";
 const NOBODY_UID = 65534;
 
 async function linuxAccount(username: string) {
@@ -39,9 +41,27 @@ export async function syncSambaLogin(username: string, password: string) {
     return;
   }
 
+  await run("groupadd", ["-f", "-r", SHARE_GROUP], { loggableArgs: ["-f", "-r", SHARE_GROUP] });
+  await run("usermod", ["-aG", SHARE_GROUP, username], { loggableArgs: ["-aG", SHARE_GROUP, username] });
+
   // -s reads the new password twice from stdin, so it never appears in a process list.
   await run("smbpasswd", ["-a", "-s", username], { input: `${password}\n${password}\n`, loggableArgs: ["-a", "-s", username] });
   await run("smbpasswd", ["-e", username], { loggableArgs: ["-e", username] });
+}
+
+/**
+ * Lets share logins write in a shared folder, and in what Homeio adds to it
+ * later (the default ACL). Folders belong to root, so without this Windows
+ * could open a share but not copy anything into it. Walks the whole tree once:
+ * a folder that already has the entry is left alone.
+ */
+export async function letShareLoginsWrite(folder: string) {
+  if (!(await systemd.isAvailable())) return;
+  await run("groupadd", ["-f", "-r", SHARE_GROUP], { loggableArgs: ["-f", "-r", SHARE_GROUP] });
+  const { stdout } = await run("getfacl", ["-p", folder], { loggableArgs: ["-p", folder] });
+  if (stdout.includes(`default:group:${SHARE_GROUP}:rwx`)) return;
+  const args = ["-R", "-m", `g:${SHARE_GROUP}:rwX,d:g:${SHARE_GROUP}:rwX`, folder];
+  await run("setfacl", args, { loggableArgs: args, timeoutMs: 10 * 60_000 });
 }
 
 /** For the auth paths: a Samba hiccup must never fail a sign-in. */

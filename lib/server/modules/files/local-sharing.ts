@@ -1,11 +1,12 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import * as sharing from "@/lib/server/platform/sharing";
 import * as systemd from "@/lib/server/platform/systemd";
+import { letShareLoginsWrite } from "@/lib/server/modules/files/samba-login";
 import { isCommandMissing } from "@/lib/server/platform/process";
 import {
   deleteLocalShareFromDb,
@@ -393,6 +394,31 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
   if (!mounted) {
     await sharing.bindMount(sourceAbsolutePath, exportAbsolutePath);
   }
+  // A share that is read-only over SMB still beats no share: log and go on.
+  await letShareLoginsWrite(sourceAbsolutePath).catch((error) => {
+    console.error(`[files] Shared folder stays read-only over SMB: ${error instanceof Error ? error.message : error}`);
+  });
+}
+
+const SMB_CONF = "/etc/samba/smb.conf";
+const SMB_MASKS_MARK = "# Homeio: what one share login creates, the others can change";
+
+/**
+ * Samba creates files 0744 and folders 0755 by default, which caps the
+ * homeio-share ACL at read: a folder made from one PC could not be changed
+ * from another. Done here rather than in install.sh so existing servers get it
+ * without a reinstall.
+ */
+async function ensureSambaMasks() {
+  const conf = await readFile(SMB_CONF, "utf8").catch(() => null);
+  if (conf === null || conf.includes(SMB_MASKS_MARK)) return false;
+  const next = conf.replace(
+    /^\[global\][ \t]*$/m,
+    (line) => `${line}\n   ${SMB_MASKS_MARK}\n   create mask = 0775\n   directory mask = 0775`,
+  );
+  if (next === conf) return false;
+  await writeFile(SMB_CONF, next);
+  return true;
 }
 
 /**
@@ -402,7 +428,9 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
  */
 async function ensureSambaRunning() {
   if (!(await systemd.isAvailable())) return; // Docker: no systemd here
+  const masksAdded = await ensureSambaMasks();
   await systemd.enable("smbd", { now: true });
+  if (masksAdded) await systemd.restart("smbd");
   // wsdd2 only lists the server under Network in Windows; sharing works without it.
   await systemd.enable("wsdd2", { now: true }).catch(() => undefined);
 }

@@ -285,6 +285,7 @@ install_extras() {
 			wsdd2 \
 			cifs-utils \
 			smbclient \
+			acl \
 			gdisk \
 			parted \
 			e2fsprogs \
@@ -323,6 +324,7 @@ install_extras() {
 			wsdd2 \
 			cifs-utils \
 			smbclient \
+			acl \
 			gdisk \
 			parted \
 			e2fsprogs \
