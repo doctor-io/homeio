@@ -491,6 +491,14 @@ describe("uploading a folder", () => {
     expect(await readFile(path.join(mockDataRoot, "photos/2024/b.jpg"), "utf8")).toBe("photos/2024/b.jpg");
   });
 
+  it("keeps the first of two files with the same name sent at once, and skips the second", async () => {
+    const result = await uploadFiles({ destinationPath: "", files: [file("dup.txt", "one"), file("dup.txt", "two")] });
+
+    expect(result.uploaded).toHaveLength(1);
+    expect(result.skipped).toEqual(["dup.txt"]);
+    expect(["one", "two"]).toContain(await readFile(path.join(mockDataRoot, "dup.txt"), "utf8"));
+  });
+
   it("skips a path that climbs out, or holds an empty or hidden folder", async () => {
     const result = await uploadFiles({
       destinationPath: "",

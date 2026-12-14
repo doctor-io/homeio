@@ -1455,10 +1455,17 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
         return;
       }
 
-      await pipeline(
-        Readable.fromWeb(stream() as WebReadableStream),
-        createWriteStream(targetPath.absolutePath),
-      );
+      try {
+        // wx: two parts with the same name in one request both pass the check above; the second must not overwrite.
+        await pipeline(
+          Readable.fromWeb(stream() as WebReadableStream),
+          createWriteStream(targetPath.absolutePath, { flags: "wx" }),
+        );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        skipped.push(name);
+        return;
+      }
       uploaded.push({
         name: safeName,
         path: targetPath.relativePath,
