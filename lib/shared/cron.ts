@@ -21,7 +21,7 @@ export function nextCronRun(expression: string, after: Date): Date | null {
   const parts = expression.trim().split(/\s+/);
   if (parts.length !== 5) return null;
 
-  const [minuteField, hourField, domField, monthField, dowField] = parts;
+  const [minuteField = "", hourField = "", domField = "", monthField = "", dowField = ""] = parts;
 
   const minutes = parseCronField(minuteField, 0, 59);
   const hours = parseCronField(hourField, 0, 23);

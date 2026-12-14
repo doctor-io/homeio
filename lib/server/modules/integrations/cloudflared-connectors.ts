@@ -38,8 +38,9 @@ export function isCloudflaredContainer(container: ContainerSummary) {
 export function connectorTokenOf(config: { Cmd?: string[] | null; Env?: string[] | null }): string | null {
   const cmd = config.Cmd ?? [];
   for (let index = 0; index < cmd.length; index += 1) {
-    const arg = cmd[index];
-    if (arg === "--token" && cmd[index + 1]) return cmd[index + 1];
+    const arg = cmd[index] ?? "";
+    const next = cmd[index + 1];
+    if (arg === "--token" && next) return next;
     if (arg.startsWith("--token=")) return arg.slice("--token=".length);
   }
 

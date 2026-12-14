@@ -19,7 +19,7 @@ export function parseDiskstats(text: string): Map<string, DiskCounters> {
     // major minor name reads merged sectors_read ms writes merged sectors_written ...
     if (fields.length < 10) continue;
     const name = fields[2];
-    if (!WHOLE_DISK.test(name)) continue;
+    if (!name || !WHOLE_DISK.test(name)) continue;
     const sectorsRead = Number(fields[5]);
     const sectorsWritten = Number(fields[9]);
     if (!Number.isFinite(sectorsRead) || !Number.isFinite(sectorsWritten)) continue;

@@ -35,7 +35,7 @@ describe("server env", () => {
   });
 
   it("uses /DATA/AppData as default stacks root in production", async () => {
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("NODE_ENV", "production");
     process.env.AUTH_SESSION_SECRET = "a-valid-production-session-secret";
     delete process.env.STORE_STACKS_ROOT;
     delete process.env.STORE_APP_DATA_ROOT;
@@ -73,7 +73,7 @@ describe("server env", () => {
   });
 
   it("allows the default session secret outside production", async () => {
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("NODE_ENV", "development");
     process.env.AUTH_SESSION_SECRET = "dev-session-secret-change-me";
 
     const { serverEnv } = await import("@/lib/server/env");
@@ -82,7 +82,7 @@ describe("server env", () => {
   });
 
   it("rejects default session secrets in production", async () => {
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("NODE_ENV", "production");
     process.env.AUTH_SESSION_SECRET = "change-me-to-a-random-32-char-secret";
 
     await expect(import("@/lib/server/env")).rejects.toThrow(
@@ -91,7 +91,7 @@ describe("server env", () => {
   });
 
   it("rejects short session secrets in production", async () => {
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("NODE_ENV", "production");
     process.env.AUTH_SESSION_SECRET = "short-secret-over-16";
 
     await expect(import("@/lib/server/env")).rejects.toThrow(

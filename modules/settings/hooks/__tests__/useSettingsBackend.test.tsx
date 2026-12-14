@@ -61,10 +61,16 @@ function mockOkJson<T>(data: T) {
   return { ok: true, json: async () => ({ data }) };
 }
 
+type MockResponse = {
+  ok: boolean;
+  status?: number;
+  json: () => Promise<unknown>;
+};
+
 type FetchHandler = (
   url: string,
   init?: RequestInit,
-) => ReturnType<typeof mockOkJson> | null | undefined;
+) => MockResponse | null | undefined;
 
 function createFetchMock(actionHandler?: FetchHandler) {
   return vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {

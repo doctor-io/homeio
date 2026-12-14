@@ -11,6 +11,7 @@ import { db } from "@/lib/server/db/drizzle";
 import { photoAlbumItems, photos } from "@/lib/server/db/schema";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
+import { hasVideoTools, probeVideo, videoFrame } from "@/lib/server/platform/media";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
 
@@ -99,6 +100,47 @@ export async function readMetadata(file: string) {
   return out;
 }
 
+/** "+48.6124+002.2667/" (ISO 6709, what a phone writes in a video) → signed degrees. */
+export function iso6709(value: unknown) {
+  const match = typeof value === "string" ? /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)/.exec(value) : null;
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lon = Number(match[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+
+/** A video's date, turned size and place, read with ffprobe. */
+export async function readVideoMetadata(file: string) {
+  const probe = await probeVideo(file);
+  const stream = probe.streams?.[0];
+  const tags = probe.format?.tags ?? {};
+  const rotation = Number(stream?.side_data_list?.find((d) => d.rotation != null)?.rotation ?? stream?.tags?.rotate ?? 0);
+  const turned = Math.abs(rotation) % 180 === 90;
+  const taken = tags.creation_time ? new Date(tags.creation_time) : null;
+  const place = iso6709(tags.location ?? tags["com.apple.quicktime.location.ISO6709"]);
+  return {
+    width: (turned ? stream?.height : stream?.width) ?? null,
+    height: (turned ? stream?.width : stream?.height) ?? null,
+    // A camera whose clock was never set writes 1970 (or 1904): the file's date is better.
+    takenAt: taken && taken.getUTCFullYear() > 1990 ? taken : null,
+    lat: place?.lat ?? null,
+    lon: place?.lon ?? null,
+    camera: tags["com.apple.quicktime.model"] ?? null,
+    exposure: null,
+  };
+}
+
+async function makeVideoThumb(file: string, id: string) {
+  await mkdir(thumbsDir(), { recursive: true });
+  const frame = path.join(thumbsDir(), `${id}.frame.jpg`);
+  try {
+    await videoFrame(file, frame);
+    await makeThumb(frame, id);
+  } finally {
+    await rm(frame, { force: true });
+  }
+}
+
 async function makeThumb(file: string, id: string) {
   await mkdir(thumbsDir(), { recursive: true });
   await sharp(file, { failOn: "none", limitInputPixels: 200_000_000 })
@@ -117,19 +159,23 @@ async function scanOnce() {
   await mkdir(root.absolutePath, { recursive: true });
   const found: Found[] = [];
   await walk(root.absolutePath, root.relativePath, root.absolutePath, found);
-  const known = new Map((await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime }).from(photos)).map((row) => [row.path, row]));
+  const known = new Map(
+    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width }).from(photos)).map((row) => [row.path, row]),
+  );
+  const videoTools = await hasVideoTools();
   const changed = found.filter((f) => {
     const row = known.get(f.relative);
-    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime();
+    // A video indexed without ffprobe (no size) is read again once the tools are here.
+    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime() || (videoTools && row.isVideo && row.width == null);
   });
   progress = { done: 0, total: changed.length };
 
   for (const file of changed) {
     const id = known.get(file.relative)?.id ?? randomUUID();
     const isVideo = VIDEO.test(file.relative);
-    const meta = isVideo ? null : await readMetadata(file.absolute).catch(() => null);
+    const meta = isVideo ? (videoTools ? await readVideoMetadata(file.absolute).catch(() => null) : null) : await readMetadata(file.absolute).catch(() => null);
     let hasThumb = false;
-    if (!isVideo && meta) hasThumb = await makeThumb(file.absolute, id).then(() => true, () => false);
+    if (meta) hasThumb = await (isVideo ? makeVideoThumb : makeThumb)(file.absolute, id).then(() => true, () => false);
     const place = meta?.lat != null && meta.lon != null ? await placeName(meta.lat, meta.lon).catch(() => null) : null;
     const row = {
       id,

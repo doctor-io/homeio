@@ -134,7 +134,7 @@ export function Launcher({
     >
       <div
         aria-hidden
-        className="homeio-anim-overlay absolute inset-0 bg-scrim backdrop-blur-[40px] backdrop-saturate-[1.6]"
+        className="homeio-anim-overlay absolute inset-0 bg-scrim homeio-fullscreen-scrim backdrop-blur-[40px] backdrop-saturate-[1.6]"
         data-state={state}
         onClick={onClose}
       />

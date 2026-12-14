@@ -261,9 +261,9 @@ function isTextExtension(extension: string | null) {
 
 export function getMimeTypeForExtension(extension: string | null) {
   if (!extension) return null;
-  if (extension in IMAGE_MIME_BY_EXTENSION) return IMAGE_MIME_BY_EXTENSION[extension];
-  if (extension in VIDEO_MIME_BY_EXTENSION) return VIDEO_MIME_BY_EXTENSION[extension];
-  if (extension in AUDIO_MIME_BY_EXTENSION) return AUDIO_MIME_BY_EXTENSION[extension];
+  if (extension in IMAGE_MIME_BY_EXTENSION) return IMAGE_MIME_BY_EXTENSION[extension] ?? null;
+  if (extension in VIDEO_MIME_BY_EXTENSION) return VIDEO_MIME_BY_EXTENSION[extension] ?? null;
+  if (extension in AUDIO_MIME_BY_EXTENSION) return AUDIO_MIME_BY_EXTENSION[extension] ?? null;
   if (extension === "pdf") return "application/pdf";
   if (TEXT_EXTENSIONS.has(extension)) return "text/plain; charset=utf-8";
   return null;
@@ -1389,6 +1389,21 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
   );
 }
 
+/**
+ * One folder of an uploaded folder's tree, created if missing. Its parent was
+ * checked first, so creating levels in order never walks through a symlink;
+ * files of the same folder race to create it, hence EEXIST is fine.
+ */
+async function ensureUploadFolder(relativePath: string, includeHidden: boolean) {
+  const folder = await resolveFilePath(relativePath, includeHidden, { allowEmpty: false, allowMissingLeaf: true });
+  if (!folder.exists) {
+    await mkdir(folder.absolutePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  await assertEntryKind(folder.absolutePath, "directory");
+}
+
 export async function uploadFiles(params: UploadFilesParams): Promise<FileUploadResponse> {
   const includeHidden = Boolean(params.includeHidden);
   // Through mapFsError like every other entry point. Without it a refused
@@ -1409,18 +1424,24 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
 
   await Promise.all(
     params.files.map(async ({ name, size, stream }) => {
-      let safeName: string;
+      // A folder upload names each file by its path inside the folder: "photos/2024/a.jpg".
+      let safeSegments: string[];
       try {
-        safeName = ensureSafeName(name, includeHidden);
+        safeSegments = name.split("/").map((segment) => ensureSafeName(segment, includeHidden));
       } catch {
         skipped.push(name);
         return;
       }
+      const safeName = safeSegments[safeSegments.length - 1];
 
-      const relativePath = joinRelativePath(destination.segments, safeName);
       let targetPath: ResolvedFilesPath;
       try {
-        targetPath = await resolveFilePath(relativePath, includeHidden, {
+        const parentSegments = [...destination.segments];
+        for (const folder of safeSegments.slice(0, -1)) {
+          parentSegments.push(folder);
+          await ensureUploadFolder(parentSegments.join("/"), includeHidden);
+        }
+        targetPath = await resolveFilePath(joinRelativePath(parentSegments, safeName), includeHidden, {
           allowEmpty: false,
           allowMissingLeaf: true,
         });
@@ -1434,10 +1455,17 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
         return;
       }
 
-      await pipeline(
-        Readable.fromWeb(stream() as WebReadableStream),
-        createWriteStream(targetPath.absolutePath),
-      );
+      try {
+        // wx: two parts with the same name in one request both pass the check above; the second must not overwrite.
+        await pipeline(
+          Readable.fromWeb(stream() as WebReadableStream),
+          createWriteStream(targetPath.absolutePath, { flags: "wx" }),
+        );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        skipped.push(name);
+        return;
+      }
       uploaded.push({
         name: safeName,
         path: targetPath.relativePath,

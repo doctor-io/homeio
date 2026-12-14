@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.0] - 2026-12-14
+
+Gathers 2.0.10-beta.1 and the four 2.1.0 betas. Thanks CameronUK, ArcadeA, Z7r1k3, Cjdavidson, Rishikesh Anand and Lucas Romano.
+
+### Added
+
+- **Shared folders sign in with the Homeio account** and can be written to over SMB. Windows is asked for the login instead of a guest logon (`map to guest = Never`); anonymous guests still read.
+- **Upload a whole folder in Files** ([#102](https://github.com/doctor-io/homeio/issues/102)), from the menu or by dropping it.
+- **Choose the Linux account the Terminal opens as** ([#103](https://github.com/doctor-io/homeio/issues/103)).
+- **Lock and sign out** from the power menu, Settings › Power and the lock screen.
+- **Android app 0.1.6** attached to the release as `homeio.apk`.
+- The icon is back in an app's Settings; custom apps take their icon from a plain `icon` label; the Compose editor can be resized from its corner.
+
+### Changed
+
+- **Remote access costs €1.99 a month or €19 a year** after the 30-day trial; the price comes from homeio.me.
+- Versions now follow commit types (feat → minor, fix → patch) instead of a patch per commit.
+
+### Fixed
+
+- **Shared folders reach Windows again** on Debian 12 and come back after a reboot; a taken share name gets a suffix.
+- **Files:** names that are not Latin-1 download and zip; Docker uploads keep UTF-8 names and never overwrite; a dropped video request no longer crashes the server; the selection bar comes up only from an item's check.
+- **Photos:** videos get their date, place and thumbnail; the first scan shows up without reopening the app.
+- Custom apps with their own `name:` are found again; an expired session goes back to sign-in; the launcher is solid when transparency is reduced; demo mode skips setup and Remote access.
+- **Install script** restarts services on reinstall and keeps `HOMEIO_REPO_URL`. tar 8 replaces tar 7, TypeScript 7 (thanks Lucas Romano, [#96](https://github.com/doctor-io/homeio/pull/96)), docker-cli 29.10.2 in the image.
+
 ## [2.0.0] - 2026-12-10
 
 A new interface on top of everything you already run: remote access with your own `name.homeio.me` address, Photos, virtual machines, the Homeio Store, assistants that act when you allow it, and a first-run wizard. Your apps, files and settings carry over. 1.11 was never published, so its changes (below) reach users in this release.

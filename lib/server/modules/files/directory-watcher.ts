@@ -15,10 +15,14 @@ type Watched = {
   watcher: FSWatcher;
   listeners: Set<Listener>;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When the pending burst started, so a long copy still refreshes now and then. */
+  burstStart: number;
 };
 
-/** Bursts (a copy writing many files) collapse into one refresh. */
+/** Bursts (a copy writing many files) collapse into one refresh, sent once they go quiet this long. */
 export const WATCH_DEBOUNCE_MS = 250;
+/** A burst that never goes quiet still refreshes this often. */
+export const WATCH_MAX_WAIT_MS = 2000;
 /** inotify watches are a per-user kernel budget shared with the whole box. */
 export const MAX_WATCHED_DIRECTORIES = 256;
 
@@ -58,10 +62,15 @@ export function watchDirectory(absolutePath: string, onChange: Listener): (() =>
     } catch {
       return null;
     }
-    const created: Watched = { watcher, listeners: new Set(), timer: null };
+    const created: Watched = { watcher, listeners: new Set(), timer: null, burstStart: 0 };
+    // Trailing debounce: each event restarts the wait, so a burst whose events arrive
+    // spread out (a loaded machine, FSEvents batching) still gives one refresh.
     watcher.on("change", () => {
-      if (created.timer) return;
-      created.timer = setTimeout(() => notify(created), WATCH_DEBOUNCE_MS);
+      const now = Date.now();
+      if (created.timer) clearTimeout(created.timer);
+      else created.burstStart = now;
+      const wait = Math.min(WATCH_DEBOUNCE_MS, created.burstStart + WATCH_MAX_WAIT_MS - now);
+      created.timer = setTimeout(() => notify(created), Math.max(0, wait));
     });
     // The folder was removed or unmounted: tell viewers once, then stop.
     watcher.on("error", () => {

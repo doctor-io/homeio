@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { readLockState, writeLockState } from "@/lib/desktop/lock-state";
+import { SESSION_ACTION_EVENT, type SessionAction } from "@/lib/desktop/session-events";
 import { queryKeys } from "@/lib/shared/query-keys";
 
 /**
@@ -47,10 +48,22 @@ export function useDesktopLock(serverLocked: boolean | undefined, onLock: () => 
       });
     } finally {
       setLockState(false);
-      router.replace("/login");
+      // The sign-in page looks like the lock screen; this tells it to say so.
+      router.replace("/login?signedOut=1");
       router.refresh();
     }
   }, [router, setLockState]);
+
+  // Lock and Sign out from Settings › Power.
+  useEffect(() => {
+    function handle(event: Event) {
+      const action = (event as CustomEvent<SessionAction>).detail;
+      if (action === "lock") setLockState(true);
+      if (action === "sign-out") void logout();
+    }
+    window.addEventListener(SESSION_ACTION_EVENT, handle);
+    return () => window.removeEventListener(SESSION_ACTION_EVENT, handle);
+  }, [logout, setLockState]);
 
   const unlock = useCallback(
     async (password: string) => {

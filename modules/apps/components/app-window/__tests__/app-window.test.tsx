@@ -199,6 +199,22 @@ describe("app window", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it("changes the icon without restarting the app", async () => {
+    setup("settings");
+    fireEvent.change(screen.getByLabelText("Icon"), { target: { value: "javascript:alert(1)" } });
+    expect(screen.getByText("Use an address starting with http:// or https://.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Icon"), { target: { value: "https://example.com/kuma.png" } });
+    expect(screen.getByText("1 change")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(actions.saveAppSettings).toHaveBeenCalled());
+    const payload = actions.saveAppSettings.mock.calls[0]![0] as { iconUrl: string | null; composeSource?: string };
+    expect(payload.iconUrl).toBe("https://example.com/kuma.png");
+    expect(payload.composeSource).toBeUndefined();
+  });
+
   it("stays open with the error when the save fails", async () => {
     actions.saveAppSettings.mockRejectedValueOnce(new Error("Invalid settings payload"));
     const { onClose } = setup("settings");

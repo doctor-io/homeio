@@ -1,8 +1,7 @@
-import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { type NextRequest, NextResponse } from "next/server";
+import { fileStream } from "@/lib/server/http/file-stream";
 import {
   findOpenShareLink,
   isShareLinkUnlocked,
@@ -66,8 +65,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tok
     return new NextResponse(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
   }
   if (range) {
-    const stream = createReadStream(file.absolutePath, range);
-    return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+    return new NextResponse(fileStream(file.absolutePath, range), {
       status: 206,
       headers: {
         ...headers,
@@ -77,8 +75,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ tok
     });
   }
 
-  const stream = createReadStream(file.absolutePath);
-  return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+  return new NextResponse(fileStream(file.absolutePath), {
     status: 200,
     headers: { ...headers, "Content-Length": String(size) },
   });

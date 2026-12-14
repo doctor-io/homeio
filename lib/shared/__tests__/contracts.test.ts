@@ -45,8 +45,8 @@ describe("shared contracts", () => {
     expectTypeOf<InstalledApp>().toMatchTypeOf<{
       id: string;
       name: string;
-      status: "running" | "paused" | "stopped" | "unknown";
-      activeOperation:
+      status: "running" | "partial" | "paused" | "stopped" | "unknown";
+      activeOperation?:
         | {
             action:
               | "install"
@@ -75,8 +75,6 @@ describe("shared contracts", () => {
         | "uninstalling";
       webUiPort: number | null;
       updateAvailable: boolean;
-      localDigest: string | null;
-      remoteDigest: string | null;
     }>();
 
     expectTypeOf<StoreAppDetail>().toMatchTypeOf<{
@@ -191,7 +189,14 @@ describe("shared contracts", () => {
     }>();
 
     expectTypeOf<FileReadResponse>().toMatchTypeOf<{
-      mode: "text" | "image" | "pdf" | "binary_unsupported" | "too_large";
+      mode:
+        | "text"
+        | "image"
+        | "pdf"
+        | "video"
+        | "audio"
+        | "binary_unsupported"
+        | "too_large";
       content: string | null;
       mimeType: string | null;
     }>();

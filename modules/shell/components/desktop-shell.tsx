@@ -653,6 +653,8 @@ function DesktopShellInner() {
               if (section) openSettingsSection(section);
               else openTool("settings");
             }}
+            onLock={() => setLockState(true)}
+            onSignOut={lock.logout}
           />
         </div>
       ) : null}

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { type NextRequest, NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
+import { contentDisposition } from "@/lib/server/http/content-disposition";
 import { serverEnv } from "@/lib/server/env";
 import { logServerAction } from "@/lib/server/logging/logger";
 import {
@@ -12,11 +13,6 @@ import {
 export const runtime = "nodejs";
 // Zip can take a while for large folders
 export const maxDuration = 120;
-
-function toAttachmentFilename(name: string) {
-  const safe = name.replaceAll('"', "").replaceAll("/", "_");
-  return `attachment; filename="${safe}.zip"`;
-}
 
 export async function GET(request: NextRequest) {
   return handleApiAction(
@@ -101,7 +97,7 @@ export async function GET(request: NextRequest) {
         status: 200,
         headers: {
           "Content-Type": "application/zip",
-          "Content-Disposition": toAttachmentFilename(folderBaseName),
+          "Content-Disposition": contentDisposition(`${folderBaseName}.zip`),
           "Cache-Control": "no-store",
           "Transfer-Encoding": "chunked",
         },

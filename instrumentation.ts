@@ -25,6 +25,10 @@ export async function register() {
     const { finishSystemUpdateIfNeeded } = await import("@/lib/server/modules/system/system-finish");
     void finishSystemUpdateIfNeeded().catch((error) => console.error("[update] System finish failed to start:", error));
 
+    // Shared folders lose their bind mount and Samba at each reboot.
+    const { restoreLocalFolderShares } = await import("@/lib/server/modules/files/local-sharing");
+    void restoreLocalFolderShares().catch((error) => console.error("[files] Share restore failed:", error));
+
     const { refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
     void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
 

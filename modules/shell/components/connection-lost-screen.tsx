@@ -211,7 +211,7 @@ export function ConnectionLostScreen({
       // The desktop stays underneath, blurred, so nothing seems to vanish. The
       // blur sits on this element: on a child, the fading parent would cut it
       // off from the desktop and nothing would be blurred.
-      className="animate-homeio-connection-fade-in fixed inset-0 z-[100000] overflow-y-auto bg-scrim font-sans text-fg backdrop-blur-[24px] backdrop-saturate-[1.4]"
+      className="animate-homeio-connection-fade-in fixed inset-0 z-[100000] overflow-y-auto bg-scrim homeio-fullscreen-scrim font-sans text-fg backdrop-blur-[24px] backdrop-saturate-[1.4]"
       data-testid="connection-lost-screen"
     >
       <div className="flex min-h-full items-center justify-center px-4 py-12">

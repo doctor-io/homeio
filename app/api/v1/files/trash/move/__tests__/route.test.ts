@@ -5,10 +5,13 @@ vi.mock("@/lib/server/modules/files/trash-service", () => ({
     code: string;
     statusCode: number;
 
-    constructor(message: string, code = "internal_error", statusCode = 500) {
+    constructor(
+      message: string,
+      options?: { code?: string; statusCode?: number },
+    ) {
       super(message);
-      this.code = code;
-      this.statusCode = statusCode;
+      this.code = options?.code ?? "internal_error";
+      this.statusCode = options?.statusCode ?? 500;
     }
   },
   moveToTrash: vi.fn(),
@@ -41,7 +44,7 @@ describe("POST /api/v1/files/trash/move", () => {
 
   it("maps service errors", async () => {
     vi.mocked(moveToTrash).mockRejectedValueOnce(
-      new TrashServiceError("blocked", "hidden_blocked", 403),
+      new TrashServiceError("blocked", { code: "hidden_blocked", statusCode: 403 }),
     );
 
     const response = await POST(

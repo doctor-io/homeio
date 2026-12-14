@@ -77,6 +77,7 @@ import { execFile } from "node:child_process";
 import {
   addLocalFolderShare,
   removeLocalFolderShare,
+  restoreLocalFolderShares,
   type LocalSharingError,
 } from "@/lib/server/modules/files/local-sharing";
 import {
@@ -84,6 +85,7 @@ import {
   getLocalShareBySourcePathFromDb,
   getLocalShareFromDb,
   insertLocalShareInDb,
+  listLocalSharesFromDb,
 } from "@/lib/server/modules/files/local-shares-repository";
 
 type ExecFileCallback = (error: Error | null, stdout: string, stderr: string) => void;
@@ -118,12 +120,55 @@ describe("local sharing service", () => {
     await mkdir(path.join(mockDataRoot, "Media"), { recursive: true });
     await mkdir(path.join(mockDataRoot, "Shared"), { recursive: true });
     vi.clearAllMocks();
+    vi.mocked(listLocalSharesFromDb).mockResolvedValue([]);
   });
 
   afterEach(async () => {
     if (mockDataRoot) {
       await rm(mockDataRoot, { recursive: true, force: true });
     }
+  });
+
+  it("does nothing at boot when no folder is shared", async () => {
+    vi.mocked(listLocalSharesFromDb).mockResolvedValueOnce([]);
+
+    await restoreLocalFolderShares();
+
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it("starts smbd, re-mounts and re-exports saved shares at boot", async () => {
+    vi.mocked(listLocalSharesFromDb).mockResolvedValueOnce([
+      {
+        id: "local-1",
+        shareName: "Media",
+        sourcePath: "Media",
+        sharedPath: "Shared/Media",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]);
+    const calls: string[] = [];
+    vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+      const { args, callback } = getExecInvocation(restArgs);
+      calls.push([command, ...args].join(" "));
+      // `net usershare info` answers a missing share like Samba 4.17 does: exit 0, no output.
+      if (command === "mountpoint") {
+        const error = Object.assign(new Error("missing"), { code: 1, stderr: "missing" });
+        callback(error, "", "missing");
+      } else {
+        callback(null, "", "");
+      }
+      return {} as never;
+    });
+
+    await restoreLocalFolderShares();
+
+    expect(calls).toContain("systemctl enable --now smbd");
+    expect(calls).toContain(
+      `mount --bind ${path.join(mockDataRoot, "Media")} ${path.join(mockDataRoot, "Shared/Media")}`,
+    );
+    expect(calls.some((call) => call.startsWith("net usershare add Media "))).toBe(true);
   });
 
   it("rolls back reserved share and deletes db row when mount fails", async () => {
@@ -195,10 +240,10 @@ describe("local sharing service", () => {
       addLocalFolderShare({
         path: "Media",
       }),
-    ).rejects.toMatchObject<Partial<LocalSharingError>>({
+    ).rejects.toMatchObject({
       code: "permission_denied",
       statusCode: 403,
-    });
+    } satisfies Partial<LocalSharingError>);
 
     expect(deleteLocalShareFromDb).toHaveBeenCalledWith("local-1");
   });
@@ -216,10 +261,10 @@ describe("local sharing service", () => {
       addLocalFolderShare({
         path: "Media",
       }),
-    ).rejects.toMatchObject<Partial<LocalSharingError>>({
+    ).rejects.toMatchObject({
       code: "share_exists",
       statusCode: 409,
-    });
+    } satisfies Partial<LocalSharingError>);
 
     expect(execFile).not.toHaveBeenCalled();
   });
@@ -273,6 +318,51 @@ describe("local sharing service", () => {
 
     expect(result.shareName).toBe("Media-2");
     expect(insertLocalShareInDb).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a share-name conflict that drizzle wrapped in a DrizzleQueryError", async () => {
+    vi.mocked(getLocalShareBySourcePathFromDb).mockResolvedValue(null);
+    const wrapped = Object.assign(new Error("Failed query: insert into files_local_shares"), {
+      cause: uniqueViolation("files_local_shares_share_name_idx", "Key (share_name)=(Media) already exists."),
+    });
+    vi.mocked(insertLocalShareInDb)
+      .mockRejectedValueOnce(wrapped)
+      .mockImplementationOnce(async (input) => ({ ...input, createdAt: new Date(), updatedAt: new Date() }));
+    vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+      const { callback } = getExecInvocation(restArgs);
+      if (command === "mountpoint") {
+        callback(Object.assign(new Error("not mounted"), { code: 1 }), "", "");
+        return {} as never;
+      }
+      callback(null, "", "");
+      return {} as never;
+    });
+
+    const result = await addLocalFolderShare({ path: "Media", name: "Media" });
+
+    expect(result.shareName).toBe("Media-2");
+  });
+
+  it("skips a share name that differs from an existing one only by case", async () => {
+    vi.mocked(getLocalShareBySourcePathFromDb).mockResolvedValue(null);
+    vi.mocked(listLocalSharesFromDb).mockResolvedValue([
+      { id: "local-1", shareName: "Media", sourcePath: "Other", sharedPath: "Shared/Media", createdAt: new Date(), updatedAt: new Date() },
+    ]);
+    vi.mocked(insertLocalShareInDb).mockImplementationOnce(async (input) => ({ ...input, createdAt: new Date(), updatedAt: new Date() }));
+    vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+      const { callback } = getExecInvocation(restArgs);
+      if (command === "mountpoint") {
+        callback(Object.assign(new Error("not mounted"), { code: 1 }), "", "");
+        return {} as never;
+      }
+      callback(null, "", "");
+      return {} as never;
+    });
+
+    const result = await addLocalFolderShare({ path: "Media", name: "media" });
+
+    expect(result.shareName).toBe("media-2");
+    expect(insertLocalShareInDb).toHaveBeenCalledTimes(1);
   });
 
   it("removes shared folder idempotently when usershare/mount are absent", async () => {

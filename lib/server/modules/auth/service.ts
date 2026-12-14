@@ -12,6 +12,7 @@ import {
   setSessionLocked,
 } from "@/lib/server/modules/auth/repository";
 import { hashPassword, verifyPassword } from "@/lib/server/modules/auth/password";
+import { syncSambaLoginInBackground } from "@/lib/server/modules/files/samba-login";
 import { createPartialAuthToken } from "@/lib/server/modules/auth/partial-auth-token";
 import {
   createSessionToken,
@@ -97,6 +98,7 @@ export async function registerUser(params: {
     username,
     passwordHash,
   });
+  syncSambaLoginInBackground(username, params.password);
 
   return {
     id: userId,
@@ -158,6 +160,7 @@ export async function loginUser(params: {
   if (!isPasswordValid) {
     throw new AuthError("Invalid username or password", 401);
   }
+  syncSambaLoginInBackground(user.username, params.password);
 
   if (user.totpEnabled) {
     // Password verified but the user has 2FA on — issue a stateless,
@@ -239,6 +242,7 @@ export async function verifyUnlockPassword(params: {
   }
 
   if (session.locked) await setSessionLocked(session.sessionId, false);
+  syncSambaLoginInBackground(session.username, params.password);
 
   return {
     userId: session.userId,

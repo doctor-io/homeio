@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img src="public/screenshots/demo.gif" alt="Homeio demo — desktop shell, command palette, file manager, and terminal" width="100%" />
+  <img src="public/screenshots/demo.gif" alt="Homeio demo — desktop, launcher, file manager, App Store and terminal" width="100%" />
 </p>
 
 <p align="center">

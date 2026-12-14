@@ -1,10 +1,12 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import * as sharing from "@/lib/server/platform/sharing";
+import * as systemd from "@/lib/server/platform/systemd";
+import { letShareLoginsWrite } from "@/lib/server/modules/files/samba-login";
 import { isCommandMissing } from "@/lib/server/platform/process";
 import {
   deleteLocalShareFromDb,
@@ -99,8 +101,10 @@ async function isMountPoint(absolutePath: string) {
 
 async function isUsersharePresent(shareName: string) {
   try {
-    await sharing.netUsershare(["info", shareName]);
-    return true;
+    // Samba 4.17 (Debian 12) exits 0 for a missing share too, with no output:
+    // trusting the exit code skipped every `usershare add`.
+    const { stdout } = await sharing.netUsershare(["info", shareName]);
+    return stdout.trim().startsWith("[");
   } catch {
     return false;
   }
@@ -179,7 +183,9 @@ function isPathCleanupNotRequiredError(error: unknown) {
 type ConstraintConflict = "share_name" | "source_path" | "shared_path" | null;
 
 function getUniqueConflict(error: unknown): ConstraintConflict {
-  const maybe = error as {
+  // Drizzle wraps the driver's error in a DrizzleQueryError: the Postgres code is on its cause.
+  const raw = error as { code?: unknown; cause?: unknown } | null;
+  const maybe = (raw && raw.code === undefined && raw.cause ? raw.cause : error) as {
     code?: unknown;
     constraint?: unknown;
     detail?: unknown;
@@ -390,6 +396,68 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
   if (!mounted) {
     await sharing.bindMount(sourceAbsolutePath, exportAbsolutePath);
   }
+  // A share that is read-only over SMB still beats no share: log and go on.
+  await letShareLoginsWrite(sourceAbsolutePath).catch((error) => {
+    console.error(`[files] Shared folder stays read-only over SMB: ${error instanceof Error ? error.message : error}`);
+  });
+}
+
+const SMB_CONF = "/etc/samba/smb.conf";
+const SMB_MASKS_MARK = "# Homeio: what one share login creates, the others can change";
+const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks for the Homeio login";
+
+/**
+ * The [global] settings Homeio owns in smb.conf, added to the file as it is.
+ * Done here rather than in install.sh so existing servers get them without a
+ * reinstall. Each has its own marker, so a server that has the first gets the
+ * second on its own.
+ *
+ * - Masks: Samba creates files 0744 and folders 0755 by default, which caps the
+ *   homeio-share ACL at read: a folder made from one PC could not be changed
+ *   from another.
+ * - map to guest = Never: Debian's "bad user" turns an unknown name into a
+ *   guest. Windows tries its own account first, Samba accepts it as a guest,
+ *   Windows 11 then blocks the insecure guest logon and never asks for the
+ *   Homeio login. Refused, it asks. Anonymous guests still get read access.
+ */
+export function withHomeioSambaGlobals(conf: string) {
+  let next = conf;
+  if (!next.includes(SMB_MASKS_MARK)) {
+    next = next.replace(
+      /^\[global\][ \t]*$/m,
+      (line) => `${line}\n   ${SMB_MASKS_MARK}\n   create mask = 0775\n   directory mask = 0775`,
+    );
+  }
+  if (!next.includes(SMB_GUEST_MARK) && /^\[global\][ \t]*$/m.test(next)) {
+    // Debian's line comes later in [global] and the last value wins: drop it rather than add a second one.
+    next = next
+      .replace(/^[ \t]*map[ \t]*to[ \t]*guest[ \t]*=.*(\r?\n)?/gim, "")
+      .replace(/^\[global\][ \t]*$/m, (line) => `${line}\n   ${SMB_GUEST_MARK}\n   map to guest = Never`);
+  }
+  return next;
+}
+
+async function ensureSambaGlobals() {
+  const conf = await readFile(SMB_CONF, "utf8").catch(() => null);
+  if (conf === null) return false;
+  const next = withHomeioSambaGlobals(conf);
+  if (next === conf) return false;
+  await writeFile(SMB_CONF, next);
+  return true;
+}
+
+/**
+ * install.sh disables smbd so Samba only runs once something is shared; this
+ * is where it gets turned on. Without it, every share stopped answering on 445
+ * at the first reboot.
+ */
+async function ensureSambaRunning() {
+  if (!(await systemd.isAvailable())) return; // Docker: no systemd here
+  const globalsChanged = await ensureSambaGlobals();
+  await systemd.enable("smbd", { now: true });
+  if (globalsChanged) await systemd.restart("smbd");
+  // wsdd2 only lists the server under Network in Windows; sharing works without it.
+  await systemd.enable("wsdd2", { now: true }).catch(() => undefined);
 }
 
 async function ensureUsershareExported(shareName: string, exportAbsolutePath: string) {
@@ -574,9 +642,13 @@ async function reserveLocalShare(
   preferredName: string,
 ) {
   const baseName = sanitizeShareName(preferredName, "shared-folder");
+  // SMB share names ignore case, the database index does not: "documents" next
+  // to "Documents" was the same share to Samba, and unsharing it removed both.
+  const taken = new Set((await listLocalSharesFromDb()).map((share) => share.shareName.toLowerCase()));
 
   for (let attempt = 0; attempt < 500; attempt += 1) {
     const candidateName = withSuffix(baseName, attempt);
+    if (taken.has(candidateName.toLowerCase())) continue;
     const candidatePath = path.posix.join("Shared", candidateName);
     try {
       return await insertLocalShareInDb({
@@ -653,6 +725,26 @@ export async function listLocalFolderShares(): Promise<LocalFolderShareStatus[]>
   );
 }
 
+/**
+ * After a reboot the bind mounts behind the shares are gone and smbd is off:
+ * put both back. One share failing (its drive unplugged) leaves the others.
+ */
+export async function restoreLocalFolderShares() {
+  const records = await listLocalSharesFromDb();
+  if (records.length === 0) return;
+  await ensureSambaRunning();
+  for (const record of records) {
+    try {
+      const source = await resolveSourcePath(record.sourcePath);
+      const exportTarget = await resolveExportPath(record.sharedPath);
+      await ensureShareMounted(source.absolutePath, exportTarget.absolutePath);
+      await ensureUsershareExported(record.shareName, exportTarget.absolutePath);
+    } catch (error) {
+      console.error(`[files] Could not restore the share ${record.shareName}:`, error);
+    }
+  }
+}
+
 export async function addLocalFolderShare(
   input: CreateLocalFolderShareRequest,
 ): Promise<LocalFolderShareStatus> {
@@ -682,6 +774,7 @@ export async function addLocalFolderShare(
       try {
         const exportTarget = await resolveExportPath(reserved.sharedPath);
         await ensureShareMounted(source.absolutePath, exportTarget.absolutePath);
+        await ensureSambaRunning();
         await ensureUsershareExported(
           reserved.shareName,
           exportTarget.absolutePath,

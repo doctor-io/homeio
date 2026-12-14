@@ -41,6 +41,7 @@ import {
 } from "@/modules/settings/components/settings-model";
 import { cn } from "@/lib/utils";
 import { WakeDialog } from "@/modules/settings/components/sections/wake-dialog";
+import { requestSessionAction } from "@/lib/desktop/session-events";
 import { useState } from "react";
 
 type Confirm = "restart" | "reboot" | "shutdown" | "reset";
@@ -199,6 +200,14 @@ export function PowerSection({ backend, isDemoMode }: { backend: SettingsBackend
         <Notice tone="info">Homeio can’t restart or switch off this machine: that needs Homeio installed directly on a Linux server.</Notice>
       ) : null}
       <CardGrid>
+        <Card title="This browser" wide>
+          <Row icon="secret-key" label="Lock the screen" hint="Apps keep running. Ctrl or ⌘ L does it too">
+            <RowButton onClick={() => requestSessionAction("lock")}>Lock</RowButton>
+          </Row>
+          <Row icon="users" label="Sign out" hint="Other devices sign out from Account and access › Signed-in devices">
+            <RowButton onClick={() => requestSessionAction("sign-out")}>Sign out</RowButton>
+          </Row>
+        </Card>
         <Card title="Now" wide>
           <Tiles>
             <Tile icon="homeio-box" title="Restart Homeio" sub="Apps keep running" disabled={!power.restart.available || pending || isDemoMode} onClick={() => setConfirm("restart")} />

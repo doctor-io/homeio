@@ -11,6 +11,7 @@ import { parse } from "node:url";
 import { serverEnv } from "@/lib/server/env";
 import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
 import { authenticateSession } from "@/lib/server/modules/auth/service";
+import { resolveTerminalTarget, runuserPath, type TerminalTarget } from "@/lib/server/modules/terminal/account";
 import { markInteractiveTerminalAvailable } from "@/lib/server/modules/terminal/availability";
 import { closeUpgradeSocket, isSameOriginUpgrade, parseCookies } from "@/lib/server/http/upgrade-auth";
 
@@ -65,6 +66,7 @@ type AuthenticatedSession = {
 
 type TerminalUpgradeRequest = IncomingMessage & {
   terminalSession?: AuthenticatedSession | null;
+  terminalTarget?: TerminalTarget;
 };
 
 /** Docker's own rule for container names; also keeps `-flags` out of `docker exec`. */
@@ -210,10 +212,23 @@ export function initializeWebSocketServer(server: Server): void {
     let rows = 24;
     const authSession = request.terminalSession ?? null;
 
-    const shell = resolveLoginShell();
-    const shellArgs = os.platform() === "win32" ? [] : ["-l"];
-    const ptyEnv = buildPtyEnv(shell);
-    const cwd = existsSync(ptyEnv.HOME) ? ptyEnv.HOME : "/";
+    // Settings › Advanced › Terminal account: another account's login shell
+    // goes through runuser, which sets that account's HOME, USER and PATH itself.
+    const target = request.terminalTarget ?? { kind: "service" };
+    const account = target.kind === "account" ? target.account : null;
+    const shell = account ? account.shell : resolveLoginShell();
+    const spawnFile = account ? runuserPath() : shell;
+    const shellArgs = account ? ["-l", account.name] : os.platform() === "win32" ? [] : ["-l"];
+    const ptyEnv = account
+      ? { ...buildPtyEnv(shell), HOME: account.home, USER: account.name, LOGNAME: account.name }
+      : buildPtyEnv(shell);
+    const cwd = ptyEnv.HOME && existsSync(ptyEnv.HOME) ? ptyEnv.HOME : "/";
+
+    if (target.kind === "missing") {
+      // Never fall back to root: the person chose not to have it.
+      sendWsErrorAndClose(ws, 4404, "account_missing", `The account ${target.name} is gone. Pick another in Settings › Advanced`);
+      return;
+    }
 
     if (serverEnv.TERMINAL_WS_REQUIRE_AUTH && !authSession) {
       sendWsErrorAndClose(ws, 4401, "unauthorized", "Unauthorized");
@@ -313,7 +328,7 @@ export function initializeWebSocketServer(server: Server): void {
     // Create PTY for host shell
     const createHostPty = (): void => {
       try {
-        const nextPty = pty.spawn(shell, shellArgs, {
+        const nextPty = pty.spawn(spawnFile, shellArgs, {
           name: "xterm-256color",
           cols,
           rows,
@@ -483,6 +498,7 @@ export function initializeWebSocketServer(server: Server): void {
 
       const terminalRequest = request as TerminalUpgradeRequest;
       terminalRequest.terminalSession = terminalSession;
+      terminalRequest.terminalTarget = await resolveTerminalTarget();
 
       wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
         wss.emit("connection", ws, terminalRequest);

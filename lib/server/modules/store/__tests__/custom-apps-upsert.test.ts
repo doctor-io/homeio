@@ -142,3 +142,31 @@ describe("upsertCustomStoreTemplate provenance", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("upsertCustomStoreTemplate icon", () => {
+  const ICON = "https://cdn.jsdelivr.net/gh/selfhst/icons/png/node-red.png";
+
+  it.each([
+    ["map", `    labels:\n      icon: ${ICON}\n`],
+    ["list", `    labels:\n      - icon=${ICON}\n`],
+  ])("takes the icon from a plain service label (%s form)", async (_form, labels) => {
+    mockInsert();
+    const template = await upsertCustomStoreTemplate({
+      name: "Test App",
+      sourceType: "docker-compose",
+      sourceText: `services:\n  web:\n    image: nginx:latest\n${labels}`,
+    });
+    expect(template.logoUrl).toBe(ICON);
+  });
+
+  it("prefers the icon typed in the form over the label", async () => {
+    mockInsert();
+    const template = await upsertCustomStoreTemplate({
+      name: "Test App",
+      sourceType: "docker-compose",
+      sourceText: `services:\n  web:\n    image: nginx:latest\n    labels:\n      icon: ${ICON}\n`,
+      iconUrl: "https://example.com/mine.png",
+    });
+    expect(template.logoUrl).toBe("https://example.com/mine.png");
+  });
+});

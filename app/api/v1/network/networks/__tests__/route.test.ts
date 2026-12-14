@@ -33,7 +33,7 @@ describe("GET /api/v1/network/networks", () => {
       source: "helper",
     });
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/v1/network/networks"));
     const json = (await response.json()) as { meta: { count: number } };
 
     expect(response.status).toBe(200);

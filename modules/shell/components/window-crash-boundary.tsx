@@ -23,17 +23,17 @@ type State = { error: Error | null; attempt: number };
  * the rest of the desktop keeps running and the window offers a reload.
  */
 export class WindowCrashBoundary extends Component<Props, State> {
-  state: State = { error: null, attempt: 0 };
+  override state: State = { error: null, attempt: 0 };
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 
-  componentDidCatch(error: unknown) {
+  override componentDidCatch(error: unknown) {
     console.error(`[window] ${this.props.title} crashed`, error);
   }
 
-  render() {
+  override render() {
     const { error, attempt } = this.state;
     // A new key on reload remounts the window's content from scratch.
     if (!error) return <Fragment key={attempt}>{this.props.children}</Fragment>;

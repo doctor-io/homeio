@@ -67,7 +67,8 @@ export function headerCount(view: {
 }
 
 /** What an empty grid says, and how to fill it. */
-export function emptyState(view: { searching: boolean; inAlbum: boolean; section: Section }): { title: string; hint: string } {
+export function emptyState(view: { searching: boolean; inAlbum: boolean; section: Section; scanning?: boolean }): { title: string; hint: string } {
+  if (view.scanning && !view.searching && !view.inAlbum) return { title: "Looking for your photos", hint: "They show here as they are read." };
   if (view.searching) return { title: "Nothing found", hint: "Try other words, a place or a person’s name. Searching by what is in a photo needs Faces and search, in People." };
   if (view.inAlbum) return { title: "This album is empty", hint: "Open a photo and add it here from “In albums”." };
   if (view.section === "timeline") return { title: "No photos yet", hint: "Turn on Camera backup in the Homeio app, import them from a USB drive, or upload them here." };

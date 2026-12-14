@@ -10,17 +10,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExportDialog, ImportDialog } from "@/modules/settings/components/sections/export-dialog";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 import { LocalHttpsDialog } from "@/modules/settings/components/sections/network-dialogs";
+import { TerminalAccountDialog } from "@/modules/settings/components/sections/terminal-account-dialog";
+import type { TerminalAccountState } from "@/lib/shared/contracts/terminal";
 import { useNetworkOverview } from "@/modules/system/hooks/useNetworkOverview";
 import type { DomainsState } from "@/lib/shared/contracts/network";
 
 type SshAccess = { available: boolean; reason: string | null; tailnetOnly: boolean };
 const SSH_KEY = ["system", "ssh"] as const;
+const TERMINAL_KEY = ["settings", "terminal"] as const;
 
 const RECENT_LINES = 6;
 
 export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => void }) {
   const [logsOpen, setLogsOpen] = useState(false);
-  const [dialog, setDialog] = useState<"export" | "import" | "https" | null>(null);
+  const [dialog, setDialog] = useState<"export" | "import" | "https" | "terminal" | null>(null);
   const domains = useQuery({ queryKey: ["network", "domains"], queryFn: () => apiJson<DomainsState>("/api/v1/network/domains") });
   const local = domains.data?.domains.find((entry) => entry.target === "lan");
   const network = useNetworkOverview(dialog === "https");
@@ -31,6 +34,7 @@ export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => voi
     mutationFn: (tailnetOnly: boolean) => apiJson<SshAccess>("/api/v1/system/ssh", { method: "PUT", body: { tailnetOnly } }),
     onSuccess: (data) => queryClient.setQueryData(SSH_KEY, data),
   });
+  const terminal = useQuery({ queryKey: TERMINAL_KEY, queryFn: () => apiJson<TerminalAccountState>("/api/v1/settings/terminal") });
   const recent = useLogs("homeio", false);
   const telemetry = useTelemetrySettings();
   const statsOn = telemetry.settings?.enabled ?? false;
@@ -95,10 +99,34 @@ export function AdvancedSection({ onOpenTerminal }: { onOpenTerminal?: () => voi
           >
             <RowButton onClick={() => setDialog("https")}>{local ? "Manage" : "Set up"}</RowButton>
           </Row>
+          <Row
+            icon="terminal-tool"
+            label="Terminal account"
+            hint={
+              !terminal.data
+                ? "The account the Terminal signs in as"
+                : !terminal.data.available
+                  ? (terminal.data.reason ?? "Not available here")
+                  : terminal.data.accounts.find((entry) => entry.name === terminal.data.account)?.root
+                    ? `Signs in as ${terminal.data.account}, with full control of the server`
+                    : `Signs in as ${terminal.data.account}, who uses sudo for root`
+            }
+          >
+            <RowButton disabled={!terminal.data?.available} onClick={() => setDialog("terminal")}>
+              Change
+            </RowButton>
+          </Row>
         </Card>
       </CardGrid>
       {dialog === "export" ? <ExportDialog onOpenChange={(open) => !open && setDialog(null)} /> : null}
       {dialog === "import" ? <ImportDialog onOpenChange={(open) => !open && setDialog(null)} /> : null}
+      {dialog === "terminal" && terminal.data ? (
+        <TerminalAccountDialog
+          state={terminal.data}
+          onOpenChange={(open) => !open && setDialog(null)}
+          onSaved={(next) => queryClient.setQueryData(TERMINAL_KEY, next)}
+        />
+      ) : null}
       {dialog === "https" ? <LocalHttpsDialog address={lanIp} onOpenChange={(open) => !open && setDialog(null)} /> : null}
       <Dialog open={logsOpen} onOpenChange={setLogsOpen}>
         <DialogContent className="sm:max-w-[860px]">

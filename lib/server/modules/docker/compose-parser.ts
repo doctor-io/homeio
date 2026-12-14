@@ -190,41 +190,28 @@ export function extractPrimaryServiceWithName(
   parsed: ParsedComposeFile,
   appId?: string,
 ): PrimaryComposeService | null {
-  const serviceNames = Object.keys(parsed.services);
-
-  if (serviceNames.length === 0) {
-    return null;
-  }
+  const services = Object.entries(parsed.services);
 
   // First prefer an exact service-name match.
   if (appId) {
     const normalizedAppId = appId.toLowerCase().trim();
-    const exactMatch = serviceNames.find((name) => name.toLowerCase() === normalizedAppId);
+    const exactMatch = services.find(([name]) => name.toLowerCase() === normalizedAppId);
     if (exactMatch) {
-      return {
-        name: exactMatch,
-        service: parsed.services[exactMatch],
-      };
+      const [name, service] = exactMatch;
+      return { name, service };
     }
   }
 
-  const rankedServices = serviceNames
-    .map((name, index) => ({
+  const [best] = services
+    .map(([name, service], index) => ({
       name,
+      service,
       index,
-      score: scorePrimaryServiceCandidate({
-        name,
-        service: parsed.services[name],
-        appId,
-      }),
+      score: scorePrimaryServiceCandidate({ name, service, appId }),
     }))
     .sort((a, b) => b.score - a.score || a.index - b.index);
 
-  const fallbackName = rankedServices[0]?.name ?? serviceNames[0];
-  return {
-    name: fallbackName,
-    service: parsed.services[fallbackName],
-  };
+  return best ? { name: best.name, service: best.service } : null;
 }
 
 export function extractPrimaryService(

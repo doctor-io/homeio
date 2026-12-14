@@ -1,21 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("server logger", () => {
-  const originalNodeEnv = process.env.NODE_ENV;
 
   beforeEach(() => {
     vi.resetModules();
   });
 
   afterEach(() => {
-    process.env.NODE_ENV = originalNodeEnv;
     vi.unstubAllEnvs();
   });
 
   it("writes structured logs to console and file", async () => {
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("NODE_ENV", "development");
 
-    const appendFile = vi.fn(async () => undefined);
+    const appendFile = vi.fn(async (_path: string, _data: string) => undefined);
     const mkdir = vi.fn(async () => undefined);
     const stat = vi.fn(async () => ({ size: 0 }));
     const rename = vi.fn(async () => undefined);

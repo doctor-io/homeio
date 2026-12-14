@@ -60,8 +60,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # `apk upgrade` comes first because the node:22-alpine tag is rebuilt less often
 # than Alpine ships security fixes: a freshly pulled base still carries the
 # openssl libraries at the version that was current when the tag was built.
+# The docker-cli floor (CVE-2024-7594) also changes this line, so CI's layer cache cannot serve an older one.
 RUN apk upgrade --no-cache && \
-    apk add --no-cache git zip unzip docker-cli docker-cli-compose lsblk && \
+    apk add --no-cache git zip unzip 'docker-cli>=29.10.2-r0' docker-cli-compose lsblk && \
     mkdir -p /DATA
 
 # Nothing here runs npm: the entrypoint execs node directly, and the one feature

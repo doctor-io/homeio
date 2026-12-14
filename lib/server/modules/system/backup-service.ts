@@ -124,7 +124,7 @@ function validateBackupSettings(input: SystemBackupSettings) {
     throw new Error("Backup time must use HH:MM format");
   }
 
-  const [hour, minute] = input.time.split(":").map(Number);
+  const [hour = Number.NaN, minute = Number.NaN] = input.time.split(":").map(Number);
   if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
     throw new Error("Backup time must use a valid 24-hour clock value");
   }

@@ -75,6 +75,8 @@ describe("apps service", () => {
     extractPrimaryServiceMock.mockReset();
     runtimeInfoMock.mockResolvedValue({
       status: "running",
+      lifecycleStatus: "running",
+      condition: { condition: "running", exitCode: null },
       containerNames: ["nextcloud-app-1"],
       primaryContainerName: "nextcloud-app-1",
     });
@@ -270,6 +272,8 @@ describe("apps service", () => {
 
     runtimeInfoMock.mockResolvedValueOnce({
       status: "running",
+      lifecycleStatus: "running",
+      condition: { condition: "running", exitCode: null },
       containerNames: ["grafana"],
       primaryContainerName: "grafana",
     });

@@ -127,12 +127,9 @@ export function hotp(
   const counterBuf = Buffer.alloc(8);
   counterBuf.writeBigUInt64BE(BigInt(counter));
   const digest = createHmac("sha1", secret).update(counterBuf).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  const binary =
-    ((digest[offset] & 0x7f) << 24) |
-    ((digest[offset + 1] & 0xff) << 16) |
-    ((digest[offset + 2] & 0xff) << 8) |
-    (digest[offset + 3] & 0xff);
+  // RFC 4226 dynamic truncation: 31 bits read at the offset the last nibble gives.
+  const offset = digest.readUInt8(digest.length - 1) & 0x0f;
+  const binary = digest.readUInt32BE(offset) & 0x7fffffff;
   const modulus = 10 ** digits;
   return (binary % modulus).toString().padStart(digits, "0");
 }

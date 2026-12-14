@@ -36,6 +36,7 @@ import type { FileEntry } from "@/modules/files/components/file-manager-presente
 import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
 import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, TransferDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
 import type { Selection } from "@/modules/files/lib/selection";
+import { filesFromDrop } from "@/modules/files/lib/upload-paths";
 
 type FileManagerViewProps = {
   rootRef: RefObject<HTMLDivElement | null>;
@@ -112,6 +113,8 @@ type FileManagerViewProps = {
   onSelectAll: () => void;
   /** The selection as entries, in display order. */
   selectedEntries: FileEntry[];
+  /** True once a tile's check was pressed: plain clicks select without the bar. */
+  showSelectionBar: boolean;
   onPositionBackgroundContextMenu: (event: MouseEvent) => void;
   onPositionEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
   hasUnsavedChanges: boolean;
@@ -204,6 +207,7 @@ export function FileManagerView({
   onMarqueeChange,
   onSelectAll,
   selectedEntries,
+  showSelectionBar,
   confirmDeleteForever,
   onPositionBackgroundContextMenu,
   onPositionEntryContextMenu,
@@ -441,7 +445,7 @@ export function FileManagerView({
             event.preventDefault();
             dispatch({ type: "SET_DRAG_OVER", value: false });
             if (isTrashView || isStarredView) return;
-            startUpload(Array.from(event.dataTransfer.files));
+            void filesFromDrop(event.dataTransfer).then(startUpload, () => toast.error("Couldn’t read the dropped folder."));
           }}
           onEntryClick={onEntryClick}
           onEntryContextMenu={onPositionEntryContextMenu}
@@ -482,7 +486,7 @@ export function FileManagerView({
           </div>
         ) : null}
         {/* A right-click selects its item, Finder-style; the menu is the toolbar then, not both. */}
-        {selectedEntries.length > 0 && !openFile && !showContextMenu ? (
+        {showSelectionBar && selectedEntries.length > 0 && !openFile && !showContextMenu ? (
           <SelectionBar
             entries={selectedEntries}
             isTrashView={isTrashView}

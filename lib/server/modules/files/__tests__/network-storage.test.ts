@@ -154,10 +154,10 @@ describe("network storage service", () => {
         username: "user",
         password: "secret",
       }),
-    ).rejects.toMatchObject<Partial<NetworkStorageError>>({
+    ).rejects.toMatchObject({
       code: "share_exists",
       statusCode: 409,
-    });
+    } satisfies Partial<NetworkStorageError>);
   });
 
   it("parses discovered SMB servers", async () => {
@@ -363,10 +363,10 @@ describe("network storage service", () => {
         username: "user",
         password: "secret",
       }),
-    ).rejects.toMatchObject<Partial<NetworkStorageError>>({
+    ).rejects.toMatchObject({
       code: "mount_failed",
       statusCode: 500,
-    });
+    } satisfies Partial<NetworkStorageError>);
 
     expect(deleteNetworkShareFromDb).toHaveBeenCalledWith("share-rollback");
   });

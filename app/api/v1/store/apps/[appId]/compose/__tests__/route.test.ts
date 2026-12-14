@@ -51,6 +51,9 @@ describe("GET /api/v1/store/apps/:appId/compose", () => {
       logoUrl: null,
       repositoryUrl: "https://github.com/IceWhaleTech/CasaOS-AppStore",
       stackFile: "Apps/Immich/docker-compose.yml",
+      sourceId: "official",
+      sourceName: "Official",
+      sourceKind: "official",
       composePath: "/tmp/CasaOS-AppStore/Apps/Immich/docker-compose.yml",
       env: [],
       screenshots: [],
@@ -132,6 +135,8 @@ describe("GET /api/v1/store/apps/:appId/compose", () => {
       composePath: "/DATA/AppData/home-assistant/docker-compose.yml",
       status: "installed",
       webUiPort: 8123,
+      webUiUrl: null,
+      tunnelSubdomain: null,
       env: {},
       displayName: null,
       iconUrl: null,
@@ -139,8 +144,6 @@ describe("GET /api/v1/store/apps/:appId/compose", () => {
       updatedAt: "2026-02-26T00:00:00.000Z",
       isUpToDate: true,
       lastUpdateCheck: null,
-      localDigest: null,
-      remoteDigest: null,
     });
     vi.mocked(resolveStoreStacksRoot).mockReturnValue("/DATA/AppData");
     vi.mocked(readFile)

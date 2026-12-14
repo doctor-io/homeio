@@ -15,6 +15,7 @@ import type {
   FileWriteRequest,
   FileWriteResponse,
 } from "@/lib/shared/contracts/files";
+import { uploadPathOf } from "@/modules/files/lib/upload-paths";
 
 export type { FilePasteCollision };
 
@@ -384,7 +385,7 @@ export async function uploadFilesToPath(payload: {
   formData.append("path", payload.destinationPath);
   if (payload.includeHidden) formData.append("includeHidden", "true");
   for (const file of payload.files) {
-    formData.append("file", file);
+    formData.append("file", file, uploadPathOf(file));
   }
 
   return new Promise<{ uploaded: { name: string; path: string; sizeBytes: number }[]; skipped: string[] }>(

@@ -334,9 +334,10 @@ type TileProps = {
   onOpenEntry: (entry: FileEntry) => void;
 };
 
-/** A press on a tile's check acts like Ctrl/Cmd-click: add or remove it. */
+/** A press on a tile's check acts like Ctrl/Cmd-click: add or remove it.
+ *  fromCheck tells the manager to bring up the selection bar. */
 function toggleEvent(event: MouseEvent) {
-  return { ctrlKey: true, metaKey: false, shiftKey: event.shiftKey } as unknown as MouseEvent;
+  return { ctrlKey: true, metaKey: false, shiftKey: event.shiftKey, fromCheck: true } as unknown as MouseEvent;
 }
 
 export function FileGrid({

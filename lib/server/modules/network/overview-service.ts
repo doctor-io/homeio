@@ -66,7 +66,8 @@ export function parseNameservers(resolvConf: string) {
   const servers: string[] = [];
   for (const line of resolvConf.split("\n")) {
     const match = /^\s*nameserver\s+(\S+)/.exec(line);
-    if (match && !servers.includes(match[1])) servers.push(match[1]);
+    const server = match?.[1];
+    if (server && !servers.includes(server)) servers.push(server);
   }
   return servers;
 }

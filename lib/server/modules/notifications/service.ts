@@ -50,6 +50,7 @@ export async function createNotification(input: {
       read: false,
     })
     .returning();
+  if (!row) throw new Error("Notification was not saved");
 
   const record = toRecord(row);
   emitNotification(record);

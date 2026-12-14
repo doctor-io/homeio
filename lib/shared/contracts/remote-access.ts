@@ -21,7 +21,12 @@ export type RemoteAccessStatus = {
   apps: RemoteAccessApp[];
   /** The homeio.me account this server is signed in to, null when it is not. */
   account: RemoteAccessAccount | null;
+  /** "1.99 € a month or 19 € a year", from the relay (Stripe), so a price change needs no release. */
+  price: string;
 };
+
+/** Shown when the relay cannot be asked. */
+export const REMOTE_ACCESS_PRICE_FALLBACK = "1.99 € a month or 19 € a year";
 
 /** A homeio.me account, as the relay describes it. Dates are unix ms. */
 export type RemoteAccessAccount = {

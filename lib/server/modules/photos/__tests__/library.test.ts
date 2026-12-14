@@ -10,7 +10,7 @@ vi.mock("@/lib/server/modules/files/path-resolver", () => ({}));
 vi.mock("@/lib/server/storage/data-root", () => ({ resolveStoreStacksRoot: () => "/tmp" }));
 vi.mock("@/lib/server/logging/logger", () => ({ logServerAction: vi.fn() }));
 
-import { gpsToDecimal, readMetadata } from "@/lib/server/modules/photos/library";
+import { gpsToDecimal, iso6709, readMetadata } from "@/lib/server/modules/photos/library";
 
 describe("photo library", () => {
   it("turns EXIF GPS into signed degrees", () => {
@@ -18,6 +18,13 @@ describe("photo library", () => {
     expect(gpsToDecimal([9, 29, 6], "E")).toBeCloseTo(9.485, 3);
     expect(gpsToDecimal([33, 52, 0], "S")).toBeCloseTo(-33.867, 3);
     expect(gpsToDecimal("nope", "N")).toBeNull();
+  });
+
+  it("reads a video's ISO 6709 place", () => {
+    expect(iso6709("+48.6124+002.2667/")).toEqual({ lat: 48.6124, lon: 2.2667 });
+    expect(iso6709("-33.8670+151.2070+012.000/")).toEqual({ lat: -33.867, lon: 151.207 });
+    expect(iso6709("+91.0+002.0/")).toBeNull();
+    expect(iso6709(undefined)).toBeNull();
   });
 
   it("reads the date, place, camera and turned size from a real JPEG", async () => {

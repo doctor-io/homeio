@@ -7,7 +7,7 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Copy, ExternalLink } from "@/components/icons/platform-icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import type { RemoteAccessAccount, RemoteAccessNameCheck, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 import { Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
 
@@ -80,6 +80,7 @@ export function RemoteAccessDialog({
 }) {
   const queryClient = useQueryClient();
   const status = useRemoteAccess(true);
+  const price = status.data?.price ?? REMOTE_ACCESS_PRICE_FALLBACK;
   const [name, setName] = useState("");
   const [check, setCheck] = useState<RemoteAccessNameCheck | null>(null);
   const [full, setFull] = useState(false);
@@ -191,7 +192,7 @@ export function RemoteAccessDialog({
               ))}
             </ul>
             <span className="text-[13px] font-semibold text-fg-2">
-              After the trial, 4.99 € a month or 39 € a year. No card until then. By continuing you accept the homeio.me{" "}
+              After the trial, {price}. No card until then. By continuing you accept the homeio.me{" "}
               <a href="https://homeio.me/terms" target="_blank" rel="noreferrer" className="text-link hover:underline">terms</a> and{" "}
               <a href="https://homeio.me/privacy" target="_blank" rel="noreferrer" className="text-link hover:underline">privacy policy</a>.
             </span>
@@ -327,7 +328,7 @@ export function RemoteAccessDialog({
             {enable.error && !full ? <Notice tone="bad">{errorText(enable.error)}</Notice> : null}
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="grow text-[13px] font-semibold text-fg-2">
-                {account ? `Signed in to homeio.me as ${account.email}.` : "Needs a homeio.me account: free for 30 days, then 4.99 € a month or 39 € a year."}
+                {account ? `Signed in to homeio.me as ${account.email}.` : `Needs a homeio.me account: free for 30 days, then ${price}.`}
               </span>
               <button type="button" className={SECONDARY_BUTTON} onClick={close}>Cancel</button>
               <button type="button" className={PRIMARY_BUTTON} disabled={!nameOk || enable.isPending} onClick={() => enable.mutate()}>
@@ -375,7 +376,7 @@ export function RemoteAccessDialog({
               <div className="flex items-center gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
                 <span className="flex grow flex-col gap-0.5">
                   <span className="text-[15px] font-extrabold">Your free trial ends on {dateOf(account.accessUntil)}</span>
-                  <span className="text-fg-2">Then 4.99 € a month or 39 € a year. Homeio stays free and open source: Premium pays for the relay.</span>
+                  <span className="text-fg-2">Then {price}. Homeio stays free and open source: Premium pays for the relay.</span>
                 </span>
                 <a className={cn(PRIMARY_BUTTON, "inline-flex h-10 items-center self-center")} href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">Choose a plan</a>
               </div>
@@ -511,7 +512,7 @@ export function RemoteAccessDialog({
             </ul>
             <div className="flex gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
               <span className="flex flex-col gap-0.5">
-                <span className="text-[15px] font-extrabold">4.99 € a month or 39 € a year</span>
+                <span className="text-[15px] font-extrabold first-letter:uppercase">{price}</span>
                 <span className="text-fg-2">Homeio is free and open source. Premium pays for the relay and keeps the project going.</span>
               </span>
             </div>

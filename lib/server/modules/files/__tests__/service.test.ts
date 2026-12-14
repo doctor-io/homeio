@@ -460,3 +460,72 @@ describe("uploading to a destination that is refused (D-15)", () => {
     ).rejects.toBeInstanceOf(FileServiceError);
   });
 });
+
+describe("uploading a folder", () => {
+  beforeEach(async () => {
+    mockDataRoot = await mkdtemp(path.join(os.tmpdir(), "home-server-upload-folder-"));
+  });
+
+  afterEach(async () => {
+    if (mockDataRoot) await rm(mockDataRoot, { recursive: true, force: true });
+  });
+
+  const file = (name: string, text = name) => ({
+    name,
+    size: text.length,
+    stream: () => new Blob([text]).stream(),
+  });
+
+  it("recreates the folder's subfolders, sharing the folders its files have in common", async () => {
+    const result = await uploadFiles({
+      destinationPath: "",
+      files: [file("photos/2024/a.jpg"), file("photos/2024/b.jpg"), file("photos/readme.txt")],
+    });
+
+    expect(result.skipped).toEqual([]);
+    expect(result.uploaded.map((entry) => entry.path).sort()).toEqual([
+      "photos/2024/a.jpg",
+      "photos/2024/b.jpg",
+      "photos/readme.txt",
+    ]);
+    expect(await readFile(path.join(mockDataRoot, "photos/2024/b.jpg"), "utf8")).toBe("photos/2024/b.jpg");
+  });
+
+  it("keeps the first of two files with the same name sent at once, and skips the second", async () => {
+    const result = await uploadFiles({ destinationPath: "", files: [file("dup.txt", "one"), file("dup.txt", "two")] });
+
+    expect(result.uploaded).toHaveLength(1);
+    expect(result.skipped).toEqual(["dup.txt"]);
+    expect(["one", "two"]).toContain(await readFile(path.join(mockDataRoot, "dup.txt"), "utf8"));
+  });
+
+  it("skips a path that climbs out, or holds an empty or hidden folder", async () => {
+    const result = await uploadFiles({
+      destinationPath: "",
+      files: [file("../escape.txt"), file("a/../../escape.txt"), file("a//b.txt"), file(".git/config")],
+    });
+
+    expect(result.uploaded).toEqual([]);
+    expect(result.skipped).toHaveLength(4);
+    await expect(lstat(path.join(mockDataRoot, "a"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(path.join(mockDataRoot, ".git"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("refuses to write through a symlinked folder", async () => {
+    const outside = await mkdtemp(path.join(os.tmpdir(), "home-server-outside-"));
+    await symlink(outside, path.join(mockDataRoot, "photos"));
+    try {
+      const result = await uploadFiles({ destinationPath: "", files: [file("photos/a.jpg")] });
+      expect(result.skipped).toEqual(["photos/a.jpg"]);
+      await expect(lstat(path.join(outside, "a.jpg"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("skips a file whose folder is already taken by a file", async () => {
+    await writeFile(path.join(mockDataRoot, "photos"), "not a folder", "utf8");
+    const result = await uploadFiles({ destinationPath: "", files: [file("photos/a.jpg")] });
+    expect(result.skipped).toEqual(["photos/a.jpg"]);
+  });
+});

@@ -33,7 +33,9 @@ function streamingUpload(req: NextRequest): Promise<FileUploadResponse> {
 
     let bb: ReturnType<typeof busboy>;
     try {
-      bb = busboy({ headers: { "content-type": contentType } });
+      // preservePath: a folder upload names each file by its path inside the folder; uploadFiles checks every segment.
+      // defParamCharset: browsers send file names as raw UTF-8; busboy's latin1 default turned "é" into "Ã©".
+      bb = busboy({ headers: { "content-type": contentType }, preservePath: true, defParamCharset: "utf8" });
     } catch (err) {
       reject(new Error(`Invalid multipart request: ${String(err)}`));
       return;
