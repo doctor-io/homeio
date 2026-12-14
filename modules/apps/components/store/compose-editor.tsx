@@ -16,7 +16,8 @@ const CODE = "m-0 py-3.5 pr-4 pl-[46px] font-mono text-[13px] leading-[1.75] whi
 /**
  * The docker-compose.yml card from the canvas: a plain textarea over a
  * coloured copy of the same text, so typing stays native and the YAML still
- * reads in colour, with line numbers in the gutter.
+ * reads in colour, with line numbers in the gutter. Its bottom-right corner
+ * drags it taller or shorter.
  */
 export function ComposeEditor({
   value,
@@ -34,7 +35,7 @@ export function ComposeEditor({
   return (
     <section
       aria-label="docker-compose.yml"
-      className="flex min-h-[260px] min-w-0 flex-col overflow-hidden rounded-[22px] bg-surface shadow-[var(--shadow-hairline)]"
+      className="flex min-h-[260px] min-w-0 resize-y flex-col overflow-hidden rounded-[22px] bg-surface shadow-[var(--shadow-hairline)]"
     >
       <div className="flex h-[46px] shrink-0 items-center gap-2.5 border-b border-line pr-3.5 pl-[18px]">
         <span className="flex-1 truncate font-mono text-[13px] font-medium">docker-compose.yml</span>
