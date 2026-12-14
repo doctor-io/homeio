@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { serverEnv } from "@/lib/server/env";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import {
   RemoteAccessError,
@@ -26,7 +27,11 @@ async function handle(request: Request, action: string, run: () => Promise<unkno
   }
 }
 
-export const GET = (request: Request) => handle(request, "get", getRemoteAccessStatus);
+export const GET = (request: Request) =>
+  handle(request, "get", () => {
+    if (serverEnv.DEMO_MODE) throw new RemoteAccessError("Remote access is not available in demo mode.", 404, "demo");
+    return getRemoteAccessStatus();
+  });
 
 /** Turn on with {name}. */
 export const POST = (request: Request) =>

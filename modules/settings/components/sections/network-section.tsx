@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TailscaleDialog, TunnelDialog } from "@/modules/settings/components/sections/network-dialogs";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { RemoteAccessDialog, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
 import { useNetworkOverview } from "@/modules/system/hooks/useNetworkOverview";
@@ -48,6 +49,7 @@ export function NetworkSection({
   const [service, setService] = useState<"tailscale" | "tunnel" | null>(null);
   const [addressDialog, setAddressDialog] = useState<"fixed" | "auto" | null>(null);
   const remote = useRemoteAccess().data;
+  const isDemoMode = useCurrentUser().data?.isDemoMode;
   const [remoteOpen, setRemoteOpen] = useState(false);
 
   const data = overview.data;
@@ -117,14 +119,16 @@ export function NetworkSection({
         {/* Wide: the gallery counts its columns on the whole settings width, so a half card squeezed three tiles. */}
         <Card title="Reach it from anywhere" wide>
           <Gallery cols={3}>
-            <GalleryItem
-              icon="language"
-              title="Remote access"
-              sub={remote?.domain ?? "Your own address at homeio.me"}
-              chip={!remote?.enabled ? "Beta" : remote.connected ? "Connected" : "Not connected"}
-              tone={!remote?.enabled ? "info" : remote.connected ? "ok" : "bad"}
-              action={{ label: remote?.enabled ? "Manage" : "Turn on", onClick: () => setRemoteOpen(true) }}
-            />
+            {isDemoMode ? null : (
+              <GalleryItem
+                icon="language"
+                title="Remote access"
+                sub={remote?.domain ?? "Your own address at homeio.me"}
+                chip={!remote?.enabled ? "Beta" : remote.connected ? "Connected" : "Not connected"}
+                tone={!remote?.enabled ? "info" : remote.connected ? "ok" : "bad"}
+                action={{ label: remote?.enabled ? "Manage" : "Turn on", onClick: () => setRemoteOpen(true) }}
+              />
+            )}
             <GalleryItem
               icon="tailscale"
               title="Tailscale"
