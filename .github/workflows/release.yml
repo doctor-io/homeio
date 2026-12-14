@@ -292,8 +292,10 @@ jobs:
       - name: Tag both architectures
         working-directory: /tmp/digests
         run: |
+          # :beta too, so Docker's beta channel gets the stable release like a script install does.
           docker buildx imagetools create \
             -t ghcr.io/doctor-io/homeio:latest \
+            -t ghcr.io/doctor-io/homeio:beta \
             -t "ghcr.io/doctor-io/homeio:${{ needs.release.outputs.version }}" \
             $(printf 'ghcr.io/doctor-io/homeio@sha256:%s ' *)
           docker buildx imagetools inspect "ghcr.io/doctor-io/homeio:${{ needs.release.outputs.version }}"
