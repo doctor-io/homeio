@@ -53,7 +53,7 @@ export async function readRemoteAccess(): Promise<{ name: string | null; apps: s
 const domainOf = (name: string) => `${name}.${ZONE}`;
 const appHost = (appId: string, name: string) => `${toSubdomain(appId)}.${domainOf(name)}`;
 
-async function relayCall(path: string, init: RequestInit = {}, token?: string) {
+export async function relayCall(path: string, init: RequestInit = {}, token?: string) {
   const response = await fetch(`${RELAY_API}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -85,7 +85,7 @@ export async function suggestName(username: string) {
 
 let accountCache: { at: number; account: RemoteAccessAccount | null } = { at: 0, account: null };
 
-const accountToken = async () => openSecret(await readSetting("remoteAccessAccountSecret"));
+export const accountToken = async () => openSecret(await readSetting("remoteAccessAccountSecret"));
 
 /** The relay answers in lower case ("wrong or expired code"); the dialogs show sentences. */
 const sentence = (text: string) => {

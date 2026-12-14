@@ -45,3 +45,11 @@ export type Webhook = { id: string; url: string; format: WebhookFormat; categori
 export type SmtpSecurity = "starttls" | "tls" | "none";
 /** Settings › Integrations › Email. Alerts go to the "Send as" address. */
 export type SmtpConfig = { host: string; port: number; security: SmtpSecurity; username: string; from: string; alerts: boolean; hasPassword: boolean };
+
+/** A phone with the Homeio app that gets alerts as push (Premium, sent through homeio.me). */
+export type PushDevice = { id: string; name: string; showContent: boolean; createdAt: string; lastPushAt: string | null };
+
+/** none: no homeio.me account on this server; expired: trial or plan ended. */
+export type PushPlan = "none" | "trial" | "active" | "expired";
+
+export type PushStatus = { plan: PushPlan; devices: PushDevice[] };

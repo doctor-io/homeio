@@ -295,6 +295,13 @@
       "when": 1794200000000,
       "tag": "0042_terminal_account",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1794300000000,
+      "tag": "0043_push_devices",
+      "breakpoints": true
     }
   ]
 }

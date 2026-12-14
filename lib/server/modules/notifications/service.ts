@@ -8,6 +8,7 @@ import { desc, eq } from "drizzle-orm";
 import { emitNotification, emitNotificationCleared, emitNotificationReadAll } from "./emitter";
 import { dispatchWebhooks } from "./webhooks";
 import { dispatchEmail } from "./email";
+import { dispatchPush } from "./push";
 
 const MAX_NOTIFICATIONS = 50;
 
@@ -60,6 +61,7 @@ export async function createNotification(input: {
   // undone by them. Each one swallows its own errors.
   void dispatchWebhooks(record);
   void dispatchEmail(record);
+  void dispatchPush(record);
 
   // Prune old rows non-blocking
   void pruneOldNotifications().catch(() => undefined);

@@ -20,6 +20,45 @@ import type { DesktopPreferencesApi } from "@/modules/settings/components/settin
 import { useState } from "react";
 import { EmailDialog, useEmail, useSaveEmail } from "@/modules/settings/components/sections/email-dialog";
 import { QuietHoursDialog, describeQuiet, useQuietHours } from "@/modules/settings/components/sections/quiet-hours-dialog";
+import { ACCOUNT_PAGE, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { apiJson } from "@/modules/settings/components/sections/settings-api";
+import { errorText } from "@/modules/settings/components/settings-parts";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import type { PushStatus } from "@/lib/shared/contracts/notifications";
+
+const PUSH_URL = "/api/v1/notifications/push";
+const usePush = () => useQuery({ queryKey: ["notifications", "push"], queryFn: () => apiJson<PushStatus>(PUSH_URL) });
+
+/** Board CSettings_push / CSettings_pushNone: phones that get Premium push, or the way to get it. */
+function PushRows({ isDemoMode }: { isDemoMode: boolean }) {
+  const status = usePush().data;
+  const price = useRemoteAccess().data?.price;
+  const [note, setNote] = useState<Record<string, string>>({});
+  const test = useMutation({
+    mutationFn: (id: string) => apiJson(`${PUSH_URL}/test`, { method: "POST", body: { id } }),
+    onSuccess: (_data, id) => setNote((n) => ({ ...n, [id]: "Test sent. Look at the phone." })),
+    onError: (reason, id) => setNote((n) => ({ ...n, [id]: errorText(reason) })),
+  });
+  if (!status) return null;
+  const premium = status.plan === "trial" || status.plan === "active";
+  if (!premium && status.devices.length === 0) {
+    return (
+      <Row icon="phone" label="Phones" hint={`Push to the Homeio app, even when it is closed${price ? ` · ${price}` : ""}`}>
+        <RowButton tone="primary" href={ACCOUNT_PAGE}>Get Premium</RowButton>
+      </Row>
+    );
+  }
+  const time = (iso: string | null) => (iso ? ` · last alert ${new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "");
+  return status.devices.map((d) => (
+    <Row key={d.id} icon="phone" label={d.name} hint={note[d.id] ?? (premium ? `Homeio app · push through homeio.me${time(d.lastPushAt)}` : "Paused: Homeio Premium ended")}>
+      {premium ? (
+        <RowButton disabled={isDemoMode || test.isPending} onClick={() => test.mutate(d.id)}>Send a test</RowButton>
+      ) : (
+        <RowButton tone="primary" href={ACCOUNT_PAGE}>Get Premium</RowButton>
+      )}
+    </Row>
+  ));
+}
 
 
 type Thresholds = { cpu: string; memory: string; disk: string; temperature: string };
@@ -94,6 +133,8 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
   const address = email?.host ? email.from.replace(/^.*<|>$/g, "") : null;
   const quiet = useQuietHours().data ?? null;
   const prefs = preferences.notificationPreferences;
+  const phones = usePush().data?.devices ?? [];
+  const pushOn = phones.length > 0;
 
   const toggles = [
     { key: "systemAlertsEnabled", label: "The server runs hot or fills up", icon: "metric-temperature" },
@@ -108,9 +149,16 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
         label="Notifications"
         icon="do-not-disturb"
         title={emailOn ? "Alerts reach your inbox" : "Alerts stay on this screen"}
-        sub={emailOn ? `Sent by email to ${address}, and listed here.` : "Turn on email to get them anywhere."}
+        sub={
+          emailOn && pushOn
+            ? `Sent by email to ${address} and to ${phones.map((p) => p.name).join(", ")}, and listed here.`
+            : emailOn
+              ? `Sent by email to ${address}, and listed here.`
+              : "Turn on email to get them anywhere."
+        }
         chips={[
           emailOn ? { text: "Email on", tone: "ok" } : { text: "Email off", tone: "off" },
+          ...(pushOn ? [{ text: `Push to ${phones.length} phone${phones.length > 1 ? "s" : ""}`, tone: "ok" as const }] : []),
           ...(quiet?.enabled ? [{ text: `Quiet ${quiet.from} to ${quiet.to}`, tone: "info" as const }] : []),
         ]}
       />
@@ -127,6 +175,7 @@ export function NotificationsSection({ preferences, isDemoMode }: { preferences:
               </RowButton>
             )}
           </Row>
+          <PushRows isDemoMode={isDemoMode} />
         </Card>
         <Card title="Tell me when">
           {toggles.map((toggle) => (

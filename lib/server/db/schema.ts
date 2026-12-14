@@ -342,6 +342,8 @@ export const settings = pgTable("settings", {
   smtpJson: jsonb("smtp_json").notNull().default({}),
   smtpPasswordSecret: text("smtp_password_secret"),
   webhooksSecret: text("webhooks_secret"),
+  /** Phones that get Premium push: [{ id, token, name, showContent, … }], encrypted. */
+  pushDevicesSecret: text("push_devices_secret"),
   offsiteJson: jsonb("offsite_json").notNull().default({}),
   offsitePasswordSecret: text("offsite_password_secret"),
   domainsJson: jsonb("domains_json").notNull().default([]),
