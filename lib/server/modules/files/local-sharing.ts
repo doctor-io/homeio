@@ -404,20 +404,43 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
 
 const SMB_CONF = "/etc/samba/smb.conf";
 const SMB_MASKS_MARK = "# Homeio: what one share login creates, the others can change";
+const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks for the Homeio login";
 
 /**
- * Samba creates files 0744 and folders 0755 by default, which caps the
- * homeio-share ACL at read: a folder made from one PC could not be changed
- * from another. Done here rather than in install.sh so existing servers get it
- * without a reinstall.
+ * The [global] settings Homeio owns in smb.conf, added to the file as it is.
+ * Done here rather than in install.sh so existing servers get them without a
+ * reinstall. Each has its own marker, so a server that has the first gets the
+ * second on its own.
+ *
+ * - Masks: Samba creates files 0744 and folders 0755 by default, which caps the
+ *   homeio-share ACL at read: a folder made from one PC could not be changed
+ *   from another.
+ * - map to guest = Never: Debian's "bad user" turns an unknown name into a
+ *   guest. Windows tries its own account first, Samba accepts it as a guest,
+ *   Windows 11 then blocks the insecure guest logon and never asks for the
+ *   Homeio login. Refused, it asks. Anonymous guests still get read access.
  */
-async function ensureSambaMasks() {
+export function withHomeioSambaGlobals(conf: string) {
+  let next = conf;
+  if (!next.includes(SMB_MASKS_MARK)) {
+    next = next.replace(
+      /^\[global\][ \t]*$/m,
+      (line) => `${line}\n   ${SMB_MASKS_MARK}\n   create mask = 0775\n   directory mask = 0775`,
+    );
+  }
+  if (!next.includes(SMB_GUEST_MARK) && /^\[global\][ \t]*$/m.test(next)) {
+    // Debian's line comes later in [global] and the last value wins: drop it rather than add a second one.
+    next = next
+      .replace(/^[ \t]*map[ \t]*to[ \t]*guest[ \t]*=.*(\r?\n)?/gim, "")
+      .replace(/^\[global\][ \t]*$/m, (line) => `${line}\n   ${SMB_GUEST_MARK}\n   map to guest = Never`);
+  }
+  return next;
+}
+
+async function ensureSambaGlobals() {
   const conf = await readFile(SMB_CONF, "utf8").catch(() => null);
-  if (conf === null || conf.includes(SMB_MASKS_MARK)) return false;
-  const next = conf.replace(
-    /^\[global\][ \t]*$/m,
-    (line) => `${line}\n   ${SMB_MASKS_MARK}\n   create mask = 0775\n   directory mask = 0775`,
-  );
+  if (conf === null) return false;
+  const next = withHomeioSambaGlobals(conf);
   if (next === conf) return false;
   await writeFile(SMB_CONF, next);
   return true;
@@ -430,9 +453,9 @@ async function ensureSambaMasks() {
  */
 async function ensureSambaRunning() {
   if (!(await systemd.isAvailable())) return; // Docker: no systemd here
-  const masksAdded = await ensureSambaMasks();
+  const globalsChanged = await ensureSambaGlobals();
   await systemd.enable("smbd", { now: true });
-  if (masksAdded) await systemd.restart("smbd");
+  if (globalsChanged) await systemd.restart("smbd");
   // wsdd2 only lists the server under Network in Windows; sharing works without it.
   await systemd.enable("wsdd2", { now: true }).catch(() => undefined);
 }
