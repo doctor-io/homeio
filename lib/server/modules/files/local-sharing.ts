@@ -183,7 +183,9 @@ function isPathCleanupNotRequiredError(error: unknown) {
 type ConstraintConflict = "share_name" | "source_path" | "shared_path" | null;
 
 function getUniqueConflict(error: unknown): ConstraintConflict {
-  const maybe = error as {
+  // Drizzle wraps the driver's error in a DrizzleQueryError: the Postgres code is on its cause.
+  const raw = error as { code?: unknown; cause?: unknown } | null;
+  const maybe = (raw && raw.code === undefined && raw.cause ? raw.cause : error) as {
     code?: unknown;
     constraint?: unknown;
     detail?: unknown;
@@ -617,9 +619,13 @@ async function reserveLocalShare(
   preferredName: string,
 ) {
   const baseName = sanitizeShareName(preferredName, "shared-folder");
+  // SMB share names ignore case, the database index does not: "documents" next
+  // to "Documents" was the same share to Samba, and unsharing it removed both.
+  const taken = new Set((await listLocalSharesFromDb()).map((share) => share.shareName.toLowerCase()));
 
   for (let attempt = 0; attempt < 500; attempt += 1) {
     const candidateName = withSuffix(baseName, attempt);
+    if (taken.has(candidateName.toLowerCase())) continue;
     const candidatePath = path.posix.join("Shared", candidateName);
     try {
       return await insertLocalShareInDb({
