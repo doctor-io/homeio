@@ -32,6 +32,9 @@ export const ALLOWED_BINARIES = {
   mount: "removable and network storage",
   mountpoint: "asking whether a path is already a mount",
   net: "Samba usershare management",
+  smbpasswd: "giving each Homeio account its Samba password, for shared folders",
+  getent: "checking whether a Linux account exists before Samba needs one",
+  useradd: "creating the no-login Linux account Samba needs behind a Homeio account",
   smbclient: "listing what an SMB server offers",
   "avahi-browse": "discovering shares advertised on the local network",
   umount: "removable and network storage",
@@ -113,6 +116,8 @@ export type RunOptions = {
    * connector token pasted into an argument does not end up in the journal.
    */
   loggableArgs?: readonly string[];
+  /** Written to stdin, then closed. Never logged: it is how secrets reach `smbpasswd -s`. */
+  input?: string;
 };
 
 export type RunResult = {
@@ -210,12 +215,14 @@ export async function run(
     // nothing — or a stub standing in for one — can leave the result, or
     // either stream, undefined. The caller should get empty strings rather
     // than a crash inside the wrapper that exists to make this safer.
-    const result = await execFileAsync(binary, [...args], {
+    const pending = execFileAsync(binary, [...args], {
       cwd: options.cwd,
       timeout: timeoutMs,
       maxBuffer: options.maxBuffer ?? 1024 * 1024,
       env: options.env,
     });
+    if (options.input !== undefined) pending.child?.stdin?.end(options.input);
+    const result = await pending;
 
     // `promisify(execFile)` normally resolves with `{ stdout, stderr }`,
     // through a custom symbol on the real function. Replace child_process and

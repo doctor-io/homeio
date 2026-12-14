@@ -5,6 +5,7 @@ import { db } from "@/lib/server/db/drizzle";
 import { sessions, signInEvents, users } from "@/lib/server/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/server/modules/auth/password";
 import { getClientIp } from "@/lib/server/modules/auth/rate-limit";
+import { syncSambaLoginInBackground } from "@/lib/server/modules/files/samba-login";
 import { AuthError, validatePassword } from "@/lib/server/modules/auth/service";
 import type { SignedInDevice, SignInEvent } from "@/lib/shared/contracts/auth";
 
@@ -92,7 +93,7 @@ export async function changePassword(params: {
   currentPassword: string;
   newPassword: string;
 }) {
-  const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, params.userId));
+  const [user] = await db.select({ username: users.username, passwordHash: users.passwordHash }).from(users).where(eq(users.id, params.userId));
   if (!user || !(await verifyPassword(params.currentPassword, user.passwordHash))) {
     throw new AuthError("The current password is not right", 401);
   }
@@ -102,4 +103,5 @@ export async function changePassword(params: {
     .set({ passwordHash: await hashPassword(params.newPassword), passwordChangedAt: new Date() })
     .where(eq(users.id, params.userId));
   await db.delete(sessions).where(and(eq(sessions.userId, params.userId), ne(sessions.id, params.currentSessionId)));
+  syncSambaLoginInBackground(user.username, params.newPassword);
 }
