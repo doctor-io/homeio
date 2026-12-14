@@ -14,6 +14,9 @@ const execFile = vi.hoisted(() => vi.fn());
 // so the installed version is pinned to the stable core of package.json.
 const installedVersion = vi.hoisted(() => ({ value: "" }));
 
+// Signing in also gives Samba the password; that has its own tests and no place in this one.
+vi.mock("@/lib/server/modules/files/samba-login", () => ({ syncSambaLoginInBackground: () => undefined }));
+
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof ChildProcess>()),
   execFile,
