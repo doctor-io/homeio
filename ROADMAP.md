@@ -3,7 +3,7 @@
 This document outlines what's shipping now and what's planned for future releases. It's a living document — priorities shift based on community feedback. If something here matters to you, open an issue or leave a 👍 on the relevant discussion.
 
 **Current stable release:** [v2.0.0](https://github.com/doctor-io/homeio/releases)  
-**Next:** v2.1 (reverse proxy, SSL, disk health) · v2.2 (multi-user)
+**Next:** v2.1 (disk mirror, reverse proxy, SSL, disk health) · v2.2 (multi-user, private folders) · v2.3 (desktop apps for Mac and Windows, local AI search)
 
 > **Versioning note:** v2.0 follows v1.12.0. 1.11.1 was never published on its own; its changes ship inside 2.0.
 
@@ -369,6 +369,16 @@ The Homeio phone app is developed separately, is closed source, and is not part 
 
 Settings that show as planned in v2.0 are also aimed here: export settings, SSH, Wake-on-LAN, static IP, domains, email and webhook alerts, quiet hours, off-site backup and the Docker build cache.
 
+### Disk Mirror (RAID 1)
+
+Keep a copy of your data on two disks, so one disk can die without losing anything:
+
+- Create a mirror from two empty disks in Settings → Storage (both disks are erased; the password is asked first)
+- Sync progress while the mirror builds, and a clear "degraded" state with a notification when a disk fails or goes missing
+- Replace the failed disk and Homeio rebuilds the mirror
+- Monthly automatic integrity check (scrub) on the scheduled task engine, with the result in notifications
+- Built on Linux software RAID (`mdadm`); tested on loop devices before real disks
+
 ### Reverse Proxy & SSL Certificate Management
 
 The biggest missing piece for any home server: expose your services over HTTPS with custom domains — without touching nginx config files.
@@ -478,6 +488,13 @@ Today Homeio is single-user by design. v2.2 opens this up:
 - Per-app access control: admins can restrict specific apps to specific users
 - Each user has isolated file manager roots (optional — configurable by admin)
 
+### Private Folders & Per-User Shares
+
+- Every user gets a private home folder that other users (admins included, unless they choose to look) don't see in Files
+- Shared folders with per-user read / read-write access
+- SMB shares tied to Homeio accounts: each user signs in to the network share with their own name and password and only sees what they are allowed to
+- Each user has their own Photos library and phone backup; albums can be shared with other users on the server
+
 ### Two-Factor Authentication — Admin Enforcement
 
 Single-user TOTP shipped in v1.7.23. v2.2 extends it for teams:
@@ -500,6 +517,38 @@ Every action recorded with user, timestamp, and result:
 
 ---
 
+## v2.3 — Desktop Apps & Smarter Files
+
+> *Homeio on your computer, and finding anything you stored on it.*
+
+### Desktop App for Mac and Windows
+
+A small native app, like the ones ZimaOS and Umbrel offer, so the server feels part of your computer:
+
+- Finds Homeio servers on your network on its own (mDNS), no IP address to type
+- Opens Homeio in its own window instead of a browser tab, and lives in the menu bar (Mac) or system tray (Windows)
+- Mounts your Homeio files as a drive in Finder / File Explorer in one click
+- Backs up chosen folders from the computer to the server, in the background
+- Desktop notifications from the server (app crashed, disk warning, update ready)
+- Works from outside the home through Remote access (homeio.me) or Tailscale
+- Signed and notarized builds for macOS (Apple silicon and Intel) and Windows; Linux later if asked for
+
+### Local AI Search
+
+Photos search (CLIP) shipped in v2.0. v2.3 extends it to everything in Files, still running on your server only:
+
+- Search documents by what they say, not only their name (PDF, Office files, text)
+- Text inside images and scanned PDFs (OCR)
+- Search inside videos through their transcripts
+- One search box across Files and Photos; results respect each user's access (v2.2)
+
+### Office & PDF Editing in Files
+
+- Open and edit Word, Excel and PowerPoint files directly from Files
+- Annotate, fill and sign PDFs, reorder and merge pages
+
+---
+
 ## Under Consideration
 
 These are not scheduled yet. Community interest will determine if and when they move to a release.
@@ -510,6 +559,7 @@ These are not scheduled yet. Community interest will determine if and when they 
 - **Observability stack** — Prometheus metrics endpoint and optional Grafana dashboard sidecar for users who want long-term time-series beyond the built-in 30-day retention
 - **External secret management** — Vault, Docker secrets, or `.env` file encryption for sensitive app credentials
 - **Terminal multi-pane** — split terminal into multiple panes; tabs with named sessions
+- **ZFS pools** — RAID-Z1/Z2, SSD cache and snapshots, beyond the v2.1 two-disk mirror
 
 ---
 
@@ -517,10 +567,10 @@ These are not scheduled yet. Community interest will determine if and when they 
 
 To set clear expectations for contributors and users:
 
-- **Not a NAS OS replacement** — Homeio manages applications and files but does not aim to replace TrueNAS, Unraid, or similar full NAS operating systems
+- **Not a NAS OS replacement** — Homeio manages applications, files and a simple disk mirror, but does not aim to replace TrueNAS, Unraid, or similar full NAS operating systems
 - **Not a Kubernetes orchestrator** — Docker Compose is the deployment target; Swarm/K8s orchestration is out of scope
 - **Not a cloud service** — everything runs locally; no Homeio cloud accounts. The only outbound call is an opt-out anonymous stats ping (instance ID, version, arch, OS, install method, distribution) whose totals are public at [homeio.app/stats](https://homeio.app/stats)
 
 ---
 
-*Updated August 2026 · [Open an issue](https://github.com/doctor-io/homeio/issues) to suggest a feature or report a problem*
+*Updated December 2026 · [Open an issue](https://github.com/doctor-io/homeio/issues) to suggest a feature or report a problem*
