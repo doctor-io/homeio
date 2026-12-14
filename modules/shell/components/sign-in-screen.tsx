@@ -1,7 +1,7 @@
 "use client";
 
 import { HomeioIcon } from "@/components/icons/homeio-icon";
-import { Eye, EyeOff, Power } from "@/components/icons/platform-icons";
+import { Check, Eye, EyeOff, LogOut } from "@/components/icons/platform-icons";
 import { useDomTheme } from "@/hooks/useDomTheme";
 import { resolveWallpaperSrc } from "@/lib/desktop/appearance";
 import type { LoginResponseData, TwoFactorErrorCode } from "@/lib/shared/contracts/auth";
@@ -307,6 +307,12 @@ export function SignInScreen(props: SignInScreenProps) {
 
         {step.kind === "password" ? (
           <form onSubmit={submitPassword} aria-label={props.mode === "unlock" ? "Unlock" : "Sign in"} className="flex w-full flex-col items-center gap-3">
+            {props.mode === "login" && searchParams.get("signedOut") ? (
+              <span role="status" className={cn(GLASS, "flex h-[34px] items-center gap-2 rounded-full pr-3.5 pl-2.5 text-sm font-bold")}>
+                <Check className="size-4" strokeWidth={2.6} />
+                You&apos;re signed out.
+              </span>
+            ) : null}
             {knownUsername === null && !isDemoMode ? (
               <label className={cn(GLASS, "flex h-[54px] w-full items-center rounded-full bg-[var(--lock-glass-strong)] px-[18px]")}>
                 <span className="sr-only">Username</span>
@@ -487,12 +493,11 @@ export function SignInScreen(props: SignInScreenProps) {
       {props.mode === "unlock" ? (
         <button
           type="button"
-          aria-label="Sign out"
-          title="Sign out"
           onClick={() => void props.onSignOut()}
-          className={cn(GLASS, "absolute bottom-7 left-7 flex size-12 items-center justify-center rounded-full hover:bg-[var(--lock-glass-strong)]")}
+          className={cn(GLASS, "absolute bottom-7 left-7 flex h-12 items-center gap-2 rounded-full pr-5 pl-4 text-sm font-extrabold hover:bg-[var(--lock-glass-strong)]")}
         >
-          <Power className="size-5" strokeWidth={2.4} />
+          <LogOut className="size-[18px]" strokeWidth={2.4} />
+          Sign out
         </button>
       ) : null}
     </div>

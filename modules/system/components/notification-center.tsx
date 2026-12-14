@@ -2,7 +2,15 @@
 
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
-import { Bell, Music, Pause, Play, Power, SkipBack, SkipForward, X } from "@/components/icons/platform-icons";
+import { Bell, Lock, LogOut, Music, Pause, Play, Power, SkipBack, SkipForward, X } from "@/components/icons/platform-icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { current, nowPlaying, useNowPlaying } from "@/lib/client/now-playing";
 import { cn } from "@/lib/utils";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
@@ -15,6 +23,7 @@ import {
 } from "@/modules/system/hooks/useQuickStatus";
 import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
 import { useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useSystemUpdateStatus } from "@/modules/system/hooks/useSystemUpdateStatus";
 import { useEffect, useState } from "react";
 
@@ -30,6 +39,8 @@ type NotificationCenterProps = {
     "notifications" | "unreadCount" | "markAllRead" | "clearNotifications"
   >;
   onOpenSettings: (sectionId?: string) => void;
+  onLock: () => void;
+  onSignOut: () => void;
   /** Open/close animation; see CalendarWeatherPanel for why it lives here. */
   state?: "open" | "closed";
 };
@@ -43,6 +54,9 @@ type Tile = {
   /** Switches in place instead of opening a settings section. */
   onToggle?: () => void;
 };
+
+/** Ctrl/⌘ L locks (useDesktopShortcuts); show the one this keyboard has. */
+const shortcutModifier = () => (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl");
 
 // Notifications carry no icon: the title says what they are about.
 const TITLE_ICONS: [RegExp, HomeioIconName][] = [
@@ -65,8 +79,9 @@ function useTiles(): Tile[] {
   const { data: updates } = useSystemUpdateStatus();
   const next = nextBackupAt(backups?.settings);
   const doNotDisturb = useDoNotDisturb();
+  const isDemoMode = useCurrentUser().data?.isDemoMode;
 
-  return [
+  const tiles: Tile[] = [
     {
       label: "Remote access",
       detail: !remote?.enabled ? "Off" : remote.connected ? (remote.domain ?? "Connected") : "Not connected",
@@ -114,6 +129,7 @@ function useTiles(): Tile[] {
       onToggle: () => doNotDisturb.setEnabled(!doNotDisturb.enabled),
     },
   ];
+  return isDemoMode ? tiles.filter((tile) => tile.label !== "Remote access") : tiles;
 }
 
 /** The music from Files, still playing after its window closed. */
@@ -157,7 +173,7 @@ function NowPlayingCard() {
   );
 }
 
-export function NotificationCenter({ className, feed, onOpenSettings, state = "open" }: NotificationCenterProps) {
+export function NotificationCenter({ className, feed, onOpenSettings, onLock, onSignOut, state = "open" }: NotificationCenterProps) {
   const { notifications, unreadCount, markAllRead, clearNotifications } = feed;
   const tiles = useTiles();
   const { data: apps } = useInstalledApps();
@@ -205,14 +221,30 @@ export function NotificationCenter({ className, feed, onOpenSettings, state = "o
         >
           <HomeioIcon name="settings" size={24} lift />
         </button>
-        <button
-          type="button"
-          aria-label="Power options"
-          className="flex size-11 items-center justify-center rounded-full bg-surface text-fg shadow-[var(--shadow-hairline)] hover:bg-surface-2"
-          onClick={() => onOpenSettings("power")}
-        >
-          <Power className="size-[18px]" strokeWidth={2.4} />
-        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label="Power options"
+            className="flex size-11 items-center justify-center rounded-full bg-surface text-fg shadow-[var(--shadow-hairline)] hover:bg-surface-2 data-[state=open]:bg-accent-fill data-[state=open]:text-white"
+          >
+            <Power className="size-[18px]" strokeWidth={2.4} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-[248px]">
+            <DropdownMenuItem onSelect={onLock}>
+              <Lock strokeWidth={2.4} />
+              Lock
+              <DropdownMenuShortcut>{shortcutModifier()} L</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onSignOut}>
+              <LogOut strokeWidth={2.4} />
+              Sign out
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onOpenSettings("power")}>
+              <Power strokeWidth={2.4} />
+              Restart or shut down…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </header>
 
       <div className="grid grid-cols-2 gap-2">
