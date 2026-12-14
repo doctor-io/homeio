@@ -113,6 +113,8 @@ type FileManagerViewProps = {
   onSelectAll: () => void;
   /** The selection as entries, in display order. */
   selectedEntries: FileEntry[];
+  /** True once a tile's check was pressed: plain clicks select without the bar. */
+  showSelectionBar: boolean;
   onPositionBackgroundContextMenu: (event: MouseEvent) => void;
   onPositionEntryContextMenu: (event: MouseEvent, entry: FileEntry) => void;
   hasUnsavedChanges: boolean;
@@ -205,6 +207,7 @@ export function FileManagerView({
   onMarqueeChange,
   onSelectAll,
   selectedEntries,
+  showSelectionBar,
   confirmDeleteForever,
   onPositionBackgroundContextMenu,
   onPositionEntryContextMenu,
@@ -483,7 +486,7 @@ export function FileManagerView({
           </div>
         ) : null}
         {/* A right-click selects its item, Finder-style; the menu is the toolbar then, not both. */}
-        {selectedEntries.length > 0 && !openFile && !showContextMenu ? (
+        {showSelectionBar && selectedEntries.length > 0 && !openFile && !showContextMenu ? (
           <SelectionBar
             entries={selectedEntries}
             isTrashView={isTrashView}

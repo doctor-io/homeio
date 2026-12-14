@@ -130,7 +130,10 @@ describe("FileManager sharing and actions", () => {
     );
     await renderFileManager();
 
+    // A plain click selects without the bar; the check brings it up.
     fireEvent.click(screen.getByRole("button", { name: /^a\.txt/i }));
+    expect(screen.queryByRole("toolbar", { name: "1 item selected" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select a.txt" }));
     const bar = screen.getByRole("toolbar", { name: "1 item selected" });
     fireEvent.click(within(bar).getByRole("button", { name: /move to/i }));
 

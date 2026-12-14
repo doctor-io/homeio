@@ -331,8 +331,18 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
     dispatch({ type: "SET_SELECTION", selection });
   }
 
+  // The selection bar comes up only once a tile's check is pressed; a plain
+  // click highlights the item without it, like a desktop file manager.
+  const [checking, setChecking] = useState(false);
+  if (checking && state.selection.selected.size === 0) setChecking(false);
+
   function handleEntryClick(event: MouseEvent, entry: FileEntry) {
     rootRef.current?.focus({ preventScroll: true });
+    if ((event as MouseEvent & { fromCheck?: boolean }).fromCheck) {
+      setChecking(true);
+      // The check of an item already highlighted by a click shows the bar, not unselects it.
+      if (!checking && state.selection.selected.has(entry.path)) return;
+    } else if (!event.ctrlKey && !event.metaKey && !event.shiftKey) setChecking(false);
     setSelection(
       clickItem(state.selection, entry.path, order, {
         toggle: event.ctrlKey || event.metaKey,
@@ -445,6 +455,7 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
       }}
       onSelectAll={() => setSelection(selectAll(order))}
       selectedEntries={selectedEntries}
+      showSelectionBar={checking}
       onPositionBackgroundContextMenu={(event) => {
         if (viewFlags.isStarredView) return;
         event.preventDefault();
