@@ -355,6 +355,11 @@
 :root[data-desktop-animations="off"] * {
   backdrop-filter: none !important;
 }
+/* Without blur, a tint alone lets the windows under the launcher show
+   through sharply: full-screen overlays go solid instead. */
+:root[data-desktop-animations="off"] .homeio-fullscreen-scrim {
+  background-color: var(--bg);
+}
 
 /* Layers, bottom to top: desktop and widgets (10), windows (100 + stack),
    panels (240–250), the launcher (300), the taskbar (350), the tour (400),
