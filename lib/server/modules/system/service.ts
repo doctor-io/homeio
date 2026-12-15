@@ -16,6 +16,7 @@ import {
   totalMegabytesPerSecond,
 } from "@/lib/server/modules/system/disk-activity";
 import { createCpuLoadTracker, readCpuTimes } from "@/lib/server/modules/system/cpu-activity";
+import { readGpuBusyPercent } from "@/lib/server/modules/system/gpu-activity";
 import {
   createNetworkRateTracker,
   readDefaultRouteInterface,
@@ -648,6 +649,7 @@ async function collectSnapshot(): Promise<SystemMetricsSnapshot> {
     defaultRouteIface,
     storageMetrics,
     diskCounters,
+    gpuBusyPercent,
   ] = await Promise.all([
     getCpuTemperature(),
     withFallback("system.metrics.battery", () => si.battery(), null),
@@ -656,6 +658,7 @@ async function collectSnapshot(): Promise<SystemMetricsSnapshot> {
     readDefaultRouteInterface(),
     collectStorageMetrics(),
     readDiskCounters(),
+    readGpuBusyPercent(),
   ]);
   const cpuLoadPercent = snapshotCpuLoad(readCpuTimes());
   const diskIo = totalMegabytesPerSecond(
@@ -738,6 +741,7 @@ async function collectSnapshot(): Promise<SystemMetricsSnapshot> {
       maxCelsius: maxTemperature,
       coresCelsius: normalizedCoreTemps,
     },
+    gpu: { usagePercent: gpuBusyPercent },
     diskIo,
     battery: {
       hasBattery: Boolean(batteryData?.hasBattery),

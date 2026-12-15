@@ -20,6 +20,7 @@ function point(t: number, cpu: number | null, temperature: number | null = null)
     cpuPercent: cpu,
     memoryPercent: 50,
     temperatureCelsius: temperature,
+    gpuPercent: null,
     downloadMbps: 1,
     uploadMbps: 0.5,
     diskReadMBps: 2,
@@ -98,6 +99,18 @@ describe("metrics history", () => {
     expect(points[0].t).toBeGreaterThan(now - 24 * 60 * MINUTE);
   });
 
+  it("keeps the GPU reading when the host reports one", () => {
+    const snapshot = {
+      cpu: { normalizedPercent: 1 },
+      memory: { usedPercent: 1 },
+      temperature: { mainCelsius: null },
+      gpu: { usagePercent: 37 },
+      wifi: {},
+    } as unknown as SystemMetricsSnapshot;
+
+    expect(toHistoryPoint(snapshot, START).gpuPercent).toBe(37);
+  });
+
   it("maps a metrics snapshot and turns missing or invalid readings into null", () => {
     const snapshot = {
       cpu: { normalizedPercent: 12.5 },
@@ -112,6 +125,7 @@ describe("metrics history", () => {
       cpuPercent: 12.5,
       memoryPercent: 40,
       temperatureCelsius: null,
+      gpuPercent: null,
       downloadMbps: null,
       uploadMbps: 2,
       diskReadMBps: 12,
