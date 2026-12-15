@@ -85,6 +85,9 @@ export function MonitorOverview({
   const memory = seriesStats(chart.points, "memoryPercent");
   const temperature = seriesStats(chart.points, "temperatureCelsius");
   const download = seriesStats(chart.points, "downloadMbps");
+  const gpu = seriesStats(chart.points, "gpuPercent");
+  // A GPU card only on hosts whose GPU reports utilisation; others keep four cards.
+  const hasGpu = metrics?.gpu?.usagePercent != null || hasAnyValue(chart.points, "gpuPercent");
   const totalMemory = metrics?.memory.totalBytes ?? null;
   const hasTemperature = livePoint?.temperatureCelsius != null || hasAnyValue(chart.points, "temperatureCelsius");
 
@@ -107,7 +110,12 @@ export function MonitorOverview({
         <RangeSwitch range={range} onChange={onRange} />
       </PageTitle>
 
-      <div className="grid shrink-0 grid-cols-1 gap-3 @2xl/monitor:grid-cols-2 @5xl/monitor:grid-cols-4">
+      <div
+        className={cn(
+          "grid shrink-0 grid-cols-1 gap-3 @2xl/monitor:grid-cols-2",
+          hasGpu ? "@4xl/monitor:grid-cols-3 @6xl/monitor:grid-cols-5" : "@5xl/monitor:grid-cols-4",
+        )}
+      >
         <ChartCard
           icon="metric-cpu"
           label="CPU"
@@ -128,6 +136,18 @@ export function MonitorOverview({
           chart={chart}
           max={100}
         />
+        {hasGpu ? (
+          <ChartCard
+            icon="metric-cpu"
+            label="GPU"
+            value={one(livePoint?.gpuPercent ?? null)}
+            unit="%"
+            foot={gpu.average === null ? "No samples yet" : `Average ${gpu.average.toFixed(0)}% · peak ${(gpu.peak ?? 0).toFixed(0)}%`}
+            lines={[{ key: "gpuPercent", label: "GPU", stroke: "#0D9488", fill: "rgba(13,148,136,0.12)" }]}
+            chart={chart}
+            max={100}
+          />
+        ) : null}
         <ChartCard
           icon="metric-temperature"
           label="Temperature"

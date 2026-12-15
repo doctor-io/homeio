@@ -42,7 +42,7 @@ const WIDE = new Set<DesktopWidgetId>(["apps", "network"]);
 
 export const WIDGET_LABELS: Record<DesktopWidgetId, { label: string; hint: string; icon: HomeioIconName }> = {
   storage: { label: "Storage", hint: "Space used and free on the data disk", icon: "storage" },
-  system: { label: "System", hint: "CPU, memory and temperature", icon: "system" },
+  system: { label: "System", hint: "CPU, memory, GPU and temperature", icon: "system" },
   apps: { label: "Apps", hint: "Your apps and what needs attention", icon: "apps" },
   backup: { label: "Next backup", hint: "When the next backup runs", icon: "backup" },
   uptime: { label: "Uptime", hint: "How long the server has been up", icon: "monitor" },
@@ -206,13 +206,30 @@ function SystemWidget({ onOpen }: { onOpen: () => void }) {
   const meters = [
     { label: "CPU", value: metrics?.cpu.normalizedPercent, colour: "bg-accent-fill", suffix: "%" },
     { label: "Memory", value: metrics?.memory.usedPercent, colour: "bg-[var(--violet)]", suffix: "%" },
+    // Only on hosts whose GPU reports utilisation, so other machines keep three rows.
+    ...(metrics?.gpu?.usagePercent != null
+      ? [{ label: "GPU", value: metrics.gpu.usagePercent, colour: "bg-[#0D9488]", suffix: "%" }]
+      : []),
     { label: "Temp", value: temperature, colour: "bg-warn", suffix: "°" },
   ];
+  const compact = meters.length > 3;
   return (
-    <Card label="System" icon="system" onOpen={onOpen} className="gap-[7px]">
+    <Card label="System" icon="system" onOpen={onOpen} className={compact ? "gap-[9px]" : "gap-[7px]"}>
       {meters.map((meter) => {
         const known = typeof meter.value === "number" && Number.isFinite(meter.value);
         const pct = known ? Math.max(0, Math.min(100, Math.round(meter.value as number))) : 0;
+        if (compact) {
+          // Four meters do not fit the 164px cell stacked, so each takes one line.
+          return (
+            <span key={meter.label} className="grid grid-cols-[52px_1fr_36px] items-center gap-2 text-[13px]">
+              <span className="font-semibold">{meter.label}</span>
+              <span className="h-1.5 rounded-full bg-surface-3">
+                <span className={cn("block h-1.5 rounded-full", meter.colour)} style={{ width: `${pct}%` }} />
+              </span>
+              <span className="text-right font-extrabold">{known ? `${pct}${meter.suffix}` : "--"}</span>
+            </span>
+          );
+        }
         return (
           <span key={meter.label} className="flex flex-col gap-1">
             <span className="flex justify-between text-[13px]">

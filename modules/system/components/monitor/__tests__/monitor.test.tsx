@@ -70,14 +70,14 @@ vi.mock("@/modules/system/hooks/useSystemMetrics", () => ({
 }));
 vi.mock("@/lib/shared/metrics-history", async (original) => ({
   ...(await original<typeof MetricsHistory>()),
-  toHistoryPoint: () => ({ t: Date.parse("2026-10-07T10:00:00.000Z"), cpuPercent: 12, memoryPercent: 39, temperatureCelsius: 58, downloadMbps: 4.2, uploadMbps: 0.6, diskReadMBps: 1, diskWriteMBps: 0.5 }),
+  toHistoryPoint: () => ({ t: Date.parse("2026-10-07T10:00:00.000Z"), cpuPercent: 12, memoryPercent: 39, temperatureCelsius: 58, gpuPercent: null, downloadMbps: 4.2, uploadMbps: 0.6, diskReadMBps: 1, diskWriteMBps: 0.5 }),
 }));
 vi.mock("@/modules/system/hooks/useMetricsHistory", () => ({
   useMetricsHistory: () => ({
     intervalSeconds: 5,
     points: [
-      { t: Date.parse("2026-10-07T09:55:00.000Z"), cpuPercent: 6, memoryPercent: 38, temperatureCelsius: 54, downloadMbps: 2, uploadMbps: 0.2, diskReadMBps: 0, diskWriteMBps: 0 },
-      { t: Date.parse("2026-10-07T10:00:00.000Z"), cpuPercent: 12, memoryPercent: 39, temperatureCelsius: 58, downloadMbps: 38, uploadMbps: 0.6, diskReadMBps: 1, diskWriteMBps: 0.5 },
+      { t: Date.parse("2026-10-07T09:55:00.000Z"), cpuPercent: 6, memoryPercent: 38, temperatureCelsius: 54, gpuPercent: null, downloadMbps: 2, uploadMbps: 0.2, diskReadMBps: 0, diskWriteMBps: 0 },
+      { t: Date.parse("2026-10-07T10:00:00.000Z"), cpuPercent: 12, memoryPercent: 39, temperatureCelsius: 58, gpuPercent: null, downloadMbps: 38, uploadMbps: 0.6, diskReadMBps: 1, diskWriteMBps: 0.5 },
     ],
   }),
 }));
@@ -153,6 +153,8 @@ describe("Monitor", () => {
     expect(within(cpu).getByText("Average 9% · peak 12%")).toBeTruthy();
     expect(within(screen.getByRole("article", { name: "Memory" })).getByText("of 8 GB")).toBeTruthy();
     expect(within(screen.getByRole("article", { name: "Network" })).getByText("Upload 0.6 Mbps · peak 38 Mbps")).toBeTruthy();
+    // No GPU reading on this host, so no GPU card.
+    expect(screen.queryByRole("article", { name: "GPU" })).toBeNull();
 
     const table = screen.getByRole("article", { name: "Apps" });
     expect(within(table).getByText("Uptime Kuma")).toBeTruthy();

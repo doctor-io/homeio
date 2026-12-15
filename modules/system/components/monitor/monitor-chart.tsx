@@ -21,6 +21,7 @@ const UNITS: Record<MetricKey, string> = {
   cpuPercent: "%",
   memoryPercent: "%",
   temperatureCelsius: " °C",
+  gpuPercent: "%",
   downloadMbps: " Mbps",
   uploadMbps: " Mbps",
   diskReadMBps: " MB/s",

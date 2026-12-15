@@ -23,6 +23,7 @@ export function toHistoryPoint(snapshot: SystemMetricsSnapshot, t: number): Metr
     cpuPercent: finiteOrNull(snapshot.cpu.normalizedPercent),
     memoryPercent: finiteOrNull(snapshot.memory.usedPercent),
     temperatureCelsius: finiteOrNull(snapshot.temperature.mainCelsius),
+    gpuPercent: finiteOrNull(snapshot.gpu?.usagePercent),
     downloadMbps: finiteOrNull(snapshot.wifi.downloadMbps),
     uploadMbps: finiteOrNull(snapshot.wifi.uploadMbps),
     diskReadMBps: finiteOrNull(snapshot.diskIo?.readMBps),

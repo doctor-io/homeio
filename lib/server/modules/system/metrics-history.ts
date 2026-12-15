@@ -23,6 +23,7 @@ const METRIC_KEYS: MetricKey[] = [
   "cpuPercent",
   "memoryPercent",
   "temperatureCelsius",
+  "gpuPercent",
   "downloadMbps",
   "uploadMbps",
   "diskReadMBps",

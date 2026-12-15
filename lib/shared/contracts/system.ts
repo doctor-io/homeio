@@ -278,6 +278,8 @@ export type MetricsHistoryPoint = {
   cpuPercent: number | null;
   memoryPercent: number | null;
   temperatureCelsius: number | null;
+  /** Null on hosts whose GPU does not report utilisation. */
+  gpuPercent: number | null;
   downloadMbps: number | null;
   uploadMbps: number | null;
   /** Read and written by all disks, in MB/s. */
@@ -301,6 +303,8 @@ export type SystemMetricsSnapshot = {
   cpu: CpuLoad;
   memory: MemoryUsage;
   temperature: TemperatureMetrics;
+  /** GPU busy percent from the kernel's DRM sysfs (AMD); absent when no GPU reports it. */
+  gpu?: { usagePercent: number | null };
   /** All disks together, in MB/s; null until two readings exist or off Linux. */
   diskIo?: { readMBps: number | null; writeMBps: number | null };
   battery: BatteryMetrics;
