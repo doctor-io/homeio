@@ -138,12 +138,12 @@ export function MonitorOverview({
         />
         {hasGpu ? (
           <ChartCard
-            icon="metric-cpu"
+            icon="metric-gpu"
             label="GPU"
             value={one(livePoint?.gpuPercent ?? null)}
             unit="%"
             foot={gpu.average === null ? "No samples yet" : `Average ${gpu.average.toFixed(0)}% · peak ${(gpu.peak ?? 0).toFixed(0)}%`}
-            lines={[{ key: "gpuPercent", label: "GPU", stroke: "#0D9488", fill: "rgba(13,148,136,0.12)" }]}
+            lines={[{ key: "gpuPercent", label: "GPU", stroke: "#DB2777", fill: "rgba(219,39,119,0.12)" }]}
             chart={chart}
             max={100}
           />

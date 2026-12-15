@@ -208,13 +208,13 @@ function SystemWidget({ onOpen }: { onOpen: () => void }) {
     { label: "Memory", value: metrics?.memory.usedPercent, colour: "bg-[var(--violet)]", suffix: "%" },
     // Only on hosts whose GPU reports utilisation, so other machines keep three rows.
     ...(metrics?.gpu?.usagePercent != null
-      ? [{ label: "GPU", value: metrics.gpu.usagePercent, colour: "bg-[#0D9488]", suffix: "%" }]
+      ? [{ label: "GPU", value: metrics.gpu.usagePercent, colour: "bg-[var(--pink)]", suffix: "%" }]
       : []),
     { label: "Temp", value: temperature, colour: "bg-warn", suffix: "°" },
   ];
   const compact = meters.length > 3;
   return (
-    <Card label="System" icon="system" onOpen={onOpen} className={compact ? "gap-[9px]" : "gap-[7px]"}>
+    <Card label="System" icon="system" onOpen={onOpen} className={compact ? "gap-[10px]" : "gap-[7px]"}>
       {meters.map((meter) => {
         const known = typeof meter.value === "number" && Number.isFinite(meter.value);
         const pct = known ? Math.max(0, Math.min(100, Math.round(meter.value as number))) : 0;

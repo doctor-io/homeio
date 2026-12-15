@@ -65,6 +65,7 @@ export const HOMEIO_ICONS = {
   "metric-cpu": `${HOMEIO}/metric-cpu.svg`,
   "metric-memory": `${HOMEIO}/metric-memory.svg`,
   "metric-temperature": `${HOMEIO}/metric-temperature.svg`,
+  "metric-gpu": `${HOMEIO}/metric-gpu.svg`,
   "disk-nvme": `${HOMEIO}/disk-nvme.svg`,
   // Settings sections and their rows.
   "settings-general": `${HOMEIO}/settings-general.svg`,
