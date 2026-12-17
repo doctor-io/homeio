@@ -28,6 +28,7 @@ const SHARED_FUNCTIONS = [
   "install_go",
   "build_upload_server",
   "ensure_security_dependencies",
+  "install_update_resume_unit",
 ] as const;
 
 /** The body of a top-level `name() { … }`, from the declaration to its closing brace. */

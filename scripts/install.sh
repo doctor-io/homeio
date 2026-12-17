@@ -1222,6 +1222,33 @@ EOF
 	systemctl restart nginx
 }
 
+# A reboot during an update kills it where it stands, often mid-build with
+# .next emptied, and its rollback never runs (#106). update.sh leaves a file
+# naming the target while it works; at boot this unit finds it and runs the
+# update again. Without the file the unit does nothing.
+install_update_resume_unit() {
+	local resume_file="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
+	cat >/etc/systemd/system/homeio-update-resume.service <<EOF
+[Unit]
+Description=Finish a Homeio update cut off by a restart
+ConditionPathExists=${resume_file}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable homeio-update-resume.service >/dev/null 2>&1
+}
+
 # Read by Homeio at start: see SYSTEM_VERSION_FILE in update.sh.
 mark_system_version() {
 	local file="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}" version
@@ -1398,6 +1425,7 @@ main() {
 	run_step "Installing application..." install_homeio
 	run_step "Building upload server..." build_upload_server
 	run_step "Installing app systemd service..." install_systemd_service
+	run_step "Installing update resume unit..." install_update_resume_unit
 	run_step "Installing upload server service..." install_upload_server_service
 	run_step "Configuring reverse proxy..." install_reverse_proxy
 	run_step "Installing DBus helper service..." install_dbus_helper_service
