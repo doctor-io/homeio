@@ -61,6 +61,9 @@ fi
 # updater (1.x runs its own copy) leaves it behind, and Homeio then runs this
 # script with --system-only once to catch up.
 SYSTEM_VERSION_FILE="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}"
+# Present only while an update runs. See install_update_resume_unit.
+UPDATE_RESUME_FILE="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
+UPDATE_LOG_FILE="${HOMEIO_UPDATE_LOG_PATH:-/var/log/homeio-self-update.log}"
 
 BACKUP_DIR=""
 PREVIOUS_GIT_REV=""
@@ -724,6 +727,33 @@ healthcheck() {
 	return 1
 }
 
+# A reboot during an update kills it where it stands, often mid-build with
+# .next emptied, and its rollback never runs (#106). update.sh leaves a file
+# naming the target while it works; at boot this unit finds it and runs the
+# update again. Without the file the unit does nothing.
+install_update_resume_unit() {
+	local resume_file="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
+	cat >/etc/systemd/system/homeio-update-resume.service <<EOF
+[Unit]
+Description=Finish a Homeio update cut off by a restart
+ConditionPathExists=${resume_file}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable homeio-update-resume.service >/dev/null 2>&1
+}
+
 rollback_release() {
 	trap - ERR
 	ROLLBACK_DONE="true"
@@ -767,8 +797,12 @@ on_error() {
 	local exit_code="${2}"
 	if [[ "${ROLLBACK_READY}" == "true" && "${ROLLBACK_DONE}" != "true" ]]; then
 		print_error "Update failed at line ${line_no} (exit ${exit_code})."
-		rollback_release || true
+		ROLLBACK_DONE="true"
+		# A subshell, so an `exit` inside the rollback still lets the resume
+		# file go: a failed update is reported, not retried at every boot.
+		( rollback_release ) || true
 	fi
+	rm -f "${UPDATE_RESUME_FILE}"
 	exit "${exit_code}"
 }
 
@@ -835,6 +869,7 @@ mark_system_version() {
 system_only() {
 	require_root
 	ensure_service_shutdown_behavior
+	install_update_resume_unit
 	ensure_security_dependencies
 	ensure_disk_health_tool
 	ensure_zip_tool
@@ -847,11 +882,30 @@ system_only() {
 	print_status "System part of the update applied."
 }
 
+# Run at boot by homeio-update-resume.service: the same update, to the same
+# version, as the one a restart cut off.
+prepare_resume() {
+	require_root
+	[[ -f "${UPDATE_RESUME_FILE}" ]] || exit 0
+	local ref
+	ref="$(head -n 1 "${UPDATE_RESUME_FILE}")"
+	if [[ ! "${ref}" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+		rm -f "${UPDATE_RESUME_FILE}"
+		print_error "Ignoring an unreadable update resume file."; exit 1;
+	fi
+	exec >>"${UPDATE_LOG_FILE}" 2>&1
+	echo "=== homeio update resumed after a restart ==="
+	print_warn "An update to ${ref} was cut off by a restart. Running it again."
+	export HOMEIO_REPO_BRANCH="${ref}"
+	REPO_BRANCH="${ref}"
+}
+
 main() {
 	if [[ "${1:-}" == "--system-only" ]]; then
 		system_only
 		return
 	fi
+	[[ "${1:-}" == "--resume" ]] && prepare_resume
 	require_root
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
@@ -866,6 +920,9 @@ main() {
 	# stopped and nothing was rolled back.
 	trap 'rc=$?; [[ ${rc} -ne 0 ]] && on_error "${LINENO}" "${rc}"' EXIT
 
+	mkdir -p "$(dirname "${UPDATE_RESUME_FILE}")"
+	printf '%s\n' "${REPO_BRANCH}" >"${UPDATE_RESUME_FILE}"
+	install_update_resume_unit
 	ensure_service_shutdown_behavior
 	stop_upload_server
 	stop_service
@@ -893,6 +950,7 @@ main() {
 	fi
 
 	ROLLBACK_READY="false"
+	rm -f "${UPDATE_RESUME_FILE}"
 	mark_system_version
 	print_summary
 }

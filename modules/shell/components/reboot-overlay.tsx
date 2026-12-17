@@ -103,7 +103,7 @@ const PHASE_COPY: Record<
     waiting: {
       title: "Applying Homeio update…",
       description:
-        "The updater is rebuilding and restarting Homeio now. This page will reconnect automatically when the updated service is available again.",
+        "The updater is rebuilding Homeio. On a small server this can take 30 minutes or more. Don't restart or turn off the server: this page reconnects by itself when Homeio is back.",
     },
     reconnecting: {
       title: "Reconnecting to Homeio…",
