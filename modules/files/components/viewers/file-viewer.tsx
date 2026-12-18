@@ -44,7 +44,6 @@ export type FileViewerProps = {
   onOpen: (entry: FileEntry) => void;
   onDownload: (entry: FileEntry) => void;
   onTrash: (entry: FileEntry) => void;
-  onToggleStar: (entry: FileEntry) => void;
 };
 
 export function ViewerButton({
@@ -52,20 +51,17 @@ export function ViewerButton({
   onClick,
   children,
   className,
-  pressed,
 }: {
   label: string;
   onClick: () => void;
   children: ReactNode;
   className?: string;
-  pressed?: boolean;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
-      aria-pressed={pressed}
       onClick={onClick}
       className={cn(
         "flex size-11 shrink-0 items-center justify-center rounded-full bg-surface text-fg shadow-[var(--shadow-hairline)] transition-colors hover:bg-surface-2 [&_svg]:size-[18px]",

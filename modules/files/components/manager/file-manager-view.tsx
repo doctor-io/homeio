@@ -1,6 +1,6 @@
 "use client";
 
-import { FileManagerSidebar, FileManagerToolbar, type FileManagerSidebarItem, type FileManagerSidebarSection, type RemovableSidebarItem, type CloudSidebarItem, type StorageGauge } from "@/modules/files/components/file-manager-chrome";
+import { FileManagerSidebar, FileManagerToolbar, type FileManagerSidebarItem, type RemovableSidebarItem, type CloudSidebarItem, type StorageGauge } from "@/modules/files/components/file-manager-chrome";
 import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Upload } from "@/components/icons/platform-icons";
@@ -57,7 +57,6 @@ type FileManagerViewProps = {
     handleRestoreFromTrash: (entries: FileEntry[]) => Promise<void>;
     handleSaveOpenFile: () => Promise<void>;
     handleShareFolder: (entry: FileEntry) => Promise<void>;
-    handleToggleStar: (entry: FileEntry) => Promise<void>;
     handleUnshareFolder: (shareId: string) => Promise<void>;
     handleUploadFiles: (files: File[]) => Promise<void>;
     setClipboardFromEntries: (entries: FileEntry[], operation: "copy" | "move") => void;
@@ -92,7 +91,6 @@ type FileManagerViewProps = {
   isDragOver: boolean;
   isEmptyingTrash: boolean;
   isGlobalSearchActive: boolean;
-  isStarredView: boolean;
   isTrashView: boolean;
   locationItems: FileManagerSidebarItem[];
   cloudItems: CloudSidebarItem[];
@@ -137,7 +135,6 @@ type FileManagerViewProps = {
   showContextMenu: ContextMenuState | null;
   showEmptyTrashConfirm: boolean;
   showGoogleDriveDialog: boolean;
-  sidebarSections: FileManagerSidebarSection[];
   sortedEntries: FileEntry[];
   storage: StorageGauge;
   transferDialog: TransferDialogState | null;
@@ -188,7 +185,6 @@ export function FileManagerView({
   isDragOver,
   isEmptyingTrash,
   isGlobalSearchActive,
-  isStarredView,
   isTrashView,
   locationItems,
   cloudItems,
@@ -227,7 +223,6 @@ export function FileManagerView({
   showContextMenu,
   showEmptyTrashConfirm,
   showGoogleDriveDialog,
-  sidebarSections,
   sortedEntries,
   storage,
   transferDialog,
@@ -253,11 +248,9 @@ export function FileManagerView({
 
   const title = isTrashView
     ? "Trash"
-    : isStarredView
-      ? "Starred"
-      : currentUsbDrive
-        ? currentUsbDrive.label
-        : currentPathForDisplay.length > 0
+    : currentUsbDrive
+      ? currentUsbDrive.label
+      : currentPathForDisplay.length > 0
         ? currentPathForDisplay[currentPathForDisplay.length - 1]!
         : "Data";
   const subtitle = describeFolder({
@@ -269,7 +262,7 @@ export function FileManagerView({
     totalEntriesCount,
     trash: isTrashView ? { count: currentEntriesCount, bytes: trashTotalBytes } : null,
   });
-  const canUpload = !isTrashView && !isStarredView;
+  const canUpload = !isTrashView;
   const [freeUpOpen, setFreeUpOpen] = useState(false);
   const [formatting, setFormatting] = useState<{ partition: DiskPartition; diskName: string } | null>(null);
   const disks = useDisks();
@@ -323,7 +316,6 @@ export function FileManagerView({
         locationItems={locationItems}
         cloudItems={cloudItems}
         removableItems={removableItems}
-        sidebarSections={sidebarSections}
         storage={storage}
         trashItemCount={trashItemCount}
         onNavigateToPath={(path) => {
@@ -371,7 +363,7 @@ export function FileManagerView({
             currentPath={currentPath}
             currentPathForDisplay={currentPathForDisplay}
             rootLabel="Data"
-            showPath={!isTrashView && !isStarredView && !currentUsbDrive}
+            showPath={!isTrashView && !currentUsbDrive}
             title={title}
             subtitle={subtitle}
             canUpload={canUpload}
@@ -417,7 +409,6 @@ export function FileManagerView({
           globalSearchIsFetching={globalSearchIsFetching}
           hasMoreSearchResults={hasMoreSearchResults}
           isGlobalSearchActive={isGlobalSearchActive}
-          isStarredView={isStarredView}
           isTrashView={isTrashView}
           openFile={openFile}
           pendingEntryPath={pendingEntryPath}
@@ -436,7 +427,8 @@ export function FileManagerView({
             }
           }}
           onDragOver={(event) => {
-            if (isTrashView || isStarredView) return;
+            // Only files from the computer upload; a folder dragged to the sidebar is not one.
+            if (isTrashView || !event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
             dispatch({ type: "SET_DRAG_OVER", value: true });
@@ -444,7 +436,7 @@ export function FileManagerView({
           onDrop={(event) => {
             event.preventDefault();
             dispatch({ type: "SET_DRAG_OVER", value: false });
-            if (isTrashView || isStarredView) return;
+            if (isTrashView || !event.dataTransfer.types.includes("Files")) return;
             void filesFromDrop(event.dataTransfer).then(startUpload, () => toast.error("Couldn’t read the dropped folder."));
           }}
           onEntryClick={onEntryClick}
@@ -583,9 +575,6 @@ export function FileManagerView({
             void actions.handleMoveToTrash([entry]);
             dispatch({ type: "CLOSE_FILE" });
           }}
-          onToggleStar={(entry) => {
-            void actions.handleToggleStar(entry);
-          }}
         />
       ) : null}
       <FileManagerDialogLayer
@@ -682,7 +671,6 @@ export function FileManagerView({
           }
           void actions.handleShareFolder(showContextMenu.entry);
         }}
-        onToggleContextStar={() => showContextMenu && void actions.handleToggleStar(showContextMenu.entry)}
       />
     </div>
   );

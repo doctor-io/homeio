@@ -25,11 +25,7 @@ import {
   resolvePathWithinFilesRoot,
   type ResolvedFilesPath,
 } from "@/lib/server/modules/files/path-resolver";
-import {
-  isPathStarredInDb,
-  listStarredPathsFromDb,
-  setPathStarredInDb,
-} from "@/lib/server/modules/files/stars-repository";
+import { moveFavorites } from "@/lib/server/modules/files/favorites";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
 import * as archive from "@/lib/server/platform/archive";
 import type {
@@ -43,7 +39,6 @@ import type {
   FileCreateResponse,
   FileRenameResponse,
   FileServiceErrorCode,
-  FileToggleStarResponse,
   FileUnzipResponse,
   FileUploadResponse,
   FileWriteResponse,
@@ -136,11 +131,6 @@ type RenameEntryParams = {
 };
 
 type GetEntryInfoParams = {
-  path: string;
-  includeHidden?: boolean;
-};
-
-type ToggleStarEntryParams = {
   path: string;
   includeHidden?: boolean;
 };
@@ -396,14 +386,6 @@ async function assertEntryKind(absolutePath: string, kind: "file" | "directory" 
   return info;
 }
 
-/** A star follows its item when the item is moved or renamed. */
-async function moveStar(fromRelativePath: string, toRelativePath: string) {
-  if (await isPathStarredInDb(fromRelativePath)) {
-    await setPathStarredInDb(fromRelativePath, false);
-    await setPathStarredInDb(toRelativePath, true);
-  }
-}
-
 /** "name (1).ext", "name (2).ext"…: the first name not taken in the folder. */
 async function findFreeName(directoryAbsolutePath: string, baseName: string, isDirectory: boolean) {
   const ext = isDirectory ? "" : path.extname(baseName);
@@ -455,14 +437,9 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
         const output: FileListEntry[] = [];
         const listingTrash = isTrashPathSegments(resolved.segments);
 
-        const [starredPathSet, trashMetaMap] = await Promise.all([
-          listStarredPathsFromDb().then((paths) => new Set(paths)),
-          listingTrash
-            ? listTrashEntriesFromDb().then(
-                (rows) => new Map(rows.map((r) => [r.trashPath, r])),
-              )
-            : Promise.resolve(new Map<string, { originalPath: string; deletedAt: Date }>()),
-        ]);
+        const trashMetaMap = listingTrash
+          ? new Map((await listTrashEntriesFromDb()).map((r) => [r.trashPath, r]))
+          : new Map<string, { originalPath: string; deletedAt: Date }>();
 
         const visibleEntries = entries.filter(
           (entry) => includeHidden || listingTrash || !isHiddenName(entry.name),
@@ -492,7 +469,6 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
             sizeBytes: type === "file" ? info.size : null,
             modifiedAt: info.mtime.toISOString(),
             mtimeMs: info.mtimeMs,
-            starred: starredPathSet.has(entryPublicPath),
             ...(trashMeta && {
               trashOriginalPath: trashMeta.originalPath,
               trashDeletedAt: trashMeta.deletedAt.toISOString(),
@@ -908,7 +884,7 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
           });
         } else {
           await movePath(sourcePath.absolutePath, targetPath.absolutePath, isDirectory);
-          await moveStar(sourcePath.relativePath, targetPath.relativePath);
+          await moveFavorites(sourcePath.relativePath, targetPath.relativePath);
         }
 
         return { root: targetPath.rootPath, path: targetPath.relativePath, type };
@@ -987,7 +963,7 @@ export async function renameEntry(params: RenameEntryParams): Promise<FileRename
           });
         }
 
-        await moveStar(sourcePath.relativePath, targetPath.relativePath);
+        await moveFavorites(sourcePath.relativePath, targetPath.relativePath);
 
         return {
           root: targetPath.rootPath,
@@ -1030,7 +1006,6 @@ export async function getEntryInfo(params: GetEntryInfoParams): Promise<FileInfo
 
         const entryName = path.basename(resolved.absolutePath);
         const entryExt = entryType === "file" ? getExtension(entryName) : null;
-        const starred = await isPathStarredInDb(resolved.relativePath);
 
         return {
           root: resolved.rootPath,
@@ -1043,91 +1018,12 @@ export async function getEntryInfo(params: GetEntryInfoParams): Promise<FileInfo
           modifiedAt: linkInfo.mtime.toISOString(),
           createdAt: linkInfo.birthtime.toISOString(),
           permissions: toPermissionsString(linkInfo.mode),
-          starred,
         };
       } catch (error) {
         throw mapFsError(error, "Failed to get file info", resolved?.absolutePath);
       }
     },
   );
-}
-
-export async function toggleStarEntry(
-  params: ToggleStarEntryParams,
-): Promise<FileToggleStarResponse> {
-  return withServerTiming(
-    {
-      layer: "service",
-      action: "files.toggleStar",
-      meta: {
-        path: params.path,
-        includeHidden: Boolean(params.includeHidden),
-      },
-    },
-    async () => {
-      const includeHidden = Boolean(params.includeHidden);
-      let resolved: ResolvedFilesPath | undefined;
-
-      try {
-        resolved = await resolveFilePath(params.path, includeHidden, {
-          allowEmpty: false,
-        });
-        await assertEntryKind(resolved.absolutePath, "entry");
-
-        const currentlyStarred = await isPathStarredInDb(resolved.relativePath);
-        const nextStarred = !currentlyStarred;
-        await setPathStarredInDb(resolved.relativePath, nextStarred);
-
-        return {
-          path: resolved.relativePath,
-          starred: nextStarred,
-        };
-      } catch (error) {
-        throw mapFsError(error, "Failed to update star status", resolved?.absolutePath);
-      }
-    },
-  );
-}
-
-export async function getStarredEntries(): Promise<FileListResponse> {
-  const starredPaths = await listStarredPathsFromDb();
-  const output: FileListEntry[] = [];
-
-  await Promise.all(
-    starredPaths.map(async (starredPath) => {
-      try {
-        const resolved = await resolveFilePath(starredPath, true, {
-          allowEmpty: false,
-        });
-        const info = await lstat(resolved.absolutePath);
-        if (info.isSymbolicLink()) return;
-        const type = info.isDirectory() ? "folder" : info.isFile() ? "file" : null;
-        if (!type) return;
-        output.push({
-          name: path.basename(resolved.relativePath),
-          path: resolved.relativePath,
-          type,
-          ext: type === "file" ? getExtension(path.basename(resolved.relativePath)) : null,
-          sizeBytes: type === "file" ? info.size : null,
-          modifiedAt: info.mtime.toISOString(),
-          mtimeMs: info.mtimeMs,
-          starred: true,
-        });
-      } catch {
-        // File no longer exists — silently skip stale star
-      }
-    }),
-  );
-
-  output.sort((a, b) => a.name.localeCompare(b.name));
-
-  const rootResolved = await resolveFilePath("", true, { allowEmpty: true });
-
-  return {
-    root: rootResolved.rootPath,
-    cwd: "Starred",
-    entries: output,
-  };
 }
 
 export type SearchFilesParams = {

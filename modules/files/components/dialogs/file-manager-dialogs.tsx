@@ -369,7 +369,6 @@ export function FileInfoDialogOverlay({
     { label: "Created", value: when(fileInfo.createdAt) },
     { label: "Where", value: fileInfo.path, mono: true },
     { label: "Permissions", value: fileInfo.permissions, mono: true },
-    { label: "Starred", value: fileInfo.starred ? "Yes" : "No" },
   ];
 
   return (

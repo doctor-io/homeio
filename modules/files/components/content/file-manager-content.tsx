@@ -24,7 +24,6 @@ type FileManagerFileAreaProps = {
   globalSearchIsFetching: boolean;
   hasMoreSearchResults: boolean;
   isGlobalSearchActive: boolean;
-  isStarredView: boolean;
   isTrashView: boolean;
   openFile: { entry: FileEntry } | null;
   pendingEntryPath: string | null;
@@ -60,7 +59,6 @@ export function FileManagerFileArea({
   globalSearchIsFetching,
   hasMoreSearchResults,
   isGlobalSearchActive,
-  isStarredView,
   isTrashView,
   onBackgroundClick,
   onBackgroundContextMenu,
@@ -99,7 +97,7 @@ export function FileManagerFileArea({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      onContextMenu={!openFile && !isStarredView ? onBackgroundContextMenu : undefined}
+      onContextMenu={!openFile ? onBackgroundContextMenu : undefined}
     >
       {band ? (
         <div
@@ -172,7 +170,6 @@ function renderBrowserState({
   viewMode,
 }: Omit<
   FileManagerFileAreaProps,
-  | "isStarredView"
   | "openFile"
   | "onBackgroundContextMenu"
   | "onBackgroundClick"

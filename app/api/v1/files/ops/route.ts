@@ -9,7 +9,6 @@ import {
   getEntryInfo,
   pasteEntry,
   renameEntry,
-  toggleStarEntry,
   unzipEntry,
 } from "@/lib/server/modules/files/service";
 
@@ -40,10 +39,6 @@ const opsSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("get_info"),
-    path: z.string().trim().min(1),
-  }),
-  z.object({
-    action: z.literal("toggle_star"),
     path: z.string().trim().min(1),
   }),
   z.object({
@@ -125,21 +120,6 @@ export async function POST(request: Request) {
 
       if (parsed.data.action === "get_info") {
         const data = await getEntryInfo({
-          path: parsed.data.path,
-          includeHidden,
-        });
-        return NextResponse.json(
-          { data },
-          {
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          },
-        );
-      }
-
-      if (parsed.data.action === "toggle_star") {
-        const data = await toggleStarEntry({
           path: parsed.data.path,
           includeHidden,
         });

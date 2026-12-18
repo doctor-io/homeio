@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { forgetFavorites } from "@/lib/server/modules/files/favorites";
 import {
   FilesPathError,
   resolvePathWithinFilesRoot,
@@ -446,7 +447,8 @@ export async function deleteFromTrash(pathInput: string) {
       recursive: true,
       force: false,
     });
-    await deleteTrashEntryFromDb(trashPath.relativePath);
+    const removedEntry = await deleteTrashEntryFromDb(trashPath.relativePath);
+    if (removedEntry) await forgetFavorites([removedEntry.originalPath]);
     const trashRoot = await assertTrashPath("Trash");
     await pruneEmptyAncestors(trashRoot.absolutePath, trashPath.absolutePath);
 
@@ -475,6 +477,7 @@ export async function emptyTrash() {
     }
 
     const removed = await deleteAllTrashEntriesFromDb();
+    await forgetFavorites(removed.map((entry) => entry.originalPath));
 
     return {
       deletedCount: removed.length,

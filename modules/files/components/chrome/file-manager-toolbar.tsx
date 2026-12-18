@@ -37,9 +37,9 @@ type ToolbarProps = {
   currentPathForDisplay: string[];
   currentPath: string[];
   rootLabel: string;
-  /** False for places that are not folders of Data (Trash, Starred). */
+  /** False for places that are not folders of Data (Trash). */
   showPath?: boolean;
-  /** Large title: the folder's name, or the view's (Trash, Starred). */
+  /** Large title: the folder's name, or the view's (Trash). */
   title: string;
   /** Line under the title: counts, selection, clipboard. */
   subtitle: ReactNode;

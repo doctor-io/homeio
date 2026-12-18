@@ -39,7 +39,6 @@ export type FileListEntry = {
   sizeBytes: number | null;
   modifiedAt: string;
   mtimeMs: number;
-  starred?: boolean;
   /** Only present for entries inside Trash */
   trashOriginalPath?: string;
   /** Only present for entries inside Trash (ISO string) */
@@ -136,12 +135,6 @@ export type FileInfoResponse = {
   modifiedAt: string;
   createdAt: string;
   permissions: string;
-  starred: boolean;
-};
-
-export type FileToggleStarResponse = {
-  path: string;
-  starred: boolean;
 };
 
 export type FilePasteOperation = "copy" | "move";

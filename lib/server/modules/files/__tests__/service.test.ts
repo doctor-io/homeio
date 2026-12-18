@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockDataRoot = "";
 
-vi.mock("@/lib/server/modules/files/stars-repository", () => ({
-  isPathStarredInDb: vi.fn(async () => false),
-  listStarredPathsFromDb: vi.fn(async () => []),
-  setPathStarredInDb: vi.fn(async () => undefined),
+vi.mock("@/lib/server/modules/files/favorites", () => ({
+  moveFavorites: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/server/modules/files/trash-repository", () => ({

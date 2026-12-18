@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import type { FileReadResponse } from "@/lib/shared/contracts/files";
 import { queryKeys } from "@/lib/shared/query-keys";
 import {
@@ -9,7 +10,7 @@ import {
   fetchDirectory,
   fetchFileContent,
   fetchRoot,
-  fetchStarredFiles,
+  fetchFavorites,
   getFileInfo,
   getParentPath,
   pasteFile,
@@ -17,10 +18,11 @@ import {
   searchFilesRequest,
   saveFileContent,
   toFilePath,
-  toggleStar,
+  saveFavorites,
   unzipFile,
   uploadFilesToPath,
 } from "@/modules/files/hooks/files-api";
+import { placedPaths } from "@/modules/files/lib/favorite-drag";
 
 export { buildAssetUrl, buildDownloadUrl, buildZipUrl, toFilePath } from "@/modules/files/hooks/files-api";
 export type { FilePasteCollision } from "@/modules/files/hooks/files-api";
@@ -162,24 +164,49 @@ export function useFileEntryInfo() {
   });
 }
 
-export function useToggleFileStar() {
+/** The folders under Favorites, in their order; Data is not in it. */
+export function useFavorites() {
+  return useQuery({
+    queryKey: queryKeys.filesFavorites,
+    queryFn: fetchFavorites,
+    staleTime: 30_000,
+  });
+}
+
+/** Saves the whole list. The sidebar shows it at once; a refusal puts the last list back. */
+export function useSaveFavorites() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: toggleStar,
-    onSuccess: (_data, pathValue) => {
-      invalidateFileListPath(queryClient, getParentPath(pathValue));
-      void queryClient.invalidateQueries({ queryKey: queryKeys.filesStarred });
+    mutationFn: saveFavorites,
+    onMutate: async (paths) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.filesFavorites });
+      const previous = queryClient.getQueryData<string[]>(queryKeys.filesFavorites);
+      queryClient.setQueryData(queryKeys.filesFavorites, paths);
+      return { previous };
+    },
+    onError: (_error, _paths, context) => {
+      if (context?.previous) queryClient.setQueryData(queryKeys.filesFavorites, context.previous);
+    },
+    onSuccess: (paths) => {
+      queryClient.setQueryData(queryKeys.filesFavorites, paths);
     },
   });
 }
 
-export function useStarredFiles() {
-  return useQuery({
-    queryKey: queryKeys.filesStarred,
-    queryFn: fetchStarredFiles,
-    staleTime: 5_000,
-  });
+/** Favorites as the sidebar and menus use them. Every change saves the whole list and shows at once. */
+export function useFavoriteFolders() {
+  const query = useFavorites();
+  const save = useSaveFavorites();
+  const paths = query.data ?? [];
+  const set = (next: string[]) => save.mutate(next, { onError: (error) => toast.error(error.message) });
+  return {
+    paths,
+    has: (pathValue: string) => paths.includes(pathValue),
+    /** Adds folders, or moves ones already there, to just before `before` (the end when null). */
+    place: (items: string[], before: string | null = null) => set(placedPaths(paths, items, before)),
+    remove: (items: string[]) => set(paths.filter((pathValue) => !items.includes(pathValue))),
+  };
 }
 
 export function useSearchFiles(params: {

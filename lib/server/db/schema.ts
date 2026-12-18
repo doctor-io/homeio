@@ -396,6 +396,15 @@ export const filesTrashEntries = pgTable(
   ],
 );
 
+/** The folders each person keeps under Favorites in the Files sidebar, in their order. No row: the default list. */
+export const filesFavorites = pgTable("files_favorites", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  paths: jsonb("paths").$type<string[]>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /**
  * Short-lived codes behind the pairing QR, so a phone can be signed in by
  * scanning rather than by typing a tailnet address and a password on a

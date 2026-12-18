@@ -2,6 +2,8 @@
 
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import { cn } from "@/lib/utils";
+import { canBeFavorite } from "@/modules/files/lib/favorite-drag";
+import { useFavoriteFolders } from "@/modules/files/hooks/useFiles";
 import {
   ArrowUp,
   CheckCircle2,
@@ -13,6 +15,7 @@ import {
   FolderOpen,
   Info,
   Link2,
+  MinusCircle,
   Scissors,
   Share2,
   Star,
@@ -65,7 +68,6 @@ export function FileManagerContextMenu({
   onRestore,
   onShareLink,
   onToggleShare,
-  onToggleStar,
   onUnzip,
   pasteDisabled,
   x,
@@ -92,11 +94,13 @@ export function FileManagerContextMenu({
   onRestore: () => void;
   onShareLink: () => void;
   onToggleShare: () => void;
-  onToggleStar: () => void;
   onUnzip: () => void;
 }) {
   const count = targets.length;
   const single = count === 1 ? targets[0] : null;
+  const favorites = useFavoriteFolders();
+  const favoritePaths = targets.every(canBeFavorite) ? targets.map((target) => target.path) : [];
+  const allFavorites = favoritePaths.length > 0 && favoritePaths.every(favorites.has);
   const run = (action: () => void) => () => {
     action();
     onClose();
@@ -135,7 +139,13 @@ export function FileManagerContextMenu({
 
       <Divider />
 
-      {single ? <MenuItem icon={<Star />} label={single.starred ? "Remove star" : "Add star"} onClick={run(onToggleStar)} /> : null}
+      {favoritePaths.length > 0 ? (
+        <MenuItem
+          icon={<Star />}
+          label={allFavorites ? "Remove from Favorites" : "Add to Favorites"}
+          onClick={run(() => (allFavorites ? favorites.remove(favoritePaths) : favorites.place(favoritePaths)))}
+        />
+      ) : null}
       <MenuItem
         icon={<Download />}
         label={single ? (single.type === "folder" ? "Download as zip" : "Download") : `Download ${plural(count, "item")}`}
@@ -255,5 +265,29 @@ function MenuItem({
       <span className="flex-1 truncate">{label}</span>
       {shortcut ? <span className="text-xs font-bold text-fg-3">{shortcut}</span> : null}
     </button>
+  );
+}
+
+/** Right-click on a folder under Favorites in the sidebar ("Remove or reorder" board). */
+export function FavoriteRowMenu({
+  name,
+  x,
+  y,
+  onOpen,
+  onRemove,
+}: {
+  name: string;
+  x: number;
+  y: number;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div role="menu" aria-label={`Actions for ${name}`} data-state="open" ref={fitInParent} className={cn(MENU, "w-[270px]")} style={{ left: x, top: y }}>
+      <MenuItem icon={<FolderOpen />} label="Open" onClick={onOpen} />
+      <MenuItem icon={<MinusCircle />} label="Remove from Favorites" onClick={onRemove} />
+      <Divider />
+      <p className="px-3.5 pt-1 pb-1.5 text-[13px] font-semibold text-fg-2">The folder stays in Data. Drag a row to change the order.</p>
+    </div>
   );
 }

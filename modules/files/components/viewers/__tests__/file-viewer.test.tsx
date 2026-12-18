@@ -54,7 +54,6 @@ function renderViewer(overrides: Partial<FileViewerProps> & Pick<FileViewerProps
     onOpen: vi.fn(),
     onDownload: vi.fn(),
     onTrash: vi.fn(),
-    onToggleStar: vi.fn(),
     ...overrides,
   };
   render(<FileViewer {...props} />);

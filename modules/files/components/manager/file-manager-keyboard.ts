@@ -24,7 +24,6 @@ type UseFileManagerKeyboardArgs = {
   overlayOpen: boolean;
   currentPath: string[];
   dispatch: (action: FileManagerAction) => void;
-  isStarredView: boolean;
   isTrashView: boolean;
   openFileOpen: boolean;
   searchQuery: string;
@@ -71,7 +70,6 @@ export function useFileManagerKeyboard(args: UseFileManagerKeyboardArgs) {
       clipboardState,
       currentPath,
       dispatch,
-      isStarredView,
       isTrashView,
       onCopyEntries,
       onDeleteForever,
@@ -116,7 +114,7 @@ export function useFileManagerKeyboard(args: UseFileManagerKeyboardArgs) {
 
     const goUp = event.key === "Backspace" || (isMod && event.key === "ArrowUp");
     if (goUp) {
-      if (currentPath.length > 0 && !isStarredView) {
+      if (currentPath.length > 0) {
         event.preventDefault();
         onNavigateUp();
       }
@@ -149,7 +147,7 @@ export function useFileManagerKeyboard(args: UseFileManagerKeyboardArgs) {
     }
     if (viewMode === "list" && !isMod) {
       // Lists keep the old ←/→: up a folder, into a folder.
-      if (event.key === "ArrowLeft" && currentPath.length > 0 && !isStarredView) {
+      if (event.key === "ArrowLeft" && currentPath.length > 0) {
         event.preventDefault();
         onNavigateUp();
         return;
@@ -193,7 +191,7 @@ export function useFileManagerKeyboard(args: UseFileManagerKeyboardArgs) {
     }
 
     if (key === "v") {
-      if (!clipboardState || isTrashView || isStarredView) return;
+      if (!clipboardState || isTrashView) return;
       event.preventDefault();
       void onPaste(toFilePath(currentPath));
     }

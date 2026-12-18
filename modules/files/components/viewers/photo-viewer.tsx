@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, Star, Trash2 } from "@/components/icons/platform-icons";
+import { ChevronLeft, ChevronRight, Download, Trash2 } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 import { formatFileSize, formatShortDate } from "@/modules/files/components/file-manager-presenters";
 import {
@@ -24,12 +24,9 @@ export function PhotoViewer({
   onOpen,
   onDownload,
   onTrash,
-  onToggleStar,
 }: FileViewerProps) {
   const photos = siblingsOfKind(siblings, IMAGE_EXTS);
   const index = photos.findIndex((photo) => photo.path === entry.path);
-  // The folder's version carries the live star; the opened copy may be stale.
-  const current = index >= 0 ? photos[index]! : entry;
   const previous = index > 0 ? photos[index - 1] : undefined;
   const next = index >= 0 && index < photos.length - 1 ? photos[index + 1] : undefined;
   const strip = index >= 0 ? photos.slice(Math.max(0, index - STRIP_RADIUS), index + STRIP_RADIUS + 1) : [];
@@ -109,13 +106,6 @@ export function PhotoViewer({
       <aside className="hidden w-[300px] shrink-0 flex-col gap-3.5 overflow-y-auto rounded-[22px] bg-bg p-5 @3xl/files:flex">
         <h1 className="text-[22px] leading-tight font-extrabold break-words">{entry.name}</h1>
         <div className="flex gap-2">
-          <ViewerButton
-            label={current.starred ? "Remove star" : "Add star"}
-            pressed={Boolean(current.starred)}
-            onClick={() => onToggleStar(current)}
-          >
-            <Star className={cn(current.starred && "fill-amber-400 text-amber-400")} />
-          </ViewerButton>
           <ViewerButton label="Download" onClick={() => onDownload(entry)}>
             <Download />
           </ViewerButton>

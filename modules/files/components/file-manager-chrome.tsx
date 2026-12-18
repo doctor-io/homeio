@@ -1,7 +1,6 @@
 export {
   FileManagerSidebar,
   type FileManagerSidebarItem,
-  type FileManagerSidebarSection,
   type RemovableSidebarItem,
   type CloudSidebarItem,
   type StorageGauge,

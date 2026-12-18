@@ -10,8 +10,7 @@ export const mockUseCreateFile = vi.fn();
 export const mockUsePasteFileEntry = vi.fn();
 export const mockUseRenameFileEntry = vi.fn();
 export const mockUseFileEntryInfo = vi.fn();
-export const mockUseToggleFileStar = vi.fn();
-export const mockUseStarredFiles = vi.fn();
+export const mockUseFavoriteFolders = vi.fn();
 export const mockUseFilesRoot = vi.fn();
 export const mockUseSearchFiles = vi.fn();
 export const mockUseUploadFiles = vi.fn();
@@ -42,8 +41,7 @@ vi.mock("@/modules/files/hooks/useFiles", () => ({
   usePasteFileEntry: (...args: unknown[]) => mockUsePasteFileEntry(...args),
   useRenameFileEntry: (...args: unknown[]) => mockUseRenameFileEntry(...args),
   useFileEntryInfo: (...args: unknown[]) => mockUseFileEntryInfo(...args),
-  useToggleFileStar: (...args: unknown[]) => mockUseToggleFileStar(...args),
-  useStarredFiles: (...args: unknown[]) => mockUseStarredFiles(...args),
+  useFavoriteFolders: (...args: unknown[]) => mockUseFavoriteFolders(...args),
   useSearchFiles: (...args: unknown[]) => mockUseSearchFiles(...args),
   useUploadFiles: (...args: unknown[]) => mockUseUploadFiles(...args),
   useUnzipFile: (...args: unknown[]) => mockUseUnzipFile(...args),
@@ -138,8 +136,7 @@ export function resetFileManagerMocks() {
   mockUsePasteFileEntry.mockReset();
   mockUseRenameFileEntry.mockReset();
   mockUseFileEntryInfo.mockReset();
-  mockUseToggleFileStar.mockReset();
-  mockUseStarredFiles.mockReset();
+  mockUseFavoriteFolders.mockReset();
   mockUseFilesRoot.mockReset();
   mockUseSearchFiles.mockReset();
   mockUseUploadFiles.mockReset();
@@ -180,8 +177,13 @@ export function resetFileManagerMocks() {
   });
   mockUseRenameFileEntry.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   mockUseFileEntryInfo.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
-  mockUseToggleFileStar.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
-  mockUseStarredFiles.mockReturnValue({ data: [], isLoading: false, isError: false, error: null });
+  const favorites = ["Media", "Pictures", "Documents", "Download", "Backups"];
+  mockUseFavoriteFolders.mockReturnValue({
+    paths: favorites,
+    has: (pathValue: string) => favorites.includes(pathValue),
+    place: vi.fn(),
+    remove: vi.fn(),
+  });
   mockUseMoveToTrash.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   mockUseRestoreFromTrash.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   mockUseDeleteFromTrash.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });

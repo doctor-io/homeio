@@ -10,7 +10,6 @@ import type {
   FileRenameRequest,
   FileRenameResponse,
   FileRootResponse,
-  FileToggleStarResponse,
   FileUnzipResponse,
   FileWriteRequest,
   FileWriteResponse,
@@ -52,10 +51,6 @@ type FileRenameApiResponse = {
 
 type FileInfoApiResponse = {
   data: FileInfoResponse;
-};
-
-type FileToggleStarApiResponse = {
-  data: FileToggleStarResponse;
 };
 
 type FileUnzipApiResponse = {
@@ -298,30 +293,6 @@ export async function getFileInfo(pathValue: string) {
   return json.data;
 }
 
-export async function toggleStar(pathValue: string) {
-  const response = await fetch("/api/v1/files/ops", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      action: "toggle_star",
-      path: pathValue,
-    }),
-  });
-
-  if (!response.ok) {
-    const errorBody = await getErrorBody(response);
-    throw new Error(
-      errorBody.error ??
-        `Failed to toggle star (${response.status})${errorBody.code ? ` [${errorBody.code}]` : ""}`,
-    );
-  }
-
-  const json = (await response.json()) as FileToggleStarApiResponse;
-  return json.data;
-}
-
 export async function unzipFile(pathValue: string) {
   const response = await fetch("/api/v1/files/ops", {
     method: "POST",
@@ -359,19 +330,30 @@ export async function fetchDirectory(filePath: string, includeHidden: boolean) {
   return json.data;
 }
 
-export async function fetchStarredFiles() {
-  const response = await fetch("/api/v1/files/starred", {
-    cache: "no-store",
+/** The folders under Favorites in the sidebar, in their order (Data, always first, is not in it). */
+export async function fetchFavorites(): Promise<string[]> {
+  const response = await fetch("/api/v1/files/favorites", { cache: "no-store" });
+  if (!response.ok) {
+    const errorBody = await getErrorBody(response);
+    throw new Error(errorBody.error ?? `Couldn’t read Favorites (${response.status})`);
+  }
+  const json = (await response.json()) as { data: { paths: string[] } };
+  return json.data.paths;
+}
+
+/** Saves the whole list: adding, removing and reordering all send it. */
+export async function saveFavorites(paths: string[]): Promise<string[]> {
+  const response = await fetch("/api/v1/files/favorites", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paths }),
   });
   if (!response.ok) {
     const errorBody = await getErrorBody(response);
-    throw new Error(
-      errorBody.error ??
-        `Failed to fetch starred items (${response.status})`,
-    );
+    throw new Error(errorBody.error ?? `Couldn’t save Favorites (${response.status})`);
   }
-  const json = (await response.json()) as ListFilesApiResponse;
-  return json.data;
+  const json = (await response.json()) as { data: { paths: string[] } };
+  return json.data.paths;
 }
 
 export async function uploadFilesToPath(payload: {

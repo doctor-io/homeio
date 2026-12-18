@@ -32,7 +32,6 @@ describe("file-manager presenters", () => {
         sizeBytes: 1024,
         modifiedAt: "2026-02-27T00:00:00.000Z",
         mtimeMs: 1234,
-        starred: true,
       }),
     ).toMatchObject({
       name: "notes.txt",
@@ -40,7 +39,6 @@ describe("file-manager presenters", () => {
       type: "file",
       ext: "txt",
       size: "1 KB",
-      starred: true,
     });
   });
 

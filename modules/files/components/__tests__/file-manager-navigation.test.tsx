@@ -14,15 +14,15 @@ import {
 describe("FileManager navigation", () => {
   beforeEach(resetFileManagerMocks);
 
-  it("lists the canvas's places, in its order", async () => {
+  it("lists Data, then the favorites in their order, with the Trash at the bottom", async () => {
     await renderFileManager();
     const places = within(screen.getByRole("navigation", { name: "Places" }));
     const labels = places
       .getAllByRole("button")
       .map((button) => button.textContent?.trim())
-      .slice(0, 7);
-    expect(labels).toEqual(["Data", "Media", "Pictures", "Documents", "Downloads", "Backups", "Trash"]);
-    expect(places.queryByRole("button", { name: /starred/i })).toBeNull();
+      .slice(0, 6);
+    expect(labels).toEqual(["Data", "Media", "Pictures", "Documents", "Downloads", "Backups"]);
+    expect(places.getAllByRole("button").at(-1)?.textContent).toContain("Trash");
   });
 
   it("shows network hosts under Locations", () => {

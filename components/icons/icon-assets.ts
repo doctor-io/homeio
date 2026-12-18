@@ -154,7 +154,6 @@ export const DEVICE_ICONS: Record<string, string> = {
 
 export const FILE_SIDEBAR_ICONS: Record<string, string> = {
   home: `${K_PLACES}/folder.svg`,
-  starred: `${K_PLACES}/folder-saved-search.svg`,
   shared: `${K_PLACES}/folder-publicshare.svg`,
   trash: `${K_PLACES}/user-trash.svg`,
   networkStorage: `${K_PLACES}/folder-remote-smb.svg`,

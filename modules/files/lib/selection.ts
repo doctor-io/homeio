@@ -2,7 +2,7 @@
  * The Files selection, the way a desktop file manager has it: a set of
  * selected items, an anchor that Shift ranges start from, and a focus that the
  * arrow keys move. Items are keyed by path, so two files with the same name in
- * search or Starred results are never confused.
+ * search results are never confused.
  *
  * Every function takes the entries in display order and returns a new
  * selection; nothing here touches the DOM.

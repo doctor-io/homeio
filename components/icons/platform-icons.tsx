@@ -95,6 +95,7 @@ export {
   MessageSquare,
   Minimize2,
   Minus,
+  MinusCircle,
   MinusIcon,
   Monitor,
   MonitorSpeaker,

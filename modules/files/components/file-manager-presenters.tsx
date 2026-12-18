@@ -22,7 +22,6 @@ export type FileEntry = {
   modified: string;
   modifiedAt: string;
   mtimeMs: number;
-  starred?: boolean;
   trashOriginalPath?: string;
   trashDeletedAt?: string;
 };
@@ -119,7 +118,6 @@ export function toUiFileEntry(entry: FileListEntry): FileEntry {
     modified: Number.isNaN(modifiedDate.getTime()) ? "--" : formatShortDate(modifiedDate),
     modifiedAt: entry.modifiedAt,
     mtimeMs: entry.mtimeMs,
-    starred: entry.starred ?? false,
     trashOriginalPath: entry.trashOriginalPath,
     trashDeletedAt: entry.trashDeletedAt,
   };

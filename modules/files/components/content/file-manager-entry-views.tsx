@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, Loader2, MoreHorizontal, Star } from "@/components/icons/platform-icons";
+import { Check, Loader2, MoreHorizontal } from "@/components/icons/platform-icons";
+import { canBeFavorite, endFolderDrag, startFolderDrag } from "@/modules/files/lib/favorite-drag";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
@@ -137,8 +138,9 @@ const FOLDER_ICON_BY_PATH: Record<string, HomeioIconName> = {
   Shared: "network",
 };
 
-function folderIconName(entry: FileEntry): HomeioIconName {
-  return FOLDER_ICON_BY_PATH[entry.path] ?? "folder-data";
+/** The house icon of a folder of Data, by its path. */
+export function folderIconName(pathValue: string): HomeioIconName {
+  return FOLDER_ICON_BY_PATH[pathValue] ?? "folder-data";
 }
 
 /** Tiles have room for a day, not a time: "Today, 14:20" becomes "Today". */
@@ -257,7 +259,6 @@ function ImageTile({
       >
         <span className="flex min-w-0 items-center gap-1 text-sm font-bold text-fg">
           <span className="truncate">{entry.name}</span>
-          {entry.starred ? <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" /> : null}
         </span>
         <span className="truncate text-xs font-medium text-fg-2">{entryMeta(entry)}</span>
       </figcaption>
@@ -280,6 +281,9 @@ function CardTile({
       <button
         type="button"
         title={title}
+        draggable={canBeFavorite(entry)}
+        onDragStart={(event) => startFolderDrag(event, entry.path)}
+        onDragEnd={endFolderDrag}
         onClick={(event) => onEntryClick(event, entry)}
         onDoubleClick={() => onOpenEntry(entry)}
         onContextMenu={(event) => onEntryContextMenu(event, entry)}
@@ -292,13 +296,10 @@ function CardTile({
           {pending ? (
             <Loader2 className="size-7 animate-spin text-accent-ink" />
           ) : entry.type === "folder" ? (
-            <HomeioIcon name={folderIconName(entry)} size={46} lift />
+            <HomeioIcon name={folderIconName(entry.path)} size={46} lift />
           ) : (
             getLargeFileIcon(entry)
           )}
-          {entry.starred && !pending ? (
-            <Star className="absolute -top-1 -right-1 size-3.5 fill-amber-400 text-amber-400" />
-          ) : null}
         </span>
         <span className="flex w-full min-w-0 flex-col gap-0.5 pr-6">
           <span className="truncate text-[15px] font-bold text-fg">{displayName(entry)}</span>
@@ -445,6 +446,9 @@ export function FileList({
           )}
         >
         <button
+          draggable={canBeFavorite(entry)}
+          onDragStart={(event) => startFolderDrag(event, entry.path)}
+          onDragEnd={endFolderDrag}
           onClick={(event) => onEntryClick(event, entry)}
           onDoubleClick={() => onOpenEntry(entry)}
           onContextMenu={(event) => onEntryContextMenu(event, entry)}
@@ -457,9 +461,6 @@ export function FileList({
               getFileIcon(entry)
             )}
             <span className="truncate font-extrabold text-fg">{displayName(entry)}</span>
-            {entry.starred && pendingEntryPath !== entry.path && (
-              <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />
-            )}
           </div>
 
           {isTrashView && (

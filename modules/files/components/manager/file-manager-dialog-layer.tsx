@@ -88,7 +88,6 @@ type FileManagerDialogLayerProps = {
   onRenameContextEntry: () => void;
   onRestoreContextEntry: () => void;
   onToggleContextShare: () => void;
-  onToggleContextStar: () => void;
 };
 
 export function FileManagerDialogLayer({
@@ -137,7 +136,6 @@ export function FileManagerDialogLayer({
   onSubmitCreateEntryDialog,
   onSubmitRenameDialog,
   onToggleContextShare,
-  onToggleContextStar,
   pasteConflict,
   pastePending,
   renameDialog,
@@ -180,7 +178,6 @@ export function FileManagerDialogLayer({
           onRestore={onRestoreContextEntry}
           onShareLink={() => setShareLinkEntry(showContextMenu.targets[0] ?? null)}
           onToggleShare={onToggleContextShare}
-          onToggleStar={onToggleContextStar}
         />
       ) : null}
 

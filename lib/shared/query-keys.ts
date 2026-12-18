@@ -22,7 +22,7 @@ export const queryKeys = {
   storeOperation: (operationId: string) =>
     ["store", "operation", operationId] as const,
   filesRoot: ["files", "root"] as const,
-  filesStarred: ["files", "starred"] as const,
+  filesFavorites: ["files", "favorites"] as const,
   filesList: (filePath: string, includeHidden = false) =>
     ["files", "list", filePath, includeHidden] as const,
   fileContent: (filePath: string) => ["files", "content", filePath] as const,

@@ -19,8 +19,6 @@ import {
   useRenameFileEntry,
   useSaveFileContent,
   useSearchFiles,
-  useStarredFiles,
-  useToggleFileStar,
   useUnzipFile,
   useUploadFiles,
 } from "@/modules/files/hooks/useFiles";
@@ -56,7 +54,6 @@ import {
   getRemovableItems,
   getStorageSummary,
   getViewFlags,
-  sidebarSections,
   sortEntries,
 } from "@/modules/files/components/manager/file-manager-derived";
 import { useFileManagerKeyboard } from "@/modules/files/components/manager/file-manager-keyboard";
@@ -91,13 +88,10 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
 
   const filesRootQuery = useFilesRoot();
   const viewFlags = getViewFlags(state.currentPath);
-  const directoryQuery = useFilesDirectory(viewFlags.isStarredView ? [] : state.currentPath, state.includeHidden, {
-    enabled: !viewFlags.isStarredView,
-  });
+  const directoryQuery = useFilesDirectory(state.currentPath, state.includeHidden);
   // The open folder and the Trash stay live while this window is open.
-  useFolderWatch(viewFlags.isStarredView ? ["Trash"] : [toFilePath(state.currentPath), "Trash"]);
+  useFolderWatch([toFilePath(state.currentPath), "Trash"]);
   const trashSummaryQuery = useTrashSummary();
-  const starredFilesQuery = useStarredFiles();
   const systemMetricsQuery = useSystemMetrics();
   const networkSharesQuery = useNetworkShares();
   const localSharesQuery = useLocalFolderShares();
@@ -115,7 +109,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
   const emptyTrashMutation = useEmptyTrash();
   const renameFileEntryMutation = useRenameFileEntry();
   const getFileInfoMutation = useFileEntryInfo();
-  const toggleStarMutation = useToggleFileStar();
   const uploadFilesMutation = useUploadFiles();
   const unzipFileMutation = useUnzipFile();
 
@@ -142,15 +135,11 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
         directoryEntries: directoryQuery.data?.entries,
         globalEntries: globalSearchQuery.data?.entries,
         isGlobalSearchActive,
-        isStarredView: viewFlags.isStarredView,
-        starredEntries: starredFilesQuery.data?.entries,
       }),
     [
       directoryQuery.data?.entries,
       globalSearchQuery.data?.entries,
       isGlobalSearchActive,
-      starredFilesQuery.data?.entries,
-      viewFlags.isStarredView,
     ],
   );
   const sortedEntries = useMemo(
@@ -265,7 +254,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
     getFileInfoMutation,
     includeHidden: state.includeHidden,
     isEmptyingTrash: state.isEmptyingTrash,
-    isStarredView: viewFlags.isStarredView,
     isTrashView: viewFlags.isTrashView,
     moveToTrashMutation,
     openFile: state.openFile,
@@ -281,7 +269,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
     sortedEntries,
     systemHostname: systemMetricsQuery.data?.hostname ?? "",
     systemNetworkAddress: systemMetricsQuery.data?.wifi?.ipv4 ?? "",
-    toggleStarMutation,
     uploadAbortControllerRef,
     uploadFilesMutation,
     unzipFileMutation,
@@ -369,7 +356,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
     ),
     currentPath: state.currentPath,
     dispatch,
-    isStarredView: viewFlags.isStarredView,
     isTrashView: viewFlags.isTrashView,
     onCopyEntries: actions.setClipboardFromEntries,
     onDeleteForever: actions.handleDeleteFromTrash,
@@ -426,7 +412,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
       isDragOver={state.isDragOver}
       isEmptyingTrash={state.isEmptyingTrash}
       isGlobalSearchActive={isGlobalSearchActive}
-      isStarredView={viewFlags.isStarredView}
       isTrashView={viewFlags.isTrashView}
       locationItems={locationItems}
       cloudItems={driveItems}
@@ -457,7 +442,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
       selectedEntries={selectedEntries}
       showSelectionBar={checking}
       onPositionBackgroundContextMenu={(event) => {
-        if (viewFlags.isStarredView) return;
         event.preventDefault();
         const next = positionMenu(event, { width: 240, height: viewFlags.isTrashView ? 120 : 220 });
         if (!next) return;
@@ -494,7 +478,6 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
       showContextMenu={state.showContextMenu}
       showEmptyTrashConfirm={state.showEmptyTrashConfirm}
       showGoogleDriveDialog={state.showGoogleDriveDialog && !isDemoMode}
-      sidebarSections={sidebarSections}
       sortedEntries={visibleEntries}
       storage={storageSummary}
       transferDialog={state.transferDialog}

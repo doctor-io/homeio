@@ -35,7 +35,6 @@ export type UseFileManagerEntryActionsArgs = {
   getFileInfoMutation: AsyncMutation<string, FileInfoResponse>;
   includeHidden: boolean;
   isEmptyingTrash: boolean;
-  isStarredView: boolean;
   isTrashView: boolean;
   moveToTrashMutation: AsyncMutation<{ path: string }, { trashPath: string }>;
   openFile: OpenFileState | null;
@@ -49,7 +48,6 @@ export type UseFileManagerEntryActionsArgs = {
   sortedEntries: FileEntry[];
   systemHostname: string;
   systemNetworkAddress: string;
-  toggleStarMutation: AsyncMutation<string, { starred: boolean }>;
   uploadAbortControllerRef: { current: AbortController | null };
   uploadFilesMutation: AsyncMutation<{
     destinationPath: string;
@@ -76,7 +74,6 @@ export function useFileManagerEntryActions({
   getFileInfoMutation,
   includeHidden,
   isEmptyingTrash,
-  isStarredView,
   isTrashView,
   moveToTrashMutation,
   openFile,
@@ -90,7 +87,6 @@ export function useFileManagerEntryActions({
   sortedEntries,
   systemHostname,
   systemNetworkAddress,
-  toggleStarMutation,
   uploadAbortControllerRef,
   uploadFilesMutation,
   unzipFileMutation,
@@ -277,17 +273,8 @@ export function useFileManagerEntryActions({
       }
     }
 
-    async function handleToggleStar(entry: FileEntry) {
-      try {
-        const result = await toggleStarMutation.mutateAsync(entry.path);
-        setStatusNotice(result.starred ? `Starred ${entry.name}` : `Unstarred ${entry.name}`);
-      } catch (error) {
-        setStatusNotice(error instanceof Error ? error.message : "Failed to toggle star");
-      }
-    }
-
     async function handleUploadFiles(files: File[]) {
-      if (files.length === 0 || isTrashView || isStarredView) return;
+      if (files.length === 0 || isTrashView) return;
       const totalSize = files.reduce((sum, file) => sum + file.size, 0);
       uploadAbortControllerRef.current?.abort();
       const controller = new AbortController();
@@ -447,7 +434,6 @@ export function useFileManagerEntryActions({
       handleRestoreFromTrash,
       handleSaveOpenFile,
       handleShareFolder,
-      handleToggleStar,
       handleUnshareFolder,
       handleUnzipEntry,
       handleUploadFiles,
@@ -469,8 +455,7 @@ export function useFileManagerEntryActions({
     getFileInfoMutation,
     includeHidden,
     isEmptyingTrash,
-    isStarredView,
-    isTrashView,
+      isTrashView,
     moveToTrashMutation,
     openFile,
     openFileKey,
@@ -483,8 +468,7 @@ export function useFileManagerEntryActions({
     sortedEntries,
     systemHostname,
     systemNetworkAddress,
-    toggleStarMutation,
-    uploadAbortControllerRef,
+      uploadAbortControllerRef,
     uploadFilesMutation,
     unzipFileMutation,
   ]);

@@ -3,11 +3,7 @@ import { HardDrive, Usb } from "@/components/icons/platform-icons";
 import { OsIcon } from "@/components/icons/OsIcon";
 import { DEVICE_ICONS } from "@/components/icons/icon-assets";
 import type { FileListEntry, FileReadResponse } from "@/lib/shared/contracts/files";
-import {
-  placeIcon,
-  type FileManagerSidebarSection,
-  type RemovableSidebarItem,
-} from "@/modules/files/components/chrome/file-manager-sidebar";
+import type { RemovableSidebarItem } from "@/modules/files/components/chrome/file-manager-sidebar";
 import type { UsbDrive } from "@/lib/shared/contracts/usb";
 import type { GoogleDriveConnection } from "@/modules/files/hooks/useGoogleDrive";
 import {
@@ -21,8 +17,6 @@ const BYTES_PER_TB = 1024 ** 4;
 const BYTES_PER_GB = 1024 ** 3;
 const BYTES_PER_MB = 1024 ** 2;
 
-export const STARRED_VIRTUAL_PATH = ["⭐Starred"] as const;
-
 export const DRIVE_PATH_PREFIX = "Drive" as const;
 
 function createKoraIcon(src: string, fallback: ReactNode) {
@@ -32,21 +26,6 @@ function createKoraIcon(src: string, fallback: ReactNode) {
     fallback,
   });
 }
-
-/** The places of the canvas ("This server"), in its order. */
-export const sidebarSections: FileManagerSidebarSection[] = [
-  {
-    title: "This server",
-    items: [
-      { name: "Data", icon: placeIcon("folder-data"), path: [] },
-      { name: "Media", icon: placeIcon("folder-media"), path: ["Media"] },
-      { name: "Pictures", icon: placeIcon("folder-pictures"), path: ["Pictures"] },
-      { name: "Documents", icon: placeIcon("folder-documents"), path: ["Documents"] },
-      { name: "Downloads", icon: placeIcon("folder-downloads"), path: ["Downloads"] },
-      { name: "Backups", icon: placeIcon("folder-backups"), path: ["Backups"] },
-    ],
-  },
-];
 
 export function formatStorageValue(bytes: number): string {
   if (bytes >= BYTES_PER_TB) {
@@ -103,20 +82,15 @@ export function getCurrentEntries({
   directoryEntries,
   globalEntries,
   isGlobalSearchActive,
-  isStarredView,
-  starredEntries,
 }: {
   directoryEntries: FileListEntry[] | undefined;
   globalEntries: FileListEntry[] | undefined;
   isGlobalSearchActive: boolean;
-  isStarredView: boolean;
-  starredEntries: FileListEntry[] | undefined;
 }) {
   if (isGlobalSearchActive) {
     return (globalEntries ?? []).map(toUiFileEntry);
   }
-  const rawEntries = isStarredView ? starredEntries ?? [] : directoryEntries ?? [];
-  return rawEntries.map(toUiFileEntry);
+  return (directoryEntries ?? []).map(toUiFileEntry);
 }
 
 export function getOpenFileDetails({
@@ -165,7 +139,6 @@ export function getStorageSummary(
 export function getViewFlags(currentPath: string[]) {
   return {
     isSharedView: currentPath[0] === "Shared",
-    isStarredView: currentPath.length === 1 && currentPath[0] === STARRED_VIRTUAL_PATH[0],
     isTrashView: currentPath[0] === "Trash",
     isDriveView: currentPath[0] === DRIVE_PATH_PREFIX && Boolean(currentPath[1]),
   };

@@ -16,6 +16,8 @@ function isInTrash(path: string) {
 export function invalidateFolder(queryClient: QueryClient, path: string) {
   // Every variant of the listing (hidden files shown or not).
   void queryClient.invalidateQueries({ queryKey: ["files", "list", path] });
+  // A favorite renamed, moved or trashed there drops out of the sidebar, or comes back.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.filesFavorites });
   if (isInTrash(path)) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.trashSummary });
   }
