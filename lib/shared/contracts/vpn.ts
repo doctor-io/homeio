@@ -43,6 +43,8 @@ export type VpnStatus = {
   endpoint: string | null;
   serverAddress: string;
   peers: VpnPeer[];
+  /** A Pi-hole or AdGuard app on this server that answers other names when no upstream is set. */
+  dnsApp: string | null;
   /** <app>.<suffix> for every installed app with a web page. */
   apps: { appId: string; name: string; host: string }[];
 };

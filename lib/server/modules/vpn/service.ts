@@ -193,11 +193,15 @@ async function installedApps() {
  * DNS for every other name: the user's list, else a Pi-hole or AdGuard this
  * server runs (it answers on the host's :53), else the server's own resolvers.
  */
+async function findDnsApp() {
+  const stacks = await listInstalledStacksFromDb().catch(() => []);
+  const app = stacks.find((s) => s.status === "installed" && /^(pi-?hole|adguard)/i.test(s.appId));
+  return app ? app.displayName || app.templateName || app.appId : null;
+}
+
 async function effectiveSettings(state: State): Promise<VpnSettings> {
   if (state.settings.upstream.length > 0) return state.settings;
-  const stacks = await listInstalledStacksFromDb().catch(() => []);
-  const dnsApp = stacks.some((s) => s.status === "installed" && /^(pi-?hole|adguard)/i.test(s.appId));
-  return dnsApp ? { ...state.settings, upstream: ["127.0.0.1"] } : state.settings;
+  return (await findDnsApp()) ? { ...state.settings, upstream: ["127.0.0.1"] } : state.settings;
 }
 
 async function desiredFiles(state: State) {
@@ -340,6 +344,7 @@ export async function getVpnStatus(): Promise<VpnStatus> {
     endpoint: state.settings.endpoint || state.detectedEndpoint,
     serverAddress: serverAddress(state.settings.subnet),
     peers: state.peers.map((p) => toPublicPeer(p, stats.get(p.publicKey))),
+    dnsApp: await findDnsApp(),
     apps,
   };
 }
