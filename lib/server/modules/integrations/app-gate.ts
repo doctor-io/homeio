@@ -258,7 +258,9 @@ function forwardedHeaders(req: IncomingMessage): IncomingHttpHeaders {
   if (cookie) headers.cookie = cookie;
   else delete headers.cookie;
   const ip = clientIp(req);
-  headers["x-forwarded-for"] = req.headers["x-forwarded-for"] ? `${req.headers["x-forwarded-for"]}` : ip;
+  // The resolved address only: whatever the visitor put in these headers is dropped.
+  headers["x-forwarded-for"] = ip;
+  headers["x-real-ip"] = ip;
   headers["x-forwarded-host"] = req.headers.host;
   headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] ?? "http";
   return headers;
@@ -306,18 +308,22 @@ export async function handleAppGateRequest(req: IncomingMessage, res: ServerResp
   return true;
 }
 
-function rawRequestHead(req: IncomingMessage) {
+export function rawRequestHead(req: IncomingMessage) {
   const lines = [`${req.method} ${req.url} HTTP/1.1`];
   for (let i = 0; i < req.rawHeaders.length; i += 2) {
     const name = req.rawHeaders[i]!;
     let value = req.rawHeaders[i + 1]!;
-    if (name.toLowerCase() === "cookie") {
+    const lower = name.toLowerCase();
+    if (lower === "x-forwarded-for" || lower === "x-real-ip") continue;
+    if (lower === "cookie") {
       const kept = withoutGateCookie(value);
       if (!kept) continue;
       value = kept;
     }
     lines.push(`${name}: ${value}`);
   }
+  const ip = clientIp(req);
+  lines.push(`X-Forwarded-For: ${ip}`, `X-Real-IP: ${ip}`);
   return `${lines.join("\r\n")}\r\n\r\n`;
 }
 
