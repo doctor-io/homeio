@@ -181,11 +181,11 @@ export function VpnDialog({ lanIp, onOpenChange }: { lanIp: string | null; onOpe
           <>
             <Head
               title="VPN"
-              tag={<span className={cn(TAG, "bg-bad-soft text-bad-ink")}><Dot color="#E5484D" />Cannot start</span>}
+              tag={<span className={cn(TAG, "bg-danger-soft text-danger-ink")}><Dot color="#E5484D" />Cannot start</span>}
             >
               Your devices and settings are kept. Nothing else on the server changed.
             </Head>
-            <div className="flex gap-3 rounded-[18px] bg-bad-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold text-bad-ink">
+            <div className="flex gap-3 rounded-[18px] bg-danger-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold text-danger-ink">
               <span className="text-[18px] font-black">!</span>
               <span className="flex flex-col gap-0.5">
                 <span className="text-[15px] font-extrabold">{failure?.split(". ")[0]}</span>
@@ -394,7 +394,7 @@ function DeviceView({ peer, suffix, firstApp, onDone }: { peer: VpnPeer | null; 
               // eslint-disable-next-line @next/next/no-img-element
               <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(config.data.svg)}`} alt={`QR code with the ${peer.name} configuration`} width={216} height={216} />
             ) : config.error ? (
-              <span className="text-center text-[13px] font-semibold text-bad-ink">{errorText(config.error)}</span>
+              <span className="text-center text-[13px] font-semibold text-danger-ink">{errorText(config.error)}</span>
             ) : (
               <span role="img" aria-label="Making the code" className="size-5 animate-spin rounded-full border-[3px] border-line border-t-accent-fill" />
             )}
