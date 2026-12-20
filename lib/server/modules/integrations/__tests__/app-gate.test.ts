@@ -26,7 +26,7 @@ vi.mock("@/lib/server/modules/auth/service", () => ({
   logoutSession: async () => undefined,
 }));
 
-import { clearAppGateCache, handleAppGateRequest } from "@/lib/server/modules/integrations/app-gate";
+import { clearAppGateCache, handleAppGateRequest, rawRequestHead } from "@/lib/server/modules/integrations/app-gate";
 
 let upstream: Server;
 let homeio: Server;
@@ -99,6 +99,30 @@ describe("app gate", () => {
     expect(res.body).toBe("app saw /admin");
     expect(seen[0]!.cookie).toBe("theme=dark");
     expect(seen[0]!.host).toBe("vault.example.com");
+  });
+
+  it("tells the app the resolved address, not the one the visitor claims", async () => {
+    await call("/", {
+      host: "vault.example.com",
+      headers: {
+        cookie: "homeio_gate=good",
+        "x-forwarded-for": "6.6.6.6",
+        "x-real-ip": "6.6.6.6",
+        "x-homeio-client-ip": "203.0.113.7",
+      },
+    });
+    expect(seen[0]!["x-forwarded-for"]).toBe("203.0.113.7");
+    expect(seen[0]!["x-real-ip"]).toBe("203.0.113.7");
+  });
+
+  it("tells a websocket app the resolved address too", () => {
+    const head = rawRequestHead({
+      method: "GET",
+      url: "/ws",
+      rawHeaders: ["Host", "vault.example.com", "X-Forwarded-For", "6.6.6.6", "x-real-ip", "6.6.6.6", "Cookie", "homeio_gate=good"],
+      headers: { "x-homeio-client-ip": "203.0.113.7" },
+    } as unknown as Parameters<typeof rawRequestHead>[0]);
+    expect(head).toBe("GET /ws HTTP/1.1\r\nHost: vault.example.com\r\nX-Forwarded-For: 203.0.113.7\r\nX-Real-IP: 203.0.113.7\r\n\r\n");
   });
 
   it("signs in and only redirects back to this address", async () => {
