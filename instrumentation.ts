@@ -63,6 +63,10 @@ export async function register() {
     const { startCertificateRenewal } = await import("@/lib/server/modules/network/domains");
     startCertificateRenewal();
 
+    // VPN: rebuilt if this version writes another config, names refreshed otherwise.
+    const { ensureVpn } = await import("@/lib/server/modules/vpn/service");
+    void ensureVpn();
+
     const { startStoreCatalogSync } = await import(
       "@/lib/server/modules/store/catalog-sync"
     );

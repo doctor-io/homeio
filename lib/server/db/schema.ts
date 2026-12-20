@@ -357,6 +357,8 @@ export const settings = pgTable("settings", {
   remoteAccessJson: jsonb("remote_access_json").notNull().default({}),
   remoteAccessTokenSecret: text("remote_access_token_secret"),
   remoteAccessAccountSecret: text("remote_access_account_secret"),
+  /** Built-in VPN: settings and peers, keys sealed inside (see vpn/service.ts). */
+  vpnJson: jsonb("vpn_json").notNull().default({}),
   updateChannel: text("update_channel", { enum: ["stable", "beta"] }).notNull().default("stable"),
 });
 
