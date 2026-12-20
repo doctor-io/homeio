@@ -23,7 +23,7 @@ export function useRemoteAccess(watch = false) {
   });
 }
 
-export const DANGER_BUTTON = "h-11 shrink-0 rounded-full bg-bad-soft px-5 text-[15px] font-extrabold whitespace-nowrap text-bad-ink disabled:opacity-50";
+export const DANGER_BUTTON = "h-11 shrink-0 rounded-full bg-danger-soft px-5 text-[15px] font-extrabold whitespace-nowrap text-danger-ink disabled:opacity-50";
 export const LIST = "m-0 flex list-none flex-col overflow-hidden rounded-[18px] border border-line p-0";
 export const ITEM = "flex min-h-[60px] items-center gap-3 border-t border-line px-4 py-2 first:border-t-0";
 export const TAG = "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-extrabold whitespace-nowrap";
@@ -289,7 +289,7 @@ export function RemoteAccessDialog({
                 />
                 <span className="grow font-mono text-[14px] font-medium text-fg-2">.homeio.me</span>
                 {check && check.name === name.trim().toLowerCase() ? (
-                  <span className={cn(TAG, "h-[26px]", check.available ? "bg-ok-soft text-ok-ink" : "bg-bad-soft text-bad-ink")}>
+                  <span className={cn(TAG, "h-[26px]", check.available ? "bg-ok-soft text-ok-ink" : "bg-danger-soft text-danger-ink")}>
                     {check.available ? "Available" : check.reason === "taken" ? "Taken" : check.reason === "reserved" ? "Reserved" : "Not allowed"}
                   </span>
                 ) : null}
@@ -448,12 +448,12 @@ export function RemoteAccessDialog({
               <span className="flex flex-col gap-1">
                 <span className="flex items-center gap-2.5">
                   <DialogTitle>Remote access</DialogTitle>
-                  <span className={cn(TAG, "bg-bad-soft text-bad-ink")}><span className="size-2 rounded-full bg-[#E5484D]" />Not connected</span>
+                  <span className={cn(TAG, "bg-danger-soft text-danger-ink")}><span className="size-2 rounded-full bg-[#E5484D]" />Not connected</span>
                 </span>
                 <DialogDescription>{data.domain} does not open from outside. At home, nothing changes.</DialogDescription>
               </span>
             </DialogHeader>
-            <div className="flex gap-3 rounded-[18px] bg-bad-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold text-bad-ink">
+            <div className="flex gap-3 rounded-[18px] bg-danger-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold text-danger-ink">
               <span className="text-[18px] font-black">!</span>
               <span className="flex flex-col gap-0.5">
                 <span className="text-[15px] font-extrabold">{data.error}</span>

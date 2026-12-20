@@ -38,7 +38,7 @@ function Head({ icon, title, tag, children }: { icon: HomeioIconName; title: str
 }
 
 function StateTag({ tone, children }: { tone: "ok" | "bad" | "warn"; children: ReactNode }) {
-  const style = { ok: ["bg-ok-soft text-ok-ink", "bg-[#22C55E]"], bad: ["bg-bad-soft text-bad-ink", "bg-[#E5484D]"], warn: ["bg-warn-soft text-warn-ink", "bg-[#F59E0B]"] }[tone];
+  const style = { ok: ["bg-ok-soft text-ok-ink", "bg-[#22C55E]"], bad: ["bg-danger-soft text-danger-ink", "bg-[#E5484D]"], warn: ["bg-warn-soft text-warn-ink", "bg-[#F59E0B]"] }[tone];
   return (
     <span className={cn(TAG, style[0])}>
       <span className={cn("size-2 rounded-full", style[1])} />
@@ -49,7 +49,7 @@ function StateTag({ tone, children }: { tone: "ok" | "bad" | "warn"; children: R
 
 function Alert({ tone, title, children }: { tone: "bad" | "warn"; title: string; children: ReactNode }) {
   return (
-    <div className={cn("flex gap-3 rounded-[18px] px-4 py-3.5 text-[13px] leading-[1.45] font-semibold", tone === "bad" ? "bg-bad-soft text-bad-ink" : "bg-warn-soft text-warn-ink")}>
+    <div className={cn("flex gap-3 rounded-[18px] px-4 py-3.5 text-[13px] leading-[1.45] font-semibold", tone === "bad" ? "bg-danger-soft text-danger-ink" : "bg-warn-soft text-warn-ink")}>
       <span className="text-[18px] font-black">!</span>
       <span className="flex flex-col gap-0.5">
         <span className="text-[15px] font-extrabold">{title}</span>
