@@ -248,12 +248,19 @@ export async function upsertInstalledStack(input: {
         updatedAt: sql`NOW()`,
       },
     });
+  syncVpnNames();
 }
 
 export async function deleteInstalledStackByAppId(appId: string) {
   if (!(await hasTable("app_stacks"))) return;
 
   await db.delete(appStacks).where(eq(appStacks.appId, appId));
+  syncVpnNames();
+}
+
+/** <app>.home.arpa on the VPN follows installs and removals. Imported late: the VPN reads this file. */
+function syncVpnNames() {
+  void import("@/lib/server/modules/vpn/service").then((vpn) => vpn.syncVpnHosts()).catch(() => undefined);
 }
 
 export async function createStoreOperation(input: {

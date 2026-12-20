@@ -15,6 +15,7 @@ import { getCloudflareTunnelConfig } from "@/lib/server/modules/integrations/clo
 import type { InstalledStackConfig } from "@/lib/shared/contracts/apps";
 import { renderGatePage } from "@/lib/server/modules/integrations/app-gate-page";
 import { remoteGateHosts } from "@/lib/server/modules/remote-access/service";
+import { vpnGateHosts } from "@/lib/server/modules/vpn/service";
 
 /**
  * Apps published through the tunnel with a sign-in or a rate limit are routed
@@ -38,6 +39,15 @@ type Gate = {
 /** Whether the tunnel has to send this app through Homeio. */
 export function needsGate(stack: Pick<InstalledStackConfig, "publicAccess" | "publicRateLimit">) {
   return stack.publicAccess === "signed-in" || Boolean(stack.publicRateLimit);
+}
+
+/** Hosts another feature maps to installed apps (host → appId), all with one access rule. */
+function addHostGates(gates: Map<string, Gate>, stacks: InstalledStackConfig[], hosts: Map<string, string>, access: Gate["access"]) {
+  for (const [host, appId] of hosts) {
+    const stack = stacks.find((s) => s.appId === appId);
+    if (stack?.status !== "installed" || !stack.webUiPort) continue;
+    gates.set(host, { appId, name: stack.displayName || stack.templateName || appId, port: stack.webUiPort, access, rateLimit: null });
+  }
 }
 
 let cache: { at: number; gates: Map<string, Gate> } = { at: 0, gates: new Map() };
@@ -66,18 +76,10 @@ async function loadGates() {
           });
         }
       }
+      // VPN: <app>.home.arpa, reached only through the tunnel, which already checked the device.
+      addHostGates(gates, stacks, await vpnGateHosts(), "anyone");
       // Remote access (beta): every app opened from outside asks for the sign-in.
-      for (const [host, appId] of await remoteGateHosts()) {
-        const stack = stacks.find((s) => s.appId === appId);
-        if (stack?.status !== "installed" || !stack.webUiPort) continue;
-        gates.set(host, {
-          appId,
-          name: stack.displayName || stack.templateName || appId,
-          port: stack.webUiPort,
-          access: "signed-in",
-          rateLimit: null,
-        });
-      }
+      addHostGates(gates, stacks, await remoteGateHosts(), "signed-in");
     } catch {
       // No database yet (first run): nothing is gated.
     }
