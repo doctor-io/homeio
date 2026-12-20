@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TailscaleDialog, TunnelDialog } from "@/modules/settings/components/sections/network-dialogs";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { RemoteAccessDialog, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { VpnDialog, useVpn } from "@/modules/settings/components/sections/vpn-dialog";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
@@ -51,6 +52,8 @@ export function NetworkSection({
   const remote = useRemoteAccess().data;
   const isDemoMode = useCurrentUser().data?.isDemoMode;
   const [remoteOpen, setRemoteOpen] = useState(false);
+  const vpn = useVpn().data;
+  const [vpnOpen, setVpnOpen] = useState(false);
 
   const data = overview.data;
   const main = data?.interfaces.find((iface) => iface.isDefault) ?? data?.interfaces.find((iface) => iface.up && iface.ip4) ?? null;
@@ -118,7 +121,7 @@ export function NetworkSection({
         </Card>
         {/* Wide: the gallery counts its columns on the whole settings width, so a half card squeezed three tiles. */}
         <Card title="Reach it from anywhere" wide>
-          <Gallery cols={3}>
+          <Gallery cols={2}>
             {isDemoMode ? null : (
               <GalleryItem
                 icon="language"
@@ -151,12 +154,27 @@ export function NetworkSection({
               tone={tunnelReady ? "ok" : tunnel.enabled ? "warn" : "off"}
               action={{ label: tunnel.enabled ? "Manage" : "Set up", onClick: () => setService("tunnel") }}
             />
+            {isDemoMode ? null : (
+              <GalleryItem
+                icon="firewall"
+                title="VPN"
+                sub={
+                  vpn?.enabled
+                    ? `${vpn.peers.length} ${vpn.peers.length === 1 ? "device" : "devices"} · ${vpn.peers.filter((p) => p.connected && !p.disabled).length} connected`
+                    : "Your devices join home with WireGuard"
+                }
+                chip={!vpn?.enabled ? "Off" : vpn.running ? "On" : "Cannot start"}
+                tone={!vpn?.enabled ? "off" : vpn.running ? "ok" : "bad"}
+                action={{ label: vpn?.enabled ? "Manage" : "Turn on", onClick: () => setVpnOpen(true) }}
+              />
+            )}
           </Gallery>
         </Card>
       </CardGrid>
       {addressDialog && address.data ? <FixedAddressDialog saved={address.data} fixed={addressDialog === "fixed"} onOpenChange={(open) => !open && setAddressDialog(null)} /> : null}
       {service === "tailscale" ? <TailscaleDialog onOpenChange={() => setService(null)} /> : null}
       {service === "tunnel" ? <TunnelDialog onOpenChange={() => setService(null)} onOpenRemoteAccess={() => (setService(null), setRemoteOpen(true))} /> : null}
+      {vpnOpen ? <VpnDialog lanIp={main?.ip4 ?? null} onOpenChange={setVpnOpen} /> : null}
       {remoteOpen ? (
         <RemoteAccessDialog
           twoFactorOn={twoFactorOn}
