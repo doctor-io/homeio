@@ -44,6 +44,9 @@ export class TrashServiceError extends Error {
   }
 }
 
+// From another drive, the Trash is a copy onto the system disk: apps and the database need what this leaves.
+const TRASH_KEEPS_FREE_BYTES = 2 * 1024 ** 3;
+
 type CollisionMode = NonNullable<TrashRestoreRequest["collision"]>;
 
 function isHiddenName(name: string) {
@@ -170,6 +173,13 @@ function mapFsError(error: unknown, fallbackMessage: string) {
       cause: error,
     });
   }
+  if (nodeError?.code === "ENOSPC") {
+    return new TrashServiceError("Not enough free space on that disk", {
+      code: "no_space",
+      statusCode: 507,
+      cause: error,
+    });
+  }
   if (nodeError?.code === "ENOTDIR") {
     return new TrashServiceError("Path is not a directory", {
       code: "not_a_directory",
@@ -282,7 +292,14 @@ export async function moveToTrash(pathInput: string) {
     const trashRelativeTarget = toPosixRelative(source.rootPath, trashTarget);
     await assertMutationTargetSafe(source.rootPath, trashRelativeTarget);
 
-    await moveEntry(source.absolutePath, trashTarget);
+    await moveEntry(source.absolutePath, trashTarget, { keepFreeBytes: TRASH_KEEPS_FREE_BYTES }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOSPC") throw error;
+      throw new TrashServiceError("It is too big for the Trash, which is on the system disk. Nothing was deleted. Free some space there, or delete it in smaller parts.", {
+        code: "no_space",
+        statusCode: 507,
+        cause: error,
+      });
+    });
 
     // Use the public virtual path (e.g. "Trash/name") rather than the
     // filesystem-relative path (e.g. ".Trash/name") so that DB lookups in

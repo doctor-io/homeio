@@ -231,6 +231,13 @@ function mapFsError(
       cause: error,
     });
   }
+  if (nodeError?.code === "ENOSPC") {
+    return new FileServiceError("Not enough free space on that disk", {
+      code: "no_space",
+      statusCode: 507,
+      cause: error,
+    });
+  }
   if (nodeError?.code === "EXDEV") {
     return new FileServiceError("Move across filesystem boundaries failed", {
       code: "internal_error",

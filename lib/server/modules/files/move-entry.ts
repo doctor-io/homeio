@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { cp, lstat, rename, rm } from "node:fs/promises";
+import { cp, lstat, readdir, rename, rm, statfs } from "node:fs/promises";
 import path from "node:path";
 
 /** Copies to a path that is free. A copy that stops halfway (disk full, drive unplugged) leaves nothing behind. */
@@ -17,14 +17,36 @@ export async function copyEntry(source: string, destination: string, options: { 
   }
 }
 
-/** Moves to a path that is free; between two disks, the source goes only once its copy is whole. */
-export async function moveEntry(source: string, destination: string) {
+async function sizeOf(entry: string): Promise<number> {
+  const info = await lstat(entry);
+  if (!info.isDirectory()) return info.size;
+  let total = 0;
+  for (const name of await readdir(entry)) total += await sizeOf(path.join(entry, name));
+  return total;
+}
+
+/** Refuses before copying anything, rather than once the disk is full. */
+async function ensureRoom(source: string, folder: string, keepFreeBytes: number) {
+  const space = await statfs(folder);
+  // Some network and FUSE mounts report no blocks at all: unknown, not full.
+  if (space.blocks === 0) return;
+  if ((await sizeOf(source)) + keepFreeBytes > space.bavail * space.bsize) {
+    throw Object.assign(new Error("Not enough room on the disk it goes to"), { code: "ENOSPC" });
+  }
+}
+
+/**
+ * Moves to a path that is free; between two disks, the source goes only once
+ * its copy is whole. `keepFreeBytes` is what the copy must leave on that disk.
+ */
+export async function moveEntry(source: string, destination: string, { keepFreeBytes = 0 } = {}) {
   try {
     await rename(source, destination);
     return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
   }
+  await ensureRoom(source, path.dirname(destination), keepFreeBytes);
   await copyEntry(source, destination, { preserveTimestamps: true });
   await rm(source, { recursive: true, force: true });
 }
