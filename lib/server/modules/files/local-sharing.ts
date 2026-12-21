@@ -396,8 +396,9 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
   if (!mounted) {
     await sharing.bindMount(sourceAbsolutePath, exportAbsolutePath);
   }
-  // A share that is read-only over SMB still beats no share: log and go on.
-  await letShareLoginsWrite(sourceAbsolutePath).catch((error) => {
+  // Not awaited: it visits every file, minutes on a big drive, and the share
+  // can be read meanwhile. Read-only still beats no share: log and go on.
+  void letShareLoginsWrite(sourceAbsolutePath).catch((error) => {
     console.error(`[files] Shared folder stays read-only over SMB: ${error instanceof Error ? error.message : error}`);
   });
 }
@@ -468,7 +469,9 @@ async function ensureUsershareExported(shareName: string, exportAbsolutePath: st
       shareName,
       exportAbsolutePath,
       "Home Server shared folder",
-      "Everyone:F",
+      // Everyone, by SID: smbd has to translate the name, and one that was
+      // just started takes 20 s to fail at it, so a server's first share failed.
+      "S-1-1-0:F",
       "guest_ok=y",
     ]);
   }

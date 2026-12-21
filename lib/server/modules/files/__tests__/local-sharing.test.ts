@@ -73,6 +73,10 @@ vi.mock("node:child_process", () => ({
   execFile: vi.fn(),
 }));
 
+vi.mock("@/lib/server/modules/files/samba-login", () => ({
+  letShareLoginsWrite: vi.fn(async () => undefined),
+}));
+
 import { execFile } from "node:child_process";
 import {
   addLocalFolderShare,
@@ -80,6 +84,7 @@ import {
   restoreLocalFolderShares,
   type LocalSharingError,
 } from "@/lib/server/modules/files/local-sharing";
+import { letShareLoginsWrite } from "@/lib/server/modules/files/samba-login";
 import {
   deleteLocalShareFromDb,
   getLocalShareBySourcePathFromDb,
@@ -128,6 +133,32 @@ describe("local sharing service", () => {
       await rm(mockDataRoot, { recursive: true, force: true });
     }
   });
+
+  function shareMedia() {
+    vi.mocked(getLocalShareBySourcePathFromDb).mockResolvedValue(null);
+    vi.mocked(insertLocalShareInDb).mockImplementationOnce(async (input) => ({ ...input, createdAt: new Date(), updatedAt: new Date() }));
+    vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+      const { args, callback } = getExecInvocation(restArgs);
+      if (command === "mountpoint") callback(Object.assign(new Error("not mounted"), { code: 32 }), "", "");
+      else if (command === "net" && args[1] === "info") callback(new Error("missing"), "", "");
+      else callback(null, "", "");
+      return {} as never;
+    });
+    return addLocalFolderShare({ path: "Media" });
+  }
+
+  it("names everyone by SID: Samba stalls 20 s on the name when smbd has just started", async () => {
+    await shareMedia();
+
+    const add = vi.mocked(execFile).mock.calls.find(([command, args]) => command === "net" && (args as string[])[1] === "add");
+    expect(add?.[1]).toContain("S-1-1-0:F");
+  });
+
+  it("shares a big drive without waiting for the write access to reach every file", async () => {
+    vi.mocked(letShareLoginsWrite).mockReturnValueOnce(new Promise(() => undefined));
+
+    await expect(shareMedia()).resolves.toMatchObject({ isMounted: true, isExported: true });
+  }, 2_000);
 
   it("does nothing at boot when no folder is shared", async () => {
     vi.mocked(listLocalSharesFromDb).mockResolvedValueOnce([]);

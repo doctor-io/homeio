@@ -52,16 +52,20 @@ export async function syncSambaLogin(username: string, password: string) {
 /**
  * Lets share logins write in a shared folder, and in what Homeio adds to it
  * later (the default ACL). Folders belong to root, so without this Windows
- * could open a share but not copy anything into it. Walks the whole tree once:
- * a folder that already has the entry is left alone.
+ * could open a share but not copy anything into it. Walks the whole tree: a
+ * folder that already has the default entry is left alone, so that entry goes
+ * on last and a walk cut short by a restart is done again.
  */
 export async function letShareLoginsWrite(folder: string) {
   if (!(await systemd.isAvailable())) return;
   await run("groupadd", ["-f", "-r", SHARE_GROUP], { loggableArgs: ["-f", "-r", SHARE_GROUP] });
   const { stdout } = await run("getfacl", ["-p", folder], { loggableArgs: ["-p", folder] });
   if (stdout.includes(`default:group:${SHARE_GROUP}:rwx`)) return;
-  const args = ["-R", "-m", `g:${SHARE_GROUP}:rwX,d:g:${SHARE_GROUP}:rwX`, folder];
-  await run("setfacl", args, { loggableArgs: args, timeoutMs: 10 * 60_000 });
+  for (const entry of [`g:${SHARE_GROUP}:rwX`, `d:g:${SHARE_GROUP}:rwX`]) {
+    const args = ["-R", "-m", entry, folder];
+    // Millions of files on a hard drive take a while, and nothing waits for this.
+    await run("setfacl", args, { loggableArgs: args, timeoutMs: 6 * 60 * 60_000 });
+  }
 }
 
 /** For the auth paths: a Samba hiccup must never fail a sign-in. */
