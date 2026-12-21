@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import * as sharing from "@/lib/server/platform/sharing";
@@ -99,7 +99,13 @@ async function isMountPoint(absolutePath: string) {
   }
 }
 
+const USERSHARES = "/var/lib/samba/usershares";
+
 async function isUsersharePresent(shareName: string) {
+  // The file first: for 20 s after smbd starts, `net usershare info` hangs on
+  // a share that exists, and every folder looked unshared.
+  const hasFile = await access(path.join(USERSHARES, shareName.toLowerCase())).then(() => true, () => false);
+  if (hasFile) return true;
   try {
     // Samba 4.17 (Debian 12) exits 0 for a missing share too, with no output:
     // trusting the exit code skipped every `usershare add`.
@@ -456,7 +462,8 @@ async function ensureSambaRunning() {
   if (!(await systemd.isAvailable())) return; // Docker: no systemd here
   const globalsChanged = await ensureSambaGlobals();
   await systemd.enable("smbd", { now: true });
-  if (globalsChanged) await systemd.restart("smbd");
+  // Not a restart: it cuts the open connections, and smbd needs 20 s to answer after one.
+  if (globalsChanged) await systemd.reloadUnit("smbd");
   // wsdd2 only lists the server under Network in Windows; sharing works without it.
   await systemd.enable("wsdd2", { now: true }).catch(() => undefined);
 }
