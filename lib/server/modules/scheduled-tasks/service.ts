@@ -172,9 +172,42 @@ function runScript(script: string, timeoutMs: number): Promise<string> {
   });
 }
 
+/**
+ * Next runs saved by a version that misread ranges and steps: "1-5" waited for
+ * Monday and "*\/15" never came. Brought forward where they should be sooner.
+ */
+export async function refreshNextRuns() {
+  for (const task of await listScheduledTasks()) {
+    const next = nextCronRun(task.cronExpression, new Date());
+    if (!next || (task.nextRunAt && new Date(task.nextRunAt) <= next)) continue;
+    await db.update(scheduledTasks).set({ nextRunAt: next }).where(eq(scheduledTasks.id, task.id));
+  }
+}
+
+// On globalThis: the runner and the "Run now" route may each load their own copy of this module.
+const shared = globalThis as { __homeioRunningTasks?: Set<string> };
+const runningTasks = (shared.__homeioRunningTasks ??= new Set());
+
+/** Runs a task, unless it is still running: a backup longer than a minute was started again every minute. */
 export async function runScheduledTask(id: string): Promise<void> {
+  if (runningTasks.has(id)) return;
+  runningTasks.add(id);
+  try {
+    await runTask(id);
+  } finally {
+    runningTasks.delete(id);
+  }
+}
+
+async function runTask(id: string): Promise<void> {
   const task = await getScheduledTask(id);
   if (!task) return;
+
+  // Before running, so a task that restarts the server is not due again when it comes back, forever.
+  await db
+    .update(scheduledTasks)
+    .set({ nextRunAt: nextCronRun(task.cronExpression, new Date()) })
+    .where(eq(scheduledTasks.id, id));
 
   let status: "success" | "error" = "success";
   let output = "";
@@ -233,7 +266,7 @@ export async function runScheduledTask(id: string): Promise<void> {
       lastRunAt: new Date(),
       lastRunStatus: status,
       lastRunOutput: output,
-      nextRunAt: nextRunAt ?? undefined,
+      nextRunAt,
       updatedAt: new Date(),
     })
     .where(eq(scheduledTasks.id, id));

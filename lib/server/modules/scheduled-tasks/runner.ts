@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getDueTasks, runScheduledTask } from "./service";
+import { getDueTasks, refreshNextRuns, runScheduledTask } from "./service";
 
 const POLL_INTERVAL_MS = 60_000;
 const MAX_CONCURRENT_TASKS = 3;
@@ -26,6 +26,8 @@ export function startScheduledTaskRunner() {
   };
 
   // Run immediately on startup, then every minute
-  tick();
+  void refreshNextRuns()
+    .catch((error) => console.error("[tasks] Next runs refresh failed:", error))
+    .then(tick);
   setInterval(tick, POLL_INTERVAL_MS);
 }
