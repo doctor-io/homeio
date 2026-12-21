@@ -639,6 +639,9 @@ server {
         error_page 401 = @homeio_upload_unauthorized;
         error_page 403 = @homeio_upload_forbidden;
 
+        # Streamed to disk, so only the disk limits the size of one file.
+        client_max_body_size 0;
+
         proxy_pass http://unix:/run/home-server-upload/upload.sock:/upload;
         proxy_http_version 1.1;
         proxy_request_buffering off;
