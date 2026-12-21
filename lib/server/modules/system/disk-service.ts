@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import * as storage from "@/lib/server/platform/storage";
@@ -12,6 +12,7 @@ import type {
   DiskPartition,
 } from "@/lib/shared/contracts/disks";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 import { isCommandMissing, ProcessError } from "@/lib/server/platform/process";
 
 /**
@@ -400,13 +401,6 @@ async function readFstab() {
   });
 }
 
-/** Written beside it, then swapped in: a full disk or a power cut can't leave the server half an fstab. */
-async function writeFstab(text: string) {
-  const next = `${FSTAB}.homeio`;
-  await writeFile(next, text, { encoding: "utf8", mode: 0o644 });
-  await rename(next, FSTAB);
-}
-
 /**
  * By UUID, since sdc becomes sdb when another drive is plugged in first.
  * nofail: without it, a server started without the drive stops at a rescue prompt.
@@ -443,7 +437,7 @@ async function setFstabEntry(device: string, mountPoint: string, atStartup: bool
     if (next.length > 0 && !next.endsWith("\n")) next += "\n";
     next += `${wanted}\n`;
   }
-  if (next !== existing) await writeFstab(next);
+  if (next !== existing) await writeFileAtomic(FSTAB, next, { mode: 0o644 });
 }
 
 /**
@@ -464,7 +458,7 @@ export async function repairStartupMounts() {
     }),
   );
   const next = lines.join("\n");
-  if (next !== existing) await writeFstab(next);
+  if (next !== existing) await writeFileAtomic(FSTAB, next, { mode: 0o644 });
 }
 
 // ─── unmount ──────────────────────────────────────────────────────────────────
