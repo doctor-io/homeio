@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -165,6 +165,8 @@ import {
   uploadFiles,
   writeTextFile,
 } from "@/lib/server/modules/files/service";
+
+import { copyEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 
 describe("files service", () => {
   beforeEach(async () => {
@@ -534,5 +536,79 @@ describe("uploading a folder", () => {
     await writeFile(path.join(mockDataRoot, "photos"), "not a folder", "utf8");
     const result = await uploadFiles({ destinationPath: "", files: [file("photos/a.jpg")] });
     expect(result.skipped).toEqual(["photos/a.jpg"]);
+  });
+
+  it("leaves nothing behind when the upload is cut, so sending it again works", async () => {
+    let sent = false;
+    const cut = {
+      ...file("a.jpg", "whole photo"),
+      stream: () =>
+        new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            if (sent) return controller.error(new Error("connection lost"));
+            sent = true;
+            controller.enqueue(new TextEncoder().encode("whole"));
+          },
+        }),
+    };
+    await expect(uploadFiles({ destinationPath: "", files: [cut] })).rejects.toThrow("connection lost");
+    expect(await readdir(mockDataRoot)).toEqual([]);
+
+    const again = await uploadFiles({ destinationPath: "", files: [file("a.jpg", "whole photo")] });
+    expect(again.skipped).toEqual([]);
+    expect(await readFile(path.join(mockDataRoot, "a.jpg"), "utf8")).toBe("whole photo");
+    expect(await readdir(mockDataRoot)).toEqual(["a.jpg"]);
+  });
+});
+
+describe("replacing an entry", () => {
+  beforeEach(async () => {
+    mockDataRoot = await mkdtemp(path.join(os.tmpdir(), "home-server-replace-"));
+  });
+
+  afterEach(async () => {
+    if (mockDataRoot) await rm(mockDataRoot, { recursive: true, force: true });
+  });
+
+  const put = async (name: string, text = name) => {
+    await mkdir(path.dirname(path.join(mockDataRoot, name)), { recursive: true });
+    await writeFile(path.join(mockDataRoot, name), text);
+  };
+  const tree = async () => (await readdir(mockDataRoot, { recursive: true })).sort();
+
+  it("refuses to replace a folder with the one inside it, and touches neither", async () => {
+    await put("photos/photos/a.jpg");
+    await put("photos/b.jpg");
+    const before = await tree();
+    for (const operation of ["move", "copy"] as const) {
+      await expect(pasteEntry({ sourcePath: "photos/photos", destinationPath: "", operation, collision: "replace" })).rejects.toMatchObject({ code: "invalid_path" });
+    }
+    expect(await tree()).toEqual(before);
+  });
+
+  it("refuses to put a folder into itself before removing what it would replace", async () => {
+    await put("photos/photos/a.jpg");
+    const before = await tree();
+    for (const operation of ["move", "copy"] as const) {
+      await expect(pasteEntry({ sourcePath: "photos", destinationPath: "photos", operation, collision: "replace" })).rejects.toMatchObject({ code: "invalid_path" });
+    }
+    expect(await tree()).toEqual(before);
+  });
+
+  it("replaces, and leaves no trace of the old one", async () => {
+    await put("new/a.txt", "new");
+    await put("a.txt", "old");
+    await pasteEntry({ sourcePath: "new/a.txt", destinationPath: "", operation: "copy", collision: "replace" });
+    expect(await readFile(path.join(mockDataRoot, "a.txt"), "utf8")).toBe("new");
+    expect(await tree()).toEqual(["a.txt", "new", "new/a.txt"]);
+  });
+
+  it("puts the old one back when the new one can't be written", async () => {
+    await put("a.txt", "old");
+    await expect(
+      replaceEntry(path.join(mockDataRoot, "a.txt"), () => copyEntry(path.join(mockDataRoot, "missing"), path.join(mockDataRoot, "a.txt"))),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(path.join(mockDataRoot, "a.txt"), "utf8")).toBe("old");
+    expect(await tree()).toEqual(["a.txt"]);
   });
 });
