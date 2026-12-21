@@ -1,5 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -28,6 +31,7 @@ const SHARED_FUNCTIONS = [
   "install_go",
   "build_upload_server",
   "ensure_security_dependencies",
+  "install_update_resume_unit",
 ] as const;
 
 /** The body of a top-level `name() { … }`, from the declaration to its closing brace. */
@@ -69,6 +73,51 @@ describe("the maintenance page", () => {
       );
       expect(script, `${name} still embeds an HTML document`).not.toMatch(/<!doctype html>/i);
     }
+  });
+});
+
+describe("the nginx upload route", () => {
+  // The sign-in check gets the upload's Content-Length too: with a limit there, nginx answers 500.
+  it.each(
+    ["install.sh", "update.sh"].flatMap((name) => ["/api/v1/files/upload", "/__homeio_upload_authorize"].map((route) => [name, route])),
+  )("%s sets no size limit on %s, so one file can pass 10 GB", async (name, route) => {
+    const script = await readFile(path.join(SCRIPTS, name), "utf8");
+    const start = script.indexOf(`location = ${route} {`);
+    const block = script.slice(start, script.indexOf("}", start));
+
+    expect(start).toBeGreaterThan(-1);
+    expect(block).toContain("client_max_body_size 0;");
+  });
+});
+
+describe("the ports an update uses", () => {
+  /** What update.sh settles on, run for real up to the line that uses the app port. */
+  async function portsOf(files: { nginx?: string; env?: string }, env: Record<string, string> = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "homeio-ports-"));
+    try {
+      await mkdir(path.join(root, "nginx/sites-available"), { recursive: true });
+      if (files.nginx) await writeFile(path.join(root, "nginx/sites-available/home-server.conf"), files.nginx);
+      if (files.env) await writeFile(path.join(root, ".env"), files.env);
+      const script = (await readFile(path.join(SCRIPTS, "update.sh"), "utf8")).replaceAll("/etc/nginx", path.join(root, "nginx"));
+      const head = script.slice(0, script.indexOf("HOMEIO_HEALTHCHECK_RETRIES="));
+      const { stdout } = await promisify(execFile)("bash", ["-c", `${head}\necho "$PUBLIC_PORT $APP_PORT"`], {
+        env: { PATH: process.env.PATH!, NODE_ENV: "test", HOMEIO_INSTALL_DIR: root, ...env },
+      });
+      return stdout.trim();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+  const nginx = "server {\n    listen 8097;\n    listen [::]:8097;\n}\n";
+
+  it("keeps the ones chosen at install", async () => {
+    expect(await portsOf({ nginx, env: "# Server\nPORT=13000\nPG_PORT=5432\n" })).toBe("8097 13000");
+  });
+  it("lets the command line change them", async () => {
+    expect(await portsOf({ nginx }, { HOMEIO_PUBLIC_PORT: "8080", HOMEIO_APP_PORT: "14000" })).toBe("8080 14000");
+  });
+  it("falls back to 80 and 12026", async () => {
+    expect(await portsOf({})).toBe("80 12026");
   });
 });
 

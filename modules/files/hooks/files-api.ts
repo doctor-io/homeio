@@ -374,13 +374,60 @@ export async function fetchStarredFiles() {
   return json.data;
 }
 
-export async function uploadFilesToPath(payload: {
+type UploadPayload = {
   destinationPath: string;
   files: File[];
   includeHidden?: boolean;
   onProgress?: (loaded: number, total: number) => void;
   signal?: AbortSignal;
-}) {
+};
+type UploadResult = { uploaded: { name: string; path: string; sizeBytes: number }[]; skipped: string[] };
+
+/** Well under the 10 GB a server in front of Homeio takes in one request. */
+export const UPLOAD_BATCH_BYTES = 1024 ** 3;
+
+function splitIntoBatches(files: File[]) {
+  const batches: { files: File[]; bytes: number }[] = [];
+  for (const file of files) {
+    const last = batches.at(-1);
+    if (last && last.bytes + file.size <= UPLOAD_BATCH_BYTES) {
+      last.files.push(file);
+      last.bytes += file.size;
+    } else {
+      batches.push({ files: [file], bytes: file.size });
+    }
+  }
+  return batches;
+}
+
+/** Uploads in requests of about 1 GB, one after the other, so a big folder never hits a size limit. */
+export async function uploadFilesToPath(payload: UploadPayload): Promise<UploadResult> {
+  const total = payload.files.reduce((sum, file) => sum + file.size, 0);
+  const result: UploadResult = { uploaded: [], skipped: [] };
+  let sentBytes = 0;
+
+  for (const batch of splitIntoBatches(payload.files)) {
+    try {
+      const { uploaded, skipped } = await uploadBatch({
+        ...payload,
+        files: batch.files,
+        // The request also counts its multipart headers: never past the batch's own files.
+        onProgress: (loaded) => payload.onProgress?.(sentBytes + Math.min(loaded, batch.bytes), total),
+      });
+      // Not push(...uploaded): a folder can hold more files than a call takes arguments.
+      result.uploaded = result.uploaded.concat(uploaded);
+      result.skipped = result.skipped.concat(skipped);
+    } catch (error) {
+      const arrived = result.uploaded.length;
+      if (arrived === 0 || !(error instanceof Error) || error.name === "AbortError") throw error;
+      throw new Error(`${error.message} (${arrived} of ${payload.files.length} files uploaded)`);
+    }
+    sentBytes += batch.bytes;
+  }
+  return result;
+}
+
+function uploadBatch(payload: UploadPayload) {
   const formData = new FormData();
   formData.append("path", payload.destinationPath);
   if (payload.includeHidden) formData.append("includeHidden", "true");
@@ -388,7 +435,7 @@ export async function uploadFilesToPath(payload: {
     formData.append("file", file, uploadPathOf(file));
   }
 
-  return new Promise<{ uploaded: { name: string; path: string; sizeBytes: number }[]; skipped: string[] }>(
+  return new Promise<UploadResult>(
     (resolve, reject) => {
       const xhr = new XMLHttpRequest();
       let settled = false;
@@ -432,9 +479,7 @@ export async function uploadFilesToPath(payload: {
       xhr.addEventListener("load", () => {
         if (xhr.status >= 200 && xhr.status < 300) {
           settle(() => {
-            const json = JSON.parse(xhr.responseText) as {
-              data: { uploaded: { name: string; path: string; sizeBytes: number }[]; skipped: string[] };
-            };
+            const json = JSON.parse(xhr.responseText) as { data: UploadResult };
             resolve(json.data);
           });
         } else {

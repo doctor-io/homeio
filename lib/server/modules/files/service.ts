@@ -25,6 +25,7 @@ import {
   resolvePathWithinFilesRoot,
   type ResolvedFilesPath,
 } from "@/lib/server/modules/files/path-resolver";
+import { readDiskRoom } from "@/lib/server/modules/files/disk-room";
 import {
   isPathStarredInDb,
   listStarredPathsFromDb,
@@ -504,6 +505,7 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
           root: resolved.rootPath,
           cwd: resolved.relativePath,
           entries: sortDirectoryEntries(output),
+          disk: await readDiskRoom(resolved.absolutePath, resolved.rootPath),
         };
       } catch (error) {
         throw mapFsError(

@@ -16,9 +16,13 @@ ENV_FILE="${HOMEIO_ENV_FILE:-${INSTALL_DIR}/.env}"
 SERVICE_NAME="${HOMEIO_SERVICE_NAME:-home-server}"
 DBUS_SERVICE_NAME="${HOMEIO_DBUS_SERVICE_NAME:-home-server-dbus}"
 UPLOAD_SERVICE_NAME="${HOMEIO_UPLOAD_SERVICE_NAME:-home-server-upload}"
-APP_PORT="${HOMEIO_APP_PORT:-${HOMEIO_PORT:-12026}}"
-PUBLIC_PORT="${HOMEIO_PUBLIC_PORT:-80}"
 NGINX_SITE_NAME="${HOMEIO_NGINX_SITE_NAME:-home-server}"
+# The ports chosen at install are only written down in .env and in the nginx site.
+# Without reading them back, an update moved Homeio to port 80 and its address stopped working.
+CURRENT_APP_PORT="$(sed -n 's/^PORT="\{0,1\}\([0-9][0-9]*\)"\{0,1\}[[:space:]]*$/\1/p' "${ENV_FILE}" 2>/dev/null | head -n 1 || true)"
+CURRENT_PUBLIC_PORT="$(sed -n 's/^[[:space:]]*listen[[:space:]][[:space:]]*\([0-9][0-9]*\)[[:space:];].*/\1/p' "/etc/nginx/sites-available/${NGINX_SITE_NAME}.conf" 2>/dev/null | head -n 1 || true)"
+APP_PORT="${HOMEIO_APP_PORT:-${HOMEIO_PORT:-${CURRENT_APP_PORT:-12026}}}"
+PUBLIC_PORT="${HOMEIO_PUBLIC_PORT:-${CURRENT_PUBLIC_PORT:-80}}"
 REPO_URL="${HOMEIO_REPO_URL:-https://github.com/doctor-io/homeio.git}"
 REPO_BRANCH="${HOMEIO_REPO_BRANCH:-main}"
 
@@ -61,6 +65,9 @@ fi
 # updater (1.x runs its own copy) leaves it behind, and Homeio then runs this
 # script with --system-only once to catch up.
 SYSTEM_VERSION_FILE="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}"
+# Present only while an update runs. See install_update_resume_unit.
+UPDATE_RESUME_FILE="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
+UPDATE_LOG_FILE="${HOMEIO_UPDATE_LOG_PATH:-/var/log/homeio-self-update.log}"
 
 BACKUP_DIR=""
 PREVIOUS_GIT_REV=""
@@ -636,6 +643,9 @@ server {
         error_page 401 = @homeio_upload_unauthorized;
         error_page 403 = @homeio_upload_forbidden;
 
+        # Streamed to disk, so only the disk limits the size of one file.
+        client_max_body_size 0;
+
         proxy_pass http://unix:/run/home-server-upload/upload.sock:/upload;
         proxy_http_version 1.1;
         proxy_request_buffering off;
@@ -649,6 +659,8 @@ server {
 
     location = /__homeio_upload_authorize {
         internal;
+        # Checked here too, against the size of the upload being authorized.
+        client_max_body_size 0;
         proxy_pass http://homeio_backend/api/v1/files/upload/authorize;
         proxy_http_version 1.1;
         proxy_pass_request_body off;
@@ -724,6 +736,33 @@ healthcheck() {
 	return 1
 }
 
+# A reboot during an update kills it where it stands, often mid-build with
+# .next emptied, and its rollback never runs (#106). update.sh leaves a file
+# naming the target while it works; at boot this unit finds it and runs the
+# update again. Without the file the unit does nothing.
+install_update_resume_unit() {
+	local resume_file="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
+	cat >/etc/systemd/system/homeio-update-resume.service <<EOF
+[Unit]
+Description=Finish a Homeio update cut off by a restart
+ConditionPathExists=${resume_file}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable homeio-update-resume.service >/dev/null 2>&1
+}
+
 rollback_release() {
 	trap - ERR
 	ROLLBACK_DONE="true"
@@ -767,8 +806,12 @@ on_error() {
 	local exit_code="${2}"
 	if [[ "${ROLLBACK_READY}" == "true" && "${ROLLBACK_DONE}" != "true" ]]; then
 		print_error "Update failed at line ${line_no} (exit ${exit_code})."
-		rollback_release || true
+		ROLLBACK_DONE="true"
+		# A subshell, so an `exit` inside the rollback still lets the resume
+		# file go: a failed update is reported, not retried at every boot.
+		( rollback_release ) || true
 	fi
+	rm -f "${UPDATE_RESUME_FILE}"
 	exit "${exit_code}"
 }
 
@@ -835,6 +878,7 @@ mark_system_version() {
 system_only() {
 	require_root
 	ensure_service_shutdown_behavior
+	install_update_resume_unit
 	ensure_security_dependencies
 	ensure_disk_health_tool
 	ensure_zip_tool
@@ -847,11 +891,30 @@ system_only() {
 	print_status "System part of the update applied."
 }
 
+# Run at boot by homeio-update-resume.service: the same update, to the same
+# version, as the one a restart cut off.
+prepare_resume() {
+	require_root
+	[[ -f "${UPDATE_RESUME_FILE}" ]] || exit 0
+	local ref
+	ref="$(head -n 1 "${UPDATE_RESUME_FILE}")"
+	if [[ ! "${ref}" =~ ^[0-9A-Za-z._/-]+$ ]]; then
+		rm -f "${UPDATE_RESUME_FILE}"
+		print_error "Ignoring an unreadable update resume file."; exit 1;
+	fi
+	exec >>"${UPDATE_LOG_FILE}" 2>&1
+	echo "=== homeio update resumed after a restart ==="
+	print_warn "An update to ${ref} was cut off by a restart. Running it again."
+	export HOMEIO_REPO_BRANCH="${ref}"
+	REPO_BRANCH="${ref}"
+}
+
 main() {
 	if [[ "${1:-}" == "--system-only" ]]; then
 		system_only
 		return
 	fi
+	[[ "${1:-}" == "--resume" ]] && prepare_resume
 	require_root
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
@@ -866,6 +929,9 @@ main() {
 	# stopped and nothing was rolled back.
 	trap 'rc=$?; [[ ${rc} -ne 0 ]] && on_error "${LINENO}" "${rc}"' EXIT
 
+	mkdir -p "$(dirname "${UPDATE_RESUME_FILE}")"
+	printf '%s\n' "${REPO_BRANCH}" >"${UPDATE_RESUME_FILE}"
+	install_update_resume_unit
 	ensure_service_shutdown_behavior
 	stop_upload_server
 	stop_service
@@ -893,6 +959,7 @@ main() {
 	fi
 
 	ROLLBACK_READY="false"
+	rm -f "${UPDATE_RESUME_FILE}"
 	mark_system_version
 	print_summary
 }

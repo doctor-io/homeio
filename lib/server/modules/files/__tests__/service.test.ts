@@ -199,6 +199,15 @@ describe("files service", () => {
     expect(result.entries[1]?.type).toBe("file");
   });
 
+  it("says how much room the folder's own disk has", async () => {
+    await mkdir(path.join(mockDataRoot, "sdc1"));
+
+    const result = await listDirectory({ path: "sdc1" });
+
+    expect(result.disk?.onDataDisk).toBe(true);
+    expect(result.disk?.freeBytes).toBeGreaterThan(0);
+  });
+
   it("blocks traversal paths outside root", async () => {
     await expect(
       listDirectory({
