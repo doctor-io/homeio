@@ -3,10 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/server/modules/system/backup-service", () => ({
   runSystemBackupNow: vi.fn(),
+  BackupRunningError: class BackupRunningError extends Error {},
 }));
 
 import { POST } from "@/app/api/v1/system/backups/run/route";
-import { runSystemBackupNow } from "@/lib/server/modules/system/backup-service";
+import { BackupRunningError, runSystemBackupNow } from "@/lib/server/modules/system/backup-service";
 import { ProcessError } from "@/lib/server/platform/process";
 
 function post() {
@@ -19,6 +20,11 @@ function post() {
 }
 
 describe("POST /api/v1/system/backups/run", () => {
+  it("says a backup is already running, as a 409", async () => {
+    vi.mocked(runSystemBackupNow).mockRejectedValueOnce(new BackupRunningError());
+    expect((await post()).status).toBe(409);
+  });
+
   it("returns 202 and backup metadata for authenticated users", async () => {
     vi.mocked(runSystemBackupNow).mockResolvedValueOnce({
       id: "backup-1",

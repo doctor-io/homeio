@@ -33,7 +33,8 @@ export async function register() {
     const { restoreLocalFolderShares } = await import("@/lib/server/modules/files/local-sharing");
     void restoreLocalFolderShares().catch((error) => console.error("[files] Share restore failed:", error));
 
-    const { refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
+    const { recoverInterruptedBackup, refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
+    void recoverInterruptedBackup().catch((error) => console.error("[backup] Recovery of a cut-off backup failed:", error));
     void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
 
     const { startScheduledTaskRunner } = await import(

@@ -12,7 +12,7 @@ import * as backup from "@/lib/server/platform/backup";
 import { MACHINES_DIR } from "@/lib/server/modules/machines/libvirt";
 import { DEFAULT_USER_FOLDERS } from "@/lib/server/modules/files/path-resolver";
 import { stageMachines } from "@/lib/server/modules/machines/backup";
-import { stageApps, stageHost } from "@/lib/server/modules/system/backup-stages";
+import { stageApps, stageHost, startAppLeftStopped } from "@/lib/server/modules/system/backup-stages";
 import {
   isAvailable as isBinaryAvailable,
   type AllowedBinary,
@@ -487,7 +487,81 @@ async function pruneStoredBackups(retentionCount: number) {
   );
 }
 
-export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
+export class BackupRunningError extends Error {
+  constructor() {
+    super("A backup is already running. Wait for it to finish.");
+    this.name = "BackupRunningError";
+  }
+}
+
+// On globalThis: routes and the task runner may each load their own copy of this module.
+const lockState = globalThis as { __homeioBackupRunning?: boolean };
+
+/** Is the process that wrote this lock still at work? A power cut leaves the file behind. */
+async function isLockHeld(lockFile: string) {
+  const [pidText, info] = await Promise.all([readFile(lockFile, "utf8").catch(() => ""), stat(lockFile).catch(() => null)]);
+  const pid = Number(pidText);
+  if (!info || !Number.isInteger(pid) || pid <= 0) return false;
+  // Not this process, whose own flag was read first: a container's previous one had the same number.
+  if (pid === process.pid) return false;
+  // Older than the last boot, or than any backup lasts: that number now belongs to another program.
+  if (info.mtimeMs < Date.now() - Math.min(os.uptime(), 24 * 60 * 60) * 1000) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * One backup at a time, across processes: the nightly one runs in its own. Two
+ * at once start each other's apps again while their data is being copied.
+ */
+async function withBackupLock<T>(work: () => Promise<T>): Promise<T> {
+  const backupRoot = resolveManagedBackupRoot();
+  const lockFile = path.join(backupRoot, ".lock");
+  if (lockState.__homeioBackupRunning) throw new BackupRunningError();
+  lockState.__homeioBackupRunning = true;
+  let ours = false;
+  try {
+    await mkdir(backupRoot, { recursive: true });
+    const take = () => writeFile(lockFile, String(process.pid), { flag: "wx" });
+    await take().catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+      if (await isLockHeld(lockFile)) throw new BackupRunningError();
+      await rm(lockFile, { force: true });
+      await take();
+    });
+    ours = true;
+    return await work();
+  } finally {
+    if (ours) await rm(lockFile, { force: true }).catch(() => undefined);
+    lockState.__homeioBackupRunning = false;
+  }
+}
+
+const stoppedAppFile = () => path.join(resolveManagedBackupRoot(), ".stopped-app.json");
+
+/** After a power cut during a backup: its app starts again, and its half-made copy, often gigabytes, goes. */
+export async function recoverInterruptedBackup() {
+  const backupRoot = resolveManagedBackupRoot();
+  const left = (await readdir(backupRoot).catch(() => [] as string[])).filter((name) => name.startsWith(".tmp-") || name === ".stopped-app.json");
+  if (left.length === 0) return;
+  await withBackupLock(async () => {
+    await startAppLeftStopped(stoppedAppFile());
+    for (const name of left.filter((entry) => entry.startsWith(".tmp-"))) await rm(path.join(backupRoot, name), { recursive: true, force: true });
+  }).catch((error) => {
+    // The nightly backup is at work in its own process: nothing was cut off.
+    if (!(error instanceof BackupRunningError)) throw error;
+  });
+}
+
+export function runSystemBackupNow(): Promise<SystemBackupSummary> {
+  return withBackupLock(createBackup);
+}
+
+async function createBackup(): Promise<SystemBackupSummary> {
   const settings = await getSystemBackupSettings();
   validateBackupSettings(settings);
 
@@ -548,7 +622,7 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
     // Apps stopped one at a time, machines copied live, the server's name and
     // clock: staged first, then left out of the data-root member so each is in
     // the archive once, in its consistent form.
-    const appDirs = await stageApps(path.join(workRoot, "apps"));
+    const appDirs = await stageApps(path.join(workRoot, "apps"), stoppedAppFile());
     const machineIds = await stageMachines(path.join(workRoot, "machines"));
     await stageHost(path.join(workRoot, "host"));
     const skipped = [
