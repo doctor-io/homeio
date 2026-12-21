@@ -1,5 +1,5 @@
 import type * as ChildProcess from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,6 +46,7 @@ import {
     getSystemBackupsSnapshot,
     listBackupsInDirectory,
     parseSystemRestoreOutcome,
+    recoverInterruptedBackup,
     resolveManagedBackupRoot,
     runSystemBackupNow,
     scheduleSystemBackupRestore,
@@ -154,6 +155,60 @@ describe("backup-service", () => {
       "/dev/sdd1 /DATA2/other ext4 rw 0 0",
     ].join("\n");
     expect(drivesInside(mounts, "/DATA", ["/DATA/AppData", "/var/lib/home-server/stacks"])).toEqual(["/DATA/My 1TB", "/DATA/.Network/nas/films"]);
+  });
+
+  describe("one backup at a time", () => {
+    const lockFile = () => path.join(resolveManagedBackupRoot(), ".lock");
+
+    it("refuses a second one while the first runs, then allows the next", async () => {
+      mockExecFileForBackup();
+      const first = runSystemBackupNow();
+      await expect(runSystemBackupNow()).rejects.toThrow("already running");
+      await first;
+      await expect(runSystemBackupNow()).resolves.toMatchObject({ status: "completed" });
+      await expect(stat(lockFile())).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("respects the nightly backup's own process, and leaves its lock and its files", async () => {
+      await mkdir(path.join(resolveManagedBackupRoot(), ".tmp-night"), { recursive: true });
+      await writeFile(lockFile(), String(process.ppid));
+      await expect(runSystemBackupNow()).rejects.toThrow("already running");
+      await recoverInterruptedBackup();
+      expect(await readFile(lockFile(), "utf8")).toBe(String(process.ppid));
+      expect((await stat(path.join(resolveManagedBackupRoot(), ".tmp-night"))).isDirectory()).toBe(true);
+    });
+
+    it("is not blocked by a lock a power cut left behind", async () => {
+      mockExecFileForBackup();
+      await mkdir(resolveManagedBackupRoot(), { recursive: true });
+      for (const left of [String(process.pid), "999999999", ""]) {
+        await writeFile(lockFile(), left);
+        await expect(runSystemBackupNow()).resolves.toMatchObject({ status: "completed" });
+      }
+      // Its number was given to another program since.
+      await writeFile(lockFile(), String(process.ppid));
+      await utimes(lockFile(), new Date(0), new Date(0));
+      await expect(runSystemBackupNow()).resolves.toMatchObject({ status: "completed" });
+    });
+  });
+
+  it("starts again the app a cut-off backup left stopped, and clears its half-made copy", async () => {
+    mockExecFileForBackup();
+    const root = resolveManagedBackupRoot();
+    const composePath = path.join(tempRoots.stacksRoot, "memos", "docker-compose.yml");
+    await mkdir(path.dirname(composePath), { recursive: true });
+    await writeFile(composePath, "services: {}\n");
+    await mkdir(path.join(root, ".tmp-cut"), { recursive: true });
+    await writeFile(path.join(root, ".tmp-cut", "database.sql"), "half");
+    await writeFile(path.join(root, ".stopped-app.json"), JSON.stringify({ appId: "memos", options: { composePath, envPath: "", projectName: "memos", cwd: path.dirname(composePath) } }));
+
+    await recoverInterruptedBackup();
+
+    const docker = execFileMock.mock.calls.filter(([command]) => command === "docker").map(([, args]) => (args as string[]).join(" "));
+    expect(docker).toHaveLength(1);
+    expect(docker[0]).toContain("-p memos");
+    expect(docker[0]).toMatch(/ start$/);
+    expect((await (await import("node:fs/promises")).readdir(root)).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
   it("leaves the user's files out of the archive", async () => {

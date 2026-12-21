@@ -5,7 +5,7 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { runSystemBackupNow } from "@/lib/server/modules/system/backup-service";
+import { BackupRunningError, runSystemBackupNow } from "@/lib/server/modules/system/backup-service";
 import { isCommandMissing } from "@/lib/server/platform/process";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
@@ -54,6 +54,10 @@ export async function POST(request: NextRequest) {
       },
     );
   } catch (error) {
+    if (error instanceof BackupRunningError) {
+      return NextResponse.json({ error: error.message, code: "already_running" }, { status: 409 });
+    }
+
     // A missing tool is a fact about this host, not a server fault: say which
     // one, so the answer is "not here" rather than "try again".
     if (isCommandMissing(error)) {
