@@ -237,7 +237,8 @@ export function useUploadFiles() {
 
   return useMutation({
     mutationFn: uploadFilesToPath,
-    onSuccess: (_data, variables) => {
+    // Also after a failure or a cancel: the requests before it did arrive.
+    onSettled: (_data, _error, variables) => {
       invalidateFileListPath(queryClient, variables.destinationPath);
     },
   });

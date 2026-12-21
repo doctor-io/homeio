@@ -79,7 +79,8 @@ The file manager browses `FILES_ROOT`, reads and writes text files, streams uplo
 - The audit found `getCurrentEntries()` in `file-manager-derived.ts` using `unknown[]` parameters.
 - File routes are protected by `requireApiSession()`; path jailing remains the main filesystem safety control.
 - Large uploads are stream-parsed by the Next route with `busboy`; bare-metal installs also build the Go upload sidecar at `services/upload-server/main.go`.
-- Large uploads still depend on `next.config.mjs` `experimental.proxyClientMaxBodySize: "10gb"` and any external reverse-proxy body-size limits.
+- `uploadFilesToPath()` sends a selection as requests of about 1 GB, one after the other. A single file is never split: nginx installs set no limit on the upload route, Docker is still held to `next.config.mjs` `experimental.proxyClientMaxBodySize: "10gb"`, and any external reverse proxy keeps its own limit.
+- The room for an upload comes from the open folder's own disk (`disk` in the listing, `lib/server/modules/files/disk-room.ts`), not from the system metrics, which only know the data disk.
 - Upload progress is shown in `UploadProgressDialog`; closing the dialog cancels the active XHR through an `AbortController`.
 - Google Drive needs Settings → Integrations OAuth credentials before the connect flow can start.
 

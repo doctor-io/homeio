@@ -73,6 +73,17 @@ describe("the maintenance page", () => {
   });
 });
 
+describe("the nginx upload route", () => {
+  it.each(["install.sh", "update.sh"])("%s sets no size limit on it, so one file can pass 10 GB", async (name) => {
+    const script = await readFile(path.join(SCRIPTS, name), "utf8");
+    const start = script.indexOf("location = /api/v1/files/upload {");
+    const block = script.slice(start, script.indexOf("}", start));
+
+    expect(start).toBeGreaterThan(-1);
+    expect(block).toContain("client_max_body_size 0;");
+  });
+});
+
 describe("install.sh and update.sh shared helpers", () => {
   it.each(SHARED_FUNCTIONS)("%s is identical in both scripts", async (name) => {
     const [install, update] = await Promise.all([
