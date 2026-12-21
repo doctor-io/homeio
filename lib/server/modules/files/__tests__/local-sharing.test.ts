@@ -91,6 +91,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return sambaFiles.get(file);
     }),
     writeFile: vi.fn(async (file: string, text: string) => (isSamba(file) ? void sambaFiles.set(file, text) : real.writeFile(file, text))),
+    mkdir: vi.fn(async (dir: string, options?: Parameters<typeof real.mkdir>[1]) => (isSamba(`${dir}/`) ? void sambaFiles.set(dir, "") : real.mkdir(dir, options))),
   };
   return { ...fake, default: fake };
 });
@@ -190,6 +191,8 @@ describe("local sharing service", () => {
 
     const systemctl = vi.mocked(execFile).mock.calls.filter(([command]) => command === "systemctl").map(([, args]) => (args as string[]).join(" "));
     expect(sambaFiles.get("/etc/samba/smb.conf")).toContain("map to guest = Never");
+    expect(sambaFiles.get("/etc/samba/smb.conf")).toContain("usershare max shares = 100");
+    expect(sambaFiles.has("/var/lib/samba/usershares")).toBe(true);
     expect(systemctl).toContain("enable --now smbd");
     expect(systemctl).toContain("reload smbd");
     expect(systemctl).not.toContain("restart smbd");

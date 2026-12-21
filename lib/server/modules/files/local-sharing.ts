@@ -412,6 +412,7 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
 const SMB_CONF = "/etc/samba/smb.conf";
 const SMB_MASKS_MARK = "# Homeio: what one share login creates, the others can change";
 const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks for the Homeio login";
+const SMB_USERSHARE_MARK = "# Homeio: folders are shared as user shares";
 
 /**
  * The [global] settings Homeio owns in smb.conf, added to the file as it is.
@@ -426,6 +427,9 @@ const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks 
  *   guest. Windows tries its own account first, Samba accepts it as a guest,
  *   Windows 11 then blocks the insecure guest logon and never asks for the
  *   Homeio login. Refused, it asks. Anonymous guests still get read access.
+ * - User shares: every share is a `net usershare`. Debian turns them on by
+ *   default; other Samba builds (seen on Ubuntu) ship them off, and every
+ *   share failed with "usershares are currently disabled".
  */
 export function withHomeioSambaGlobals(conf: string) {
   let next = conf;
@@ -441,12 +445,22 @@ export function withHomeioSambaGlobals(conf: string) {
       .replace(/^[ \t]*map[ \t]*to[ \t]*guest[ \t]*=.*(\r?\n)?/gim, "")
       .replace(/^\[global\][ \t]*$/m, (line) => `${line}\n   ${SMB_GUEST_MARK}\n   map to guest = Never`);
   }
+  if (!next.includes(SMB_USERSHARE_MARK) && /^\[global\][ \t]*$/m.test(next)) {
+    next = next
+      .replace(/^[ \t]*usershare[ \t]+(path|max[ \t]+shares)[ \t]*=.*(\r?\n)?/gim, "")
+      .replace(
+        /^\[global\][ \t]*$/m,
+        (line) => `${line}\n   ${SMB_USERSHARE_MARK}\n   usershare path = ${USERSHARES}\n   usershare max shares = 100`,
+      );
+  }
   return next;
 }
 
 async function ensureSambaGlobals() {
   const conf = await readFile(SMB_CONF, "utf8").catch(() => null);
   if (conf === null) return false;
+  // Samba refuses user shares when their folder is missing; Debian's package makes it, others may not.
+  await mkdir(USERSHARES, { recursive: true, mode: 0o1770 });
   const next = withHomeioSambaGlobals(conf);
   if (next === conf) return false;
   await writeFile(SMB_CONF, next);

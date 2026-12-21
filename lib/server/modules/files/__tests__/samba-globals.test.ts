@@ -42,6 +42,15 @@ describe("withHomeioSambaGlobals", () => {
     expect(withHomeioSambaGlobals(next)).toBe(next);
   });
 
+  it("turns user shares on, since Homeio shares through them and some Samba builds ship them off", () => {
+    const off = DEBIAN.replace("   server role", "   usershare max shares = 0\n   server role");
+    const next = withHomeioSambaGlobals(off);
+    expect(valuesOf(next, "usershare max shares")).toEqual(["100"]);
+    expect(valuesOf(next, "usershare path")).toEqual(["/var/lib/samba/usershares"]);
+    expect(next.indexOf("usershare path")).toBeLessThan(next.indexOf("[homes]"));
+    expect(withHomeioSambaGlobals(next)).toBe(next);
+  });
+
   it("leaves a file without a [global] section alone", () => {
     expect(withHomeioSambaGlobals("[homes]\n   map to guest = bad user\n")).toBe("[homes]\n   map to guest = bad user\n");
   });
