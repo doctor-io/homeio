@@ -73,12 +73,23 @@ export async function powerOff(device: string) {
   await run("udisksctl", args, { timeoutMs: 30_000, loggableArgs: args });
 }
 
-/**
- * Writes a GPT label. Destroys the existing partition table.
- *
- * Callers treat a failure here as "a table already exists", which is usually
- * true and is why the error is swallowed upstream rather than here.
- */
+/** What a disk already carries at its own level: "gpt", "dos", "ext4", "LVM2_member"…; empty when blank. Reads only. */
+export async function readSignatures(disk: string): Promise<string[]> {
+  assertDevice(disk);
+  const args = ["--noheadings", "--output", "TYPE", disk];
+  const { stdout } = await run("wipefs", args, { timeoutMs: 30_000, loggableArgs: args });
+  return stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+/** The filesystem's UUID, read from the device itself: udev's copy lags just after a format. */
+export async function readUuid(device: string): Promise<string | null> {
+  assertDevice(device);
+  const args = ["-c", "/dev/null", "-s", "UUID", "-o", "value", device];
+  const { stdout } = await run("blkid", args, { timeoutMs: 15_000, loggableArgs: args });
+  return stdout.trim() || null;
+}
+
+/** Writes a GPT label. Destroys the existing partition table, without asking: only for a blank disk. */
 export async function createPartitionTable(disk: string) {
   assertDevice(disk);
   const args = ["--script", disk, "mklabel", "gpt"];

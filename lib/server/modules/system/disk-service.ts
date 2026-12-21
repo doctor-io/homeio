@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, readFile, readdir, writeFile, access } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import * as storage from "@/lib/server/platform/storage";
@@ -390,6 +390,32 @@ export async function mountPartition(
   await setFstabEntry(device, target, addToFstab);
 }
 
+const FSTAB = "/etc/fstab";
+
+/** The file as it is; empty only when there is none, so an unreadable one is never replaced. */
+async function readFstab() {
+  return readFile(FSTAB, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+}
+
+/** Written beside it, then swapped in: a full disk or a power cut can't leave the server half an fstab. */
+async function writeFstab(text: string) {
+  const next = `${FSTAB}.homeio`;
+  await writeFile(next, text, { encoding: "utf8", mode: 0o644 });
+  await rename(next, FSTAB);
+}
+
+/**
+ * By UUID, since sdc becomes sdb when another drive is plugged in first.
+ * nofail: without it, a server started without the drive stops at a rescue prompt.
+ */
+async function startupMountLine(device: string, mountPoint: string) {
+  const uuid = await storage.readUuid(device).catch(() => null);
+  return { uuid, line: `${uuid ? `UUID=${uuid}` : device}\t${mountPoint}\tauto\tdefaults,nofail\t0\t2` };
+}
+
 /**
  * Makes /etc/fstab say where this partition mounts at startup, or that it
  * doesn't. Its old line goes: kept, a drive remounted under a new name went
@@ -400,29 +426,45 @@ async function setFstabEntry(device: string, mountPoint: string, atStartup: bool
     throw new DiskRequestError("Invalid characters in fstab entry");
   }
 
-  let existing = "";
-  try {
-    existing = await readFile("/etc/fstab", "utf8");
-  } catch {
-    // /etc/fstab might not exist on some systems — create it
-  }
-
+  const existing = await readFstab();
+  const { uuid, line: wanted } = await startupMountLine(device, mountPoint);
   let present = false;
   const kept = existing.split("\n").filter((line) => {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) return true;
+    if (atStartup && !present && trimmed === wanted) return (present = true);
     const [entryDev, entryPoint] = trimmed.split(/\s+/);
-    if (atStartup && !present && entryDev === device && entryPoint === mountPoint) return (present = true);
     // Another drive's startup mount on this folder would cover this one at boot.
-    return entryDev !== device && !(atStartup && entryPoint === mountPoint);
+    return entryDev !== device && !(uuid && entryDev === `UUID=${uuid}`) && !(atStartup && entryPoint === mountPoint);
   });
 
   let next = kept.join("\n");
   if (atStartup && !present) {
     if (next.length > 0 && !next.endsWith("\n")) next += "\n";
-    next += `${device}\t${mountPoint}\tauto\tdefaults\t0\t2\n`;
+    next += `${wanted}\n`;
   }
-  if (next !== existing) await writeFile("/etc/fstab", next, "utf8");
+  if (next !== existing) await writeFstab(next);
+}
+
+/**
+ * Older versions wrote startup mounts with neither nofail nor a UUID. Once per
+ * start, the lines in exactly Homeio's old form get them; anyone else's are
+ * left as they are.
+ */
+export async function repairStartupMounts() {
+  const existing = await readFstab();
+  const mounts = (await readFile("/proc/mounts", "utf8").catch(() => "")).split("\n");
+  const lines = await Promise.all(
+    existing.split("\n").map(async (line) => {
+      const [, device, mountPoint] = /^(\/dev\/\S+)\t(\S+)\tauto\tdefaults\t0\t2$/.exec(line) ?? [];
+      if (!device || !mountPoint || !VALID_PARTITION_RE.test(device)) return line;
+      // Named by UUID only while it is mounted there: the letter may be another drive's by now.
+      if (mounts.some((mount) => mount.startsWith(`${device} ${mountPoint} `))) return (await startupMountLine(device, mountPoint)).line;
+      return `${device}\t${mountPoint}\tauto\tdefaults,nofail\t0\t2`;
+    }),
+  );
+  const next = lines.join("\n");
+  if (next !== existing) await writeFstab(next);
 }
 
 // ─── unmount ──────────────────────────────────────────────────────────────────
@@ -450,11 +492,14 @@ export async function createPartition(
     throw new DiskRequestError("Invalid partition boundaries");
   }
 
-  // Ensure GPT table exists (safe — no-op if already present)
-  try {
+  // A new table erases the one that is there, and every partition with it:
+  // only a disk that carries nothing at all gets one.
+  const signatures = await storage.readSignatures(disk);
+  if (signatures.length === 0) {
+    await checkDeviceNotInUse(disk, true);
     await changeDisks(() => storage.createPartitionTable(disk));
-  } catch {
-    // Disk may already have a partition table
+  } else if (!signatures.some((type) => type === "gpt" || type === "dos")) {
+    throw new DiskRequestError(`${disk} holds data without a partition table (${signatures.join(", ")}). Wipe the disk first to use it.`);
   }
 
   await changeDisks(() => storage.createPartition(disk, start.trim(), end.trim()));
