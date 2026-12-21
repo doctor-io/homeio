@@ -1163,6 +1163,8 @@ server {
 
     location = /__homeio_upload_authorize {
         internal;
+        # Checked here too, against the size of the upload being authorized.
+        client_max_body_size 0;
         proxy_pass http://homeio_backend/api/v1/files/upload/authorize;
         proxy_http_version 1.1;
         proxy_pass_request_body off;

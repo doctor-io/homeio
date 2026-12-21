@@ -77,9 +77,12 @@ describe("the maintenance page", () => {
 });
 
 describe("the nginx upload route", () => {
-  it.each(["install.sh", "update.sh"])("%s sets no size limit on it, so one file can pass 10 GB", async (name) => {
+  // The sign-in check gets the upload's Content-Length too: with a limit there, nginx answers 500.
+  it.each(
+    ["install.sh", "update.sh"].flatMap((name) => ["/api/v1/files/upload", "/__homeio_upload_authorize"].map((route) => [name, route])),
+  )("%s sets no size limit on %s, so one file can pass 10 GB", async (name, route) => {
     const script = await readFile(path.join(SCRIPTS, name), "utf8");
-    const start = script.indexOf("location = /api/v1/files/upload {");
+    const start = script.indexOf(`location = ${route} {`);
     const block = script.slice(start, script.indexOf("}", start));
 
     expect(start).toBeGreaterThan(-1);
