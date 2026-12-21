@@ -18,6 +18,7 @@ export type FileServiceErrorCode =
   | "unmount_failed"
   | "trash_meta_missing"
   | "destination_exists"
+  | "no_space"
   | "internal_error";
 
 export type FileEntryType = "folder" | "file";
