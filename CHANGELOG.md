@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.1] - 2026-12-21
+
+Fixes only. The features in 2.2.0-beta.1 stay on the beta channel.
+
+### Fixed
+
+- **Files:** an upload to another drive is checked against the free space of that drive, not of the data disk (thanks CounterFlow); uploads over 10 GB no longer hit the request size limit on script installs, and a big folder goes up in several requests.
+- **Shared folders:** the first share on a server no longer fails after 15 seconds, and sharing a drive with many files answers right away while write access is set in the background.
+- **Updates keep the port chosen at install.** Without `HOMEIO_PUBLIC_PORT`, an update moved Homeio back to port 80 (thanks cassi_confused).
+- **An update cut off by a restart** finishes at the next boot ([#106](https://github.com/doctor-io/homeio/issues/106)).
+- Apps behind the Homeio sign-in get the visitor's real address.
+- Red buttons, tags and notes in Settings are red again.
+
 ## [2.1.0] - 2026-12-14
 
 Gathers 2.0.10-beta.1 and the four 2.1.0 betas. Thanks CameronUK, ArcadeA, Z7r1k3, Cjdavidson, Rishikesh Anand and Lucas Romano.
