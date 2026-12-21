@@ -64,7 +64,7 @@ const CONFIRMS: Record<Confirm, { title: string; text: string; action: string }>
   },
   reset: {
     title: "Erase Homeio?",
-    text: "Every app, image and volume is removed, the database is reset and everything under /DATA is deleted. The server then restarts, ready to set up again.",
+    text: "Every app, image and volume is removed, the database is reset and everything under /DATA is deleted. Drives and network shares connected there keep their files. The server then restarts, ready to set up again.",
     action: "Erase",
   },
 };
