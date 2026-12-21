@@ -77,19 +77,21 @@ describe("letShareLoginsWrite", () => {
     isAvailable.mockResolvedValue(true);
   });
 
-  it("gives the share group write, now and for what comes later", async () => {
+  // The top folder's default ACL means "done": set last, a restart in the middle of a big drive starts it over.
+  it("gives the share group write on what is there, then on what comes later", async () => {
     run.mockResolvedValue({ stdout: "# file: /DATA/Media\nuser::rwx\n", stderr: "", exitCode: 0 });
     await letShareLoginsWrite("/DATA/Media");
     expect(calls()).toEqual([
       "groupadd -f -r homeio-share",
       "getfacl -p /DATA/Media",
-      "setfacl -R -m g:homeio-share:rwX,d:g:homeio-share:rwX /DATA/Media",
+      "setfacl -R -m g:homeio-share:rwX /DATA/Media",
+      "setfacl -R -m d:g:homeio-share:rwX /DATA/Media",
     ]);
   });
 
   it("does not walk a folder that already has it", async () => {
     run.mockResolvedValue({ stdout: "default:group:homeio-share:rwx\n", stderr: "", exitCode: 0 });
     await letShareLoginsWrite("/DATA/Media");
-    expect(calls()).not.toContain("setfacl -R -m g:homeio-share:rwX,d:g:homeio-share:rwX /DATA/Media");
+    expect(calls().some((call) => call.startsWith("setfacl"))).toBe(false);
   });
 });
