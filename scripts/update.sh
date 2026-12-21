@@ -16,9 +16,13 @@ ENV_FILE="${HOMEIO_ENV_FILE:-${INSTALL_DIR}/.env}"
 SERVICE_NAME="${HOMEIO_SERVICE_NAME:-home-server}"
 DBUS_SERVICE_NAME="${HOMEIO_DBUS_SERVICE_NAME:-home-server-dbus}"
 UPLOAD_SERVICE_NAME="${HOMEIO_UPLOAD_SERVICE_NAME:-home-server-upload}"
-APP_PORT="${HOMEIO_APP_PORT:-${HOMEIO_PORT:-12026}}"
-PUBLIC_PORT="${HOMEIO_PUBLIC_PORT:-80}"
 NGINX_SITE_NAME="${HOMEIO_NGINX_SITE_NAME:-home-server}"
+# The ports chosen at install are only written down in .env and in the nginx site.
+# Without reading them back, an update moved Homeio to port 80 and its address stopped working.
+CURRENT_APP_PORT="$(sed -n 's/^PORT="\{0,1\}\([0-9][0-9]*\)"\{0,1\}[[:space:]]*$/\1/p' "${ENV_FILE}" 2>/dev/null | head -n 1 || true)"
+CURRENT_PUBLIC_PORT="$(sed -n 's/^[[:space:]]*listen[[:space:]][[:space:]]*\([0-9][0-9]*\)[[:space:];].*/\1/p' "/etc/nginx/sites-available/${NGINX_SITE_NAME}.conf" 2>/dev/null | head -n 1 || true)"
+APP_PORT="${HOMEIO_APP_PORT:-${HOMEIO_PORT:-${CURRENT_APP_PORT:-12026}}}"
+PUBLIC_PORT="${HOMEIO_PUBLIC_PORT:-${CURRENT_PUBLIC_PORT:-80}}"
 REPO_URL="${HOMEIO_REPO_URL:-https://github.com/doctor-io/homeio.git}"
 REPO_BRANCH="${HOMEIO_REPO_BRANCH:-main}"
 
