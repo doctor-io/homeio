@@ -75,6 +75,10 @@ vi.mock("node:child_process", () => ({
 
 /** Samba's own files, which only exist on a server. Everything else goes to the real disk. */
 const sambaFiles = new Map<string, string>();
+vi.mock("@/lib/server/storage/write-file-atomic", () => ({
+  writeFileAtomic: vi.fn(async (file: string, text: string) => void sambaFiles.set(file, text)),
+}));
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });

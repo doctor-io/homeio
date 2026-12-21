@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import {
@@ -28,6 +28,7 @@ import { parseEnvFileContent } from "@/lib/shared/env-file";
 import * as dockerPlatform from "@/lib/server/platform/docker";
 import { ProcessError } from "@/lib/server/platform/process";
 import { portConflictMessage } from "@/lib/server/modules/docker/port-conflict";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 
 type ComposeCommandInput = {
@@ -147,8 +148,8 @@ export async function materializeInlineStackFiles(input: {
     ),
   );
   await applyBindMountOwnershipOverrides(ownershipOverrides);
-  await writeFile(composePath, normalized.composeContent, "utf8");
-  await writeFile(envPath, serializeEnvFile(input.env), "utf8");
+  await writeFileAtomic(composePath, normalized.composeContent);
+  await writeFileAtomic(envPath, serializeEnvFile(input.env));
 
   return {
     stackDir,

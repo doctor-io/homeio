@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { dockerCall, dockerFailed } from "@/lib/server/modules/docker/engine";
 import { readDockerContainerLogs } from "@/lib/server/modules/docker/logs";
@@ -56,6 +56,7 @@ import type {
 import { isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import yaml from "js-yaml";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 type OperationParams = {
   appId: string;
@@ -842,8 +843,8 @@ async function snapshotStackFiles(stack: InstalledStackConfig): Promise<StackFil
 
 async function restoreStackFiles(previous: StackFilesSnapshot, operationId: string, appId: string) {
   try {
-    await writeFile(previous.composePath, previous.compose, "utf8");
-    await writeFile(previous.envPath, previous.env, "utf8");
+    await writeFileAtomic(previous.composePath, previous.compose);
+    await writeFileAtomic(previous.envPath, previous.env);
     await runComposeUp(previous);
   } catch (recoveryError) {
     logServerAction({
@@ -961,7 +962,7 @@ async function runUpdateOperation(
 
     await copyFile(resolvedComposePath, backupPath);
     backupPrepared = true;
-    await writeFile(resolvedComposePath, nextComposeSource, "utf8");
+    await writeFileAtomic(resolvedComposePath, nextComposeSource);
 
     const updateTemplate = await findTemplate(params.appId);
     await pullUpAndAwaitHealth(operationId, params, composeInput, {
@@ -977,7 +978,7 @@ async function runUpdateOperation(
   } catch (error) {
     if (backupPrepared) {
       try {
-        await copyFile(backupPath, resolvedComposePath);
+        await writeFileAtomic(resolvedComposePath, installedComposeSource);
         await runComposeUp(composeInput);
       } catch (recoveryError) {
         logServerAction({

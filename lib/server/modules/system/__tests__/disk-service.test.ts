@@ -10,16 +10,17 @@ vi.mock("node:child_process", () => ({
   execFile: execFileMock,
 }));
 
+vi.mock("@/lib/server/storage/write-file-atomic", () => ({ writeFileAtomic: vi.fn() }));
+
 vi.mock("node:fs/promises", () => ({
   readFile: readFileMock,
   readdir: readdirMock,
   writeFile: vi.fn(),
-  rename: vi.fn(),
   mkdir: vi.fn(),
   stat: vi.fn(),
 }));
 
-import { writeFile } from "node:fs/promises";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 import {
   createPartition,
   formatPartition,
@@ -137,7 +138,7 @@ describe("disk-service safety validations", () => {
     const ROOT = "/dev/mapper/ubuntu--vg-ubuntu--lv / ext4 defaults 0 1\n";
     const OLD = "/dev/sdc1\t/DATA/sdc1\tauto\tdefaults\t0\t2\n";
     const line = (device: string, folder: string) => `${device}\t${folder}\tauto\tdefaults,nofail\t0\t2\n`;
-    const written = () => vi.mocked(writeFile).mock.calls.map(([file, text]) => [file, text]);
+    const written = () => vi.mocked(writeFileAtomic).mock.calls.map(([file, text]) => [file, text]);
     let fstab = "";
     let mounts = "";
     let uuid = "";
@@ -150,29 +151,29 @@ describe("disk-service safety validations", () => {
         (rest.at(-1) as (...a: unknown[]) => void)(null, { stdout: command === "blkid" ? uuid : "", stderr: "" }),
       );
       readFileMock.mockImplementation(async (file: string) => (file === "/etc/fstab" ? fstab : file === "/proc/mounts" ? mounts : ""));
-      vi.mocked(writeFile).mockClear();
+      vi.mocked(writeFileAtomic).mockClear();
     });
 
     it("moves a drive's startup mount to its new folder, by UUID and without blocking the boot", async () => {
       await mountPartition("/dev/sdc1", "/DATA/1TB", true);
-      expect(written()).toEqual([["/etc/fstab.homeio", ROOT + line("UUID=1234-ABCD", "/DATA/1TB")]]);
+      expect(written()).toEqual([["/etc/fstab", ROOT + line("UUID=1234-ABCD", "/DATA/1TB")]]);
     });
 
     it("finds its own line again when the drive has another letter", async () => {
       fstab = ROOT + line("UUID=1234-ABCD", "/DATA/old");
       await mountPartition("/dev/sdb1", "/DATA/1TB", true);
-      expect(written()).toEqual([["/etc/fstab.homeio", ROOT + line("UUID=1234-ABCD", "/DATA/1TB")]]);
+      expect(written()).toEqual([["/etc/fstab", ROOT + line("UUID=1234-ABCD", "/DATA/1TB")]]);
     });
 
     it("keeps the device name when the drive has no UUID", async () => {
       uuid = "";
       await mountPartition("/dev/sdc1", "/DATA/1TB", true);
-      expect(written()).toEqual([["/etc/fstab.homeio", ROOT + line("/dev/sdc1", "/DATA/1TB")]]);
+      expect(written()).toEqual([["/etc/fstab", ROOT + line("/dev/sdc1", "/DATA/1TB")]]);
     });
 
     it("drops the old startup mount when the drive should no longer mount at startup", async () => {
       await mountPartition("/dev/sdc1", "/DATA/1TB", false);
-      expect(written()).toEqual([["/etc/fstab.homeio", ROOT]]);
+      expect(written()).toEqual([["/etc/fstab", ROOT]]);
     });
 
     it("leaves fstab alone when the line is already right", async () => {
@@ -196,7 +197,7 @@ describe("disk-service safety validations", () => {
       mounts = "/dev/sdc1 /DATA/sdc1 ext4 rw 0 0\n";
       await repairStartupMounts();
       // sde1 is not mounted there now, so its letter is not trusted to name the drive.
-      expect(written()).toEqual([["/etc/fstab.homeio", ROOT + theirs + line("UUID=1234-ABCD", "/DATA/sdc1") + line("/dev/sde1", "/DATA/away")]]);
+      expect(written()).toEqual([["/etc/fstab", ROOT + theirs + line("UUID=1234-ABCD", "/DATA/sdc1") + line("/dev/sde1", "/DATA/away")]]);
     });
   });
 

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { access, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import * as sharing from "@/lib/server/platform/sharing";
@@ -25,6 +25,7 @@ import type {
   FileServiceErrorCode,
   LocalFolderShareStatus,
 } from "@/lib/shared/contracts/files";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 const PG_UNIQUE_VIOLATION = "23505";
 const SHARE_NAME_UNIQUE_CONSTRAINT = "files_local_shares_share_name_idx";
@@ -463,7 +464,7 @@ async function ensureSambaGlobals() {
   await mkdir(USERSHARES, { recursive: true, mode: 0o1770 });
   const next = withHomeioSambaGlobals(conf);
   if (next === conf) return false;
-  await writeFile(SMB_CONF, next);
+  await writeFileAtomic(SMB_CONF, next);
   return true;
 }
 
