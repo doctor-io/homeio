@@ -490,6 +490,8 @@ export const photos = pgTable(
     /** Read by the photo model (faces, search vector), or not yet. */
     mlDone: boolean("ml_done").notNull().default(false),
     indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Its file was not found since then: hidden, and back with its albums if the file returns. */
+    missingSince: timestamp("missing_since", { withTimezone: true }),
   },
   (table) => [uniqueIndex("photos_path_idx").on(table.path), index("photos_taken_at_idx").on(table.takenAt)],
 );

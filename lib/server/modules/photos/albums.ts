@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { photoAlbumItems, photoAlbums, photos } from "@/lib/server/db/schema";
 import type { PhotoAlbum } from "@/lib/shared/contracts/photos";
@@ -22,12 +22,12 @@ export async function listAlbums(): Promise<PhotoAlbum[]> {
       name: photoAlbums.name,
       createdAt: photoAlbums.createdAt,
       chosen: photoAlbums.coverPhotoId,
-      count: sql<number>`count(${photoAlbumItems.photoId})::int`,
-      newest: sql<string | null>`(array_agg(${photoAlbumItems.photoId} order by ${photos.takenAt} desc))[1]`,
+      count: sql<number>`count(${photos.id})::int`,
+      newest: sql<string | null>`(array_agg(${photos.id} order by ${photos.takenAt} desc) filter (where ${photos.id} is not null))[1]`,
     })
     .from(photoAlbums)
     .leftJoin(photoAlbumItems, eq(photoAlbumItems.albumId, photoAlbums.id))
-    .leftJoin(photos, eq(photos.id, photoAlbumItems.photoId))
+    .leftJoin(photos, and(eq(photos.id, photoAlbumItems.photoId), isNull(photos.missingSince)))
     .groupBy(photoAlbums.id)
     .orderBy(desc(photoAlbums.createdAt));
   return rows.map((row) => ({ id: row.id, name: row.name, count: row.count, coverPhotoId: row.chosen ?? row.newest, createdAt: row.createdAt.toISOString() }));

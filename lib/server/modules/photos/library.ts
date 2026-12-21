@@ -30,6 +30,7 @@ const LIBRARY = "Pictures";
 const MAX_FILES = 100_000;
 const THUMB = 480;
 const PREVIEW = 2048;
+const KEEP_MISSING_MS = 90 * 24 * 60 * 60_000;
 
 export const thumbsDir = () => path.join(resolveStoreStacksRoot(), ".photos", "thumbs");
 export const previewsDir = () => path.join(resolveStoreStacksRoot(), ".photos", "previews");
@@ -154,13 +155,48 @@ let running: Promise<void> | null = null;
 let lastScanAt: Date | null = null;
 let progress = { done: 0, total: 0 };
 
+type KnownPhoto = { id: string; path: string; missingSince: Date | null };
+
+/** What to do with the rows of a finished scan: hide the ones not found, show the ones back, forget the long gone. */
+export function sortMissing(known: KnownPhoto[], present: Set<string>, now = Date.now()) {
+  const missing = known.filter((row) => !present.has(row.path));
+  const expired = (row: KnownPhoto) => row.missingSince !== null && now - row.missingSince.getTime() > KEEP_MISSING_MS;
+  return {
+    hide: missing.filter((row) => !row.missingSince).map((row) => row.id),
+    show: known.filter((row) => row.missingSince && present.has(row.path)).map((row) => row.id),
+    forget: missing.filter(expired).map((row) => row.id),
+  };
+}
+
+/**
+ * Not found is not always deleted: an unplugged drive empties the folder too,
+ * and dropping its photos at once lost their favorites and albums for good.
+ */
+async function reconcileMissing(known: KnownPhoto[], present: Set<string>, partial: boolean) {
+  const { hide, show, forget } = sortMissing(known, present);
+  const mark = async (ids: string[], missingSince: Date | null) => {
+    for (let i = 0; i < ids.length; i += 1000) {
+      await db.update(photos).set({ missingSince }).where(inArray(photos.id, ids.slice(i, i + 1000)));
+    }
+  };
+  await mark(show, null);
+  // Not everything was looked at, so not found means nothing.
+  if (partial) return;
+  await mark(hide, new Date());
+  for (const id of forget) {
+    await db.delete(photos).where(eq(photos.id, id));
+    await rm(path.join(thumbsDir(), `${id}.webp`), { force: true });
+    await rm(path.join(previewsDir(), `${id}.webp`), { force: true });
+  }
+}
+
 async function scanOnce() {
   const root = await resolvePathWithinFilesRoot({ inputPath: LIBRARY, allowMissingLeaf: true });
   await mkdir(root.absolutePath, { recursive: true });
   const found: Found[] = [];
   await walk(root.absolutePath, root.relativePath, root.absolutePath, found);
   const known = new Map(
-    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width }).from(photos)).map((row) => [row.path, row]),
+    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width, missingSince: photos.missingSince }).from(photos)).map((row) => [row.path, row]),
   );
   const videoTools = await hasVideoTools();
   const changed = found.filter((f) => {
@@ -205,14 +241,7 @@ async function scanOnce() {
     if (place) await db.update(photos).set({ place }).where(eq(photos.id, row.id));
   }
 
-  // Gone from disk (deleted, moved out of Pictures): out of the library too.
-  const present = new Set(found.map((f) => f.relative));
-  for (const [rel, row] of known) {
-    if (present.has(rel) || found.length >= MAX_FILES) continue;
-    await db.delete(photos).where(eq(photos.id, row.id));
-    await rm(path.join(thumbsDir(), `${row.id}.webp`), { force: true });
-    await rm(path.join(previewsDir(), `${row.id}.webp`), { force: true });
-  }
+  await reconcileMissing([...known.values()], new Set(found.map((f) => f.relative)), found.length >= MAX_FILES);
   lastScanAt = new Date();
   if (changed.length) logServerAction({ level: "info", layer: "service", action: "photos.scan", status: "success", message: `Indexed ${changed.length} photos` });
 }
@@ -245,7 +274,8 @@ export function startPhotoLibrary() {
 export async function libraryStatus(): Promise<PhotoLibraryStatus> {
   const [counts] = await db
     .select({ photos: sql<number>`count(*) filter (where not ${photos.isVideo})::int`, videos: sql<number>`count(*) filter (where ${photos.isVideo})::int`, favorites: sql<number>`count(*) filter (where ${photos.favorite})::int` })
-    .from(photos);
+    .from(photos)
+    .where(isNull(photos.missingSince));
   return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: running !== null, done: progress.done, total: progress.total, lastScanAt: lastScanAt?.toISOString() ?? null };
 }
 
@@ -271,13 +301,14 @@ const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
 export async function listPhotos(input: { before?: string | null; limit?: number; filter?: "all" | "favorites" | "videos"; album?: string | null; ids?: string[] }) {
   const limit = Math.min(Math.max(input.limit ?? 200, 1), 500);
   const where = [
+    isNull(photos.missingSince),
     input.ids?.length ? inArray(photos.id, input.ids.slice(0, 500)) : undefined,
     input.before ? lt(photos.takenAt, new Date(input.before)) : undefined,
     input.filter === "favorites" ? eq(photos.favorite, true) : undefined,
     input.filter === "videos" ? eq(photos.isVideo, true) : undefined,
     input.album ? inArray(photos.id, db.select({ id: photoAlbumItems.photoId }).from(photoAlbumItems).where(eq(photoAlbumItems.albumId, input.album))) : undefined,
   ].filter(Boolean);
-  const rows = await db.select().from(photos).where(where.length ? and(...where) : undefined).orderBy(desc(photos.takenAt), desc(photos.id)).limit(limit);
+  const rows = await db.select().from(photos).where(and(...where)).orderBy(desc(photos.takenAt), desc(photos.id)).limit(limit);
   return rows.map(toItem);
 }
 
@@ -287,7 +318,7 @@ export async function mapPoints() {
   return db
     .select({ id: photos.id, lat: photos.lat, lon: photos.lon, place: photos.place })
     .from(photos)
-    .where(and(isNotNull(photos.lat), isNotNull(photos.lon)))
+    .where(and(isNotNull(photos.lat), isNotNull(photos.lon), isNull(photos.missingSince)))
     .orderBy(desc(photos.takenAt))
     .limit(20_000) as Promise<{ id: string; lat: number; lon: number; place: string | null }[]>;
 }

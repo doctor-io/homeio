@@ -10,9 +10,20 @@ vi.mock("@/lib/server/modules/files/path-resolver", () => ({}));
 vi.mock("@/lib/server/storage/data-root", () => ({ resolveStoreStacksRoot: () => "/tmp" }));
 vi.mock("@/lib/server/logging/logger", () => ({ logServerAction: vi.fn() }));
 
-import { gpsToDecimal, iso6709, readMetadata } from "@/lib/server/modules/photos/library";
+import { gpsToDecimal, iso6709, readMetadata, sortMissing } from "@/lib/server/modules/photos/library";
 
 describe("photo library", () => {
+  it("hides photos whose drive is unplugged, brings them back with it, and forgets them after 90 days", () => {
+    const now = Date.UTC(2026, 11, 22);
+    const daysAgo = (days: number) => new Date(now - days * 86_400_000);
+    const row = (id: string, missingSince: Date | null = null) => ({ id, path: `Pictures/${id}.jpg`, missingSince });
+
+    expect(sortMissing([row("a"), row("b")], new Set(), now)).toEqual({ hide: ["a", "b"], show: [], forget: [] });
+    expect(sortMissing([row("a", daysAgo(3)), row("b", daysAgo(3)), row("c")], new Set(["Pictures/a.jpg", "Pictures/c.jpg"]), now)).toEqual({ hide: [], show: ["a"], forget: [] });
+    // Back after 100 days, but before the scan that would forget it: kept.
+    expect(sortMissing([row("a", daysAgo(100)), row("b", daysAgo(100))], new Set(["Pictures/a.jpg"]), now)).toEqual({ hide: [], show: ["a"], forget: ["b"] });
+  });
+
   it("turns EXIF GPS into signed degrees", () => {
     expect(gpsToDecimal([24, 33, 36], "N")).toBeCloseTo(24.56, 2);
     expect(gpsToDecimal([9, 29, 6], "E")).toBeCloseTo(9.485, 3);

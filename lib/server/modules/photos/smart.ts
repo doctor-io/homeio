@@ -61,7 +61,8 @@ export async function smartStatus(): Promise<PhotoSmartStatus> {
   const enabled = await smartEnabled();
   const [counts] = await db
     .select({ total: sql<number>`count(*) filter (where not ${photos.isVideo} and ${photos.hasThumb})::int`, done: sql<number>`count(*) filter (where ${photos.mlDone})::int` })
-    .from(photos);
+    .from(photos)
+    .where(isNull(photos.missingSince));
   return { enabled, model: enabled ? await mlState() : "absent", done: counts?.done ?? 0, total: counts?.total ?? 0, working, error: lastError };
 }
 
@@ -129,7 +130,7 @@ export async function runWorker() {
   try {
     for (;;) {
       if ((await mlState()) !== "ready") break;
-      const batch = await db.select({ id: photos.id }).from(photos).where(and(eq(photos.mlDone, false), eq(photos.isVideo, false), eq(photos.hasThumb, true))).orderBy(asc(photos.takenAt)).limit(BATCH);
+      const batch = await db.select({ id: photos.id }).from(photos).where(and(eq(photos.mlDone, false), eq(photos.isVideo, false), eq(photos.hasThumb, true), isNull(photos.missingSince))).orderBy(asc(photos.takenAt)).limit(BATCH);
       if (!batch.length) break;
       for (const photo of batch) {
         try {
