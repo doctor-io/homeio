@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import { z } from "zod";
-import { CRON_EXPRESSION_REGEX, createScheduledTaskSchema } from "@/lib/shared/contracts/scheduled-tasks";
+import { createScheduledTaskSchema } from "@/lib/shared/contracts/scheduled-tasks";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
 export const runtime = "nodejs";
