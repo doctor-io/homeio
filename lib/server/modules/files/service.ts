@@ -2,8 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import {
-  cp,
-  copyFile,
+  link,
   lstat,
   mkdir,
   readFile,
@@ -32,6 +31,7 @@ import {
   listStarredPathsFromDb,
   setPathStarredInDb,
 } from "@/lib/server/modules/files/stars-repository";
+import { copyEntry, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
 import * as archive from "@/lib/server/platform/archive";
 import type {
@@ -789,36 +789,6 @@ export const createDirectoryEntry = (params: CreateEntryParams) => createEntry(p
 
 export const createFileEntry = (params: CreateEntryParams) => createEntry(params, "file");
 
-async function movePath(
-  sourceAbsolutePath: string,
-  destinationAbsolutePath: string,
-  isDirectory: boolean,
-) {
-  try {
-    await rename(sourceAbsolutePath, destinationAbsolutePath);
-    return;
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError?.code !== "EXDEV") {
-      throw error;
-    }
-  }
-
-  if (isDirectory) {
-    await cp(sourceAbsolutePath, destinationAbsolutePath, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
-  } else {
-    await copyFile(sourceAbsolutePath, destinationAbsolutePath);
-  }
-  await rm(sourceAbsolutePath, {
-    recursive: true,
-    force: true,
-  });
-}
-
 export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteResponse> {
   return withServerTiming(
     {
@@ -865,6 +835,22 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
           });
         }
 
+        // Checked before anything is touched: replacing `photos` with the
+        // `photos` folder inside it deleted both.
+        if (isDirectory && isInside(sourcePath.absolutePath, targetPath.absolutePath)) {
+          throw new FileServiceError(`Cannot ${params.operation} folder into itself`, {
+            code: "invalid_path",
+            statusCode: 400,
+          });
+        }
+        if (params.collision === "replace" && isInside(targetPath.absolutePath, sourcePath.absolutePath)) {
+          throw new FileServiceError("Cannot replace a folder with something inside it", {
+            code: "invalid_path",
+            statusCode: 400,
+          });
+        }
+
+        let replacing = false;
         const targetExists = targetPath.exists || (await pathExists(targetPath.absolutePath));
 
         if (targetExists) {
@@ -888,29 +874,15 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
               allowMissingLeaf: true,
             });
           } else if (params.collision === "replace") {
-            await rm(targetPath.absolutePath, { recursive: true, force: true });
+            replacing = true;
           }
         }
 
-        if (
-          params.operation === "move" &&
-          isDirectory &&
-          targetPath.relativePath.startsWith(`${sourcePath.relativePath}/`)
-        ) {
-          throw new FileServiceError("Cannot move folder into itself", {
-            code: "invalid_path",
-            statusCode: 400,
-          });
-        }
-
-        if (params.operation === "copy") {
-          await cp(sourcePath.absolutePath, targetPath.absolutePath, {
-            recursive: isDirectory,
-            force: params.collision === "replace",
-            errorOnExist: params.collision !== "replace",
-          });
-        } else {
-          await movePath(sourcePath.absolutePath, targetPath.absolutePath, isDirectory);
+        const from = sourcePath.absolutePath;
+        const to = targetPath.absolutePath;
+        const put = () => (params.operation === "copy" ? copyEntry(from, to) : moveEntry(from, to));
+        await (replacing ? replaceEntry(to, put) : put());
+        if (params.operation === "move") {
           await moveStar(sourcePath.relativePath, targetPath.relativePath);
         }
 
@@ -1422,6 +1394,19 @@ async function ensureUploadFolder(relativePath: string, includeHidden: boolean) 
   await assertEntryKind(folder.absolutePath, "directory");
 }
 
+/** Gives a whole upload its name, never over a file that has it: fails with EEXIST. */
+async function publishUpload(partial: string, target: string) {
+  try {
+    await link(partial, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+    // No hard links on FAT, exFAT and many network shares.
+    // shortcut: two uploads of one name ending in the same instant could overwrite here; lock by path if it matters.
+    if (await pathExists(target)) throw Object.assign(new Error("File exists"), { code: "EEXIST" });
+    await rename(partial, target);
+  }
+}
+
 export async function uploadFiles(params: UploadFilesParams): Promise<FileUploadResponse> {
   const includeHidden = Boolean(params.includeHidden);
   // Through mapFsError like every other entry point. Without it a refused
@@ -1473,16 +1458,21 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
         return;
       }
 
+      // Under its own name only once whole: a cut upload left half a photo
+      // there, and sending it again was skipped as already present.
+      const partial = path.join(path.dirname(targetPath.absolutePath), `.homeio-upload-${randomUUID()}`);
       try {
-        // wx: two parts with the same name in one request both pass the check above; the second must not overwrite.
         await pipeline(
           Readable.fromWeb(stream() as WebReadableStream),
-          createWriteStream(targetPath.absolutePath, { flags: "wx" }),
+          createWriteStream(partial, { flags: "wx" }),
         );
+        await publishUpload(partial, targetPath.absolutePath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         skipped.push(name);
         return;
+      } finally {
+        await rm(partial, { force: true }).catch(() => undefined);
       }
       uploaded.push({
         name: safeName,

@@ -1,9 +1,9 @@
 import "server-only";
 
-import type { ReadableStream as WebReadableStream } from "stream/web";
 import { type NextRequest, NextResponse } from "next/server";
 import { Readable } from "node:stream";
 import busboy from "busboy";
+import { receiveMultipart } from "@/lib/server/http/receive-multipart";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import {
   createRequestId,
@@ -27,35 +27,27 @@ export const maxDuration = 300;
  * Fields (path, includeHidden) MUST appear before file parts in the
  * multipart body — this is the convention and what the client sends.
  */
-function streamingUpload(req: NextRequest): Promise<FileUploadResponse> {
-  return new Promise((resolve, reject) => {
-    const contentType = req.headers.get("content-type") ?? "";
+async function streamingUpload(req: NextRequest): Promise<FileUploadResponse> {
+  let parser: ReturnType<typeof busboy>;
+  try {
+    // preservePath: a folder upload names each file by its path inside the folder; uploadFiles checks every segment.
+    // defParamCharset: browsers send file names as raw UTF-8; busboy's latin1 default turned "é" into "Ã©".
+    parser = busboy({ headers: { "content-type": req.headers.get("content-type") ?? "" }, preservePath: true, defParamCharset: "utf8" });
+  } catch (err) {
+    throw new Error(`Invalid multipart request: ${String(err)}`);
+  }
 
-    let bb: ReturnType<typeof busboy>;
-    try {
-      // preservePath: a folder upload names each file by its path inside the folder; uploadFiles checks every segment.
-      // defParamCharset: browsers send file names as raw UTF-8; busboy's latin1 default turned "é" into "Ã©".
-      bb = busboy({ headers: { "content-type": contentType }, preservePath: true, defParamCharset: "utf8" });
-    } catch (err) {
-      reject(new Error(`Invalid multipart request: ${String(err)}`));
-      return;
-    }
+  let destinationPath = "";
+  let includeHidden = false;
+  parser.on("field", (name, value) => {
+    if (name === "path") destinationPath = value;
+    if (name === "includeHidden") includeHidden = value === "true";
+  });
 
-    let destinationPath = "";
-    let includeHidden = false;
-    const filePromises: Promise<FileUploadResponse>[] = [];
-
-    bb.on("field", (name, value) => {
-      if (name === "path") destinationPath = value;
-      if (name === "includeHidden") includeHidden = value === "true";
-    });
-
-    bb.on("file", (_field, fileStream, info) => {
-      // Capture field values at the moment the file part begins.
-      // The client sends fields first so these are already populated.
-      const dest = destinationPath;
-      const hidden = includeHidden;
-
+  const results = await receiveMultipart({
+    body: req.body,
+    parser,
+    onFile: (fileStream, info) => {
       // Wrap the live busboy Node.js Readable as a web ReadableStream so it
       // matches the uploadFiles interface. uploadFiles calls stream() and
       // immediately pipes the result — data flows directly to disk without
@@ -64,47 +56,29 @@ function streamingUpload(req: NextRequest): Promise<FileUploadResponse> {
       fileStream.on("data", (chunk: Buffer) => {
         byteCount += chunk.length;
       });
-
       const webStream = Readable.toWeb(fileStream) as ReadableStream;
 
-      filePromises.push(
-        uploadFiles({
-          destinationPath: dest,
-          includeHidden: hidden,
-          files: [
-            {
-              name: info.filename,
-              get size() {
-                return byteCount;
-              },
-              stream: () => webStream,
+      // The client sends the fields first, so these are already set.
+      return uploadFiles({
+        destinationPath,
+        includeHidden,
+        files: [
+          {
+            name: info.filename,
+            get size() {
+              return byteCount;
             },
-          ],
-        }),
-      );
-    });
-
-    bb.on("finish", () => {
-      Promise.all(filePromises)
-        .then((results) => {
-          const merged: FileUploadResponse = { uploaded: [], skipped: [] };
-          for (const r of results) {
-            merged.uploaded.push(...r.uploaded);
-            merged.skipped.push(...r.skipped);
-          }
-          resolve(merged);
-        })
-        .catch(reject);
-    });
-
-    bb.on("error", reject);
-
-    if (!req.body) {
-      reject(new Error("No request body"));
-      return;
-    }
-    Readable.fromWeb(req.body as WebReadableStream).pipe(bb);
+            stream: () => webStream,
+          },
+        ],
+      });
+    },
   });
+
+  return {
+    uploaded: results.flatMap((result) => result.uploaded),
+    skipped: results.flatMap((result) => result.skipped),
+  };
 }
 
 export async function POST(request: NextRequest) {

@@ -1,8 +1,9 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import {
   FilesPathError,
   resolvePathWithinFilesRoot,
@@ -130,28 +131,6 @@ async function uniquePathFromTarget(targetAbsolutePath: string) {
   throw new TrashServiceError("Unable to resolve unique restore path", {
     code: "internal_error",
     statusCode: 500,
-  });
-}
-
-async function movePath(sourceAbsolutePath: string, destinationAbsolutePath: string) {
-  try {
-    await rename(sourceAbsolutePath, destinationAbsolutePath);
-    return;
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError?.code !== "EXDEV") {
-      throw error;
-    }
-  }
-
-  await cp(sourceAbsolutePath, destinationAbsolutePath, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-  });
-  await rm(sourceAbsolutePath, {
-    recursive: true,
-    force: true,
   });
 }
 
@@ -302,7 +281,7 @@ export async function moveToTrash(pathInput: string) {
     const trashRelativeTarget = toPosixRelative(source.rootPath, trashTarget);
     await assertMutationTargetSafe(source.rootPath, trashRelativeTarget);
 
-    await movePath(source.absolutePath, trashTarget);
+    await moveEntry(source.absolutePath, trashTarget);
 
     // Use the public virtual path (e.g. "Trash/name") rather than the
     // filesystem-relative path (e.g. ".Trash/name") so that DB lookups in
@@ -357,6 +336,7 @@ export async function restoreFromTrash(
       recursive: true,
     });
 
+    let replacing = false;
     let destinationAbsolutePath = restoreTarget.absolutePath;
     const destinationExists = await pathExists(destinationAbsolutePath);
     if (destinationExists) {
@@ -375,10 +355,7 @@ export async function restoreFromTrash(
           trashPath.rootPath,
           destinationRelativePath,
         );
-        await rm(destinationAbsolutePath, {
-          recursive: true,
-          force: true,
-        });
+        replacing = true;
       }
       if (collisionMode === "keep-both") {
         destinationAbsolutePath = await uniquePathFromTarget(destinationAbsolutePath);
@@ -414,7 +391,8 @@ export async function restoreFromTrash(
     );
     await assertMutationTargetSafe(trashPath.rootPath, destinationRelativePath);
 
-    await movePath(sourceAbsolutePath, destinationAbsolutePath);
+    const put = () => moveEntry(sourceAbsolutePath, destinationAbsolutePath);
+    await (replacing ? replaceEntry(destinationAbsolutePath, put) : put());
     await deleteTrashEntryFromDb(trashPath.relativePath);
     const trashRoot = await assertTrashPath("Trash");
     await pruneEmptyAncestors(trashRoot.absolutePath, trashPath.absolutePath);
