@@ -292,11 +292,18 @@ jobs:
       - name: Tag both architectures
         working-directory: /tmp/digests
         run: |
-          # :beta too, so Docker's beta channel gets the stable release like a script install does.
+          # :beta too, so Docker's beta channel gets the stable release like a script install does,
+          # unless a beta of a later version is out: 2.1.1 must not replace 2.2.0-beta.1.
+          version="${{ needs.release.outputs.version }}"
+          newest_beta="$(git ls-remote --tags --refs "https://github.com/${{ github.repository }}" 'v*-beta*' | sed 's#.*/v##; s/-beta.*//' | sort -V | tail -n 1)"
+          beta_tag=()
+          if [[ "$(printf '%s\n' "$version" "$newest_beta" | sort -V | tail -n 1)" == "$version" ]]; then
+            beta_tag=(-t ghcr.io/doctor-io/homeio:beta)
+          fi
           docker buildx imagetools create \
             -t ghcr.io/doctor-io/homeio:latest \
-            -t ghcr.io/doctor-io/homeio:beta \
-            -t "ghcr.io/doctor-io/homeio:${{ needs.release.outputs.version }}" \
+            "${beta_tag[@]}" \
+            -t "ghcr.io/doctor-io/homeio:${version}" \
             $(printf 'ghcr.io/doctor-io/homeio@sha256:%s ' *)
           docker buildx imagetools inspect "ghcr.io/doctor-io/homeio:${{ needs.release.outputs.version }}"
 
