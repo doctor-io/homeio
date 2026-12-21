@@ -398,6 +398,7 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
       directoryErrorMessage={directoryQuery.error instanceof Error ? directoryQuery.error.message : "This folder couldn’t be opened"}
       directoryIsError={directoryQuery.isError}
       directoryIsLoading={directoryQuery.isLoading}
+      disk={directoryQuery.data?.disk}
       dispatch={dispatch}
       editorNotice={state.editorNotice}
       emptyTrashPending={emptyTrashMutation.isPending}

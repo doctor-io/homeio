@@ -33,7 +33,7 @@ import { createFolder } from "@/modules/files/hooks/files-api";
 import { cn } from "@/lib/utils";
 import type { MouseEvent, RefObject } from "react";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
-import type { FileInfoResponse, FileReadResponse } from "@/lib/shared/contracts/files";
+import type { FileInfoResponse, FileReadResponse, FolderDisk } from "@/lib/shared/contracts/files";
 import type { ClipboardState, ContextMenuState, CreateEntryDialogState, FileManagerAction, OpenFileState, PasteConflictState, RenameDialogState, TransferDialogState, ViewMode } from "@/modules/files/components/manager/file-manager-state";
 import type { Selection } from "@/modules/files/lib/selection";
 import { filesFromDrop } from "@/modules/files/lib/upload-paths";
@@ -77,6 +77,8 @@ type FileManagerViewProps = {
   directoryErrorMessage: string;
   directoryIsError: boolean;
   directoryIsLoading: boolean;
+  /** The disk the open folder is on; undefined until its listing says. */
+  disk: FolderDisk | undefined;
   dispatch: (action: FileManagerAction) => void;
   editorNotice: string | null;
   emptyTrashPending: boolean;
@@ -169,6 +171,7 @@ export function FileManagerView({
   directoryErrorMessage,
   directoryIsError,
   directoryIsLoading,
+  disk,
   dispatch,
   editorNotice,
   emptyTrashPending,
@@ -282,16 +285,18 @@ export function FileManagerView({
       toast.error(error instanceof Error ? error.message : "The backup didn’t start.");
     }
   }
-  const [uploadStopped, setUploadStopped] = useState<{ name: string; needsBytes: number } | null>(null);
+  const [uploadStopped, setUploadStopped] = useState<{ name: string; needsBytes: number; freeBytes: number } | null>(null);
   const space = { percent: storage.percent, freeBytes: storage.freeBytes, totalBytes: storage.totalBytes };
   const almostFull = storage.text !== null && storage.percent >= ALMOST_FULL_PERCENT;
-  // On the data disk only: a USB drive or a share has its own room.
-  const onDataDisk = !currentUsbDrive && currentPath[0] !== "Network";
+  // Any folder can be another disk's mount (/DATA/sdc1), so the listing says. The
+  // guess only covers the moment before it loads, to keep the banner steady.
+  const onDataDisk = disk?.onDataDisk ?? (!currentUsbDrive && currentPath[0] !== "Network");
 
   function startUpload(files: File[]) {
-    const tooBig = onDataDisk ? uploadThatWontFit(files, storage.freeBytes) : null;
-    if (tooBig) {
-      setUploadStopped(tooBig);
+    const freeBytes = disk?.freeBytes ?? null;
+    const tooBig = uploadThatWontFit(files, freeBytes);
+    if (tooBig && freeBytes !== null) {
+      setUploadStopped({ ...tooBig, freeBytes });
       return;
     }
     void actions.handleUploadFiles(files);
@@ -472,7 +477,7 @@ export function FileManagerView({
               </span>
             </span>
             <span className="text-[26px] font-extrabold tracking-[-0.01em]">Drop to upload to {title}</span>
-            {storage.text ? (
+            {storage.text && onDataDisk ? (
               <span className="text-[15px] font-semibold text-fg-2">{storage.text} on the data disk</span>
             ) : null}
           </div>
@@ -496,15 +501,19 @@ export function FileManagerView({
             onDeleteForever={() => actions.handleDeleteFromTrash(selectedEntries)}
           />
         ) : null}
-        {uploadStopped && storage.freeBytes !== null ? (
+        {uploadStopped ? (
           <UploadStopped
             name={uploadStopped.name}
             needsBytes={uploadStopped.needsBytes}
-            freeBytes={storage.freeBytes}
-            onFreeUp={() => {
-              setUploadStopped(null);
-              setFreeUpOpen(true);
-            }}
+            freeBytes={uploadStopped.freeBytes}
+            onFreeUp={
+              onDataDisk
+                ? () => {
+                    setUploadStopped(null);
+                    setFreeUpOpen(true);
+                  }
+                : undefined
+            }
             onDismiss={() => setUploadStopped(null)}
           />
         ) : null}

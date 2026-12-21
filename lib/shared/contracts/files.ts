@@ -45,10 +45,19 @@ export type FileListEntry = {
   trashDeletedAt?: string;
 };
 
+/** The disk a folder is on, which may not be the data disk. */
+export type FolderDisk = {
+  /** Null when the disk doesn't say. */
+  freeBytes: number | null;
+  onDataDisk: boolean;
+};
+
 export type FileListResponse = {
   root: string;
   cwd: string;
   entries: FileListEntry[];
+  /** Listings only, not search; missing when the disk can't be read. */
+  disk?: FolderDisk;
   /**
    * Set by searchFiles when traversal stopped early because the
    * configured deadline was hit. Results may be incomplete.

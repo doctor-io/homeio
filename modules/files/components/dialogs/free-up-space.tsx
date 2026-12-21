@@ -347,7 +347,8 @@ export function UploadStopped({
   name: string;
   needsBytes: number;
   freeBytes: number;
-  onFreeUp: () => void;
+  /** Left out on another drive: cleaning the data disk makes no room there. */
+  onFreeUp?: () => void;
   onDismiss: () => void;
 }) {
   return (
@@ -359,9 +360,11 @@ export function UploadStopped({
           {name} needs {formatFileSize(needsBytes)}; {formatFileSize(freeBytes)} is free.
         </span>
         <span className="mt-2 flex gap-2">
-          <button type="button" onClick={onFreeUp} className="h-[34px] rounded-full bg-accent-fill px-3.5 text-[13px] font-extrabold text-white hover:brightness-110">
-            Free up space
-          </button>
+          {onFreeUp ? (
+            <button type="button" onClick={onFreeUp} className="h-[34px] rounded-full bg-accent-fill px-3.5 text-[13px] font-extrabold text-white hover:brightness-110">
+              Free up space
+            </button>
+          ) : null}
           <button type="button" onClick={onDismiss} className="h-[34px] rounded-full px-3.5 text-[13px] font-bold hover:bg-hover">
             Dismiss
           </button>
