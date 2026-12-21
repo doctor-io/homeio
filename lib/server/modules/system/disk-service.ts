@@ -387,12 +387,15 @@ export async function mountPartition(
   await mkdir(target, { recursive: true });
   await changeDisks(() => storage.mount(device, target));
 
-  if (addToFstab) {
-    await appendFstabEntry(device, target);
-  }
+  await setFstabEntry(device, target, addToFstab);
 }
 
-async function appendFstabEntry(device: string, mountPoint: string): Promise<void> {
+/**
+ * Makes /etc/fstab say where this partition mounts at startup, or that it
+ * doesn't. Its old line goes: kept, a drive remounted under a new name went
+ * back to its old folder at the next boot, and the new folder was left empty.
+ */
+async function setFstabEntry(device: string, mountPoint: string, atStartup: boolean): Promise<void> {
   if (/[\r\n\t\s]/.test(device) || /[\r\n\t\s]/.test(mountPoint)) {
     throw new DiskRequestError("Invalid characters in fstab entry");
   }
@@ -404,23 +407,22 @@ async function appendFstabEntry(device: string, mountPoint: string): Promise<voi
     // /etc/fstab might not exist on some systems — create it
   }
 
-  // Check line-by-line for existing entry to avoid accidental substring matches
-  const lines = existing.split("\n");
-  for (const line of lines) {
+  let present = false;
+  const kept = existing.split("\n").filter((line) => {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (!trimmed || trimmed.startsWith("#")) return true;
     const [entryDev, entryPoint] = trimmed.split(/\s+/);
-    if (entryDev === device || entryPoint === mountPoint) {
-      return; // Already present
-    }
+    if (atStartup && !present && entryDev === device && entryPoint === mountPoint) return (present = true);
+    // Another drive's startup mount on this folder would cover this one at boot.
+    return entryDev !== device && !(atStartup && entryPoint === mountPoint);
+  });
+
+  let next = kept.join("\n");
+  if (atStartup && !present) {
+    if (next.length > 0 && !next.endsWith("\n")) next += "\n";
+    next += `${device}\t${mountPoint}\tauto\tdefaults\t0\t2\n`;
   }
-
-  const entry = `${device}\t${mountPoint}\tauto\tdefaults\t0\t2\n`;
-  const contentToSave = existing.length > 0 && !existing.endsWith("\n")
-    ? `${existing}\n${entry}`
-    : `${existing}${entry}`;
-
-  await writeFile("/etc/fstab", contentToSave, "utf8");
+  if (next !== existing) await writeFile("/etc/fstab", next, "utf8");
 }
 
 // ─── unmount ──────────────────────────────────────────────────────────────────

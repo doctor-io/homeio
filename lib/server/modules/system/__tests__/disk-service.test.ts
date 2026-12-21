@@ -18,6 +18,7 @@ vi.mock("node:fs/promises", () => ({
   stat: vi.fn(),
 }));
 
+import { writeFile } from "node:fs/promises";
 import {
   formatPartition,
   getDiskInventory,
@@ -126,6 +127,35 @@ describe("disk-service safety validations", () => {
       execFileMock.mockImplementation((...args: unknown[]) => (args.at(-1) as (...a: unknown[]) => void)(null, "", ""));
       await mountPartition("/dev/sdb1", "/mnt//data/");
       expect(execFileMock).toHaveBeenCalledWith("mount", ["/dev/sdb1", "/mnt/data"], expect.any(Object), expect.any(Function));
+    });
+  });
+
+  describe("mount at startup", () => {
+    const FSTAB = "/dev/mapper/ubuntu--vg-ubuntu--lv / ext4 defaults 0 1\n/dev/sdc1\t/DATA/sdc1\tauto\tdefaults\t0\t2\n";
+
+    beforeEach(() => {
+      execFileMock.mockImplementation((...args: unknown[]) => (args.at(-1) as (...a: unknown[]) => void)(null, "", ""));
+      readFileMock.mockImplementation(async (file: string) => (file === "/etc/fstab" ? FSTAB : ""));
+      vi.mocked(writeFile).mockClear();
+    });
+
+    it("moves a drive's startup mount to its new folder instead of keeping the old one", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/1TB", true);
+      expect(vi.mocked(writeFile)).toHaveBeenCalledWith(
+        "/etc/fstab",
+        "/dev/mapper/ubuntu--vg-ubuntu--lv / ext4 defaults 0 1\n/dev/sdc1\t/DATA/1TB\tauto\tdefaults\t0\t2\n",
+        "utf8",
+      );
+    });
+
+    it("drops the old startup mount when the drive should no longer mount at startup", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/1TB", false);
+      expect(vi.mocked(writeFile)).toHaveBeenCalledWith("/etc/fstab", "/dev/mapper/ubuntu--vg-ubuntu--lv / ext4 defaults 0 1\n", "utf8");
+    });
+
+    it("leaves fstab alone when the line is already right", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/sdc1", true);
+      expect(vi.mocked(writeFile)).not.toHaveBeenCalled();
     });
   });
 
