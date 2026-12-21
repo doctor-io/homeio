@@ -57,6 +57,11 @@ export async function restart(unit: string) {
   await run("systemctl", ["restart", unit], { loggableArgs: ["restart", unit] });
 }
 
+/** Has a running unit read its configuration again, without stopping it. */
+export async function reloadUnit(unit: string) {
+  await run("systemctl", ["reload", unit], { loggableArgs: ["reload", unit] });
+}
+
 /**
  * `enabled`, `disabled`, `masked`… or `unknown`. Same exit-code trap as
  * {@link isActive}: systemd answers on stdout and exits non-zero for anything

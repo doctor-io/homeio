@@ -73,6 +73,28 @@ vi.mock("node:child_process", () => ({
   execFile: vi.fn(),
 }));
 
+/** Samba's own files, which only exist on a server. Everything else goes to the real disk. */
+const sambaFiles = new Map<string, string>();
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  const isSamba = (file: unknown) => /^\/(etc|var\/lib)\/samba\//.test(String(file));
+  const fake = {
+    ...real,
+    access: vi.fn(async (file: string) => {
+      if (!isSamba(file)) return real.access(file);
+      if (!sambaFiles.has(file)) throw missing();
+    }),
+    readFile: vi.fn(async (file: string, encoding: BufferEncoding) => {
+      if (!isSamba(file)) return real.readFile(file, encoding);
+      if (!sambaFiles.has(file)) throw missing();
+      return sambaFiles.get(file);
+    }),
+    writeFile: vi.fn(async (file: string, text: string) => (isSamba(file) ? void sambaFiles.set(file, text) : real.writeFile(file, text))),
+  };
+  return { ...fake, default: fake };
+});
+
 vi.mock("@/lib/server/modules/files/samba-login", () => ({
   letShareLoginsWrite: vi.fn(async () => undefined),
 }));
@@ -80,6 +102,7 @@ vi.mock("@/lib/server/modules/files/samba-login", () => ({
 import { execFile } from "node:child_process";
 import {
   addLocalFolderShare,
+  listLocalFolderShares,
   removeLocalFolderShare,
   restoreLocalFolderShares,
   type LocalSharingError,
@@ -125,6 +148,7 @@ describe("local sharing service", () => {
     await mkdir(path.join(mockDataRoot, "Media"), { recursive: true });
     await mkdir(path.join(mockDataRoot, "Shared"), { recursive: true });
     vi.clearAllMocks();
+    sambaFiles.clear();
     vi.mocked(listLocalSharesFromDb).mockResolvedValue([]);
   });
 
@@ -159,6 +183,32 @@ describe("local sharing service", () => {
 
     await expect(shareMedia()).resolves.toMatchObject({ isMounted: true, isExported: true });
   }, 2_000);
+
+  it("puts its Samba settings in before starting smbd, and never restarts it", async () => {
+    sambaFiles.set("/etc/samba/smb.conf", "[global]\n   workgroup = WORKGROUP\n");
+    await shareMedia();
+
+    const systemctl = vi.mocked(execFile).mock.calls.filter(([command]) => command === "systemctl").map(([, args]) => (args as string[]).join(" "));
+    expect(sambaFiles.get("/etc/samba/smb.conf")).toContain("map to guest = Never");
+    expect(systemctl).toContain("enable --now smbd");
+    expect(systemctl).toContain("reload smbd");
+    expect(systemctl).not.toContain("restart smbd");
+  });
+
+  it("sees a share by its file, without asking Samba", async () => {
+    sambaFiles.set("/var/lib/samba/usershares/media", "");
+    vi.mocked(listLocalSharesFromDb).mockResolvedValue([
+      { id: "local-1", shareName: "Media", sourcePath: "Media", sharedPath: "Shared/Media", createdAt: new Date(), updatedAt: new Date() },
+    ]);
+    vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+      const { callback } = getExecInvocation(restArgs);
+      if (command === "net") callback(new Error("timed out"), "", "");
+      else callback(null, "", "");
+      return {} as never;
+    });
+
+    expect(await listLocalFolderShares()).toMatchObject([{ isExported: true }]);
+  });
 
   it("does nothing at boot when no folder is shared", async () => {
     vi.mocked(listLocalSharesFromDb).mockResolvedValueOnce([]);
