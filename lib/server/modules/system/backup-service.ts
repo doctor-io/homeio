@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
@@ -575,13 +575,15 @@ async function createBackup(): Promise<SystemBackupSummary> {
   await mkdir(backupRoot, { recursive: true });
   const workRoot = await mkdtemp(path.join(backupRoot, ".tmp-"));
 
+  // Takes its own name only once whole: cut off, it goes with the work folder.
+  const partialArchivePath = path.join(workRoot, "archive.tar.gz");
   const dumpPath = path.join(workRoot, "database.sql");
   const dataRootBase = path.basename(dataRoot);
   const dataRootParent = path.dirname(dataRoot);
   const backupRootRelative = path.relative(dataRootParent, backupRoot);
   const tarArgs = [
     "-czf",
-    archivePath,
+    partialArchivePath,
     "--exclude",
     normalizeTarPath(backupRootRelative),
     "-C",
@@ -639,7 +641,8 @@ async function createBackup(): Promise<SystemBackupSummary> {
       if (await directoryExists(path.join(workRoot, member))) tarArgs.push("-C", workRoot, member);
     }
 
-    await backup.createArchive(tarArgs, { archivePath });
+    await backup.createArchive(tarArgs, { archivePath: partialArchivePath });
+    await rename(partialArchivePath, archivePath);
 
     const archiveStats = await stat(archivePath);
     const summary: SystemBackupSummary = {
