@@ -21,6 +21,8 @@ export async function takePrebuilt(dir, ref, fetchFile = fetch) {
   if (ref !== `v${version}`) return false;
 
   const temp = path.join(dir, ".prebuilt");
+  let tar;
+  let closed;
   try {
     // Named after the commit, so a build of other code is never found.
     const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
@@ -29,8 +31,9 @@ export async function takePrebuilt(dir, ref, fetchFile = fetch) {
 
     rmSync(temp, { recursive: true, force: true });
     mkdirSync(temp);
-    const tar = spawn("tar", ["-xzf", "-", "--no-same-owner", "-C", temp], { stdio: ["pipe", "ignore", "inherit"] });
-    const closed = once(tar, "close");
+    tar = spawn("tar", ["-xzf", "-", "--no-same-owner", "-C", temp], { stdio: ["pipe", "ignore", "inherit"] });
+    closed = once(tar, "close");
+    closed.catch(() => {}); // No tar here: the pipeline below fails too.
     await pipeline(Readable.fromWeb(response.body), tar.stdin);
     const [code] = await closed;
     if (code !== 0 || !existsSync(path.join(temp, ".next/BUILD_ID")) || !existsSync(path.join(temp, "dist-server/server.js"))) {
@@ -47,6 +50,9 @@ export async function takePrebuilt(dir, ref, fetchFile = fetch) {
     console.log(`No published build to use (${error.message}); compiling here.`);
     return false;
   } finally {
+    // After a cut download, tar is still writing in there.
+    tar?.kill();
+    await closed?.catch(() => {});
     rmSync(temp, { recursive: true, force: true });
   }
 }

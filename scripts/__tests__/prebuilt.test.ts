@@ -55,6 +55,16 @@ describe("the build published with a release", () => {
   it.each([
     ["missing", async () => new Response("", { status: 404 })],
     ["cut short", async () => new Response(new Uint8Array(archive.subarray(0, archive.length / 2)))],
+    ["cut by a lost connection", async () => {
+      let sent = false;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (sent) return controller.error(new Error("terminated"));
+          sent = true;
+          controller.enqueue(new Uint8Array(archive.subarray(0, archive.length / 2)));
+        },
+      }));
+    }],
     ["unreachable", async () => { throw new Error("offline"); }],
   ])("is left alone when %s, so Homeio compiles", async (_, fetchFile) => {
     expect(await takePrebuilt(app, "v2.2.0", fetchFile)).toBe(false);
