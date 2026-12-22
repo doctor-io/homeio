@@ -12,6 +12,7 @@ import { run } from "@/lib/server/platform/process";
 import {
   resolveDataRootDirectory,
   resolveStoreStacksRoot,
+  resolveStoreAppDataRoot,
 } from "@/lib/server/storage/data-root";
 
 
@@ -130,6 +131,8 @@ export async function scheduleFactoryReset() {
     {
       DATABASE_URL: serverEnv.DATABASE_URL,
       HOMEIO_RESET_DATA_ROOT: dataRoot,
+      HOMEIO_RESET_FILES_ROOT: path.resolve(serverEnv.FILES_ROOT),
+      HOMEIO_RESET_APP_DATA_ROOT: resolveStoreAppDataRoot(),
       HOMEIO_RESET_STACKS_ROOT: stacksRoot,
       HOMEIO_RESET_STORE_CONFIG_ROOT: storeConfigRoot,
       HOMEIO_RESET_WORKDIR: workdir,
