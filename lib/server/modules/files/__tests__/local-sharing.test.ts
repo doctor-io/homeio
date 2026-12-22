@@ -110,6 +110,7 @@ import {
   listLocalFolderShares,
   removeLocalFolderShare,
   restoreLocalFolderShares,
+  pauseLocalFolderShares,
   type LocalSharingError,
 } from "@/lib/server/modules/files/local-sharing";
 import { letShareLoginsWrite } from "@/lib/server/modules/files/samba-login";
@@ -257,6 +258,30 @@ describe("local sharing service", () => {
       `mount --bind ${path.join(mockDataRoot, "Media")} ${path.join(mockDataRoot, "Shared/Media")}`,
     );
     expect(calls.some((call) => call.startsWith("net usershare add Media "))).toBe(true);
+  });
+
+  describe("before a drive is unmounted", () => {
+    const calls: string[] = [];
+    beforeEach(async () => {
+      calls.length = 0;
+      sambaFiles.set("/var/lib/samba/usershares/media", "");
+      const share = (name: string) => ({ id: name, shareName: name, sourcePath: name, sharedPath: `Shared/${name}`, createdAt: new Date(), updatedAt: new Date() });
+      vi.mocked(listLocalSharesFromDb).mockResolvedValue([share("Media"), share("Other")]);
+      await mkdir(path.join(mockDataRoot, "Shared/Media"), { recursive: true });
+      vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+        const { args, callback } = getExecInvocation(restArgs);
+        calls.push([command, ...args].join(" "));
+        callback(null, "", "");
+        return {} as never;
+      });
+    });
+
+    it("takes down only the shares of that drive, and never lazily", async () => {
+      const shared = path.join(mockDataRoot, "Shared/Media");
+      await pauseLocalFolderShares([path.join(mockDataRoot, "Media"), shared]);
+      expect(calls).toEqual(["net usershare delete Media", `umount ${shared}`]);
+      expect(deleteLocalShareFromDb).not.toHaveBeenCalled();
+    });
   });
 
   it("rolls back reserved share and deletes db row when mount fails", async () => {

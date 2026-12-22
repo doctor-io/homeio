@@ -6,7 +6,11 @@ vi.mock("@/lib/server/env", () => ({ serverEnv: { FILES_ROOT: "/DATA" } }));
 vi.mock("@/lib/server/modules/files/usb-emitter", () => ({ emitUsbEvent: vi.fn() }));
 vi.mock("@/lib/server/platform/storage", () => ({ listBlockDevices: vi.fn(), mount: vi.fn(), unmount: vi.fn(), powerOff: vi.fn() }));
 
-import { listUsbDrives, mountUsbDrive } from "@/lib/server/modules/files/usb-storage";
+vi.mock("@/lib/server/modules/system/disk-service", () => ({ unmountPartition: vi.fn(), resumeShares: vi.fn() }));
+
+import { unmountPartition } from "@/lib/server/modules/system/disk-service";
+import { emitUsbEvent } from "@/lib/server/modules/files/usb-emitter";
+import { ejectUsbDrive, listUsbDrives, mountUsbDrive } from "@/lib/server/modules/files/usb-storage";
 import * as storage from "@/lib/server/platform/storage";
 
 const disk = (name: string, uuid: string, mountpoint: string | null, model = "ST2000VN004") => ({
@@ -38,9 +42,9 @@ describe("a USB drive mounted in several places", () => {
     plug({ ...drive, children: [{ ...drive.children[0], mountpoints }] });
   };
 
-  it("is its own folder, not the network share made of it", async () => {
+  it.each(["/DATA/.Shared/Data_2Tb", "/DATA/Shared/Data_2Tb"])("is its own folder, not the network share made of it (%s)", async (share) => {
     // lsblk names the newest first.
-    mounted("/DATA/Shared/Data_2Tb", "/DATA/Data_2Tb");
+    mounted(share, "/DATA/Data_2Tb");
     expect((await listUsbDrives())[0]).toMatchObject({ path: "Data_2Tb", mountpoint: "/DATA/Data_2Tb" });
   });
 
@@ -77,5 +81,32 @@ describe("mounting a USB drive from Files", () => {
     plug(disk("sdb", "1234-ABCD", null, `${long}_1`), disk("sdc", "9999-0000", null, `${long}_2`));
     await mountUsbDrive("9999-0000");
     expect(folderMounted()).toMatch(/_99990000$/);
+  });
+});
+
+describe("ejecting a USB drive", () => {
+  const two = () => {
+    const drive = disk("sdb", "1234-ABCD", "/DATA/Media_2Tb");
+    plug({ ...drive, children: [...drive.children, { ...drive.children[0], name: "sdb2", uuid: "5678-0000", mountpoint: "/DATA/More" }] });
+  };
+  beforeEach(() => {
+    vi.mocked(unmountPartition).mockReset();
+    vi.mocked(storage.powerOff).mockReset();
+    vi.mocked(emitUsbEvent).mockReset();
+  });
+
+  it("unmounts every partition, then powers it off", async () => {
+    two();
+    await ejectUsbDrive("1234-ABCD");
+    expect(vi.mocked(unmountPartition).mock.calls).toEqual([["/dev/sdb1"], ["/dev/sdb2"]]);
+    expect(storage.powerOff).toHaveBeenCalledWith("/dev/sdb");
+  });
+
+  it("never says it can be unplugged while it is in use", async () => {
+    two();
+    vi.mocked(unmountPartition).mockRejectedValue(new Error("This drive is still in use."));
+    await expect(ejectUsbDrive("1234-ABCD")).rejects.toThrow("still in use");
+    expect(storage.powerOff).not.toHaveBeenCalled();
+    expect(emitUsbEvent).not.toHaveBeenCalled();
   });
 });

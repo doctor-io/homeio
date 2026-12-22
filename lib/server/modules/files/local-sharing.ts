@@ -770,6 +770,22 @@ export async function restoreLocalFolderShares() {
   }
 }
 
+/**
+ * Takes down the network shares mounted at these paths, before their drive is
+ * unmounted: a share is a second mount, and keeps the drive in use. They stay
+ * saved; restoreLocalFolderShares puts them back.
+ */
+export async function pauseLocalFolderShares(mountPoints: string[]) {
+  for (const record of await listLocalSharesFromDb()) {
+    const exportTarget = await resolveExportPath(record.sharedPath).catch(() => null);
+    if (!exportTarget || !mountPoints.includes(exportTarget.absolutePath)) continue;
+    // Samba first: left on, it would write into the empty folder underneath.
+    if (await isUsersharePresent(record.shareName)) await sharing.netUsershare(["delete", record.shareName]);
+    // Never lazily: that hides a file still being written on a drive about to be unplugged.
+    await sharing.unmount(exportTarget.absolutePath);
+  }
+}
+
 export async function addLocalFolderShare(
   input: CreateLocalFolderShareRequest,
 ): Promise<LocalFolderShareStatus> {
