@@ -219,15 +219,17 @@ function withoutSharedCaching(response: NextResponse) {
   return response;
 }
 
+const PHOTOS_THUMBNAIL = /^\/api\/v1\/photos\/(faces\/)?[0-9a-f-]{36}\/thumb$/;
+
 /**
- * A thumbnail in Files keeps the `private` header its route sets: its address
- * changes with the picture. Only when the request goes on to that route: a
- * redirect or a refusal answered here is never cached.
+ * A thumbnail in Files or Photos keeps the `private` header its route sets: its
+ * address changes with the picture. Only when the request goes on to that route:
+ * a redirect or a refusal answered here is never cached.
  */
 function isPassedOnThumbnail(request: NextRequest, response: NextResponse) {
+  const { pathname, searchParams } = request.nextUrl;
   return (
-    request.nextUrl.pathname === "/api/v1/files/asset" &&
-    request.nextUrl.searchParams.has("thumb") &&
+    ((pathname === "/api/v1/files/asset" && searchParams.has("thumb")) || PHOTOS_THUMBNAIL.test(pathname)) &&
     response.headers.get("x-middleware-next") === "1"
   );
 }

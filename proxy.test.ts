@@ -412,7 +412,7 @@ describe("shared caching", () => {
     }
   });
 
-  it("lets the browser keep a Files thumbnail, and nothing else about that file", async () => {
+  it("lets the browser keep thumbnails, and nothing else about those files", async () => {
     const secret = "test-session-secret-123456";
     process.env.AUTH_SESSION_SECRET = secret;
     const asset = "http://localhost/api/v1/files/asset?path=Media%2Fa.jpg";
@@ -425,6 +425,13 @@ describe("shared caching", () => {
 
     expect(await ask(`${asset}&thumb=1`, true)).toBeNull();
     expect(await ask(asset, true)).toBe("private, no-store");
+    // Photos: thumbnails and faces, not the list.
+    const photos = "http://localhost/api/v1/photos";
+    const id = "0b9f3c1e-5a47-4d0c-9b1e-2f6a7c8d9e01";
+    expect(await ask(`${photos}/${id}/thumb?v=1`, true)).toBeNull();
+    expect(await ask(`${photos}/faces/${id}/thumb`, true)).toBeNull();
+    expect(await ask(photos, true)).toBe("private, no-store");
+    expect(await ask(`${photos}/${id}/thumb`, false)).toBe("private, no-store");
     // Refused here, so never cached: the answer must change after signing in.
     expect(await ask(`${asset}&thumb=1`, false)).toBe("private, no-store");
   });

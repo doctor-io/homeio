@@ -18,7 +18,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   try {
     const file = large ? await previewFile(id) : path.join(thumbsDir(), `${id}.webp`);
     if (!file) throw new Error("no preview");
-    // The id never changes for a file; a re-indexed file keeps its id, so a day's cache is safe.
+    // A file edited in place keeps its id: Photos puts the size in the address, an album cover may lag by a day.
     return new NextResponse(new Uint8Array(await readFile(file)), { headers: { "Content-Type": "image/webp", "Cache-Control": "private, max-age=86400" } });
   } catch {
     return NextResponse.json({ error: "No picture for this one yet", code: "not_found" }, { status: 404 });
