@@ -10,6 +10,9 @@ vi.mock("@/lib/server/env", async (original) => {
   return { serverEnv: { ...serverEnv, get FILES_ROOT() { return root; }, get STORE_STACKS_ROOT() { return path.join(root, "stacks"); } } };
 });
 
+const room = vi.hoisted(() => ({ freeBytes: null as number | null, onDataDisk: false }));
+vi.mock("@/lib/server/modules/files/disk-room", () => ({ readDiskRoom: async () => room }));
+
 import { cancelResumableUpload, receiveUploadPiece, resumableUploadState } from "@/lib/server/modules/files/resumable-upload";
 
 const film = { userId: "u1", destinationPath: "films", name: "a.mkv", size: 10, modified: 1, includeHidden: false };
@@ -77,6 +80,36 @@ describe("a file sent in pieces", () => {
     expect(await inFilms()).toEqual([]);
     expect(await receiveUploadPiece({ ...film, name: "../../x" }, 0, bytes("x"))).toMatchObject({ result: "skipped" });
     await expect(receiveUploadPiece({ ...film, destinationPath: "../.." }, 0, bytes("x"))).rejects.toThrow();
+  });
+
+  it("refuses a file that cannot fit, and gives back what it had taken", async () => {
+    room.freeBytes = 20;
+    await receiveUploadPiece(film, 0, bytes("0123"));
+    room.freeBytes = 5; // Something else filled the disk: 6 bytes are still to come.
+    await expect(receiveUploadPiece(film, 4, bytes("4567"))).rejects.toMatchObject({ statusCode: 507 });
+    expect(await inFilms()).toEqual([]);
+    expect(await readdir(path.join(root, "stacks/.uploads"))).toEqual([]);
+
+    room.freeBytes = 1000;
+    room.onDataDisk = true;
+    await expect(receiveUploadPiece(film, 0, bytes("0123"))).rejects.toMatchObject({ statusCode: 507 });
+    room.freeBytes = null;
+    expect(await receiveUploadPiece(film, 0, bytes("0123"))).toEqual({ received: 4 });
+  });
+
+  it("does not fail in the second tab when the first one finishes the same file", async () => {
+    await receiveUploadPiece(film, 0, bytes("0123"));
+    const slow = receiveUploadPiece(film, 4, new ReadableStream({
+      async start(controller) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        controller.enqueue(new TextEncoder().encode("456789"));
+        controller.close();
+      },
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await receiveUploadPiece(film, 4, bytes("456789"));
+    expect(await slow).toEqual({ received: 10, result: "skipped" });
+    expect(await readFile(path.join(root, "films/a.mkv"), "utf8")).toBe("0123456789");
   });
 
   it("drops what arrived on a cancel, and after a week without news", async () => {

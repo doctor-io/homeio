@@ -7,6 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { readDiskRoom } from "@/lib/server/modules/files/disk-room";
 import { FileServiceError, mapFsError, publishUpload, resolveUploadTarget } from "@/lib/server/modules/files/service";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type { ResumableUploadState } from "@/lib/shared/contracts/files";
@@ -25,6 +26,8 @@ export type ResumableUpload = {
   includeHidden: boolean;
 };
 
+// The data disk also runs the database and the apps: a big file never takes its last bytes.
+const DATA_DISK_KEEPS_BYTES = 1024 ** 3;
 const KEEP_UNFINISHED_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** One note per unfinished upload, naming its hidden file, so forgotten ones can be found on any disk. */
@@ -45,9 +48,19 @@ async function locate(upload: ResumableUpload) {
     .slice(0, 32);
   return {
     target: target.absolutePath,
+    rootPath: target.rootPath,
     partial: path.join(path.dirname(target.absolutePath), `.homeio-upload-${id}`),
     note: path.join(notesDir(), id),
   };
+}
+
+/** A file that cannot fit is refused before it fills the disk: what is running there needs the rest. */
+async function assertRoomFor(bytes: number, folder: string, rootPath: string) {
+  const room = await readDiskRoom(folder, rootPath);
+  if (!room || room.freeBytes === null) return;
+  if (room.freeBytes - (room.onDataDisk ? DATA_DISK_KEEPS_BYTES : 0) < bytes) {
+    throw Object.assign(new Error("Not enough room for the whole file"), { code: "ENOSPC" });
+  }
 }
 
 async function removeForgotten() {
@@ -79,14 +92,16 @@ export async function receiveUploadPiece(
   offset: number,
   body: ReadableStream | null,
 ): Promise<ResumableUploadState> {
+  let place: Awaited<ReturnType<typeof locate>> = null;
   try {
-    const place = await locate(upload);
+    place = await locate(upload);
     if (!place) return { received: 0, result: "skipped" };
-    const { target, partial, note } = place;
+    const { target, partial, note, rootPath } = place;
 
     const before = await infoOf(partial);
     // A gap would leave zeros in the file: say where to go on from instead.
     if (offset > (before?.size ?? 0)) return { received: before?.size ?? 0 };
+    await assertRoomFor(upload.size - (before?.size ?? 0), path.dirname(target), rootPath);
     if (!before) {
       await mkdir(notesDir(), { recursive: true });
       await writeFile(note, partial);
@@ -119,6 +134,14 @@ export async function receiveUploadPiece(
     await rm(note, { force: true });
     return { received, result };
   } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    // Hidden, it would keep the disk full for a week with nothing to show for it.
+    if (place && code === "ENOSPC") {
+      await rm(place.partial, { force: true }).catch(() => undefined);
+      await rm(place.note, { force: true }).catch(() => undefined);
+    }
+    // Another tab sent the same file and finished first.
+    if (place && code === "ENOENT" && (await infoOf(place.target).catch(() => null))) return { received: upload.size, result: "skipped" };
     throw mapFsError(error, "Failed to upload files");
   }
 }
