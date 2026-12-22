@@ -100,6 +100,7 @@ import {
   _resetActiveOperationsForTesting,
   getLatestStoreOperationEvent,
   startStoreOperation,
+  withAppHeld,
 } from "@/lib/server/modules/apps/operations";
 import type { StoreOperationError } from "@/lib/server/modules/apps/operations";
 
@@ -160,6 +161,23 @@ describe("store operations", () => {
     });
     restartCount.next = () => 0;
     containerLogs.lines = [];
+  });
+
+  it("refuses to touch an app while a backup copies it, and frees it after", async () => {
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+    let finishCopy = () => {};
+    const backup = withAppHeld("example", () => new Promise<void>((resolve) => { finishCopy = resolve; }));
+
+    await expect(startStoreOperation({ appId: "example", action: "start" })).rejects.toMatchObject({ code: "operation_conflict" });
+    // A backup that finds the app busy waits its turn, and gives up in the end.
+    await expect(withAppHeld("example", async () => undefined, 0)).rejects.toThrow("still busy");
+    const next = withAppHeld("example", async () => "copied");
+    finishCopy();
+    await backup;
+    await expect(next).resolves.toBe("copied");
+
+    await expect(withAppHeld("example", async () => { throw new Error("disk full"); })).rejects.toThrow("disk full");
+    await expect(startStoreOperation({ appId: "example", action: "start" })).resolves.toHaveProperty("operationId");
   });
 
   it("rejects a second active operation for the same app", async () => {

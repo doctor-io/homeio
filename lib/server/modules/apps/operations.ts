@@ -139,6 +139,25 @@ export function hasActiveOperation(appId: string) {
   return activeOperationsByApp.has(appId);
 }
 
+/**
+ * Runs `work` while nothing else can touch the app: waits for the operation in
+ * progress, and refuses new ones until it ends. Used by backups, whose copy of
+ * an app that starts or updates meanwhile may not open.
+ */
+export async function withAppHeld<T>(appId: string, work: () => Promise<T>, waitMs = 10 * 60_000): Promise<T> {
+  const deadline = Date.now() + waitMs;
+  while (activeOperationsByApp.has(appId)) {
+    if (Date.now() >= deadline) throw new Error(`${appId} is still busy with another operation`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  activeOperationsByApp.add(appId);
+  try {
+    return await work();
+  } finally {
+    activeOperationsByApp.delete(appId);
+  }
+}
+
 /** Exposed only for unit tests — clears the in-memory guard between test cases. */
 export function _resetActiveOperationsForTesting() {
   activeOperationsByApp.clear();

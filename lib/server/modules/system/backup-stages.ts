@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
+import { withAppHeld } from "@/lib/server/modules/apps/operations";
 import { listInstalledStacksFromDb } from "@/lib/server/modules/apps/stacks-repository";
 import * as backup from "@/lib/server/platform/backup";
 import { compose } from "@/lib/server/platform/docker";
@@ -29,27 +30,29 @@ export async function stageApps(target: string, stoppedFile: string): Promise<st
   const dirs: string[] = [];
   for (const stack of stacks) {
     if (stack.status !== "installed") continue;
-    const dir = path.join(stack.appDataRoot ?? resolveStoreAppDataRoot(), stack.appId);
-    if (!existsSync(dir) || !existsSync(stack.composePath)) continue;
-    await mkdir(target, { recursive: true });
-    const options = { composePath: stack.composePath, envPath: path.join(path.dirname(stack.composePath), ".env"), projectName: stack.stackName, cwd: path.dirname(stack.composePath), timeoutMs: 180_000 };
-    const running = (await compose(options, ["ps", "-q", "--status", "running"]).catch(() => ({ stdout: "" }))).stdout.trim().length > 0;
-    try {
-      if (running) {
-        await writeFile(stoppedFile, JSON.stringify({ appId: stack.appId, options }), { flush: true });
-        await compose(options, ["stop"]);
+    await withAppHeld(stack.appId, async () => {
+      const dir = path.join(stack.appDataRoot ?? resolveStoreAppDataRoot(), stack.appId);
+      if (!existsSync(dir) || !existsSync(stack.composePath)) return;
+      await mkdir(target, { recursive: true });
+      const options = { composePath: stack.composePath, envPath: path.join(path.dirname(stack.composePath), ".env"), projectName: stack.stackName, cwd: path.dirname(stack.composePath), timeoutMs: 180_000 };
+      const running = (await compose(options, ["ps", "-q", "--status", "running"]).catch(() => ({ stdout: "" }))).stdout.trim().length > 0;
+      try {
+        if (running) {
+          await writeFile(stoppedFile, JSON.stringify({ appId: stack.appId, options }), { flush: true });
+          await compose(options, ["stop"]);
+        }
+        await backup.createPlainArchive(path.join(target, `${stack.appId}.tar`), path.dirname(dir), path.basename(dir));
+        await writeFile(path.join(target, `${stack.appId}.path`), dir);
+        dirs.push(dir);
+      } finally {
+        if (running) {
+          await compose(options, ["start"]).catch((error: unknown) =>
+            logServerAction({ level: "error", layer: "system", action: "backup.app-restart", status: "error", message: error instanceof Error ? error.message : String(error), meta: { appId: stack.appId } }),
+          );
+          await rm(stoppedFile, { force: true }).catch(() => undefined);
+        }
       }
-      await backup.createPlainArchive(path.join(target, `${stack.appId}.tar`), path.dirname(dir), path.basename(dir));
-      await writeFile(path.join(target, `${stack.appId}.path`), dir);
-      dirs.push(dir);
-    } finally {
-      if (running) {
-        await compose(options, ["start"]).catch((error: unknown) =>
-          logServerAction({ level: "error", layer: "system", action: "backup.app-restart", status: "error", message: error instanceof Error ? error.message : String(error), meta: { appId: stack.appId } }),
-        );
-        await rm(stoppedFile, { force: true }).catch(() => undefined);
-      }
-    }
+    });
   }
   return dirs;
 }
