@@ -7,13 +7,15 @@
 #
 # Required environment variables (injected via systemd-run --setenv):
 #   DATABASE_URL                PostgreSQL connection string
-#   HOMEIO_RESET_DATA_ROOT      Path to the data root directory  (e.g. /DATA)
+#   HOMEIO_RESET_DATA_ROOT      Homeio's own state  (e.g. /var/lib/home-server)
+#   HOMEIO_RESET_FILES_ROOT     The user's files and backups  (e.g. /DATA)
+#   HOMEIO_RESET_APP_DATA_ROOT  App data  (e.g. /DATA/AppData)
 #   HOMEIO_RESET_STACKS_ROOT    Path to the Docker Compose stacks root
 #   HOMEIO_RESET_STORE_CONFIG_ROOT  Path to the app store registry directory
 #   HOMEIO_RESET_WORKDIR        Working directory of the Homeio application
 #   HOMEIO_RESET_NPM_BIN        Absolute path to the npm binary
 #
-# Subdirectories recreated under HOMEIO_RESET_DATA_ROOT must stay in sync with
+# Subdirectories recreated in step 6 must stay in sync with
 # DATA_SUBDIRECTORIES in lib/server/storage/data-root.ts.
 
 # -uo pipefail: fail on unbound vars and pipe errors.
@@ -33,6 +35,8 @@ echo "[$(date -Is)] Starting Homeio factory reset"
 # ── Validate required env vars ────────────────────────────────────────────────
 : "${DATABASE_URL:?DATABASE_URL is required}"
 : "${HOMEIO_RESET_DATA_ROOT:?HOMEIO_RESET_DATA_ROOT is required}"
+: "${HOMEIO_RESET_FILES_ROOT:?HOMEIO_RESET_FILES_ROOT is required}"
+: "${HOMEIO_RESET_APP_DATA_ROOT:?HOMEIO_RESET_APP_DATA_ROOT is required}"
 : "${HOMEIO_RESET_STACKS_ROOT:?HOMEIO_RESET_STACKS_ROOT is required}"
 : "${HOMEIO_RESET_STORE_CONFIG_ROOT:?HOMEIO_RESET_STORE_CONFIG_ROOT is required}"
 : "${HOMEIO_RESET_WORKDIR:?HOMEIO_RESET_WORKDIR is required}"
@@ -87,20 +91,24 @@ if command -v tailscale >/dev/null 2>&1; then
   rm -rf /var/lib/tailscale                                                 || true
 fi
 
-# ── Step 5: Wipe data root ────────────────────────────────────────────────────
-# Everything inside goes, but not the root directory itself, so the mount point
-# survives if it is a separate partition. Drives and network shares mounted in
-# it are left alone: rm -rf followed them and emptied the NAS. AppData on a disk
-# of its own is Homeio's, so it is cleared by name.
+# ── Step 5: Wipe the data ─────────────────────────────────────────────────────
+# Three folders, often nested: the user's files and backups (/DATA), app data
+# (/DATA/AppData), and Homeio's own state beside the stacks. On a script install
+# that last one is /var/lib/home-server: wiping it alone left /DATA whole.
+#
+# Everything inside goes, but not the folder itself, so the mount point survives
+# if it is a separate partition. Drives and network shares mounted inside are
+# left alone: rm -rf followed them and emptied the NAS.
+roots=("${HOMEIO_RESET_DATA_ROOT}" "${HOMEIO_RESET_FILES_ROOT}" "${HOMEIO_RESET_APP_DATA_ROOT}")
+
 keep=()
 while read -r _ mount_point _; do
   mount_point="$(printf '%b' "${mount_point}")" # \040 is a space
-  case "${mount_point}" in
-    "${HOMEIO_RESET_DATA_ROOT}/AppData") ;;
-    "${HOMEIO_RESET_DATA_ROOT}"/*)
-      keep+=(-path "$(printf '%s' "${mount_point}" | sed 's/[][\\*?]/\\&/g')" -prune -o)
-      ;;
-  esac
+  for root in "${roots[@]}"; do
+    # One of the three on a disk of its own is Homeio's, not a drive to spare.
+    [ "${mount_point}" = "${root}" ] && continue 2
+  done
+  keep+=(-path "$(printf '%s' "${mount_point}" | sed 's/[][\\*?]/\\&/g')" -prune -o)
 done < /proc/mounts
 
 clear_tree() {
@@ -109,23 +117,22 @@ clear_tree() {
     | LC_ALL=C sort -rz | xargs -0 rmdir 2>/dev/null || true
 }
 
-if [ -d "${HOMEIO_RESET_DATA_ROOT}" ]; then
-  clear_tree "${HOMEIO_RESET_DATA_ROOT}"
-  if [ -d "${HOMEIO_RESET_DATA_ROOT}/AppData" ]; then clear_tree "${HOMEIO_RESET_DATA_ROOT}/AppData"; fi
-else
-  mkdir -p "${HOMEIO_RESET_DATA_ROOT}"
-fi
+for root in "${roots[@]}"; do
+  # Not a `case` with "${root%/}"/*: bash 5.2 does not match "/" with it.
+  if [[ "${HOMEIO_RESET_WORKDIR}/" == "${root%/}/"* ]]; then
+    echo "[$(date -Is)] WARNING: ${root} holds the system or Homeio itself, not wiped"
+    continue
+  fi
+  if [ -d "${root}" ]; then clear_tree "${root}"; fi
+  echo "[$(date -Is)] Wiped ${root}"
+done
 
 # ── Step 6: Recreate fresh-install directory structure ────────────────────────
 # Mirrors DATA_SUBDIRECTORIES in lib/server/storage/data-root.ts.
-mkdir -p \
-  "${HOMEIO_RESET_DATA_ROOT}/AppData" \
-  "${HOMEIO_RESET_DATA_ROOT}/Documents" \
-  "${HOMEIO_RESET_DATA_ROOT}/Media" \
-  "${HOMEIO_RESET_DATA_ROOT}/Download" \
-  "${HOMEIO_RESET_DATA_ROOT}/.Shared" \
-  "${HOMEIO_RESET_DATA_ROOT}/.Network" \
-  "${HOMEIO_RESET_DATA_ROOT}/.Trash"
+for root in "${HOMEIO_RESET_DATA_ROOT}" "${HOMEIO_RESET_FILES_ROOT}"; do
+  mkdir -p "${root}"/{AppData,Documents,Media,Download,.Shared,.Network,.Trash}
+done
+mkdir -p "${HOMEIO_RESET_APP_DATA_ROOT}"
 
 echo "[$(date -Is)] Factory reset complete; rebooting"
 
