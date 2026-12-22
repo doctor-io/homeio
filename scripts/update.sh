@@ -74,6 +74,8 @@ PREVIOUS_GIT_REV=""
 ROLLBACK_READY="false"
 ROLLBACK_DONE="false"
 PREVIOUS_LOCK_HASH=""
+# The working version, kept until the new one answers (inside INSTALL_DIR: same disk).
+PREVIOUS_DIR="${INSTALL_DIR}/.previous"
 NEW_LOCK_HASH=""
 
 print_status() { echo -e "${GREEN}[+]${NC} $1"; }
@@ -276,7 +278,59 @@ create_backup() {
 		--exclude ".git" \
 		--exclude "node_modules" \
 		--exclude ".next" \
+		--exclude ".previous" \
 		"${INSTALL_DIR}/" "${BACKUP_DIR}/"
+}
+
+# Keeps what the working version was built from, so going back needs neither the
+# internet nor a rebuild. npm ci replaces files rather than writing into them,
+# so its packages can be hard links; the build is copied. `info` is written
+# last: without it the copy is incomplete and is ignored.
+keep_previous_version() {
+	rm -rf "${PREVIOUS_DIR}"
+	[[ -n "${PREVIOUS_GIT_REV}" && -d "${BACKUP_DIR}" && -d "${INSTALL_DIR}/node_modules" && -d "${INSTALL_DIR}/.next" ]] || return 0
+
+	local need free
+	need="$(du -sm --exclude=cache "${INSTALL_DIR}/node_modules" "${INSTALL_DIR}/.next" | awk '{sum += $1} END {print sum + 500}')"
+	free="$(df -m --output=avail "${INSTALL_DIR}" | tail -n 1 | tr -d ' ')"
+	if (( free < need )); then
+		# Nothing was touched yet and Homeio still runs; a failed update with no
+		# way back would leave it down.
+		print_error "Not enough disk space to update safely: ${free} MB free, ${need} MB needed. Free up some space and try again. Nothing was changed."
+		exit 1
+	fi
+
+	print_status "Keeping the current version aside..."
+	if mkdir -p "${PREVIOUS_DIR}" \
+		&& cp -al "${INSTALL_DIR}/node_modules" "${PREVIOUS_DIR}/node_modules" \
+		&& rsync -a --exclude "/cache" "${INSTALL_DIR}/.next/" "${PREVIOUS_DIR}/next/" \
+		&& sync -f "${PREVIOUS_DIR}"; then
+		printf '%s\n%s\n' "${PREVIOUS_GIT_REV}" "${BACKUP_DIR}" >"${PREVIOUS_DIR}/info"
+	else
+		print_warn "Could not keep the current version aside; continuing without it."
+		rm -rf "${PREVIOUS_DIR}"
+	fi
+}
+
+# After a cut, the install directory is half old, half new: what was kept aside
+# is the version to go back to, and the packages cannot be trusted.
+adopt_interrupted_update() {
+	rm -f "${INSTALL_DIR}"/.git/*.lock
+	PREVIOUS_LOCK_HASH="interrupted"
+	[[ -f "${PREVIOUS_DIR}/info" ]] || return 1
+	PREVIOUS_GIT_REV="$(sed -n 1p "${PREVIOUS_DIR}/info")"
+	BACKUP_DIR="$(sed -n 2p "${PREVIOUS_DIR}/info")"
+	[[ -d "${BACKUP_DIR}" ]]
+}
+
+# The server often starts before the router after a power cut.
+wait_for_repository() {
+	local attempt
+	for attempt in {1..12}; do
+		timeout 20 git -C "${INSTALL_DIR}" ls-remote --exit-code origin HEAD >/dev/null 2>&1 && return 0
+		sleep 5
+	done
+	print_warn "The update server cannot be reached."
 }
 
 deploy_from_git() {
@@ -307,6 +361,7 @@ deploy_from_git() {
 			--exclude ".git" \
 			--exclude "node_modules" \
 			--exclude ".next" \
+			--exclude ".previous" \
 			--exclude ".env" \
 			--exclude ".env.local" \
 			"${tmp_dir}/repo/" "${INSTALL_DIR}/"
@@ -494,6 +549,8 @@ ensure_service_shutdown_behavior() {
 [Service]
 KillMode=control-group
 TimeoutStopSec=30s
+# Files on a NAS that stops answering each hold a thread; with Node's four, all of Homeio froze.
+Environment=UV_THREADPOOL_SIZE=64
 EOF
 
 	systemctl daemon-reload
@@ -771,6 +828,11 @@ rollback_release() {
 	stop_upload_server
 	stop_service
 
+	# First, so that a full disk has room for the files put back below.
+	if [[ -f "${PREVIOUS_DIR}/info" ]]; then
+		rm -rf "${INSTALL_DIR}/node_modules" "${INSTALL_DIR}/.next"
+	fi
+
 	if [[ -n "${BACKUP_DIR}" && -d "${BACKUP_DIR}" ]]; then
 		print_status "Restoring backup from ${BACKUP_DIR}..."
 		# The backup leaves .git out, so a plain --delete would wipe it and the
@@ -779,7 +841,7 @@ rollback_release() {
 		if [[ -n "${PREVIOUS_GIT_REV}" && -d "${INSTALL_DIR}/.git" ]]; then
 			git -C "${INSTALL_DIR}" checkout --force "${PREVIOUS_GIT_REV}" --quiet || true
 		fi
-		rsync -a --delete --exclude ".git" "${BACKUP_DIR}/" "${INSTALL_DIR}/"
+		rsync -a --delete --exclude ".git" --exclude "/node_modules" --exclude "/.next" --exclude "/.previous" "${BACKUP_DIR}/" "${INSTALL_DIR}/"
 	elif [[ -n "${PREVIOUS_GIT_REV}" && -d "${INSTALL_DIR}/.git" ]]; then
 		print_status "Restoring previous git revision ${PREVIOUS_GIT_REV}..."
 		git -C "${INSTALL_DIR}" checkout --force "${PREVIOUS_GIT_REV}" --quiet
@@ -787,15 +849,22 @@ rollback_release() {
 		print_error "No rollback source available."; exit 1;
 	fi
 
-	print_status "Rebuilding application after rollback..."
-	cd "${INSTALL_DIR}" && npm ci --no-audit --no-fund
-	cd "${INSTALL_DIR}" && npm run build
-	build_upload_server || true
+	if [[ -f "${PREVIOUS_DIR}/info" ]]; then
+		print_status "Putting the previous version back..."
+		cp -al "${PREVIOUS_DIR}/node_modules" "${INSTALL_DIR}/node_modules"
+		cp -al "${PREVIOUS_DIR}/next" "${INSTALL_DIR}/.next"
+	else
+		print_status "Rebuilding application after rollback..."
+		cd "${INSTALL_DIR}" && npm ci --no-audit --no-fund
+		cd "${INSTALL_DIR}" && npm run build
+		build_upload_server || true
+	fi
 	start_service
 	restart_upload_server_service || true
 
 	if healthcheck; then
 		print_status "Rollback succeeded."
+		rm -rf "${PREVIOUS_DIR}"
 	else
 		print_error "Rollback failed health check. Manual intervention required."; exit 1;
 	fi
@@ -916,11 +985,20 @@ main() {
 	fi
 	[[ "${1:-}" == "--resume" ]] && prepare_resume
 	require_root
+	# Two updates at once would each undo the other's files.
+	exec 9>/run/lock/homeio-update.lock
+	if ! flock -n 9; then
+		print_error "Another Homeio update is already running. Wait for it to finish."
+		exit 1
+	fi
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
 	resolve_repo_ref
 	capture_current_state
-	create_backup
+	if [[ "${1:-}" != "--resume" ]] || ! adopt_interrupted_update; then
+		create_backup
+		[[ "${1:-}" == "--resume" ]] || keep_previous_version
+	fi
 
 	ROLLBACK_READY="true"
 	trap 'on_error ${LINENO} $?' ERR
@@ -936,6 +1014,7 @@ main() {
 	stop_upload_server
 	stop_service
 
+	[[ "${1:-}" != "--resume" ]] || wait_for_repository
 	deploy_from_git
 
 	ensure_security_dependencies
@@ -960,6 +1039,7 @@ main() {
 
 	ROLLBACK_READY="false"
 	rm -f "${UPDATE_RESUME_FILE}"
+	rm -rf "${PREVIOUS_DIR}"
 	mark_system_version
 	print_summary
 }
