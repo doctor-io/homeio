@@ -70,6 +70,8 @@ rm -rf "${HOMEIO_RESET_STORE_CONFIG_ROOT}" || true
 
 # ── Step 4: Docker cleanup ────────────────────────────────────────────────────
 if command -v docker >/dev/null 2>&1; then
+  # Stopped, not killed: it closes its tunnel on the host as it goes.
+  docker stop homeio-vpn                                                    || true
   docker ps -aq | xargs -r docker rm -f                                    || true
   docker volume ls -q | xargs -r docker volume rm -f                       || true
   docker network ls --format '{{.Name}}' \

@@ -14,7 +14,7 @@ const CACHE_MS = 2_000;
 // Docker, bridges and VM plumbing: one per container, and none of them is a
 // way in or out of the machine.
 const PLUMBING_INTERFACE = /^(veth|br-|docker|virbr|vnet|lxc|cni|flannel)/;
-const VPN_INTERFACE = /^(tailscale|wg|tun|tap|utun|zt)/;
+const VPN_INTERFACE = /^(homeio|tailscale|wg|tun|tap|utun|zt)/;
 
 // systemd-resolved lists the upstream servers here; /etc/resolv.conf then
 // only says 127.0.0.53.

@@ -23,6 +23,8 @@ const calls: Call[] = [];
 let container: { running: boolean; labels: Record<string, string> } | null = null;
 let execOut = "";
 let failStart = false;
+let crashLoop = false;
+let imageMissing = false;
 vi.mock("@/lib/server/modules/docker/engine", () => ({
   dockerFailed: (r: { statusCode: number }) => r.statusCode >= 400,
   dockerCall: async (path: string, options: { method?: string; body?: Record<string, unknown> } = {}) => {
@@ -34,9 +36,10 @@ vi.mock("@/lib/server/modules/docker/engine", () => ({
     }
     if (path.endsWith("/json") && path.startsWith("/containers/")) {
       return container
-        ? { statusCode: 200, body: JSON.stringify({ State: { Running: container.running }, Config: { Labels: container.labels } }) }
+        ? { statusCode: 200, body: JSON.stringify({ RestartCount: crashLoop ? 3 : 0, State: { Running: container.running, Restarting: crashLoop }, Config: { Labels: container.labels } }) }
         : { statusCode: 404, body: "" };
     }
+    if (path.startsWith("/images/") && path.endsWith("/json")) return { statusCode: imageMissing ? 404 : 200, body: "{}" };
     if (method === "DELETE") {
       container = null;
       return { statusCode: 204, body: "" };
@@ -69,6 +72,8 @@ beforeEach(() => {
   container = null;
   execOut = "";
   failStart = false;
+  crashLoop = false;
+  imageMissing = false;
   stacks = [{ appId: "jellyfin", status: "installed", webUiPort: 8096, displayName: "Jellyfin", templateName: "jellyfin" }];
   vi.stubGlobal("fetch", async () => new Response("203.0.113.7"));
 });
@@ -112,6 +117,37 @@ describe("peers", () => {
     expect(status).not.toContain("sealed:");
     expect(conf).toContain("Endpoint = 203.0.113.7:51820");
     expect(conf).toContain("DNS = 10.8.0.1");
+  });
+});
+
+describe("starting", () => {
+  it("says so when the container keeps crashing, at the start and later", async () => {
+    crashLoop = true;
+    const failed = expect(vpn.enableVpn()).rejects.toMatchObject({ code: "vpn_failed" });
+    await vi.runAllTimersAsync();
+    await failed;
+
+    crashLoop = false;
+    await settle(vpn.enableVpn());
+    crashLoop = true;
+    expect(await vpn.getVpnStatus()).toMatchObject({ enabled: true, running: false, error: expect.any(String) });
+  });
+
+  it("stops the container cleanly before removing it, so the tunnel closes with it", async () => {
+    await settle(vpn.enableVpn());
+    calls.length = 0;
+    await vpn.disableVpn();
+    const changes = calls.filter((c) => c.method !== "GET").map((c) => c.path);
+    expect(changes).toEqual(["/containers/homeio-vpn/stop?t=10", "/containers/homeio-vpn?force=true"]);
+  });
+
+  it("downloads the image only when it is missing", async () => {
+    const pulls = () => calls.filter((c) => c.path.startsWith("/images/create")).length;
+    await settle(vpn.enableVpn());
+    expect(pulls()).toBe(0);
+    imageMissing = true;
+    await settle(vpn.enableVpn());
+    expect(pulls()).toBe(1);
   });
 });
 

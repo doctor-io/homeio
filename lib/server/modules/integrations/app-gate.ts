@@ -4,7 +4,7 @@ import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage,
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { CLIENT_IP_HEADER } from "@/lib/server/modules/auth/client-ip";
+import { CLIENT_IP_HEADER, isLocalClient } from "@/lib/server/modules/auth/client-ip";
 import { recordSignIn } from "@/lib/server/modules/auth/devices";
 import { clearLoginFailures, getLoginRateLimitKey, isLoginRateLimited, recordLoginFailure } from "@/lib/server/modules/auth/rate-limit";
 import { AuthError, authenticateSession, loginUser, logoutSession } from "@/lib/server/modules/auth/service";
@@ -34,6 +34,8 @@ type Gate = {
   port: number;
   access: "anyone" | "signed-in";
   rateLimit: number | null;
+  /** VPN names: anyone can type them in a Host header, so they never answer a visitor from the internet. */
+  localOnly?: boolean;
 };
 
 /** Whether the tunnel has to send this app through Homeio. */
@@ -42,11 +44,11 @@ export function needsGate(stack: Pick<InstalledStackConfig, "publicAccess" | "pu
 }
 
 /** Hosts another feature maps to installed apps (host → appId), all with one access rule. */
-function addHostGates(gates: Map<string, Gate>, stacks: InstalledStackConfig[], hosts: Map<string, string>, access: Gate["access"]) {
+function addHostGates(gates: Map<string, Gate>, stacks: InstalledStackConfig[], hosts: Map<string, string>, rule: Pick<Gate, "access" | "localOnly">) {
   for (const [host, appId] of hosts) {
     const stack = stacks.find((s) => s.appId === appId);
     if (stack?.status !== "installed" || !stack.webUiPort) continue;
-    gates.set(host, { appId, name: stack.displayName || stack.templateName || appId, port: stack.webUiPort, access, rateLimit: null });
+    gates.set(host, { appId, name: stack.displayName || stack.templateName || appId, port: stack.webUiPort, rateLimit: null, ...rule });
   }
 }
 
@@ -77,9 +79,9 @@ async function loadGates() {
         }
       }
       // VPN: <app>.home.arpa, reached only through the tunnel, which already checked the device.
-      addHostGates(gates, stacks, await vpnGateHosts(), "anyone");
+      addHostGates(gates, stacks, await vpnGateHosts(), { access: "anyone", localOnly: true });
       // Remote access (beta): every app opened from outside asks for the sign-in.
-      addHostGates(gates, stacks, await remoteGateHosts(), "signed-in");
+      addHostGates(gates, stacks, await remoteGateHosts(), { access: "signed-in" });
     } catch {
       // No database yet (first run): nothing is gated.
     }
@@ -99,6 +101,11 @@ function hostOf(req: IncomingMessage) {
 function clientIp(req: IncomingMessage) {
   const ip = req.headers[CLIENT_IP_HEADER];
   return (typeof ip === "string" && ip) || "unknown";
+}
+
+function gateFor(req: IncomingMessage, gates: Map<string, Gate>) {
+  const gate = gates.get(hostOf(req));
+  return gate?.localOnly && !isLocalClient(clientIp(req)) ? undefined : gate;
 }
 
 // ponytail: in-memory fixed one-minute windows, per process; a restart resets them.
@@ -288,7 +295,7 @@ function proxyHttp(req: IncomingMessage, res: ServerResponse, gate: Gate, target
  * `target` is where the app answers, the same address the tunnel used before.
  */
 export async function handleAppGateRequest(req: IncomingMessage, res: ServerResponse, target: string) {
-  const gate = (await loadGates()).get(hostOf(req));
+  const gate = gateFor(req, await loadGates());
   if (!gate) return false;
 
   if (overLimit(gate, clientIp(req))) {
@@ -336,7 +343,7 @@ export function rawRequestHead(req: IncomingMessage) {
  */
 export function handleAppGateUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, target: string) {
   void loadGates();
-  const gate = cache.gates.get(hostOf(req));
+  const gate = gateFor(req, cache.gates);
   if (!gate) return;
   gatedRequests.add(req);
 

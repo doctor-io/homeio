@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +9,7 @@ import {
   nextAddress,
   serverAddress,
   serverConf,
+  serverRules,
   validateSettings,
 } from "@/lib/server/modules/vpn/config";
 import { VPN_DEFAULTS } from "@/lib/shared/contracts/vpn";
@@ -66,6 +68,15 @@ describe("files", () => {
     expect(conf).toContain("-I FORWARD -i homeio0 -o homeio0 -j DROP");
     expect(conf).toContain("PostDown = iptables -t nat -D POSTROUTING -s 10.8.0.0/24 ! -o homeio0 -j MASQUERADE");
     expect(conf).not.toContain("REDIRECT");
+  });
+
+  it("puts its rules on under set -e, as wg-quick runs them, when none was there yet", () => {
+    const settings = { ...VPN_DEFAULTS, endpoint: "home.example.com" };
+    const ups = serverRules(settings, null).map((r) => `(eval ${JSON.stringify(r.up)})`);
+    // iptables says no to every -D, as on a first start.
+    const fake = `iptables() { case " $* " in *" -D "*) return 1;; *) echo "$*";; esac; }`;
+    const out = execFileSync("bash", ["-ec", [fake, ...ups].join("\n")], { encoding: "utf8" });
+    expect(out.trim().split("\n")).toHaveLength(ups.length);
   });
 
   it("lets peers talk when asked, and sends :80 to Homeio on a Docker install", () => {

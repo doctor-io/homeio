@@ -116,11 +116,20 @@ function ensureServerKey(state: State) {
 const toError = (action: string, response: DockerResponse) =>
   new Error(`${action} failed (${response.statusCode}): ${response.body.slice(0, 300)}`);
 
+type ContainerInfo = {
+  RestartCount?: number;
+  State?: { Running?: boolean; Restarting?: boolean };
+  Config?: { Labels?: Record<string, string> };
+};
+
 async function inspect() {
   const response = await dockerCall(`/containers/${CONTAINER}/json`, { timeoutMs: 10_000 }).catch(() => null);
   if (!response || dockerFailed(response)) return null;
-  return JSON.parse(response.body) as { State?: { Running?: boolean; Status?: string }; Config?: { Labels?: Record<string, string> } };
+  return JSON.parse(response.body) as ContainerInfo;
 }
+
+/** Docker also says Running for a container it keeps restarting after a crash. */
+const isUp = (container: ContainerInfo | null) => Boolean(container?.State?.Running && !container.State.Restarting);
 
 /** Runs a command in the VPN container; a TTY keeps the output a plain string. */
 async function exec(cmd: string[]) {
@@ -137,6 +146,9 @@ async function exec(cmd: string[]) {
 }
 
 async function removeContainer() {
+  // A clean stop first: the container shares the host's network, so killing it
+  // would leave homeio0, its routes and rules open to every device.
+  await dockerCall(`/containers/${CONTAINER}/stop?t=10`, { method: "POST", timeoutMs: 20_000 });
   const response = await dockerCall(`/containers/${CONTAINER}?force=true`, { method: "DELETE", timeoutMs: 30_000 });
   if (response.statusCode !== 404 && dockerFailed(response)) throw toError("Removing the VPN", response);
 }
@@ -149,7 +161,7 @@ export function explainFailure(log: string): string {
   if (/Operation not permitted|Permission denied/i.test(log)) {
     return "Docker did not give the VPN container network rights (NET_ADMIN). Rootless Docker and some hosts refuse it.";
   }
-  if (/Address already in use/i.test(log)) {
+  if (/Address (already )?in use/i.test(log)) {
     return "Another program already uses the VPN port. Pick another port in the settings.";
   }
   if (/already exists/i.test(log)) return "A network interface named homeio0 already exists on this server.";
@@ -246,8 +258,11 @@ const SCRIPT = [
 
 async function startContainer(state: State) {
   const files = await desiredFiles(state);
-  const pulled = await dockerCall(`/images/create?fromImage=${encodeURIComponent(IMAGE)}`, { method: "POST", timeoutMs: 300_000 });
-  if (dockerFailed(pulled)) throw toError("Downloading the VPN image", pulled);
+  // Only when missing: a device can be added or removed while the internet is down.
+  if (dockerFailed(await dockerCall(`/images/${IMAGE}/json`, { timeoutMs: 10_000 }))) {
+    const pulled = await dockerCall(`/images/create?fromImage=${encodeURIComponent(IMAGE)}`, { method: "POST", timeoutMs: 300_000 });
+    if (dockerFailed(pulled)) throw toError("Downloading the VPN image", pulled);
+  }
   await removeContainer();
   const created = await dockerCall(`/containers/create?name=${CONTAINER}`, {
     method: "POST",
@@ -272,7 +287,8 @@ async function startContainer(state: State) {
 
   // wg-quick fails within a second when the kernel or Docker says no.
   await new Promise((resolve) => setTimeout(resolve, 2_500));
-  if (!(await inspect())?.State?.Running) {
+  const container = await inspect();
+  if (!isUp(container) || container?.RestartCount) {
     const reason = explainFailure(await containerLog());
     await removeContainer();
     throw new VpnError(reason, 422, "vpn_failed");
@@ -329,7 +345,7 @@ function toPublicPeer(peer: StoredPeer, stats?: PeerStats): VpnPeer {
 export async function getVpnStatus(): Promise<VpnStatus> {
   const state = await read();
   const container = state.enabled ? await inspect() : null;
-  const running = Boolean(container?.State?.Running);
+  const running = isUp(container);
   const stats = running ? await peerStats() : new Map<string, PeerStats>();
   const apps = (await installedApps()).map((s) => ({
     appId: s.appId,
@@ -380,7 +396,7 @@ export const disableVpn = () =>
 export const saveVpnSettings = (input: VpnSettings) =>
   serial(async () => {
     const state = await read();
-    const avoid = state.enabled && (await inspect())?.State?.Running ? await hostSubnets() : [];
+    const avoid = state.enabled && isUp(await inspect()) ? await hostSubnets() : [];
     const settings = validateSettings({ ...state.settings, ...input }, avoid.filter((s) => s !== state.settings.subnet));
     let peers = state.peers;
     if (settings.subnet !== state.settings.subnet) {
@@ -471,7 +487,7 @@ export async function vpnPeerConfig(id: string) {
   const endpoint = state.settings.endpoint || state.detectedEndpoint;
   if (!endpoint) throw new VpnError("The public address could not be found. Type it in the settings.", 409, "no_endpoint");
   if (!state.serverPublicKey) throw new VpnError("Turn the VPN on first", 409, "vpn_off");
-  const running = state.enabled && (await inspect())?.State?.Running;
+  const running = state.enabled && isUp(await inspect());
   const conf = clientConf({
     name: peer.name,
     privateKey: sealedOrThrow(peer.privateKeySecret, `key of ${peer.name}`),
@@ -498,7 +514,7 @@ export async function vpnGateHosts(): Promise<Map<string, string>> {
 /** Rewrites the names after an app is installed, removed or renamed; CoreDNS picks the file up within seconds. */
 export async function syncVpnHosts() {
   const state = await read();
-  if (!state.enabled || !(await inspect())?.State?.Running) return;
+  if (!state.enabled || !isUp(await inspect())) return;
   const hosts = hostsFile((await installedApps()).map((s) => s.appId), state.settings);
   await exec(["sh", "-c", `printf '%s' "$1" > ${HOSTS}.tmp && mv ${HOSTS}.tmp ${HOSTS}`, "sh", hosts]);
 }

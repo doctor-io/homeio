@@ -32,6 +32,11 @@ function isTrusted(ip: string) {
   return trusted.check(ip, isIP(ip) === 4 ? "ipv4" : "ipv6");
 }
 
+/** A visitor on the LAN, the VPN or Tailscale, not from the internet. */
+export function isLocalClient(ip: string) {
+  return isIP(ip) !== 0 && isTrusted(ip);
+}
+
 /**
  * The visitor's address: walk X-Forwarded-For plus the socket peer from the
  * right and stop at the first hop that is not one of our own proxies. Only

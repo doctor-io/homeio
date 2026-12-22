@@ -113,10 +113,14 @@ export function validateSettings(input: VpnSettings, avoid: string[] = []): VpnS
 
 type ServerPeer = { publicKey: string; presharedKey: string; address: string };
 
-/** One iptables rule, put on idempotently (a crash may have left it behind) and taken off with the interface. */
+/**
+ * One iptables rule, put on idempotently (a crash may have left it behind) and
+ * taken off with the interface. `|| true`: wg-quick runs hooks under `set -e`,
+ * so removing a rule that isn't there would stop the VPN from starting.
+ */
 function rule(spec: string) {
   return {
-    up: `iptables ${spec.replace(/^(-t \w+ )?/, "$1-D ")} 2>/dev/null; iptables ${spec.replace(/^(-t \w+ )?/, "$1-I ")}`,
+    up: `iptables ${spec.replace(/^(-t \w+ )?/, "$1-D ")} 2>/dev/null || true; iptables ${spec.replace(/^(-t \w+ )?/, "$1-I ")}`,
     down: `iptables ${spec.replace(/^(-t \w+ )?/, "$1-D ")} 2>/dev/null || true`,
   };
 }

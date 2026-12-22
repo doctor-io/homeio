@@ -26,6 +26,9 @@ vi.mock("@/lib/server/modules/auth/service", () => ({
   logoutSession: async () => undefined,
 }));
 
+vi.mock("@/lib/server/modules/remote-access/service", () => ({ remoteGateHosts: async () => new Map() }));
+vi.mock("@/lib/server/modules/vpn/service", () => ({ vpnGateHosts: async () => new Map([["open.home.arpa", "open"]]) }));
+
 import { clearAppGateCache, handleAppGateRequest, rawRequestHead } from "@/lib/server/modules/integrations/app-gate";
 
 let upstream: Server;
@@ -84,6 +87,13 @@ describe("app gate", () => {
   it("leaves Homeio's own host and ungated apps alone", async () => {
     expect((await call("/", { host: "homeio.example.com" })).body).toBe("homeio");
     expect((await call("/", { host: "open.example.com" })).body).toBe("homeio");
+  });
+
+  it("opens a VPN name to a device at home or on the VPN, never to a visitor from the internet", async () => {
+    const from = (ip: string) => call("/", { host: "open.home.arpa", headers: { "x-homeio-client-ip": ip } });
+    expect((await from("10.8.0.2")).body).toBe("app saw /");
+    expect((await from("8.8.8.8")).body).toBe("homeio");
+    expect((await from("unknown")).body).toBe("homeio");
   });
 
   it("sends a visitor without a session to the sign-in page", async () => {
