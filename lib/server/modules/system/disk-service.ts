@@ -407,7 +407,8 @@ async function readFstab() {
  */
 async function startupMountLine(device: string, mountPoint: string) {
   const uuid = await storage.readUuid(device).catch(() => null);
-  return { uuid, line: `${uuid ? `UUID=${uuid}` : device}\t${mountPoint}\tauto\tdefaults,nofail\t0\t2` };
+  const options = ["defaults,nofail", await storage.ownerOptions(device)].filter(Boolean).join(",");
+  return { uuid, line: `${uuid ? `UUID=${uuid}` : device}\t${mountPoint}\tauto\t${options}\t0\t2` };
 }
 
 /**
@@ -441,20 +442,25 @@ async function setFstabEntry(device: string, mountPoint: string, atStartup: bool
 }
 
 /**
- * Older versions wrote startup mounts with neither nofail nor a UUID. Once per
- * start, the lines in exactly Homeio's old form get them; anyone else's are
- * left as they are.
+ * Older versions wrote startup mounts with neither nofail nor a UUID, then
+ * without the options that let apps write to exFAT. Once per start, the lines
+ * in exactly Homeio's old forms get them, from the next mount on; anyone
+ * else's are left as they are.
  */
 export async function repairStartupMounts() {
   const existing = await readFstab();
-  const mounts = (await readFile("/proc/mounts", "utf8").catch(() => "")).split("\n");
+  const mounts = (await readFile("/proc/mounts", "utf8").catch(() => "")).split("\n").map((mount) => mount.split(" "));
   const lines = await Promise.all(
     existing.split("\n").map(async (line) => {
-      const [, device, mountPoint] = /^(\/dev\/\S+)\t(\S+)\tauto\tdefaults\t0\t2$/.exec(line) ?? [];
-      if (!device || !mountPoint || !VALID_PARTITION_RE.test(device)) return line;
-      // Named by UUID only while it is mounted there: the letter may be another drive's by now.
-      if (mounts.some((mount) => mount.startsWith(`${device} ${mountPoint} `))) return (await startupMountLine(device, mountPoint)).line;
-      return `${device}\t${mountPoint}\tauto\tdefaults,nofail\t0\t2`;
+      const [, drive, mountPoint, nofail] = /^(UUID=\S+|\/dev\/\S+)\t(\S+)\tauto\tdefaults(,nofail)?\t0\t2$/.exec(line) ?? [];
+      if (!drive || !mountPoint || !(drive.startsWith("UUID=") || VALID_PARTITION_RE.test(drive))) return line;
+      // Rewritten from the drive itself only while it is mounted there: a letter may be another drive's by now.
+      const device = mounts.find((mount) => mount[1] === mountPoint)?.[0];
+      if (device && VALID_PARTITION_RE.test(device)) {
+        const { uuid, line: wanted } = await startupMountLine(device, mountPoint);
+        if (drive === device || (uuid && drive === `UUID=${uuid}`)) return wanted;
+      }
+      return nofail ? line : `${drive}\t${mountPoint}\tauto\tdefaults,nofail\t0\t2`;
     }),
   );
   const next = lines.join("\n");

@@ -43,7 +43,7 @@ export const ALLOWED_BINARIES = {
   "avahi-browse": "discovering shares advertised on the local network",
   umount: "removable and network storage",
   lsblk: "disk inventory",
-  blkid: "reading a partition's UUID for its startup mount",
+  blkid: "reading a partition's UUID and filesystem before mounting it",
   parted: "partitioning",
   wipefs: "erasing a disk the operator asked to erase",
   // One entry per filesystem rather than a pattern: the point of the list is

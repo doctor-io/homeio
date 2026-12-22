@@ -50,9 +50,24 @@ export type MountOptions = {
   fsType?: string;
 };
 
+/** Filesystems that store no Linux owner: Linux gives every file the one named at mount time. */
+const OWNERLESS_FILESYSTEMS = new Set(["exfat", "vfat", "ntfs"]);
+
+/**
+ * The mount options that let apps write to a drive without owners; empty for
+ * any other, since ext4 refuses to mount with them. Without them everything is
+ * root's, and an app running as another user can only read. Open to all, not
+ * just to 1000: each app picks its own PUID.
+ */
+export async function ownerOptions(device: string): Promise<string> {
+  const type = await readTag(device, "TYPE").catch(() => null);
+  return type && OWNERLESS_FILESYSTEMS.has(type) ? "uid=1000,gid=1000,dmask=000,fmask=111" : "";
+}
+
 export async function mount(device: string, mountPoint: string, { fsType }: MountOptions = {}) {
   assertDevice(device);
-  const args = fsType ? ["-t", fsType, device, mountPoint] : [device, mountPoint];
+  const options = await ownerOptions(device);
+  const args = [...(fsType ? ["-t", fsType] : []), ...(options ? ["-o", options] : []), device, mountPoint];
   await run("mount", args, { loggableArgs: args });
 }
 
@@ -81,12 +96,17 @@ export async function readSignatures(disk: string): Promise<string[]> {
   return stdout.split("\n").map((line) => line.trim()).filter(Boolean);
 }
 
-/** The filesystem's UUID, read from the device itself: udev's copy lags just after a format. */
-export async function readUuid(device: string): Promise<string | null> {
+/** Read from the device itself: udev's copy lags just after a format. */
+async function readTag(device: string, tag: "UUID" | "TYPE"): Promise<string | null> {
   assertDevice(device);
-  const args = ["-c", "/dev/null", "-s", "UUID", "-o", "value", device];
+  const args = ["-c", "/dev/null", "-s", tag, "-o", "value", device];
   const { stdout } = await run("blkid", args, { timeoutMs: 15_000, loggableArgs: args });
   return stdout.trim() || null;
+}
+
+/** The filesystem's UUID. */
+export function readUuid(device: string): Promise<string | null> {
+  return readTag(device, "UUID");
 }
 
 /** Writes a GPT label. Destroys the existing partition table, without asking: only for a blank disk. */

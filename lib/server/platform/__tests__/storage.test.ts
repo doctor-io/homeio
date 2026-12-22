@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }));
+const { execFileMock, blkid } = vi.hoisted(() => ({ execFileMock: vi.fn(), blkid: { type: "" } }));
 
 vi.mock("node:child_process", () => ({
   execFile: (_file: string, _args: string[], _options: unknown, callback: unknown) => {
     execFileMock(_file, _args);
-    (callback as (e: null, o: string, s: string) => void)(null, "", "");
+    (callback as (e: null, out: { stdout: string; stderr: string }) => void)(null, {
+      stdout: _file === "blkid" ? blkid.type : "",
+      stderr: "",
+    });
   },
 }));
 
@@ -67,5 +70,29 @@ describe("storage device validation", () => {
     await expect(powerOff(bad)).rejects.toBeInstanceOf(InvalidDeviceError);
 
     expect(execFileMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("mount", () => {
+  beforeEach(() => execFileMock.mockClear());
+  const mounted = () => execFileMock.mock.calls.find(([command]) => command === "mount")?.[1];
+
+  it.each(["exfat", "vfat", "ntfs"])("lets apps write to %s, which has no owners of its own", async (type) => {
+    blkid.type = `${type}\n`;
+    await mount("/dev/sdb1", "/mnt/x");
+    expect(mounted()).toEqual(["-o", "uid=1000,gid=1000,dmask=000,fmask=111", "/dev/sdb1", "/mnt/x"]);
+  });
+
+  it("keeps the type it was given", async () => {
+    blkid.type = "exfat\n";
+    await mount("/dev/sdb1", "/mnt/x", { fsType: "exfat" });
+    expect(mounted()).toEqual(["-t", "exfat", "-o", "uid=1000,gid=1000,dmask=000,fmask=111", "/dev/sdb1", "/mnt/x"]);
+  });
+
+  // ext4 refuses to mount at all with these options.
+  it.each(["ext4", "btrfs", "xfs", ""])("adds nothing for %j", async (type) => {
+    blkid.type = type;
+    await mount("/dev/sdb1", "/mnt/x");
+    expect(mounted()).toEqual(["/dev/sdb1", "/mnt/x"]);
   });
 });
