@@ -51,6 +51,9 @@ export async function moveEntry(source: string, destination: string, { keepFreeB
   await rm(source, { recursive: true, force: true });
 }
 
+/** For EBUSY: Linux refuses to rename or move a folder a drive is mounted on. */
+export const FOLDER_IN_USE = "This folder is in use. If a drive is mounted on it, unmount it in Disks first.";
+
 /** Is `child` somewhere inside `parent`? Both absolute. */
 export function isInside(parent: string, child: string) {
   return child.startsWith(`${parent}${path.sep}`);

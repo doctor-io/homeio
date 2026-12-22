@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
+import { FOLDER_IN_USE, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import {
   FilesPathError,
   resolvePathWithinFilesRoot,
@@ -168,6 +168,13 @@ function mapFsError(error: unknown, fallbackMessage: string) {
   if (nodeError?.code === "EEXIST") {
     return new TrashServiceError("Destination already exists", {
       code: "destination_exists",
+      statusCode: 409,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "EBUSY") {
+    return new TrashServiceError(FOLDER_IN_USE, {
+      code: "operation_conflict",
       statusCode: 409,
       cause: error,
     });
