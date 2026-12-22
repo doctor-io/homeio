@@ -52,6 +52,8 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+# Files on a NAS that stops answering each hold a thread; Node's default is four.
+ENV UV_THREADPOOL_SIZE=64
 
 # docker-cli / docker-cli-compose: the app shells out to `docker compose` to
 # install and run every app. lsblk: the Monitor's Disks tab lists the host's

@@ -995,6 +995,7 @@ Type=simple
 User=root
 WorkingDirectory=${INSTALL_DIR}
 EnvironmentFile=${ENV_FILE}
+Environment=UV_THREADPOOL_SIZE=64
 ExecStart=/usr/bin/env node --import tsx ${INSTALL_DIR}/server.ts
 Restart=always
 RestartSec=10
