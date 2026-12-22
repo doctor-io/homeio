@@ -282,7 +282,7 @@ export function UploadProgressDialog({
   onCancel,
 }: {
   operation?: "upload" | "unzip";
-  progress: { loaded: number; total: number } | null;
+  progress: { loaded: number; total: number; waiting?: boolean } | null;
   onCancel?: () => void;
 }) {
   const isUpload = operation === "upload";
@@ -293,7 +293,7 @@ export function UploadProgressDialog({
     : isUpload
       ? "Getting ready"
       : "Extracting the archive";
-  const title = isUpload ? (done ? "Finishing upload" : "Uploading files") : "Unzipping";
+  const title = isUpload ? (progress?.waiting ? "Waiting for the connection" : done ? "Finishing upload" : "Uploading files") : "Unzipping";
   const progressLabel = isUpload ? "Upload progress" : "Unzip progress";
 
   return (

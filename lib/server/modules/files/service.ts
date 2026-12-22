@@ -171,7 +171,7 @@ function isTrashPathSegments(segments: string[]) {
   return segments[0] === "Trash";
 }
 
-function mapFsError(
+export function mapFsError(
   error: unknown,
   fallbackMessage: string,
   absolutePath?: string,
@@ -1283,7 +1283,7 @@ async function ensureUploadFolder(relativePath: string, includeHidden: boolean) 
 }
 
 /** Gives a whole upload its name, never over a file that has it: fails with EEXIST. */
-async function publishUpload(partial: string, target: string) {
+export async function publishUpload(partial: string, target: string) {
   try {
     await link(partial, target);
   } catch (error) {
@@ -1293,6 +1293,35 @@ async function publishUpload(partial: string, target: string) {
     if (await pathExists(target)) throw Object.assign(new Error("File exists"), { code: "EEXIST" });
     await rename(partial, target);
   }
+}
+
+/**
+ * Where an uploaded file goes, its folders made on the way. Null when it must be
+ * skipped: an unsafe name, a folder that cannot be made, or a file already there.
+ */
+async function uploadTargetIn(folder: string[], name: string, includeHidden: boolean) {
+  try {
+    // A folder upload names each file by its path inside the folder: "photos/2024/a.jpg".
+    const safeSegments = name.split("/").map((segment) => ensureSafeName(segment, includeHidden));
+    const parentSegments = [...folder];
+    for (const subfolder of safeSegments.slice(0, -1)) {
+      parentSegments.push(subfolder);
+      await ensureUploadFolder(parentSegments.join("/"), includeHidden);
+    }
+    const target = await resolveFilePath(joinRelativePath(parentSegments, safeSegments.at(-1)!), includeHidden, {
+      allowEmpty: false,
+      allowMissingLeaf: true,
+    });
+    return target.exists ? null : target;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveUploadTarget(destinationPath: string, name: string, includeHidden: boolean) {
+  const destination = await assertDirectoryPath(destinationPath, includeHidden, { allowEmpty: true });
+  const target = await uploadTargetIn(destination.segments, name, includeHidden);
+  return target && !(await pathExists(target.absolutePath)) ? target : null;
 }
 
 export async function uploadFiles(params: UploadFilesParams): Promise<FileUploadResponse> {
@@ -1315,33 +1344,8 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
 
   await Promise.all(
     params.files.map(async ({ name, size, stream }) => {
-      // A folder upload names each file by its path inside the folder: "photos/2024/a.jpg".
-      let safeSegments: string[];
-      try {
-        safeSegments = name.split("/").map((segment) => ensureSafeName(segment, includeHidden));
-      } catch {
-        skipped.push(name);
-        return;
-      }
-      const safeName = safeSegments[safeSegments.length - 1];
-
-      let targetPath: ResolvedFilesPath;
-      try {
-        const parentSegments = [...destination.segments];
-        for (const folder of safeSegments.slice(0, -1)) {
-          parentSegments.push(folder);
-          await ensureUploadFolder(parentSegments.join("/"), includeHidden);
-        }
-        targetPath = await resolveFilePath(joinRelativePath(parentSegments, safeName), includeHidden, {
-          allowEmpty: false,
-          allowMissingLeaf: true,
-        });
-      } catch {
-        skipped.push(name);
-        return;
-      }
-
-      if (targetPath.exists || (await pathExists(targetPath.absolutePath))) {
+      const targetPath = await uploadTargetIn(destination.segments, name, includeHidden);
+      if (!targetPath || (await pathExists(targetPath.absolutePath))) {
         skipped.push(name);
         return;
       }
@@ -1363,7 +1367,7 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
         await rm(partial, { force: true }).catch(() => undefined);
       }
       uploaded.push({
-        name: safeName,
+        name: path.basename(targetPath.relativePath),
         path: targetPath.relativePath,
         sizeBytes: size,
       });

@@ -82,6 +82,7 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `GET` | `/api/v1/files/asset` | Y | Stream asset content; `&thumb=<mtime>` gives a small, cacheable WebP of a picture |
 | `GET` | `/api/v1/files/download` | Y | Download file |
 | `POST` | `/api/v1/files/upload` | Y | Upload files |
+| `GET/POST/DELETE` | `/api/v1/files/upload/resume` | Y | What has arrived of a big file, its next piece, or drop it |
 | `POST` | `/api/v1/files/ops` | Y | Create/rename/paste/info/star operations |
 | `GET` | `/api/v1/files/search` | Y | Search files |
 | `GET` | `/api/v1/files/starred` | Y | List starred files |

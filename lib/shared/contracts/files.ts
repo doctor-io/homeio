@@ -106,6 +106,12 @@ export type FileUploadResult = {
   sizeBytes: number;
 };
 
+/** A file sent in pieces: the bytes already here, and how it ended once whole. */
+export type ResumableUploadState = {
+  received: number;
+  result?: "uploaded" | "skipped";
+};
+
 export type FileUploadResponse = {
   uploaded: FileUploadResult[];
   skipped: string[];

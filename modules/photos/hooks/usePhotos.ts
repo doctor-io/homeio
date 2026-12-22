@@ -3,6 +3,7 @@
 import type { PhotoAlbum, PhotoItem, PhotoLibraryStatus, PhotoPerson, PhotoSmartStatus } from "@/lib/shared/contracts/photos";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { uploadFilesToPath } from "@/modules/files/hooks/files-api";
 
 export type PhotoFilter = "all" | "favorites" | "videos";
 
@@ -107,13 +108,7 @@ export function useUploadPhotos() {
   return useMutation({
     mutationFn: async (files: File[]) => {
       await fetch("/api/v1/files/ops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "create_folder", parentPath: "Pictures", name: "Uploads" }) });
-      for (const file of files) {
-        const form = new FormData();
-        form.append("path", "Pictures/Uploads");
-        form.append("file", file);
-        const response = await fetch("/api/v1/files/upload", { method: "POST", body: form });
-        if (!response.ok) throw new Error(`${file.name} could not be uploaded`);
-      }
+      await uploadFilesToPath({ destinationPath: "Pictures/Uploads", files });
       await fetch("/api/v1/photos/status", { method: "POST" });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["photos"] }),

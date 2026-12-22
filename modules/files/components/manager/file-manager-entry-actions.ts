@@ -53,7 +53,7 @@ export type UseFileManagerEntryActionsArgs = {
     destinationPath: string;
     files: File[];
     includeHidden: boolean;
-    onProgress: (loaded: number, total: number) => void;
+    onProgress: (loaded: number, total: number, waiting?: boolean) => void;
     signal: AbortSignal;
   }, { uploaded: unknown[]; skipped: unknown[] }>;
   unzipFileMutation: AsyncMutation<string, { destinationPath: string }>;
@@ -286,8 +286,8 @@ export function useFileManagerEntryActions({
           destinationPath: toFilePath(currentPath),
           files,
           includeHidden,
-          onProgress: (loaded, total) => {
-            dispatch({ type: "SET_UPLOAD_PROGRESS", loaded, total: total || totalSize });
+          onProgress: (loaded, total, waiting) => {
+            dispatch({ type: "SET_UPLOAD_PROGRESS", loaded, total: total || totalSize, waiting });
           },
           signal: controller.signal,
         });

@@ -149,7 +149,7 @@ type FileManagerViewProps = {
   trashTotalBytes: number | null;
   uploadInputRef: RefObject<HTMLInputElement | null>;
   uploadPending: boolean;
-  uploadProgress: { loaded: number; total: number } | null;
+  uploadProgress: { loaded: number; total: number; waiting?: boolean } | null;
   unzipPending: boolean;
   viewMode: ViewMode;
 };

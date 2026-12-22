@@ -79,7 +79,7 @@ export type FileManagerState = {
   showEmptyTrashConfirm: boolean;
   isDragOver: boolean;
   globalSearch: boolean;
-  uploadProgress: { loaded: number; total: number } | null;
+  uploadProgress: { loaded: number; total: number; waiting?: boolean } | null;
   pasteConflict: PasteConflictState | null;
   transferDialog: TransferDialogState | null;
   searchDisplayLimit: number;
@@ -162,7 +162,7 @@ export type FileManagerAction =
   | { type: "HIDE_EMPTY_TRASH_CONFIRM" }
   | { type: "SET_DRAG_OVER"; value: boolean }
   | { type: "TOGGLE_GLOBAL_SEARCH" }
-  | { type: "SET_UPLOAD_PROGRESS"; loaded: number; total: number }
+  | { type: "SET_UPLOAD_PROGRESS"; loaded: number; total: number; waiting?: boolean }
   | { type: "CLEAR_UPLOAD_PROGRESS" }
   | { type: "SHOW_PASTE_CONFLICT"; conflict: PasteConflictState }
   | { type: "HIDE_PASTE_CONFLICT" }
@@ -302,7 +302,7 @@ export function fileManagerReducer(
     case "TOGGLE_GLOBAL_SEARCH":
       return { ...state, globalSearch: !state.globalSearch, searchDisplayLimit: SEARCH_DISPLAY_LIMIT };
     case "SET_UPLOAD_PROGRESS":
-      return { ...state, uploadProgress: { loaded: action.loaded, total: action.total } };
+      return { ...state, uploadProgress: { loaded: action.loaded, total: action.total, waiting: action.waiting } };
     case "CLEAR_UPLOAD_PROGRESS":
       return { ...state, uploadProgress: null };
     case "SHOW_PASTE_CONFLICT":

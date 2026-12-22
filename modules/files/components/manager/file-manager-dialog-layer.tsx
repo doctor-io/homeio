@@ -49,7 +49,7 @@ type FileManagerDialogLayerProps = {
   showGoogleDriveDialog: boolean;
   trashItemCount: number;
   uploadPending: boolean;
-  uploadProgress: { loaded: number; total: number } | null;
+  uploadProgress: { loaded: number; total: number; waiting?: boolean } | null;
   unzipPending: boolean;
   createPending: boolean;
   renamePending: boolean;
