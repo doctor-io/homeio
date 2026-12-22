@@ -2,6 +2,7 @@ import "server-only";
 
 import { chown, lstat, readdir } from "node:fs/promises";
 import path from "node:path";
+import { logServerAction } from "@/lib/server/logging/logger";
 
 export type BindMountOwnershipOverride = {
   directoryPath: string;
@@ -51,6 +52,12 @@ const ownershipFilesystem: OwnershipFilesystem = {
   lstat,
   readdir,
 };
+
+/**
+ * Homeio runs as root, so these mean the disk cannot take the owner: NTFS,
+ * exFAT and network shares fix it at mount time, others are read-only.
+ */
+const ownershipRefusedCodes = new Set(["EPERM", "EACCES", "EROFS", "EINVAL", "ENOTSUP", "EOPNOTSUPP"]);
 
 const bindMountOwnershipRules: OwnershipRule[] = [
   {
@@ -263,13 +270,24 @@ export async function applyBindMountOwnershipOverrides(
     );
 
     for (const targetPath of targets) {
-      await filesystem.chown(targetPath, override.uid, override.gid).catch((error: unknown) => {
-        const maybe = error as NodeJS.ErrnoException;
-        if (maybe?.code === "ENOENT") {
-          return;
-        }
-        throw error;
-      });
+      try {
+        await filesystem.chown(targetPath, override.uid, override.gid);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code ?? "";
+        if (code === "ENOENT") continue;
+        if (!ownershipRefusedCodes.has(code)) throw error;
+
+        logServerAction({
+          level: "warn",
+          layer: "service",
+          action: "docker.bind-mount-ownership",
+          status: "error",
+          message: `Could not set the owner of ${targetPath}, leaving it as it is`,
+          error,
+        });
+        // The folder itself refused: everything in it will too.
+        if (targetPath === override.directoryPath) break;
+      }
     }
   }
 }

@@ -1,8 +1,9 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  applyBindMountOwnershipOverrides,
   classifyServiceBindMountOwnership,
   collectOwnershipApplicationTargets,
 } from "@/lib/server/modules/docker/app-data-ownership";
@@ -119,5 +120,38 @@ describe("app-data-ownership", () => {
       path.join(appDataPath, "data", "plugins"),
       path.join(appDataPath, "data", "plugins", "plugin.json"),
     ]);
+  });
+
+  async function applyWithChownError(code: string) {
+    const rootPath = await mkdtemp(path.join(os.tmpdir(), "ownership-refused-"));
+    tempRoots.push(rootPath);
+    const movies = path.join(rootPath, "Movies");
+    const config = path.join(rootPath, "config");
+    await mkdir(movies);
+    await writeFile(path.join(movies, "film.mkv"), "");
+    await mkdir(config);
+
+    const chown = vi.fn(async (target: unknown) => {
+      if (String(target).startsWith(movies)) throw Object.assign(new Error(code), { code });
+    });
+    const result = applyBindMountOwnershipOverrides(
+      [movies, config].map((directoryPath) => ({ directoryPath, uid: 1000, gid: 1000 })),
+      { chown, lstat, readdir },
+    );
+    return { result, chown, movies, config };
+  }
+
+  it.each(["EPERM", "EACCES", "EROFS", "EINVAL", "ENOTSUP"])(
+    "leaves a folder whose disk refuses ownership changes (%s) and still does the others",
+    async (code) => {
+      const { result, chown, movies, config } = await applyWithChownError(code);
+      await expect(result).resolves.toBeUndefined();
+      expect(chown.mock.calls.map(([target]) => target)).toEqual([movies, config]);
+    },
+  );
+
+  it("still fails on a disk error", async () => {
+    const { result } = await applyWithChownError("EIO");
+    await expect(result).rejects.toThrow("EIO");
   });
 });
