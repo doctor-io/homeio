@@ -25,9 +25,10 @@ const SAME_PERSON = 0.5; // cosine distance, as Immich uses
 const MIN_FACES = 3;
 const BATCH = 20;
 
-let working = false;
-let lastError: string | null = null;
-let vectors: { ids: string[]; data: Float32Array[] } | null = null;
+type SmartState = { working: boolean; lastError: string | null; vectors: { ids: string[]; data: Float32Array[] } | null };
+// On globalThis: the timer (instrumentation.ts) and the routes each load their own copy of this module.
+const shared = globalThis as { __homeioPhotoSmart?: SmartState };
+const smart = (shared.__homeioPhotoSmart ??= { working: false, lastError: null, vectors: null });
 
 export function cosineDistance(a: ArrayLike<number>, b: ArrayLike<number>) {
   let dot = 0;
@@ -50,7 +51,7 @@ export async function setSmart(enabled: boolean) {
   if (enabled) {
     void startMl()
       .then(() => void runWorker())
-      .catch((error) => (lastError = error instanceof Error ? error.message : String(error)));
+      .catch((error) => (smart.lastError = error instanceof Error ? error.message : String(error)));
   } else {
     await stopMl().catch(() => undefined);
   }
@@ -62,7 +63,7 @@ export async function smartStatus(): Promise<PhotoSmartStatus> {
   const [counts] = await db
     .select({ total: sql<number>`count(*) filter (where not ${photos.isVideo} and ${photos.hasThumb})::int`, done: sql<number>`count(*) filter (where ${photos.mlDone})::int` })
     .from(photos);
-  return { enabled, model: enabled ? await mlState() : "absent", done: counts?.done ?? 0, total: counts?.total ?? 0, working, error: lastError };
+  return { enabled, model: enabled ? await mlState() : "absent", done: counts?.done ?? 0, total: counts?.total ?? 0, working: smart.working, error: smart.lastError };
 }
 
 /** Assigns new faces to people; called after each batch. */
@@ -124,8 +125,8 @@ async function analyzeOne(photo: { id: string }) {
 
 /** Works through photos not read yet, a batch at a time, while the feature is on. */
 export async function runWorker() {
-  if (working || !(await smartEnabled())) return;
-  working = true;
+  if (smart.working || !(await smartEnabled())) return;
+  smart.working = true;
   try {
     for (;;) {
       if ((await mlState()) !== "ready") break;
@@ -135,21 +136,21 @@ export async function runWorker() {
         try {
           await analyzeOne(photo);
         } catch (error) {
-          lastError = error instanceof Error ? error.message : String(error);
+          smart.lastError = error instanceof Error ? error.message : String(error);
           // A photo the model cannot read is not retried forever.
           await db.update(photos).set({ mlDone: true }).where(eq(photos.id, photo.id));
         }
       }
       await cluster();
-      vectors = null;
+      smart.vectors = null;
       if (!(await smartEnabled())) break;
     }
-    lastError = null;
+    smart.lastError = null;
   } catch (error) {
-    lastError = error instanceof Error ? error.message : String(error);
+    smart.lastError = error instanceof Error ? error.message : String(error);
     logServerAction({ level: "warn", layer: "service", action: "photos.smart", status: "error", message: "Photo model worker stopped", error });
   } finally {
-    working = false;
+    smart.working = false;
   }
 }
 
@@ -161,10 +162,10 @@ export function startSmartWorker() {
 }
 
 async function loadVectors() {
-  if (vectors) return vectors;
+  if (smart.vectors) return smart.vectors;
   const rows = await db.select().from(photoEmbeddings);
-  vectors = { ids: rows.map((r) => r.photoId), data: rows.map((r) => Float32Array.from(r.clip)) };
-  return vectors;
+  smart.vectors = { ids: rows.map((r) => r.photoId), data: rows.map((r) => Float32Array.from(r.clip)) };
+  return smart.vectors;
 }
 
 /**

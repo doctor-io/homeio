@@ -153,9 +153,10 @@ async function makeThumb(file: string, id: string) {
     .toFile(path.join(thumbsDir(), `${id}.webp`));
 }
 
-let running: Promise<void> | null = null;
-let lastScanAt: Date | null = null;
-let progress = { done: 0, total: 0 };
+type ScanState = { running: Promise<void> | null; lastScanAt: Date | null; progress: { done: number; total: number } };
+// On globalThis: the timer (instrumentation.ts) and the routes each load their own copy of this module.
+const shared = globalThis as { __homeioPhotoScan?: ScanState };
+const scan = (shared.__homeioPhotoScan ??= { running: null, lastScanAt: null, progress: { done: 0, total: 0 } });
 
 async function scanOnce() {
   const root = await resolvePathWithinFilesRoot({ inputPath: LIBRARY, allowMissingLeaf: true });
@@ -171,7 +172,7 @@ async function scanOnce() {
     // A video indexed without ffprobe (no size) is read again once the tools are here.
     return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime() || (videoTools && row.isVideo && row.width == null);
   });
-  progress = { done: 0, total: changed.length };
+  scan.progress = { done: 0, total: changed.length };
 
   for (const file of changed) {
     const id = known.get(file.relative)?.id ?? randomUUID();
@@ -198,7 +199,7 @@ async function scanOnce() {
       indexedAt: new Date(),
     };
     await db.insert(photos).values(row).onConflictDoUpdate({ target: photos.path, set: row });
-    progress.done += 1;
+    scan.progress.done += 1;
   }
 
   // Photos indexed before places existed get theirs (a grid lookup, cheap to retry when none is near).
@@ -216,25 +217,25 @@ async function scanOnce() {
     await rm(path.join(thumbsDir(), `${row.id}.webp`), { force: true });
     await rm(path.join(previewsDir(), `${row.id}.webp`), { force: true });
   }
-  lastScanAt = new Date();
+  scan.lastScanAt = new Date();
   if (changed.length) logServerAction({ level: "info", layer: "service", action: "photos.scan", status: "success", message: `Indexed ${changed.length} photos` });
 }
 
 /** One scan at a time; a second call waits for the one running. */
 export function scanLibrary() {
-  if (!running) {
-    running = scanOnce()
+  if (!scan.running) {
+    scan.running = scanOnce()
       .catch((error) => logServerAction({ level: "warn", layer: "service", action: "photos.scan", status: "error", message: "Photo scan failed", error }))
       .finally(() => {
-        running = null;
+        scan.running = null;
       });
   }
-  return running;
+  return scan.running;
 }
 
 /** A scan unless one ran in the last minute: opening Photos shows what the phone just sent. */
 export function scanIfStale() {
-  if (!lastScanAt || Date.now() - lastScanAt.getTime() > 60_000) void scanLibrary();
+  if (!scan.lastScanAt || Date.now() - scan.lastScanAt.getTime() > 60_000) void scanLibrary();
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -249,7 +250,7 @@ export async function libraryStatus(): Promise<PhotoLibraryStatus> {
   const [counts] = await db
     .select({ photos: sql<number>`count(*) filter (where not ${photos.isVideo})::int`, videos: sql<number>`count(*) filter (where ${photos.isVideo})::int`, favorites: sql<number>`count(*) filter (where ${photos.favorite})::int` })
     .from(photos);
-  return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: running !== null, done: progress.done, total: progress.total, lastScanAt: lastScanAt?.toISOString() ?? null };
+  return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: scan.running !== null, done: scan.progress.done, total: scan.progress.total, lastScanAt: scan.lastScanAt?.toISOString() ?? null };
 }
 
 const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
