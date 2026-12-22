@@ -4,7 +4,7 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Check } from "@/components/icons/platform-icons";
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
 import { cn } from "@/lib/utils";
-import { buildAssetUrl, getFileInfo } from "@/modules/files/hooks/files-api";
+import { buildThumbUrl, getFileInfo } from "@/modules/files/hooks/files-api";
 import { formatFileSize, getLargeFileIcon } from "@/modules/files/components/file-manager-presenters";
 import type { ConflictChoice } from "@/modules/files/components/manager/file-manager-clipboard-actions";
 import type { PasteConflictState } from "@/modules/files/components/manager/file-manager-state";
@@ -54,9 +54,9 @@ function Side({
     <div className="flex min-w-0 flex-1 flex-col gap-2 rounded-[18px] bg-bg p-3">
       <span className="text-xs font-extrabold text-fg-2">{label}</span>
       <span className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-xl bg-surface-2">
-        {isImage ? (
+        {info && isImage ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={buildAssetUrl(path)} alt="" className="size-full object-cover" />
+          <img src={buildThumbUrl(path, Date.parse(info.modifiedAt))} alt="" className="size-full object-cover" />
         ) : info?.type === "folder" ? (
           <HomeioIcon name="folder-data" size={56} />
         ) : (

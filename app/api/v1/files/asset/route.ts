@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
 import { fileStream } from "@/lib/server/http/file-stream";
 import { serverEnv } from "@/lib/server/env";
+import { imageThumb } from "@/lib/server/modules/files/image-thumb";
 import {
   FileServiceError,
   readFileForViewer,
@@ -91,6 +92,22 @@ export async function GET(request: NextRequest) {
             "Cache-Control": "no-store",
           },
         });
+      }
+
+      // The grid asks for a small version. Its address carries the file's date, so
+      // it can be cached: a changed picture has a new address. One that cannot be
+      // made small is sent as it is.
+      if (details.mode === "image" && request.nextUrl.searchParams.has("thumb")) {
+        const thumb = await imageThumb(resolved.absolutePath, request.signal);
+        if (thumb) {
+          return new NextResponse(thumb, {
+            headers: {
+              "Cache-Control": "private, max-age=604800, immutable",
+              "Content-Type": "image/webp",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
       }
 
       return new NextResponse(fileStream(resolved.absolutePath), {

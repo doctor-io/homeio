@@ -411,4 +411,21 @@ describe("shared caching", () => {
       expect(response.headers.get("Cache-Control")).not.toBe("private, no-store");
     }
   });
+
+  it("lets the browser keep a Files thumbnail, and nothing else about that file", async () => {
+    const secret = "test-session-secret-123456";
+    process.env.AUTH_SESSION_SECRET = secret;
+    const asset = "http://localhost/api/v1/files/asset?path=Media%2Fa.jpg";
+    const ask = async (url: string, signedIn: boolean) => {
+      answerHasUsers();
+      const token = createToken("session-1", Math.floor(Date.now() / 1000) + 3600, secret);
+      const response = await proxy(new NextRequest(url, signedIn ? { headers: { cookie: `homeio_session=${token}` } } : undefined));
+      return response.headers.get("Cache-Control");
+    };
+
+    expect(await ask(`${asset}&thumb=1`, true)).toBeNull();
+    expect(await ask(asset, true)).toBe("private, no-store");
+    // Refused here, so never cached: the answer must change after signing in.
+    expect(await ask(`${asset}&thumb=1`, false)).toBe("private, no-store");
+  });
 });

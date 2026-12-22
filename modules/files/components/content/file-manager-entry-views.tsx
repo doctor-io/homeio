@@ -5,7 +5,7 @@ import { canBeFavorite, endFolderDrag, startFolderDrag } from "@/modules/files/l
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { cn } from "@/lib/utils";
-import { buildAssetUrl } from "@/modules/files/hooks/files-api";
+import { buildThumbUrl } from "@/modules/files/hooks/files-api";
 import {
   formatShortDate,
   getFileIcon,
@@ -223,7 +223,7 @@ function ImageTile({
         {status !== "error" ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={buildAssetUrl(entry.path)}
+            src={buildThumbUrl(entry.path, entry.mtimeMs)}
             alt={entry.name}
             loading="lazy"
             draggable={false}

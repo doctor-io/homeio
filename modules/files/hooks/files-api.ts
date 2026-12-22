@@ -95,6 +95,11 @@ export function buildAssetUrl(filePath: string) {
   return `/api/v1/files/asset?${params.toString()}`;
 }
 
+/** A small version of a picture. The date makes a changed picture a new address, past the browser's cache. */
+export function buildThumbUrl(filePath: string, mtimeMs: number) {
+  return `${buildAssetUrl(filePath)}&thumb=${Math.round(mtimeMs)}`;
+}
+
 export function buildDownloadUrl(filePath: string) {
   const params = new URLSearchParams({
     path: filePath,

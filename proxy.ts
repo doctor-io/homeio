@@ -219,13 +219,27 @@ function withoutSharedCaching(response: NextResponse) {
   return response;
 }
 
+/**
+ * A thumbnail in Files keeps the `private` header its route sets: its address
+ * changes with the picture. Only when the request goes on to that route: a
+ * redirect or a refusal answered here is never cached.
+ */
+function isPassedOnThumbnail(request: NextRequest, response: NextResponse) {
+  return (
+    request.nextUrl.pathname === "/api/v1/files/asset" &&
+    request.nextUrl.searchParams.has("thumb") &&
+    response.headers.get("x-middleware-next") === "1"
+  );
+}
+
 export async function proxy(request: NextRequest) {
   const response = await route(request);
 
-  // Static files are the exception, and the only one: they carry no session,
-  // they change name when they change content, and caching them is the whole
-  // point of putting a CDN in front of anything.
-  return isStaticRoute(request.nextUrl.pathname) ? response : withoutSharedCaching(response);
+  // Static files are the exception: they carry no session, they change name when
+  // they change content, and caching them is the whole point of putting a CDN in
+  // front of anything. Thumbnails are the other, for the browser's cache alone.
+  if (isStaticRoute(request.nextUrl.pathname) || isPassedOnThumbnail(request, response)) return response;
+  return withoutSharedCaching(response);
 }
 
 async function route(request: NextRequest) {
