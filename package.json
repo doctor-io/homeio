@@ -21,7 +21,7 @@
     "release:beta": "node scripts/next-version.mjs --beta --write",
     "dev": "node --import tsx server.ts",
     "dev:website": "cd ../homeio-website && npm run dev -- --port 3100",
-    "build": "next build && npm run typecheck && npm run build:server",
+    "build": "node scripts/prebuilt.mjs || (next build && npm run typecheck && npm run build:server)",
     "build:server": "node node_modules/typescript7/lib/tsc.js -p tsconfig.server.json && tsc-alias -p tsconfig.server.json",
     "start": "NODE_ENV=production node dist-server/server.js",
     "lint": "eslint .",

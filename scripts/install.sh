@@ -961,7 +961,9 @@ install_homeio() {
 	fi
 
 	# Build application
-	print_status "Building Next.js application..."
+	# The tag lets it take the build published with the release (scripts/prebuilt.mjs).
+	print_status "Preparing the application..."
+	export HOMEIO_REPO_BRANCH="${REPO_BRANCH}"
 	if [[ "${HOMEIO_VERBOSE}" == "true" ]]; then
 		npm run build || { print_error "Build failed"; exit 1; }
 	else

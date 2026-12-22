@@ -520,10 +520,11 @@ EOF
 }
 
 build_app() {
-	print_status "Building Next.js application..."
+	print_status "Preparing the application..."
 	local build_log
 	build_log="$(mktemp)"
-	if ! (cd "${INSTALL_DIR}" && npm run build >"${build_log}" 2>&1); then
+	# The tag lets it take the build published with the release (scripts/prebuilt.mjs).
+	if ! (cd "${INSTALL_DIR}" && HOMEIO_REPO_BRANCH="${REPO_BRANCH}" npm run build >"${build_log}" 2>&1); then
 		print_error "Build failed."
 		print_error "Last output:"
 		tail -20 "${build_log}" >&2

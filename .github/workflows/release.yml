@@ -97,6 +97,22 @@ jobs:
       - name: Build
         run: NODE_ENV=production npm run build
 
+      # Attached to the release: servers use it instead of compiling, which
+      # needs 2 GB of memory (scripts/prebuilt.mjs).
+      - name: Pack the build for the release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        run: tar -czf "homeio-build-$(git rev-parse HEAD).tar.gz" --exclude=.next/cache --exclude=.next/dev .next dist-server
+
+      - name: Keep the build for the release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: homeio-build
+          path: homeio-build-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   image-scan:
     name: Scan Image (Trivy)
     runs-on: ubuntu-latest
@@ -195,6 +211,12 @@ jobs:
             echo "body=" >> $GITHUB_OUTPUT
           fi
 
+      - name: Download the build
+        if: steps.tag_check.outputs.exists == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: homeio-build
+
       - name: Create GitHub Release
         if: steps.tag_check.outputs.exists == 'false'
         env:
@@ -205,7 +227,8 @@ jobs:
           gh release create "v${{ steps.read.outputs.version }}" \
             --title "Homeio v${{ steps.read.outputs.version }}" \
             --notes-file /tmp/release-notes.md \
-            --latest
+            --latest \
+            homeio-build-*.tar.gz
 
   # Each architecture builds on its own native runner and pushes by digest;
   # docker-manifest then puts both under the release tags. arm64 used to build
@@ -334,6 +357,11 @@ jobs:
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+      - name: Download the build
+        uses: actions/download-artifact@v4
+        with:
+          name: homeio-build
+
       # Release notes are the annotated tag's message minus its first line, so
       # tag with `git tag -a v2.0.0-beta.1 -F notes.md` where notes.md starts
       # with a title line and a blank line. checkout can replace an annotated
@@ -350,7 +378,8 @@ jobs:
             --prerelease \
             --latest=false \
             --title "Homeio ${GITHUB_REF_NAME#v}" \
-            --notes-file /tmp/release-notes.md
+            --notes-file /tmp/release-notes.md \
+            homeio-build-*.tar.gz
 
   # Same native-runner build as `docker`, for the :beta image.
   beta-docker:
