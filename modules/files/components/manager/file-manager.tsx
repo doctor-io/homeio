@@ -188,10 +188,11 @@ export function FileManager({ openRequest }: { openRequest?: { nonce: number; pa
     () => (isDemoMode ? [] : getRemovableItems(usbDrivesQuery.drives)),
     [isDemoMode, usbDrivesQuery.drives],
   );
-  // At a USB drive's root, the drive itself (for its card and its name).
+  // At the root of a USB drive opened from Files, the drive itself (for its card and its name).
+  // One mounted elsewhere, from Disks, is a normal folder.
   const currentUsbDrive = useMemo(() => {
     const item = removableItems.find(
-      (candidate) => candidate.path.join("/") === state.currentPath.join("/"),
+      (candidate) => candidate.path?.[0] === "Removable" && candidate.path.join("/") === state.currentPath.join("/"),
     );
     return item ? usbDrivesQuery.drives.find((drive) => drive.id === item.driveId) ?? null : null;
   }, [removableItems, state.currentPath, usbDrivesQuery.drives]);

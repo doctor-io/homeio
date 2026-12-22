@@ -179,10 +179,6 @@ export function getLocationItems(
     }));
 }
 
-function usbPathSegment(label: string, id: string): string {
-  return label.replace(/[^a-zA-Z0-9\-_]/g, "_").replace(/_+/g, "_").slice(0, 32) || id.slice(0, 8);
-}
-
 export function getRemovableItems(drives: UsbDrive[]): RemovableSidebarItem[] {
   return drives.map((drive) => ({
     name: drive.label,
@@ -190,9 +186,10 @@ export function getRemovableItems(drives: UsbDrive[]): RemovableSidebarItem[] {
       DEVICE_ICONS.usb,
       createElement(Usb, { className: "size-4 text-amber-400" }),
     ),
-    path: ["Removable", usbPathSegment(drive.label, drive.id)],
+    path: drive.path === null ? null : drive.path.split("/").filter(Boolean),
     driveId: drive.id,
     isMounted: drive.isMounted,
+    mountpoint: drive.mountpoint,
   }));
 }
 

@@ -16,6 +16,8 @@ export type UsbDrive = {
   partitions: UsbPartition[];
   isMounted: boolean;
   mountpoint: string | null;
+  /** Its folder in Files ("" is the top one). Null when it isn't mounted, or is mounted where Files can't go. */
+  path: string | null;
   label: string;
 };
 

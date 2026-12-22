@@ -11,6 +11,7 @@ import { FavoriteRowMenu } from "@/modules/files/components/menus/file-manager-o
 import { useFavoriteFolders } from "@/modules/files/hooks/useFiles";
 import { endFolderDrag, folderBeingDragged, FOLDER_DRAG_TYPE, startFolderDrag } from "@/modules/files/lib/favorite-drag";
 import { FEATURE_FLAGS } from "@/lib/shared/feature-flags";
+import { toast } from "sonner";
 import { useEffect, useState, type ComponentProps, type DragEvent, type MouseEvent, type ReactNode } from "react";
 
 // The places list from the canvas ("Browse", "Select several"): house icons,
@@ -22,9 +23,12 @@ export type FileManagerSidebarItem = {
   path: string[];
 };
 
-export type RemovableSidebarItem = FileManagerSidebarItem & {
+export type RemovableSidebarItem = Omit<FileManagerSidebarItem, "path"> & {
+  /** Null when it isn't mounted, or is mounted where Files can't go. */
+  path: string[] | null;
   driveId: string;
   isMounted: boolean;
+  mountpoint: string | null;
 };
 
 export type CloudSidebarItem = FileManagerSidebarItem & { accountEmail: string };
@@ -268,12 +272,16 @@ export function FileManagerSidebar({
           {removableItems.map((item) => (
             <div key={item.driveId} className="flex items-center gap-1">
               <PlaceRow
-                active={item.isMounted && isPathActive(item.path, currentPath)}
+                active={Boolean(item.path?.length) && isPathActive(item.path ?? [], currentPath)}
                 dimmed={!item.isMounted}
                 icon={placeIcon("usb-drive")}
                 label={item.name}
                 meta={item.isMounted ? null : <span className="text-xs font-bold text-fg-3">Mount</span>}
-                onClick={() => (item.isMounted ? onNavigateToPath(item.path) : onMountDrive(item.driveId))}
+                onClick={() => {
+                  if (item.path) onNavigateToPath(item.path);
+                  else if (item.isMounted) toast.info(`${item.name} is mounted at ${item.mountpoint}, outside Files.`);
+                  else onMountDrive(item.driveId);
+                }}
               />
               {item.isMounted ? (
                 <button
