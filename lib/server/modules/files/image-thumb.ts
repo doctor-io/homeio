@@ -2,6 +2,9 @@ import "server-only";
 
 import sharp from "sharp";
 
+// Its cache goes by file name: an edited WebP came out as its old version.
+sharp.cache(false);
+
 const SIZE = 480;
 /** Decoding is heavy: a folder of photos must not take every core of a small server. */
 const MAX_AT_ONCE = 2;

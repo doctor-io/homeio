@@ -15,6 +15,9 @@ import { hasVideoTools, probeVideo, videoFrame } from "@/lib/server/platform/med
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
 
+// Its cache goes by file name: an edited WebP came out as its old version.
+sharp.cache(false);
+
 /**
  * The Photos app's library: every picture and video under the Files root's
  * Pictures folder (where Camera backup and Import photos put them). A scan
@@ -341,10 +344,12 @@ export async function originalPath(id: string) {
   return { photo, absolute: resolved.absolutePath };
 }
 
-/** A large WebP for the viewer (browsers cannot show HEIC or TIFF), made once and kept. */
+/** A large WebP for the viewer (browsers cannot show HEIC or TIFF), kept until a scan finds the photo changed. */
 export async function previewFile(id: string) {
   const file = path.join(previewsDir(), `${id}.webp`);
-  if (await stat(file).then(() => true, () => false)) return file;
+  const madeAt = await stat(file).then((info) => info.mtime, () => null);
+  const [row] = await db.select({ indexedAt: photos.indexedAt }).from(photos).where(eq(photos.id, id)).limit(1);
+  if (madeAt && row && madeAt >= row.indexedAt) return file;
   const original = await originalPath(id);
   if (!original || original.photo.isVideo) return null;
   await mkdir(previewsDir(), { recursive: true });
