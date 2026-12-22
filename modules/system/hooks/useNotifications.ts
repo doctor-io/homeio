@@ -1,7 +1,9 @@
 "use client";
 
+import { subscribeToSystemStream } from "@/lib/desktop/system-stream";
 import type { NotificationRecord, NotificationSseEvent } from "@/lib/shared/contracts/notifications";
 import { MCP_APPROVALS_QUERY_KEY } from "@/modules/system/hooks/useMcpApprovals";
+import { usePowerActionActive } from "@/modules/system/hooks/usePowerActionActive";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -22,6 +24,7 @@ function sortByNewest(records: NotificationRecord[]) {
 
 export function useNotifications() {
   const queryClient = useQueryClient();
+  const isPowerActionActive = usePowerActionActive();
 
   const { data: notifications = [] } = useQuery({
     queryKey: queryKeys.notifications,
@@ -30,7 +33,7 @@ export function useNotifications() {
   });
 
   useEffect(() => {
-    const source = new EventSource("/api/v1/notifications/stream");
+    if (isPowerActionActive) return;
 
     const handleCreated = (event: MessageEvent) => {
       try {
@@ -67,19 +70,19 @@ export function useNotifications() {
       }
     };
 
-    source.addEventListener("notification.created", handleCreated);
-    source.addEventListener("mcp.approvals", handleApprovals);
-    source.addEventListener("notification.read-all", handleReadAll);
-    source.addEventListener("notification.cleared", handleCleared);
-
-    return () => {
-      source.removeEventListener("notification.created", handleCreated);
-      source.removeEventListener("mcp.approvals", handleApprovals);
-      source.removeEventListener("notification.read-all", handleReadAll);
-      source.removeEventListener("notification.cleared", handleCleared);
-      source.close();
-    };
-  }, [queryClient]);
+    return subscribeToSystemStream(
+      {
+        "notification.created": handleCreated,
+        "mcp.approvals": handleApprovals,
+        "notification.read-all": handleReadAll,
+        "notification.cleared": handleCleared,
+      },
+      () => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+        void queryClient.invalidateQueries({ queryKey: MCP_APPROVALS_QUERY_KEY });
+      },
+    );
+  }, [isPowerActionActive, queryClient]);
 
   const markAllReadMutation = useMutation({
     mutationFn: async () => {

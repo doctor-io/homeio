@@ -79,7 +79,7 @@ SSE routes use `ReadableStream`, `toSseChunk()` from `lib/server/realtime/sse.ts
 
 | Route | Events |
 |---|---|
-| `app/api/v1/system/stream/route.ts` | `metrics.updated`, `heartbeat` |
+| `app/api/v1/system/stream/route.ts` | `metrics.updated`, `system.power-action`, network and notification events, `heartbeat`. The desktop's only permanent stream: one per visible tab |
 | `app/api/v1/docker/stats/stream/route.ts` | `stats.updated`, `heartbeat` |
 | `app/api/v1/apps/[appId]/logs/stream/route.ts` | `log.line`, `log.end`, `log.error`, `heartbeat` |
 | `app/api/v1/store/operations/[operationId]/stream/route.ts` | `operation.step`, `operation.completed`, `operation.failed`, `heartbeat` |

@@ -2,7 +2,7 @@
 
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Check, Home } from "@/components/icons/platform-icons";
-import { HOMEIO_WALLPAPER, resolveWallpaperSrc } from "@/lib/desktop/appearance";
+import { wallpaperVars } from "@/lib/desktop/appearance";
 import type { OnboardingState } from "@/lib/shared/contracts/onboarding";
 import { cn } from "@/lib/utils";
 import { AccountStep, WelcomeArt, WelcomeStep } from "@/modules/onboarding/components/first-run/account-steps";
@@ -284,13 +284,13 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
 
   return (
     <main className="relative h-dvh min-h-[560px] overflow-clip bg-bg font-sans text-fg tabular-nums" data-testid="first-run">
-      {/* Homeio's own wallpaper has a dark version, picked by the theme. */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={wallpaper} alt="" className={cn("absolute inset-0 size-full object-cover", wallpaper === HOMEIO_WALLPAPER && "dark:hidden")} />
-      {wallpaper === HOMEIO_WALLPAPER ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={resolveWallpaperSrc(wallpaper, "dark")} alt="" className="absolute inset-0 hidden size-full object-cover dark:block" />
-      ) : null}
+      {/* Homeio's own wallpaper has a dark version, picked by the theme. Not
+          two images: a hidden one is downloaded all the same. */}
+      <div
+        aria-hidden
+        className="absolute inset-0 bg-[image:var(--wallpaper)] bg-cover bg-center dark:bg-[image:var(--wallpaper-dark)]"
+        style={wallpaperVars(wallpaper) as React.CSSProperties}
+      />
       <div aria-hidden className="absolute inset-0 bg-[var(--wizard-veil)]" />
 
       {step === "intro" ? (

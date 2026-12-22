@@ -14,5 +14,6 @@ Homeio uses vertical feature modules for client UI and matching server modules f
 | [shell.md](./shell.md) | Desktop shell, dock, windows, lock screen, terminal UI |
 | [system.md](./system.md) | Metrics, updates, backups, power, disks, widgets |
 | [tasks.md](./tasks.md) | Scheduled tasks and execution history |
+| [vpn.md](./vpn.md) | Built-in WireGuard VPN, app names on home.arpa, user guide |
 
 Cross-cutting settings UI lives in `modules/settings/` and is documented in [../contributing.md](../contributing.md) and [../conventions.md](../conventions.md).
