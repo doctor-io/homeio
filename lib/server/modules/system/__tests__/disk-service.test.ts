@@ -147,8 +147,11 @@ describe("disk-service safety validations", () => {
       fstab = ROOT + OLD;
       mounts = "";
       uuid = "1234-ABCD\n";
-      execFileMock.mockImplementation((command: string, ...rest: unknown[]) =>
-        (rest.at(-1) as (...a: unknown[]) => void)(null, { stdout: command === "blkid" ? uuid : "", stderr: "" }),
+      execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) =>
+        (rest.at(-1) as (...a: unknown[]) => void)(null, {
+          stdout: command !== "blkid" ? "" : args.includes("TYPE") ? "ext4\n" : uuid,
+          stderr: "",
+        }),
       );
       readFileMock.mockImplementation(async (file: string) => (file === "/etc/fstab" ? fstab : file === "/proc/mounts" ? mounts : ""));
       vi.mocked(writeFileAtomic).mockClear();
@@ -192,12 +195,66 @@ describe("disk-service safety validations", () => {
     });
 
     it("repairs the lines older versions wrote, and only those", async () => {
-      const theirs = "/dev/sdd1 /mnt/theirs ext4 defaults 0 2\n";
+      const theirs = "/dev/sdd1 /mnt/theirs ext4 defaults 0 2\n/dev/mapper/vg-lv\t/mnt/lvm\tauto\tdefaults\t0\t2\n";
       fstab = ROOT + theirs + OLD + "/dev/sde1\t/DATA/away\tauto\tdefaults\t0\t2\n";
       mounts = "/dev/sdc1 /DATA/sdc1 ext4 rw 0 0\n";
       await repairStartupMounts();
       // sde1 is not mounted there now, so its letter is not trusted to name the drive.
       expect(written()).toEqual([["/etc/fstab", ROOT + theirs + line("UUID=1234-ABCD", "/DATA/sdc1") + line("/dev/sde1", "/DATA/away")]]);
+    });
+  });
+
+  describe("mount at startup, exFAT", () => {
+    const OPTIONS = "defaults,nofail,uid=1000,gid=1000,dmask=000,fmask=111";
+    const plain = "UUID=1234-ABCD\t/DATA/usb\tauto\tdefaults,nofail\t0\t2\n";
+    const writable = `UUID=1234-ABCD\t/DATA/usb\tauto\t${OPTIONS}\t0\t2\n`;
+    let fstab = "";
+    let mounts = "";
+    let type = "";
+
+    beforeEach(() => {
+      fstab = "";
+      mounts = "";
+      type = "exfat\n";
+      execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) =>
+        (rest.at(-1) as (...a: unknown[]) => void)(null, {
+          stdout: command !== "blkid" ? "" : args.includes("TYPE") ? type : "1234-ABCD\n",
+          stderr: "",
+        }),
+      );
+      readFileMock.mockImplementation(async (file: string) => (file === "/etc/fstab" ? fstab : file === "/proc/mounts" ? mounts : ""));
+      vi.mocked(writeFileAtomic).mockClear();
+    });
+    const written = () => vi.mocked(writeFileAtomic).mock.calls.map(([, text]) => text);
+
+    it("stays writable by apps after a reboot", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/usb", true);
+      expect(written()).toEqual([writable]);
+    });
+
+    it("upgrades the line an earlier version wrote, once", async () => {
+      fstab = plain;
+      mounts = "/dev/sdc1 /DATA/usb exfat rw 0 0\n";
+      await repairStartupMounts();
+      expect(written()).toEqual([writable]);
+
+      fstab = writable;
+      await repairStartupMounts();
+      expect(written()).toHaveLength(1);
+    });
+
+    it("leaves the line when the drive is away, another one is there, or it is ext4", async () => {
+      fstab = plain;
+      await repairStartupMounts();
+
+      fstab = plain.replace("1234-ABCD", "9999-FFFF");
+      mounts = "/dev/sdc1 /DATA/usb exfat rw 0 0\n";
+      await repairStartupMounts();
+
+      fstab = plain;
+      type = "ext4\n";
+      await repairStartupMounts();
+      expect(written()).toEqual([]);
     });
   });
 
