@@ -7,7 +7,8 @@ import { cn } from "@/lib/utils";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { normalizePathForBackend } from "@/modules/files/components/file-manager-presenters";
 import { FEATURE_FLAGS } from "@/lib/shared/feature-flags";
-import type { ReactNode } from "react";
+import { toast } from "sonner";
+import { type ReactNode } from "react";
 
 // The places list from the canvas ("Browse", "Select several"): house icons,
 // grouped by where the files live, and the data disk at the bottom.
@@ -18,9 +19,12 @@ export type FileManagerSidebarItem = {
   path: string[];
 };
 
-export type RemovableSidebarItem = FileManagerSidebarItem & {
+export type RemovableSidebarItem = Omit<FileManagerSidebarItem, "path"> & {
+  /** Null when it isn't mounted, or is mounted where Files can't go. */
+  path: string[] | null;
   driveId: string;
   isMounted: boolean;
+  mountpoint: string | null;
 };
 
 export type FileManagerSidebarSection = {
@@ -203,12 +207,16 @@ export function FileManagerSidebar({
           {removableItems.map((item) => (
             <div key={item.driveId} className="flex items-center gap-1">
               <PlaceRow
-                active={item.isMounted && isPathActive(item.path, currentPath)}
+                active={Boolean(item.path?.length) && isPathActive(item.path ?? [], currentPath)}
                 dimmed={!item.isMounted}
                 icon={placeIcon("usb-drive")}
                 label={item.name}
                 meta={item.isMounted ? null : <span className="text-xs font-bold text-fg-3">Mount</span>}
-                onClick={() => (item.isMounted ? onNavigateToPath(item.path) : onMountDrive(item.driveId))}
+                onClick={() => {
+                  if (item.path) onNavigateToPath(item.path);
+                  else if (item.isMounted) toast.info(`${item.name} is mounted at ${item.mountpoint}, outside Files.`);
+                  else onMountDrive(item.driveId);
+                }}
               />
               {item.isMounted ? (
                 <button
