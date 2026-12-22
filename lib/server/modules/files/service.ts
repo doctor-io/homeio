@@ -26,7 +26,7 @@ import {
   type ResolvedFilesPath,
 } from "@/lib/server/modules/files/path-resolver";
 import { readDiskRoom } from "@/lib/server/modules/files/disk-room";
-import { copyEntry, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
+import { copyEntry, FOLDER_IN_USE, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import { moveFavorites } from "@/lib/server/modules/files/favorites";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
 import * as archive from "@/lib/server/platform/archive";
@@ -227,6 +227,13 @@ export function mapFsError(
   if (nodeError?.code === "EEXIST") {
     return new FileServiceError("Destination already exists", {
       code: "destination_exists",
+      statusCode: 409,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "EBUSY") {
+    return new FileServiceError(FOLDER_IN_USE, {
+      code: "operation_conflict",
       statusCode: 409,
       cause: error,
     });

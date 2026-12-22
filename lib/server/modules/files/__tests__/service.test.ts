@@ -157,6 +157,7 @@ import {
   createDirectoryEntry,
   createFileEntry,
   FileServiceError,
+  mapFsError,
   MAX_TEXT_READ_BYTES,
   listDirectory,
   pasteEntry,
@@ -467,6 +468,18 @@ describe("uploading to a destination that is refused (D-15)", () => {
     await expect(
       uploadFiles({ destinationPath: "../../..", files: [] }),
     ).rejects.toBeInstanceOf(FileServiceError);
+  });
+});
+
+describe("a folder a drive is mounted on", () => {
+  it("says why it can't be renamed", () => {
+    // What Linux answers when the folder is a mount point.
+    const busy = Object.assign(new Error("resource busy or locked"), { code: "EBUSY" });
+    expect(mapFsError(busy, "Failed to rename item")).toMatchObject({
+      message: "This folder is in use. If a drive is mounted on it, unmount it in Disks first.",
+      code: "operation_conflict",
+      statusCode: 409,
+    });
   });
 });
 
