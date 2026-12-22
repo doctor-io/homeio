@@ -169,4 +169,5 @@ export const faceUrl = (faceId: string) => `/api/v1/photos/faces/${faceId}/thumb
 // The size is in the address so that a photo edited in place is not shown from the browser's cache.
 export const thumbUrl = (photo: PhotoItem) => `/api/v1/photos/${photo.id}/thumb?v=${photo.sizeBytes}`;
 export const previewUrl = (photo: PhotoItem) => `/api/v1/photos/${photo.id}/thumb?size=large&v=${photo.sizeBytes}`;
+export const lightVideoUrl = (photo: PhotoItem) => `/api/v1/photos/${photo.id}/video?v=${photo.sizeBytes}`;
 export const originalUrl = (photo: PhotoItem) => `/api/v1/files/asset?path=${encodeURIComponent(photo.path)}`;

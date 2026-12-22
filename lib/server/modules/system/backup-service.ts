@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { resolveStoreConfigDirectory } from "@/lib/server/modules/store/catalog-config";
-import { resolveDataRootDirectory, resolveStoreAppDataRoot, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import { resolveDataRootDirectory, resolveLightVideosDir, resolveStoreAppDataRoot, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import * as systemd from "@/lib/server/platform/systemd";
 import * as backup from "@/lib/server/platform/backup";
 import { MACHINES_DIR } from "@/lib/server/modules/machines/libvirt";
@@ -612,7 +612,7 @@ async function createBackup(): Promise<SystemBackupSummary> {
     await backup.dumpDatabase(serverEnv.DATABASE_URL, dumpPath);
 
     if (stacksRootOutsideDataRoot && stacksRootExists) {
-      await cp(stacksRoot, path.join(workRoot, "stacks-root"), { recursive: true });
+      await cp(stacksRoot, path.join(workRoot, "stacks-root"), { recursive: true, filter: (source) => source !== resolveLightVideosDir() });
       tarArgs.push("-C", workRoot, "stacks-root");
     }
 
@@ -631,6 +631,7 @@ async function createBackup(): Promise<SystemBackupSummary> {
       ...appDirs,
       ...machineIds.map((id) => path.join(MACHINES_DIR, id)),
       path.join(MACHINES_DIR, ".downloads"),
+      resolveLightVideosDir(),
       ...resolveUserFileFolders(dataRoot),
       ...(await readDrivesInside(dataRoot)),
     ]

@@ -31,6 +31,7 @@ const tempRoots = {
 vi.mock("@/lib/server/storage/data-root", () => ({
   resolveDataRootDirectory: () => tempRoots.dataRoot,
   resolveStoreStacksRoot: () => tempRoots.stacksRoot,
+  resolveLightVideosDir: () => path.join(tempRoots.stacksRoot, ".photos", "videos"),
   resolveStoreAppDataRoot: () => serverEnvMock.STORE_APP_DATA_ROOT ?? path.join(tempRoots.dataRoot, "AppData"),
 }));
 
@@ -227,6 +228,8 @@ describe("backup-service", () => {
       expect(excluded).toContain(`${dataRootName}/${folder}`);
     }
     expect(excluded).not.toContain(`${dataRootName}/AppData`);
+    // Made again from the originals: they would only weigh on every backup.
+    expect(excluded.some((dir) => dir.endsWith("/.photos/videos"))).toBe(true);
   });
 
   it("creates an archive manifest and prunes old backups beyond retention", async () => {

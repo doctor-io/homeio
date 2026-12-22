@@ -15,6 +15,8 @@ export type PhotoItem = {
   exposure: string | null;
   sizeBytes: number;
   hasThumb: boolean;
+  /** A 720p copy is ready, for the viewer to play instead of the original. */
+  hasLightVideo: boolean;
 };
 
 export type PhotoLibraryStatus = {

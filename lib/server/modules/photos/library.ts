@@ -6,6 +6,7 @@ import path from "node:path";
 import exif from "exif-reader";
 import sharp from "sharp";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { hasLightVideo, prepareLightVideos, removeLightVideo } from "@/lib/server/modules/photos/light-videos";
 import { placeName } from "@/lib/server/modules/photos/places";
 import { db } from "@/lib/server/db/drizzle";
 import { photoAlbumItems, photos } from "@/lib/server/db/schema";
@@ -190,6 +191,7 @@ async function reconcileMissing(known: KnownPhoto[], present: Set<string>, parti
     await db.delete(photos).where(eq(photos.id, id));
     await rm(path.join(thumbsDir(), `${id}.webp`), { force: true });
     await rm(path.join(previewsDir(), `${id}.webp`), { force: true });
+    await removeLightVideo(id);
   }
 }
 
@@ -256,6 +258,8 @@ export function scanLibrary() {
       .catch((error) => logServerAction({ level: "warn", layer: "service", action: "photos.scan", status: "error", message: "Photo scan failed", error }))
       .finally(() => {
         running = null;
+        // Not waited for: it can take hours, and scans go on meanwhile.
+        void prepareLightVideos();
       });
   }
   return running;
@@ -282,7 +286,7 @@ export async function libraryStatus(): Promise<PhotoLibraryStatus> {
   return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: running !== null, done: progress.done, total: progress.total, lastScanAt: lastScanAt?.toISOString() ?? null };
 }
 
-const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
+const toItem = async (row: typeof photos.$inferSelect): Promise<PhotoItem> => ({
   id: row.id,
   path: row.path,
   name: path.posix.basename(row.path),
@@ -298,6 +302,7 @@ const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
   exposure: row.exposure,
   sizeBytes: row.sizeBytes,
   hasThumb: row.hasThumb,
+  hasLightVideo: row.isVideo && (await hasLightVideo(row)),
 });
 
 /** Newest first, a page at a time: `before` is the takenAt of the last one shown. */
@@ -312,7 +317,7 @@ export async function listPhotos(input: { before?: string | null; limit?: number
     input.album ? inArray(photos.id, db.select({ id: photoAlbumItems.photoId }).from(photoAlbumItems).where(eq(photoAlbumItems.albumId, input.album))) : undefined,
   ].filter(Boolean);
   const rows = await db.select().from(photos).where(and(...where)).orderBy(desc(photos.takenAt), desc(photos.id)).limit(limit);
-  return rows.map(toItem);
+  return Promise.all(rows.map(toItem));
 }
 
 /** Every photo with a place, for the map: id and position only, newest first. */

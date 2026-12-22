@@ -40,3 +40,12 @@ export function fileStream(filePath: string, range?: { start: number; end: numbe
     cancel: close,
   });
 }
+
+/** A Range header against a file's size: null when there is none to follow, so the whole file goes. */
+export function byteRange(header: string | null, size: number) {
+  const match = header?.match(/^bytes=(\d*)-(\d*)$/);
+  if (!match || (match[1] === "" && match[2] === "")) return null;
+  const start = match[1] === "" ? Math.max(0, size - Number(match[2])) : Number(match[1]);
+  const end = match[1] === "" || match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1);
+  return start <= end && start < size ? { start, end } : "unsatisfiable";
+}

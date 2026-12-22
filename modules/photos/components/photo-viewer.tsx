@@ -3,7 +3,7 @@
 import { ChevronLeft, ChevronRight, Download, Heart, Images, Trash2 } from "@/components/icons/platform-icons";
 import type { PhotoItem } from "@/lib/shared/contracts/photos";
 import { cn } from "@/lib/utils";
-import { originalUrl, previewUrl, faceUrl, useAlbums, useCreateAlbum, useEditAlbum, usePeopleIn, usePhotoAlbums, useToggleFavorite, useTrashPhoto } from "@/modules/photos/hooks/usePhotos";
+import { lightVideoUrl, originalUrl, previewUrl, faceUrl, useAlbums, useCreateAlbum, useEditAlbum, usePeopleIn, usePhotoAlbums, useToggleFavorite, useTrashPhoto } from "@/modules/photos/hooks/usePhotos";
 import { useEffect, useState } from "react";
 import { bytes, dayLabel, timeLabel } from "@/modules/photos/components/photos-model";
 import { AlbumNameDialog, ConfirmButton } from "@/modules/photos/components/photos-controls";
@@ -77,6 +77,21 @@ function PeopleIn({ photo, onPerson }: { photo: PhotoItem; onPerson: (personId: 
   );
 }
 
+/** The 720p copy when there is one. Chosen once: a copy ready meanwhile must not cut the video being watched. */
+function Video({ photo }: { photo: PhotoItem }) {
+  const [light, setLight] = useState(photo.hasLightVideo);
+  return (
+    <video
+      src={light ? lightVideoUrl(photo) : originalUrl(photo)}
+      controls
+      autoPlay
+      // A dropped connection is no reason to ask for the heavier original.
+      onError={(event) => event.currentTarget.error?.code !== MediaError.MEDIA_ERR_NETWORK && setLight(false)}
+      className="size-full object-contain"
+    />
+  );
+}
+
 export function Viewer({ photos, index, albumId, onIndex, onClose, onPerson }: { photos: PhotoItem[]; index: number; albumId: string | null; onIndex: (i: number) => void; onClose: () => void; onPerson: (personId: string) => void }) {
   const photo = photos[index]!;
   const favorite = useToggleFavorite();
@@ -101,7 +116,7 @@ export function Viewer({ photos, index, albumId, onIndex, onClose, onPerson }: {
     <div role="dialog" aria-label={photo.name} className="absolute inset-0 z-20 flex gap-3.5 bg-bg p-3.5">
       <div className="relative min-w-0 flex-1 overflow-hidden rounded-[20px] bg-[#0B0B0E]">
         {photo.isVideo ? (
-          <video key={photo.id} src={originalUrl(photo)} controls autoPlay className="size-full object-contain" />
+          <Video key={photo.id} photo={photo} />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element -- the server's preview, sized for the screen.
           <img key={photo.id} src={previewUrl(photo)} alt={photo.name} className="size-full object-contain" />

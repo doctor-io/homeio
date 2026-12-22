@@ -1,6 +1,7 @@
 import "server-only";
 
 import { execFile } from "node:child_process";
+import { constants, setPriority } from "node:os";
 import { promisify } from "node:util";
 import { logServerAction } from "@/lib/server/logging/logger";
 
@@ -71,7 +72,7 @@ export const ALLOWED_BINARIES = {
   "qemu-img": "creating, converting and growing virtual machine disks",
   xz: "unpacking the Home Assistant OS disk image",
   ffprobe: "reading a video's date, size and place for Photos",
-  ffmpeg: "taking one frame of a video as its Photos thumbnail",
+  ffmpeg: "a video's thumbnail and 720p copy for Photos",
   bash: "restore and factory-reset scripts, which are shell by nature",
   sh: "vendor install scripts",
 } as const;
@@ -121,6 +122,8 @@ export type RunOptions = {
    * connector token pasted into an argument does not end up in the journal.
    */
   loggableArgs?: readonly string[];
+  /** Gives way to everything else on the machine: for long work nobody is waiting for. */
+  lowPriority?: boolean;
   /** Written to stdin, then closed. Never logged: it is how secrets reach `smbpasswd -s`. */
   input?: string;
 };
@@ -226,6 +229,13 @@ export async function run(
       maxBuffer: options.maxBuffer ?? 1024 * 1024,
       env: options.env,
     });
+    if (options.lowPriority && pending.child?.pid) {
+      try {
+        setPriority(pending.child.pid, constants.priority.PRIORITY_LOW);
+      } catch {
+        // Already finished, or not allowed: it runs at the usual priority.
+      }
+    }
     if (options.input !== undefined) pending.child?.stdin?.end(options.input);
     const result = await pending;
 

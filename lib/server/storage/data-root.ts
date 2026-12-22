@@ -61,6 +61,11 @@ export function resolveStoreStacksRoot() {
   return path.join(resolvedDataRoot, "Apps");
 }
 
+/** The 720p copies of Photos' videos. Made again from the originals, so backups leave them out. */
+export function resolveLightVideosDir() {
+  return path.join(resolveStoreStacksRoot(), ".photos", "videos");
+}
+
 export function resolveStoreAppDataRoot() {
   const configured = resolveConfiguredPath(serverEnv.STORE_APP_DATA_ROOT);
   if (!resolvedDataRoot) {
