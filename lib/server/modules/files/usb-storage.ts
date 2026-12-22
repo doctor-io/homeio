@@ -6,6 +6,7 @@ import { serverEnv } from "@/lib/server/env";
 import type { UsbDrive, UsbPartition } from "@/lib/shared/contracts/usb";
 import { emitUsbEvent } from "./usb-emitter";
 import * as storage from "@/lib/server/platform/storage";
+import { resumeShares, unmountPartition } from "@/lib/server/modules/system/disk-service";
 
 
 const USB_MOUNT_ROOT = path.join(serverEnv.FILES_ROOT, "Removable");
@@ -62,12 +63,12 @@ function pathInFiles(mountpoint: string | null): string | null {
   return relative.split(path.sep)[0] === ".." ? null : relative;
 }
 
-/** A shared drive is also mounted under Shared, and lsblk names the newest mount: the drive's own folder comes first. */
+/** A shared drive is also mounted in .Shared, and lsblk names the newest mount: the drive's own folder comes first. */
 function primaryMountpoint(part: LsblkPartition): string | null {
   const all = [part.mountpoint, ...(part.mountpoints ?? [])].filter((mount): mount is string => Boolean(mount));
   const own = all.find((mount) => {
     const relative = pathInFiles(mount);
-    return relative !== null && relative.split(path.sep)[0] !== "Shared";
+    return relative !== null && !/^\.?Shared$/.test(relative.split(path.sep)[0]!);
   });
   return own ?? all[0] ?? null;
 }
@@ -161,6 +162,7 @@ export async function mountUsbDrive(driveId: string): Promise<UsbDrive> {
 
   const fstype = partition.fstype && partition.fstype !== "auto" ? partition.fstype : "auto";
   await storage.mount(`/dev/${partition.name}`, mountPath, { fsType: fstype });
+  resumeShares();
 
   const updated = await detectUsbDrives();
   const updatedDrive = updated.find((d) => d.id === driveId);
@@ -169,30 +171,25 @@ export async function mountUsbDrive(driveId: string): Promise<UsbDrive> {
   return result;
 }
 
+/** Every partition of the drive; throws, with the reason, when one is still in use. */
+async function releaseDrive(drive: UsbDrive) {
+  for (const partition of drive.partitions) {
+    if (partition.mountpoint) await unmountPartition(`/dev/${partition.name}`);
+  }
+}
+
 export async function unmountUsbDrive(driveId: string): Promise<void> {
-  const drives = await detectUsbDrives();
-  const drive = drives.find((d) => d.id === driveId);
+  const drive = (await detectUsbDrives()).find((d) => d.id === driveId);
   if (!drive) throw new Error("Drive not found");
-
-  // Use our own mount path or the detected mountpoint
-  const mountpoint = drive.mountpoint ?? mountpointForDrive(drive, drives);
-  await storage.unmount(mountpoint).catch(async () => {
-    // Try the partition mountpoint as fallback
-    const partition = drive.partitions.find((p) => p.mountpoint);
-    if (partition?.mountpoint) {
-      await storage.unmount(partition.mountpoint);
-    }
-  });
-
+  await releaseDrive(drive);
   emitUsbEvent({ type: "usb.unmounted", driveId });
 }
 
 export async function ejectUsbDrive(driveId: string): Promise<void> {
-  await unmountUsbDrive(driveId).catch(() => undefined);
-
-  const drives = await detectUsbDrives();
-  const drive = drives.find((d) => d.id === driveId);
+  const drive = (await detectUsbDrives()).find((d) => d.id === driveId);
   if (!drive) return;
+  await releaseDrive(drive);
+  emitUsbEvent({ type: "usb.unmounted", driveId });
 
   try {
     await storage.powerOff(drive.device);

@@ -3,12 +3,20 @@
 import type { UsbDrive } from "@/lib/shared/contracts/usb";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 async function fetchUsbDrives(): Promise<UsbDrive[]> {
   const res = await fetch("/api/v1/files/usb");
   if (!res.ok) return [];
   const data = await res.json() as { drives: UsbDrive[] };
   return data.drives;
+}
+
+async function driveAction(driveId: string, action: "mount" | "unmount" | "eject") {
+  const res = await fetch(`/api/v1/files/usb/${driveId}/${action}`, { method: "POST" });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  throw new Error(body.error ?? `The drive didn’t ${action}.`);
 }
 
 export function useUsbDrives() {
@@ -25,26 +33,26 @@ export function useUsbDrives() {
 
   const mountMutation = useMutation({
     mutationFn: async (driveId: string) => {
-      const res = await fetch(`/api/v1/files/usb/${driveId}/mount`, { method: "POST" });
-      if (!res.ok) throw new Error("Mount failed");
+      await driveAction(driveId, "mount");
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.usbDrives }),
+    onError: (error) => toast.error(error.message),
   });
 
   const unmountMutation = useMutation({
     mutationFn: async (driveId: string) => {
-      const res = await fetch(`/api/v1/files/usb/${driveId}/unmount`, { method: "POST" });
-      if (!res.ok) throw new Error("Unmount failed");
+      await driveAction(driveId, "unmount");
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.usbDrives }),
+    onError: (error) => toast.error(error.message),
   });
 
   const ejectMutation = useMutation({
     mutationFn: async (driveId: string) => {
-      const res = await fetch(`/api/v1/files/usb/${driveId}/eject`, { method: "POST" });
-      if (!res.ok) throw new Error("Eject failed");
+      await driveAction(driveId, "eject");
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.usbDrives }),
+    onError: (error) => toast.error(error.message),
   });
 
   return {

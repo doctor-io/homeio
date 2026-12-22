@@ -1,6 +1,7 @@
 import "server-only";
 
-import { mkdir, readFile, readdir } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import * as storage from "@/lib/server/platform/storage";
@@ -11,6 +12,7 @@ import type {
   DiskMediaType,
   DiskPartition,
 } from "@/lib/shared/contracts/disks";
+import { pauseLocalFolderShares, restoreLocalFolderShares } from "@/lib/server/modules/files/local-sharing";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 import { isCommandMissing, ProcessError } from "@/lib/server/platform/process";
@@ -387,6 +389,7 @@ export async function mountPartition(
   const target = resolveMountTarget(mountPoint);
   await mkdir(target, { recursive: true });
   await changeDisks(() => storage.mount(device, target));
+  resumeShares();
 
   await setFstabEntry(device, target, addToFstab);
 }
@@ -469,6 +472,59 @@ export async function repairStartupMounts() {
 
 // ─── unmount ──────────────────────────────────────────────────────────────────
 
+/** Puts back the network shares of a drive that was just mounted. In the background: Samba can take 20 s to answer. */
+export function resumeShares() {
+  void restoreLocalFolderShares().catch((error) => console.error("[disks] Shares not restored:", error));
+}
+
+/** Everywhere a partition is mounted, oldest first: its own folder, then the network shares made of it. */
+async function mountsOf(device: string): Promise<string[]> {
+  const mounts = await readFile("/proc/mounts", "utf8").catch(() => "");
+  return mounts
+    .split("\n")
+    .map((line) => line.split(" "))
+    .filter(([source, mountPoint]) => source === device && mountPoint)
+    .map(([, mountPoint]) => mountPoint!.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))));
+}
+
+/**
+ * Whether something still has the partition mounted. A running app has its own
+ * mount of the drive, in its container: `umount` succeeds here and the app goes
+ * on writing. Linux refuses an exclusive open for as long as anyone does.
+ */
+async function isStillHeld(device: string): Promise<boolean> {
+  try {
+    await (await open(device, constants.O_RDONLY | constants.O_EXCL)).close();
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EBUSY";
+  }
+}
+
+const DRIVE_IN_USE = "This drive is still in use. Stop the apps and close the files that use it, then try again.";
+
+/** Unmounts a partition everywhere, or leaves it as it was and says why: "unmounted" must mean it can be unplugged. */
+async function releasePartition(device: string): Promise<void> {
+  const mounts = await mountsOf(device);
+  const critical = mounts.find((mountPoint) => SYSTEM_CRITICAL_MOUNTPOINTS.has(mountPoint));
+  if (critical) throw new DiskRequestError(`Cannot unmount critical system directory: ${critical}`);
+  const own = mounts[0];
+  if (!own) return storage.unmount(device); // umount says it better: "not mounted"
+
+  try {
+    await pauseLocalFolderShares(mounts);
+    for (const mountPoint of (await mountsOf(device)).reverse()) await storage.unmount(mountPoint);
+    if (await isStillHeld(device)) throw new DiskRequestError(DRIVE_IN_USE);
+  } catch (error) {
+    if (!(await mountsOf(device)).includes(own)) {
+      await storage.mount(device, own).catch((failure) => console.error("[disks] Could not mount the drive back:", failure));
+    }
+    resumeShares();
+    if (error instanceof ProcessError && /busy/i.test(error.stderr)) throw new DiskRequestError(DRIVE_IN_USE);
+    throw error;
+  }
+}
+
 export async function unmountPartition(device: string): Promise<void> {
   if (SYSTEM_CRITICAL_MOUNTPOINTS.has(device)) {
     throw new DiskRequestError(`Cannot unmount critical system directory: ${device}`);
@@ -476,7 +532,7 @@ export async function unmountPartition(device: string): Promise<void> {
   if (!VALID_PARTITION_RE.test(device) && !VALID_MOUNTPOINT_RE.test(device)) {
     throw new DiskRequestError("Invalid device or mount path");
   }
-  await changeDisks(() => storage.unmount(device));
+  await changeDisks(() => (device.startsWith("/dev/") ? releasePartition(device) : storage.unmount(device)));
 }
 
 // ─── create partition ─────────────────────────────────────────────────────────

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
-const { execFileMock, readFileMock, readdirMock } = vi.hoisted(() => ({
+const { execFileMock, readFileMock, readdirMock, openMock, shares } = vi.hoisted(() => ({
+  openMock: vi.fn(),
+  shares: { pause: vi.fn(async () => undefined), restore: vi.fn(async () => undefined) },
   execFileMock: vi.fn(),
   readFileMock: vi.fn(),
   readdirMock: vi.fn(),
@@ -10,11 +12,13 @@ vi.mock("node:child_process", () => ({
   execFile: execFileMock,
 }));
 
+vi.mock("@/lib/server/modules/files/local-sharing", () => ({ pauseLocalFolderShares: shares.pause, restoreLocalFolderShares: shares.restore }));
 vi.mock("@/lib/server/storage/write-file-atomic", () => ({ writeFileAtomic: vi.fn() }));
 
 vi.mock("node:fs/promises", () => ({
   readFile: readFileMock,
   readdir: readdirMock,
+  open: openMock,
   writeFile: vi.fn(),
   mkdir: vi.fn(),
   stat: vi.fn(),
@@ -289,6 +293,56 @@ describe("disk-service safety validations", () => {
     it("rejects unmounting root or system directories", async () => {
       await expect(unmountPartition("/")).rejects.toThrow("Cannot unmount critical system directory: /");
       await expect(unmountPartition("/boot")).rejects.toThrow("Cannot unmount critical system directory: /boot");
+    });
+
+    describe("a drive with a network share", () => {
+      let mounts: string[] = [];
+      let busy = "";
+      const ran = (command: string) => execFileMock.mock.calls.filter(([name]) => name === command).map(([, args]) => (args as string[]).at(-1));
+
+      beforeEach(() => {
+        mounts = ["/dev/sda2 /", "/dev/sdb1 /DATA/My\\040Media", "/dev/sdc1 /DATA/other", "/dev/sdb1 /mnt/copy"];
+        busy = "";
+        readFileMock.mockImplementation(async (file: string) => (file === "/proc/mounts" ? mounts.map((line) => `${line} exfat rw 0 0`).join("\n") : ""));
+        openMock.mockReset().mockResolvedValue({ close: async () => undefined });
+        shares.pause.mockReset().mockResolvedValue(undefined);
+        shares.restore.mockClear();
+        execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+          const done = rest.at(-1) as (...a: unknown[]) => void;
+          const target = args.at(-1)!;
+          if (command === "umount" && target === busy) return done(Object.assign(new Error("failed"), { code: 32, stderr: `umount: ${target}: target is busy.` }));
+          if (command === "umount") mounts = mounts.filter((line) => line.split(" ")[1]!.replace("\\040", " ") !== target);
+          done(null, { stdout: "", stderr: "" });
+        });
+      });
+
+      it("takes its shares down, then every mount of it, and nothing else", async () => {
+        await unmountPartition("/dev/sdb1");
+        expect(shares.pause).toHaveBeenCalledWith(["/DATA/My Media", "/mnt/copy"]);
+        expect(ran("umount")).toEqual(["/mnt/copy", "/DATA/My Media"]);
+        expect(shares.restore).not.toHaveBeenCalled();
+      });
+
+      it("says it is in use, and puts the shares back, when a file is open", async () => {
+        busy = "/DATA/My Media";
+        await expect(unmountPartition("/dev/sdb1")).rejects.toThrow("still in use");
+        expect(shares.restore).toHaveBeenCalled();
+        expect(ran("mount")).toEqual([]);
+      });
+
+      it("mounts it back when an app still has it in its container", async () => {
+        openMock.mockRejectedValue(Object.assign(new Error("busy"), { code: "EBUSY" }));
+        await expect(unmountPartition("/dev/sdb1")).rejects.toThrow("still in use");
+        expect(ran("mount")).toEqual(["/DATA/My Media"]);
+        expect(shares.restore).toHaveBeenCalled();
+      });
+
+      it("touches nothing on the disk the system runs from", async () => {
+        mounts.push("/dev/sda2 /DATA/Shared/Docs");
+        await expect(unmountPartition("/dev/sda2")).rejects.toThrow("critical system directory");
+        expect(shares.pause).not.toHaveBeenCalled();
+        expect(ran("umount")).toEqual([]);
+      });
     });
   });
 });
