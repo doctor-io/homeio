@@ -141,6 +141,9 @@ describe("backup-service", () => {
     });
     const backupRoot = resolveManagedBackupRoot();
     await expect(runSystemBackupNow()).rejects.toThrow();
+    // Cut off instead of failed, it must be where the next start clears it.
+    const [, args] = execFileMock.mock.calls.find(([command]) => command === "tar")!;
+    expect(path.relative(backupRoot, args[args.indexOf("-czf") + 1])).toMatch(/^\.tmp-/);
     const left = (await import("node:fs/promises")).readdir(backupRoot);
     expect((await left).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
   });
