@@ -4,7 +4,8 @@ import type { AccountOverview, SignedInDevice, TwoFactorStatus } from "@/lib/sha
 import type { RemoteAccessAccount } from "@/lib/shared/contracts/remote-access";
 import { cn } from "@/lib/utils";
 import { PasswordDialog } from "@/modules/settings/components/sections/password-dialog";
-import { ACCOUNT_PAGE, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { ACCOUNT_PAGE } from "@/modules/settings/components/sections/remote-access-dialog";
+import { useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { TwoFactorDialog } from "@/modules/settings/components/sections/two-factor-dialog";
 import {
   Card,

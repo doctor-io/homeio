@@ -5,32 +5,15 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Switch } from "@/components/ui/switch";
 import type { McpKey, McpKeyCreated, McpOverview, McpScope } from "@/lib/shared/contracts/mcp";
 import { cn } from "@/lib/utils";
-import { throwIfElevationRequired } from "@/modules/auth/elevation/elevation-error";
 import { useElevation } from "@/modules/auth/elevation/elevation-provider";
 import { FIELD, Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { MCP_QUERY_KEY, TINTS, readJson, useMcpOverview } from "@/modules/settings/hooks/useMcpOverview";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 // "AI assistants" from the Settings boards: connect one (name, read only or read and act),
 // copy its key once with the config for the assistant, then manage access
 // and see what they looked at.
-
-export const MCP_QUERY_KEY = ["settings", "mcp"] as const;
-
-async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const payload = await throwIfElevationRequired(response);
-    throw new Error(payload.error ?? `Request failed (${response.status})`);
-  }
-  return ((await response.json()) as { data: T }).data;
-}
-
-export function useMcpOverview() {
-  return useQuery({
-    queryKey: MCP_QUERY_KEY,
-    queryFn: async () => readJson<McpOverview>(await fetch("/api/v1/mcp", { cache: "no-store" })),
-  });
-}
 
 type Assistant = "desktop" | "code" | "other";
 
@@ -93,7 +76,6 @@ export function manageSubtitle(keys: McpKey[]) {
   return `${keys.length} ${keys.length === 1 ? "assistant" : "assistants"}. ${names} can also act, after asking you each time.`;
 }
 
-export const TINTS = ["#D97757", "#1A66E0", "#16A34A", "#8B5CF6", "#E08A00"];
 
 function Header({ title, sub }: { title: string; sub: string }) {
   return (

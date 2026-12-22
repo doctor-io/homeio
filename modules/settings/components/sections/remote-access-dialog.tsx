@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Copy, ExternalLink } from "@/components/icons/platform-icons";
@@ -9,19 +9,10 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
+import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
 
-export const REMOTE_ACCESS_KEY = ["network", "remote-access"] as const;
 const URL = "/api/v1/settings/remote-access";
-
-/** Polls while the address is not answering yet. */
-export function useRemoteAccess(watch = false) {
-  return useQuery({
-    queryKey: REMOTE_ACCESS_KEY,
-    queryFn: () => apiJson<RemoteAccessStatus>(URL),
-    refetchInterval: (query) => (watch && query.state.data?.enabled && !query.state.data.connected ? 3000 : false),
-  });
-}
 
 export const DANGER_BUTTON = "h-11 shrink-0 rounded-full bg-danger-soft px-5 text-[15px] font-extrabold whitespace-nowrap text-danger-ink disabled:opacity-50";
 export const LIST = "m-0 flex list-none flex-col overflow-hidden rounded-[18px] border border-line p-0";

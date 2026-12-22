@@ -7,9 +7,6 @@ import {
   type RecentCommandAction,
 } from "@/lib/desktop/recent-actions";
 import { appOpenUrl, type AppActionTarget } from "@/modules/apps/components/app-grid-presenters";
-import { AppStore } from "@/modules/apps/components/app-store";
-import { AppWindow } from "@/modules/apps/components/app-window/app-window";
-import { AppLogsTab } from "@/modules/apps/components/app-window/app-logs-tab";
 import type { AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { EmptyDesktop } from "@/modules/apps/components/empty-desktop";
 import { DesktopApps } from "@/modules/shell/components/desktop-apps";
@@ -17,23 +14,16 @@ import { DesktopLinkDialog } from "@/modules/shell/components/desktop-link";
 import { HomeEditBar } from "@/modules/shell/components/home-edit-bar";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
-import { FileManager } from "@/modules/files/components/file-manager";
 import { SETTINGS_SECTIONS } from "@/modules/settings/components/settings-model";
 import {
   DESKTOP_WINDOWS,
   DESKTOP_WINDOWS_BY_ID,
   type DesktopWindowId,
 } from "@/modules/shell/app-catalog";
-import { SettingsPanel } from "@/modules/settings/components/settings";
 import { useDesktopAppearance } from "@/modules/shell/hooks/useDesktopAppearance";
 import { useRebootRecovery } from "@/modules/shell/hooks/useRebootRecovery";
 import { useServerConnection } from "@/modules/shell/hooks/useServerConnection";
-import { Monitor } from "@/modules/system/components/monitor";
-import { PhotosApp } from "@/modules/photos/components/photos-app";
-import { MachinesApp } from "@/modules/machines/components/machines-app";
-import { MachineConsole } from "@/modules/machines/components/machine-console";
 import type { Machine } from "@/lib/shared/contracts/machines";
-import { DiskManager } from "@/modules/system/components/disk-manager";
 import { NotificationsPanel } from "@/modules/system/components/notifications-panel";
 import { CalendarWeatherPanel } from "@/modules/system/components/calendar-weather-panel";
 import { DesktopWidgets } from "@/modules/system/components/desktop-widgets";
@@ -69,11 +59,25 @@ import { Launcher } from "./launcher";
 import { SignInScreen } from "./sign-in-screen";
 import { RebootOverlay } from "./reboot-overlay";
 import { SessionLoadingScreen } from "./session-loading-screen";
-import { Terminal, type TerminalAttachRequest } from "./terminal";
+import type { TerminalAttachRequest } from "./terminal";
 import { UpdateRecoveryScreen } from "./update-recovery-screen";
 import { Taskbar, type TaskbarPanel } from "./taskbar";
 import { AiApprovalDialog } from "./ai-approval-dialog";
 import { Window } from "./window";
+import { onDemand } from "./window-on-demand";
+
+// Loaded when their window opens: together they were most of what a first visit downloaded.
+const AppStore = onDemand(() => import("@/modules/apps/components/app-store").then((m) => m.AppStore));
+const AppWindow = onDemand(() => import("@/modules/apps/components/app-window/app-window").then((m) => m.AppWindow));
+const AppLogsTab = onDemand(() => import("@/modules/apps/components/app-window/app-logs-tab").then((m) => m.AppLogsTab));
+const FileManager = onDemand(() => import("@/modules/files/components/file-manager").then((m) => m.FileManager));
+const SettingsPanel = onDemand(() => import("@/modules/settings/components/settings").then((m) => m.SettingsPanel));
+const Monitor = onDemand(() => import("@/modules/system/components/monitor").then((m) => m.Monitor));
+const PhotosApp = onDemand(() => import("@/modules/photos/components/photos-app").then((m) => m.PhotosApp));
+const MachinesApp = onDemand(() => import("@/modules/machines/components/machines-app").then((m) => m.MachinesApp));
+const MachineConsole = onDemand(() => import("@/modules/machines/components/machine-console").then((m) => m.MachineConsole));
+const DiskManager = onDemand(() => import("@/modules/system/components/disk-manager").then((m) => m.DiskManager));
+const Terminal = onDemand(() => import("./terminal").then((m) => m.Terminal));
 
 type DesktopWindowBody = {
   /** Extra condition beyond "is open" — app-settings needs a target first. */

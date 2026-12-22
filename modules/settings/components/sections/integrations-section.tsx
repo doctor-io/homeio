@@ -4,7 +4,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { queryKeys } from "@/lib/shared/query-keys";
 import { Card, CardGrid, Gallery, GalleryItem, Hero, type HeroChip } from "@/modules/settings/components/settings-parts";
 import { fetchGoogleOAuthConfig, GoogleDriveConfig } from "@/modules/settings/components/sections/integration-forms";
-import { AiAssistantsDialog, useMcpOverview } from "@/modules/settings/components/sections/ai-assistants-dialog";
+import { AiAssistantsDialog } from "@/modules/settings/components/sections/ai-assistants-dialog";
+import { useMcpOverview } from "@/modules/settings/hooks/useMcpOverview";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { EmailDialog, useEmail } from "@/modules/settings/components/sections/email-dialog";

@@ -22,7 +22,7 @@ import {
   useTailscaleStatus,
 } from "@/modules/system/hooks/useQuickStatus";
 import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
-import { useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useSystemUpdateStatus } from "@/modules/system/hooks/useSystemUpdateStatus";
 import { useEffect, useState } from "react";

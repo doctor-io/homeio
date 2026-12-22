@@ -5,7 +5,7 @@ import type { CloudflareTunnelAppExposure, CloudflareTunnelExposureSaveRequest }
 import { queryKeys } from "@/lib/shared/query-keys";
 import type { RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { useTailscaleStatus, useTunnelState } from "@/modules/system/hooks/useQuickStatus";
-import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 
 // Same key and unwrapped shape as Settings › Integrations, so both share one cache entry.

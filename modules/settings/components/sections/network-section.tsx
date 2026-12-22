@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { TailscaleDialog, TunnelDialog } from "@/modules/settings/components/sections/network-dialogs";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
-import { RemoteAccessDialog, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { RemoteAccessDialog } from "@/modules/settings/components/sections/remote-access-dialog";
+import { useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { VpnDialog, useVpn } from "@/modules/settings/components/sections/vpn-dialog";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useTunnelExposures } from "@/modules/apps/components/app-window/app-access";

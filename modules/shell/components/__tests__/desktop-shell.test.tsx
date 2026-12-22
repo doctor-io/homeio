@@ -411,20 +411,20 @@ describe("DesktopShell reboot handling", () => {
   // A minimized window's button reads "App Store, minimized".
   const taskbarButton = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}(, minimized)?$`) });
 
-  it("raises an open window from the taskbar instead of closing it", () => {
+  it("raises an open window from the taskbar instead of closing it", async () => {
     signedIn();
     renderDesktopShell();
 
     fireEvent.click(taskbarButton("App Store"));
     fireEvent.click(taskbarButton("Settings"));
 
-    expect(screen.getByText("AppStore")).toBeTruthy();
+    expect(await screen.findByText("AppStore")).toBeTruthy();
     expect(screen.getByTestId("window-Settings").dataset.focused).toBe("true");
     expect(taskbarButton("Settings").getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(taskbarButton("App Store"));
 
-    expect(screen.getByText("SettingsPanel")).toBeTruthy();
+    expect(await screen.findByText("SettingsPanel")).toBeTruthy();
     expect(screen.getByTestId("window-App Store").dataset.focused).toBe("true");
     expect(taskbarButton("App Store").getAttribute("aria-pressed")).toBe("true");
   });
@@ -441,7 +441,7 @@ describe("DesktopShell reboot handling", () => {
     expect(taskbarButton("App Store").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("minimizes the top window from the taskbar, then restores it", () => {
+  it("minimizes the top window from the taskbar, then restores it", async () => {
     signedIn();
     renderDesktopShell();
 
@@ -450,7 +450,7 @@ describe("DesktopShell reboot handling", () => {
     expect(screen.queryByText("AppStore")).toBeNull();
 
     fireEvent.click(taskbarButton("App Store"));
-    expect(screen.getByText("AppStore")).toBeTruthy();
+    expect(await screen.findByText("AppStore")).toBeTruthy();
     expect(taskbarButton("App Store").getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -492,7 +492,7 @@ describe("DesktopShell reboot handling", () => {
     expect(screen.queryByTestId("launcher")).toBeNull();
   });
 
-  it("remembers windows opened from the taskbar for the launcher", () => {
+  it("remembers windows opened from the taskbar for the launcher", async () => {
     signedIn();
     renderDesktopShell();
 
@@ -504,7 +504,7 @@ describe("DesktopShell reboot handling", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Launch Monitor" }));
-    expect(screen.getByText("Monitor")).toBeTruthy();
+    expect(await screen.findByText("Monitor")).toBeTruthy();
   });
 
   it("shows the unread count on the notifications button", () => {

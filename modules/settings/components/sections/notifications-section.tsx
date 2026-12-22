@@ -20,7 +20,8 @@ import type { DesktopPreferencesApi } from "@/modules/settings/components/settin
 import { useState } from "react";
 import { EmailDialog, useEmail, useSaveEmail } from "@/modules/settings/components/sections/email-dialog";
 import { QuietHoursDialog, describeQuiet, useQuietHours } from "@/modules/settings/components/sections/quiet-hours-dialog";
-import { ACCOUNT_PAGE, useRemoteAccess } from "@/modules/settings/components/sections/remote-access-dialog";
+import { ACCOUNT_PAGE } from "@/modules/settings/components/sections/remote-access-dialog";
+import { useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 import { errorText } from "@/modules/settings/components/settings-parts";
 import { useMutation, useQuery } from "@tanstack/react-query";

@@ -8,7 +8,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
-import { TINTS, useMcpOverview } from "@/modules/settings/components/sections/ai-assistants-dialog";
+import { TINTS, useMcpOverview } from "@/modules/settings/hooks/useMcpOverview";
 import type { McpApproval } from "@/lib/shared/contracts/mcp";
 import { useDecideMcpApproval, useMcpApprovals } from "@/modules/system/hooks/useMcpApprovals";
 import { useEffect, useState } from "react";
