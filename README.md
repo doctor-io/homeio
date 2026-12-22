@@ -248,6 +248,10 @@ Homeio is open source and built for the homelab and self-hosting community. If y
 
 <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="Listed on Open Source Alternatives" /></a>
 
+## Acknowledgements
+
+Thanks to the [LINUX DO](https://linux.do) community for sharing and feedback.
+
 ## License
 
 Homeio is free and open source software, licensed under the [GNU Affero General Public License v3.0](./LICENSE) (AGPL-3.0).
