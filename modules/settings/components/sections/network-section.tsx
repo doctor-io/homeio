@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TailscaleDialog, TunnelDialog } from "@/modules/settings/components/sections/network-dialogs";
 import { FixedAddressDialog, useAddress } from "@/modules/settings/components/sections/fixed-address-dialog";
 import { RemoteAccessDialog } from "@/modules/settings/components/sections/remote-access-dialog";
+import { isRemoteAccessPaused } from "@/lib/shared/contracts/remote-access";
 import { useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { VpnDialog, useVpn } from "@/modules/settings/components/sections/vpn-dialog";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -128,8 +129,8 @@ export function NetworkSection({
                 icon="language"
                 title="Remote access"
                 sub={remote?.domain ?? "Your own address at homeio.me"}
-                chip={!remote?.enabled ? "Beta" : remote.connected ? "Connected" : "Not connected"}
-                tone={!remote?.enabled ? "info" : remote.connected ? "ok" : "bad"}
+                chip={!remote?.enabled ? "Beta" : isRemoteAccessPaused(remote) ? "Paused" : remote.connected ? "Connected" : "Not connected"}
+                tone={!remote?.enabled ? "info" : isRemoteAccessPaused(remote) ? "warn" : remote.connected ? "ok" : "bad"}
                 action={{ label: remote?.enabled ? "Manage" : "Turn on", onClick: () => setRemoteOpen(true) }}
               />
             )}

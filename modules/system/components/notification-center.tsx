@@ -22,6 +22,7 @@ import {
   useTailscaleStatus,
 } from "@/modules/system/hooks/useQuickStatus";
 import { useDoNotDisturb } from "@/modules/system/hooks/useNotifications";
+import { ACCOUNT_PAGE, REMOTE_ACCESS_NOTICES, isRemoteAccessPaused } from "@/lib/shared/contracts/remote-access";
 import { useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useSystemUpdateStatus } from "@/modules/system/hooks/useSystemUpdateStatus";
@@ -68,8 +69,15 @@ const TITLE_ICONS: [RegExp, HomeioIconName][] = [
   [/sign-in|security|firewall/i, "firewall"],
   [/update/i, "update"],
   [/^app/i, "apps"],
+  [/^(your trial|your address|remote access)/i, "language"],
 ];
 const iconFor = (title: string) => TITLE_ICONS.find(([pattern]) => pattern.test(title))?.[1] ?? "system";
+
+/** Plan notices open the account page. Board CTrialEndX 1-4. */
+function planAction(title: string) {
+  if (title.startsWith(REMOTE_ACCESS_NOTICES.release)) return "Keep my address";
+  return title.startsWith(REMOTE_ACCESS_NOTICES.trialEnds) || title === REMOTE_ACCESS_NOTICES.paused ? "Choose a plan" : null;
+}
 
 function useTiles(): Tile[] {
   const { data: remote } = useRemoteAccess();
@@ -84,9 +92,9 @@ function useTiles(): Tile[] {
   const tiles: Tile[] = [
     {
       label: "Remote access",
-      detail: !remote?.enabled ? "Off" : remote.connected ? (remote.domain ?? "Connected") : "Not connected",
+      detail: !remote?.enabled ? "Off" : isRemoteAccessPaused(remote) ? "Paused" : remote.connected ? (remote.domain ?? "Connected") : "Not connected",
       icon: "language",
-      on: Boolean(remote?.enabled && remote.connected),
+      on: Boolean(remote?.enabled && remote.connected && !isRemoteAccessPaused(remote)),
       section: "network",
     },
     {
@@ -292,15 +300,25 @@ export function NotificationCenter({ className, feed, onOpenSettings, onLock, on
           notifications.map((item) => (
             <article
               key={item.id}
-              className="flex gap-3 rounded-[22px] bg-surface p-3.5 shadow-[var(--shadow-hairline)]"
+              className="flex items-start gap-3 rounded-[22px] bg-surface p-3.5 shadow-[var(--shadow-hairline)]"
             >
               {logoFor(item.message) ? <AppTile src={logoFor(item.message)} size={42} /> : <HomeioIcon name={iconFor(item.title)} size={42} />}
               <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
                 <div className="flex justify-between gap-2">
-                  <span className="truncate text-[15px] font-extrabold">{item.title}</span>
+                  <span className="min-w-0 text-[15px] font-extrabold break-words">{item.title}</span>
                   <span className="shrink-0 text-xs font-semibold text-fg-3">{item.time}</span>
                 </div>
                 <span className="text-sm font-medium text-fg-2">{item.message}</span>
+                {planAction(item.title) ? (
+                  <a
+                    className="mt-2 inline-flex h-[34px] items-center self-start rounded-full bg-accent-fill px-4 text-[13px] font-bold text-white hover:brightness-110"
+                    href={ACCOUNT_PAGE}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {planAction(item.title)}
+                  </a>
+                ) : null}
               </div>
             </article>
           ))

@@ -68,6 +68,10 @@ export async function register() {
     const { startCertificateRenewal } = await import("@/lib/server/modules/network/domains");
     startCertificateRenewal();
 
+    // The homeio.me plan: tells the owner before and after it ends.
+    const { startRemoteAccessChecks } = await import("@/lib/server/modules/remote-access/notices");
+    startRemoteAccessChecks();
+
     // VPN: rebuilt if this version writes another config, names refreshed otherwise.
     const { ensureVpn } = await import("@/lib/server/modules/vpn/service");
     void ensureVpn();

@@ -21,6 +21,8 @@ export type RemoteAccessStatus = {
   apps: RemoteAccessApp[];
   /** The homeio.me account this server is signed in to, null when it is not. */
   account: RemoteAccessAccount | null;
+  /** The address the relay took back after the plan ended, until a new one is chosen. */
+  released: { name: string; domain: string; at: number; apps: string[] } | null;
   /** "1.99 € a month or 19 € a year", from the relay (Stripe), so a price change needs no release. */
   price: string;
 };
@@ -37,7 +39,22 @@ export type RemoteAccessAccount = {
   accessUntil: number;
   /** After access ends the name stays reserved until then. */
   nameKeptUntil: number;
+  /** The addresses the account still holds. */
+  names?: { name: string }[];
 };
+
+/** How the plan notices start. The desktop knows them by title, to add their button. */
+export const REMOTE_ACCESS_NOTICES = {
+  trialEnds: "Your trial ends",
+  paused: "Remote access is paused",
+  release: "Your address is released",
+} as const;
+
+export const ACCOUNT_PAGE = "https://homeio.me/account";
+
+/** On, but the trial or the plan ended. */
+export const isRemoteAccessPaused = (remote?: Pick<RemoteAccessStatus, "enabled" | "account">) =>
+  Boolean(remote?.enabled && remote.account?.status === "expired");
 
 export type RemoteAccessNameCheck = {
   name: string;

@@ -36,7 +36,14 @@ const HTTP_PORT = 12480;
 const HTTPS_PORT = 12443;
 const NAME = /^[a-z0-9][a-z0-9-]{1,18}[a-z0-9]$/;
 
-type Stored = { name?: string; apps?: string[] };
+type Stored = {
+  name?: string;
+  apps?: string[];
+  /** Key of the last plan notice sent (notices.ts). */
+  notice?: string;
+  /** The address the relay took back; `apps` stays, for the next address. */
+  released?: { name: string; at: number };
+};
 type Relay = { addr: string; port: number; token: string };
 
 export class RemoteAccessError extends Error {
@@ -45,9 +52,9 @@ export class RemoteAccessError extends Error {
   }
 }
 
-export async function readRemoteAccess(): Promise<{ name: string | null; apps: string[] }> {
+export async function readRemoteAccess(): Promise<{ name: string | null; apps: string[]; notice?: string; released?: Stored["released"] }> {
   const stored = ((await readSetting("remoteAccessJson")) ?? {}) as Stored;
-  return { name: stored.name ?? null, apps: stored.apps ?? [] };
+  return { ...stored, name: stored.name ?? null, apps: stored.apps ?? [] };
 }
 
 const domainOf = (name: string) => `${name}.${ZONE}`;
@@ -278,8 +285,48 @@ async function readPrice(): Promise<string> {
   return priceCache.price;
 }
 
-export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
+let releaseCheckedAt = 0;
+
+/**
+ * The relay takes a name back 30 days after the plan ends, and somebody else may
+ * hold it by now. Only its "unknown token" for this server's own token counts.
+ */
+async function dropReleasedName(account: RemoteAccessAccount | null, connected: boolean) {
   const { name, apps } = await readRemoteAccess();
+  const sealed = await readSetting("remoteAccessTokenSecret");
+  const token = openSecret(sealed);
+  if (!name || !token) return false;
+  const suspect = account?.names ? !account.names.some((n) => n.name === name) : !connected;
+  if (!suspect || Date.now() - releaseCheckedAt < 60_000) return false;
+  releaseCheckedAt = Date.now();
+  const { status } = await relayCall("/relay/me", {}, token).catch(() => ({ status: 0 }));
+  // Turned off, or on again, while the relay was answering.
+  if (status !== 401 || (await readSetting("remoteAccessTokenSecret")) !== sealed) return false;
+  const at = account && account.nameKeptUntil < Date.now() ? account.nameKeptUntil : Date.now();
+  await writeSetting("remoteAccessJson", { apps, released: { name, at } });
+  await writeSetting("remoteAccessTokenSecret", null);
+  clearAppGateCache();
+  await Promise.all([FRPC.name, CADDY.name].map((container) => removeContainer(container).catch(() => undefined)));
+  logServerAction({ level: "info", layer: "service", action: "remote-access.released", status: "success", message: `The relay released ${domainOf(name)}` });
+  return true;
+}
+
+/** For the hourly check: the account as it is now, and the address if it is still ours. */
+export async function refreshRemoteAccess() {
+  if (!(await readRemoteAccess()).name) return { account: null, domain: null };
+  const account = await readAccount(true);
+  await dropReleasedName(account, false);
+  const { name } = await readRemoteAccess();
+  return { account, domain: name ? domainOf(name) : null };
+}
+
+export async function markNoticeSent(notice: string) {
+  const stored = await readRemoteAccess();
+  if (stored.name) await writeSetting("remoteAccessJson", { ...stored, notice });
+}
+
+export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
+  const { name, apps, released } = await readRemoteAccess();
   if (name && Date.now() - reportedAt > 3_600_000) void reportToRelay(); // picks up a new version after an update
   const stacks = (await listInstalledStacksFromDb().catch(() => [])).filter((s) => s.status === "installed" && s.webUiPort);
   const appList = name
@@ -292,19 +339,26 @@ export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
       }))
     : [];
   const [account, price] = await Promise.all([readAccount(), readPrice()]);
-  if (!name) return { enabled: false, name: null, domain: null, connected: false, error: null, apps: [], account, price };
+  if (!name) {
+    const appNames = stacks.filter((s) => apps.includes(s.appId)).map((s) => s.displayName || s.templateName || s.appId);
+    return {
+      enabled: false, name: null, domain: null, connected: false, error: null, apps: [], account, price,
+      released: released ? { ...released, domain: domainOf(released.name), apps: appNames } : null,
+    };
+  }
 
   const domain = domainOf(name);
   const [frpc, caddy] = await Promise.all([isRunning(FRPC.name), isRunning(CADDY.name)]);
   const connected = frpc && caddy && (await answersFromOutside(domain));
+  if (await dropReleasedName(account, connected)) return getRemoteAccessStatus();
   const error = connected
     ? null
     : account?.status === "expired"
-      ? "Your free trial has ended."
+      ? `Your ${account.plan ? "Premium plan" : "free trial"} has ended.`
       : !frpc || !caddy
         ? "The tunnel is stopped on this server."
         : "The relay does not answer.";
-  return { enabled: true, name, domain, connected, error, apps: appList, account, price };
+  return { enabled: true, name, domain, connected, error, apps: appList, account, released: null, price };
 }
 
 let reportedAt = 0;
@@ -325,7 +379,8 @@ async function reportToRelay() {
 }
 
 export async function enableRemoteAccess(name: string): Promise<RemoteAccessStatus> {
-  if ((await readRemoteAccess()).name) throw new RemoteAccessError("Remote access is already on.", 409);
+  const before = await readRemoteAccess();
+  if (before.name) throw new RemoteAccessError("Remote access is already on.", 409);
   if (!NAME.test(name) || name.includes("--")) throw new RemoteAccessError("3 to 20 lowercase letters, digits or single dashes.");
   const accountTok = await accountToken();
   if (!accountTok) throw new RemoteAccessError("Sign in to homeio.me first.", 401, "signin_required");
@@ -341,7 +396,8 @@ export async function enableRemoteAccess(name: string): Promise<RemoteAccessStat
 
   const token = String(body.token);
   await writeSetting("remoteAccessTokenSecret", sealSecret(token));
-  await writeSetting("remoteAccessJson", { name, apps: [] });
+  // After a released address, the apps that were open from outside open again at the new one.
+  await writeSetting("remoteAccessJson", { name, apps: before.released ? before.apps : [] });
   clearAppGateCache();
   health = { at: 0, ok: false };
   await startContainers(name, token);
@@ -361,9 +417,9 @@ export async function restartRemoteAccess(): Promise<RemoteAccessStatus> {
 }
 
 export async function setRemoteAccessApps(appIds: string[]): Promise<RemoteAccessStatus> {
-  const { name } = await readRemoteAccess();
-  if (!name) throw new RemoteAccessError("Remote access is off.", 409);
-  await writeSetting("remoteAccessJson", { name, apps: [...new Set(appIds.filter((id) => typeof id === "string"))] });
+  const stored = await readRemoteAccess();
+  if (!stored.name) throw new RemoteAccessError("Remote access is off.", 409);
+  await writeSetting("remoteAccessJson", { ...stored, apps: [...new Set(appIds.filter((id) => typeof id === "string"))] });
   clearAppGateCache();
   void reportToRelay();
   return getRemoteAccessStatus();

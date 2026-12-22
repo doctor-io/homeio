@@ -7,7 +7,7 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Copy, ExternalLink } from "@/components/icons/platform-icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import { ACCOUNT_PAGE, REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { Notice, PRIMARY_BUTTON, SECONDARY_BUTTON, errorText } from "@/modules/settings/components/settings-parts";
@@ -42,7 +42,7 @@ export function Step({ state, title, hint }: { state: "done" | "busy" | "todo" |
   );
 }
 
-export const ACCOUNT_PAGE = "https://homeio.me/account";
+export { ACCOUNT_PAGE };
 const DAY = 86_400_000;
 /** "30 December", with the year only when it is not this year. */
 const dateOf = (ms: number) => {
@@ -57,7 +57,21 @@ function PlanTag({ account }: { account: RemoteAccessAccount | null }) {
   return <span className={cn(TAG, "bg-accent-soft text-accent-ink")}>{text}</span>;
 }
 
-/** Boards CRemote_signin / code / setup / connecting / on / trial / paused / error / full. */
+const listOf = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
+
+/** Which end it was: a trial, or a plan that was paid. */
+const planEnded = (account: RemoteAccessAccount) => `${account.plan ? "Premium" : "Your free trial"} ended on ${dateOf(account.accessUntil)}.`;
+
+function PriceNote({ price }: { price: string }) {
+  return (
+    <div className="flex flex-col gap-0.5 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
+      <span className="text-[15px] font-extrabold first-letter:uppercase">{price}</span>
+      <span className="text-fg-2">Homeio is free and open source. Premium pays for the relay and keeps the project going.</span>
+    </div>
+  );
+}
+
+/** Boards CTrialEndX 7-11 and CRemote_signin / code / setup / connecting / on / trial / paused / error / full. */
 export function RemoteAccessDialog({
   twoFactorOn,
   onOpenChange,
@@ -76,6 +90,7 @@ export function RemoteAccessDialog({
   const [check, setCheck] = useState<RemoteAccessNameCheck | null>(null);
   const [full, setFull] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [turningOff, setTurningOff] = useState(false);
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
@@ -112,11 +127,16 @@ export function RemoteAccessDialog({
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: REMOTE_ACCESS_KEY }),
   });
   const restart = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "PUT" }), onSuccess: save });
-  const disable = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "DELETE" }), onSuccess: save });
+  const disable = useMutation({ mutationFn: () => apiJson<RemoteAccessStatus>(URL, { method: "DELETE" }), onSuccess: (data) => (save(data), setTurningOff(false)) });
   const apps = useMutation({ mutationFn: (ids: string[]) => apiJson<RemoteAccessStatus>(URL, { method: "PATCH", body: { apps: ids } }), onSuccess: save });
 
   const data = status.data;
   const account = data?.account ?? null;
+  // The address the relay took back is the first one to offer again.
+  const releasedName = data?.released?.name;
+  useEffect(() => {
+    if (releasedName) setName((typed) => typed || releasedName);
+  }, [releasedName]);
   const view = full
     ? "full"
     : !data?.enabled
@@ -124,14 +144,18 @@ export function RemoteAccessDialog({
         ? codeSent
           ? "code"
           : "signin"
-        : "setup"
-      : account?.status === "expired"
-        ? "paused"
-        : data.connected
-          ? "on"
-          : starting
-            ? "connecting"
-            : "error";
+        : data?.account?.status === "expired"
+          ? "ended"
+          : "setup"
+      : turningOff
+        ? "turnoff"
+        : account?.status === "expired"
+          ? "paused"
+          : data.connected
+            ? "on"
+            : starting
+              ? "connecting"
+              : "error";
   useEffect(() => {
     if (data?.connected) setStarting(false);
   }, [data?.connected]);
@@ -262,7 +286,11 @@ export function RemoteAccessDialog({
               <HomeioIcon name="language" size={56} />
               <span className="flex flex-col gap-1">
                 <span className="flex items-center gap-2.5"><DialogTitle>Remote access</DialogTitle><PlanTag account={account} /></span>
-                <DialogDescription>Open homeio from anywhere at your own address. No port to open.</DialogDescription>
+                <DialogDescription>
+                  {data?.released
+                    ? `${account?.status === "active" ? "Your plan is active, but " : ""}${data.released.domain} was released on ${dateOf(data.released.at)}. Choose an address to open Homeio from outside again.`
+                    : "Open homeio from anywhere at your own address. No port to open."}
+                </DialogDescription>
               </span>
             </DialogHeader>
             <label className="flex flex-col gap-2 text-[14px] font-extrabold">
@@ -288,12 +316,13 @@ export function RemoteAccessDialog({
               <span className="text-[13px] font-semibold text-fg-2">Letters, digits and dashes. To change it later, turn remote access off and on again.</span>
             </label>
             <ul className={LIST}>
-              {(
-                [
+              {(data?.released?.apps.length
+                ? ([["router", "Your settings stay here", `${listOf(data.released.apps)} ${data.released.apps.length > 1 ? "open" : "opens"} from outside again`]] as const)
+                : ([
                   ["router", "Your router stays closed", "homeio calls out to the relay; nothing comes in uninvited"],
                   ["secret-key", "Only this server can read the pages", "The certificate stays here. The relay sees the address, not what you open"],
                   ["category-security", "Always behind your sign-in", "homeio and every app you open from outside ask for your password"],
-                ] as const
+                ] as const)
               ).map(([icon, title, hint]) => (
                 <li key={title} className={ITEM}>
                   <HomeioIcon name={icon} size={32} />
@@ -321,7 +350,7 @@ export function RemoteAccessDialog({
               <span className="grow text-[13px] font-semibold text-fg-2">
                 {account ? `Signed in to homeio.me as ${account.email}.` : `Needs a homeio.me account: free for 30 days, then ${price}.`}
               </span>
-              <button type="button" className={SECONDARY_BUTTON} onClick={close}>Cancel</button>
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>{data?.released ? "Close" : "Cancel"}</button>
               <button type="button" className={PRIMARY_BUTTON} disabled={!nameOk || enable.isPending} onClick={() => enable.mutate()}>
                 {enable.isPending ? "Turning on…" : "Turn on"}
               </button>
@@ -423,9 +452,8 @@ export function RemoteAccessDialog({
                 <span className="text-[13px] font-semibold text-fg-2">Each app asks for your Homeio sign-in first, then opens as usual.</span>
               </div>
             ) : null}
-            {disable.error ? <Notice tone="bad">{errorText(disable.error)}</Notice> : null}
             <div className="flex items-center gap-2.5">
-              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>Turn off</button>
+              <button type="button" className={DANGER_BUTTON} onClick={() => setTurningOff(true)}>Turn off</button>
               <span className="grow" />
               <button type="button" className={SECONDARY_BUTTON} onClick={close}>Done</button>
             </div>
@@ -455,9 +483,9 @@ export function RemoteAccessDialog({
               <Step state="done" title="This server is online" hint="Internet reached through the router" />
               <Step state="bad" title="Relay" hint="No answer from outside" />
             </ol>
-            {restart.error || disable.error ? <Notice tone="bad">{errorText(restart.error ?? disable.error)}</Notice> : null}
+            {restart.error ? <Notice tone="bad">{errorText(restart.error)}</Notice> : null}
             <div className="flex items-center gap-2.5">
-              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>Turn off</button>
+              <button type="button" className={DANGER_BUTTON} onClick={() => setTurningOff(true)}>Turn off</button>
               <span className="grow" />
               <button type="button" className={SECONDARY_BUTTON} onClick={close}>Close</button>
               <button type="button" className={PRIMARY_BUTTON} disabled={restart.isPending} onClick={() => restart.mutate()}>
@@ -477,7 +505,7 @@ export function RemoteAccessDialog({
                   <span className={cn(TAG, "bg-warn-soft text-warn-ink")}><span className="size-2 rounded-full bg-[#F59E0B]" />Paused</span>
                 </span>
                 <DialogDescription>
-                  Your free trial ended on {dateOf(account.accessUntil)}. {data.domain} no longer opens from outside. At home, nothing changes.
+                  {planEnded(account)} {data.domain} no longer opens from outside. At home, nothing changes.
                 </DialogDescription>
               </span>
             </DialogHeader>
@@ -495,23 +523,84 @@ export function RemoteAccessDialog({
                   <span className="text-[15px] font-extrabold">Your settings stay here</span>
                   <span className="text-[13px] font-semibold text-fg-2">
                     {enabledApps.length
-                      ? `Choose a plan and ${data.apps.filter((app) => app.enabled).map((app) => app.name).join(" and ")} open from outside again`
+                      ? `Choose a plan and ${listOf(data.apps.filter((app) => app.enabled).map((app) => app.name))} ${enabledApps.length > 1 ? "open" : "opens"} from outside again`
                       : "Choose a plan and Homeio opens from outside again"}
                   </span>
                 </span>
               </li>
             </ul>
-            <div className="flex gap-3 rounded-[18px] bg-accent-soft px-4 py-3.5 text-[13px] leading-[1.45] font-semibold">
-              <span className="flex flex-col gap-0.5">
-                <span className="text-[15px] font-extrabold first-letter:uppercase">{price}</span>
-                <span className="text-fg-2">Homeio is free and open source. Premium pays for the relay and keeps the project going.</span>
-              </span>
-            </div>
-            {disable.error ? <Notice tone="bad">{errorText(disable.error)}</Notice> : null}
+            <PriceNote price={price} />
             <div className="flex items-center gap-2.5">
-              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>Turn off</button>
+              <button type="button" className={DANGER_BUTTON} onClick={() => setTurningOff(true)}>Turn off</button>
               <span className="grow" />
               <button type="button" className={SECONDARY_BUTTON} onClick={close}>Close</button>
+              <a className={cn(PRIMARY_BUTTON, "inline-flex items-center")} href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">Choose a plan</a>
+            </div>
+          </>
+        ) : null}
+
+        {view === "turnoff" && data ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <DialogTitle>Turn off remote access?</DialogTitle>
+                <DialogDescription>You give up {data.domain} now, and someone else can take it.</DialogDescription>
+              </span>
+            </DialogHeader>
+            {account ? (
+              <ul className={LIST}>
+                <li className={ITEM}>
+                  <HomeioIcon name="secret-key" size={32} />
+                  <span className="flex min-w-0 grow flex-col">
+                    <span className="text-[15px] font-extrabold">To keep the name, do not turn it off</span>
+                    <span className="text-[13px] font-semibold text-fg-2">
+                      {account.status === "active" ? "It stays yours as long as your plan runs" : `It is kept until ${dateOf(account.nameKeptUntil)}, and nothing is charged`}
+                    </span>
+                  </span>
+                </li>
+              </ul>
+            ) : null}
+            {disable.error ? <Notice tone="bad">{errorText(disable.error)}</Notice> : null}
+            <div className="flex items-center justify-end gap-2.5">
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => setTurningOff(false)}>Cancel</button>
+              <button type="button" className={DANGER_BUTTON} disabled={disable.isPending} onClick={() => disable.mutate()}>
+                {disable.isPending ? "Turning off…" : "Turn off"}
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "ended" && data && account ? (
+          <>
+            <DialogHeader className="flex-row items-center gap-3.5 pr-10">
+              <HomeioIcon name="language" size={56} />
+              <span className="flex flex-col gap-1">
+                <span className="flex items-center gap-2.5">
+                  <DialogTitle>Remote access</DialogTitle>
+                  <span className={cn(TAG, "bg-warn-soft text-warn-ink")}>{data.released ? "Off" : account.plan ? "Premium ended" : "Trial ended"}</span>
+                </span>
+                <DialogDescription>
+                  {data.released
+                    ? `${data.released.domain} was released on ${dateOf(data.released.at)}. At home, nothing changes.`
+                    : `${planEnded(account)} Choose a plan to get your own address, like yourname.homeio.me.`}
+                </DialogDescription>
+              </span>
+            </DialogHeader>
+            {data.released ? (
+              <ul className={LIST}>
+                <li className={ITEM}>
+                  <HomeioIcon name="secret-key" size={32} />
+                  <span className="flex min-w-0 grow flex-col">
+                    <span className="text-[15px] font-extrabold">Choose a plan, then an address</span>
+                    <span className="text-[13px] font-semibold text-fg-2">You can take {data.released.name} again if nobody has it</span>
+                  </span>
+                </li>
+              </ul>
+            ) : null}
+            <PriceNote price={price} />
+            <div className="flex items-center justify-end gap-2.5">
+              <button type="button" className={SECONDARY_BUTTON} onClick={close}>{data.released ? "Close" : "Cancel"}</button>
               <a className={cn(PRIMARY_BUTTON, "inline-flex items-center")} href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">Choose a plan</a>
             </div>
           </>

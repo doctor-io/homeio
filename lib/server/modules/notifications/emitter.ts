@@ -5,7 +5,9 @@ import type { NotificationRecord, NotificationSseEvent } from "@/lib/shared/cont
 
 type NotificationSubscriber = (event: NotificationSseEvent) => void;
 
-const subscribers = new Set<NotificationSubscriber>();
+// On globalThis: background jobs (instrumentation.ts) and the stream route each load their own copy of this module.
+const shared = globalThis as { __homeioNotificationSubscribers?: Set<NotificationSubscriber> };
+const subscribers = (shared.__homeioNotificationSubscribers ??= new Set());
 
 export function subscribeToNotifications(callback: NotificationSubscriber): () => void {
   subscribers.add(callback);

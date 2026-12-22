@@ -5,6 +5,7 @@ import type { CloudflareTunnelAppExposure, CloudflareTunnelExposureSaveRequest }
 import { queryKeys } from "@/lib/shared/query-keys";
 import type { RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { useTailscaleStatus, useTunnelState } from "@/modules/system/hooks/useQuickStatus";
+import { isRemoteAccessPaused } from "@/lib/shared/contracts/remote-access";
 import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 
@@ -94,12 +95,14 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
         ? "Turn on Remote access in Settings"
         : !remoteApp
           ? "This app has no web page"
-          : !remote.connected
-            ? "Remote access isn’t connected"
-            : remoteApp.enabled
-              ? "Behind your Homeio sign-in"
-              : "Off",
-      noteTone: !remote?.enabled || !remoteApp || !remote.connected ? "warn" : remoteApp.enabled ? "ok" : "muted",
+          : isRemoteAccessPaused(remote)
+            ? "Paused: choose a plan in Settings"
+            : !remote.connected
+              ? "Remote access isn’t connected"
+              : remoteApp.enabled
+                ? "Behind your Homeio sign-in"
+                : "Off",
+      noteTone: !remote?.enabled || !remoteApp || !remote.connected || isRemoteAccessPaused(remote) ? "warn" : remoteApp.enabled ? "ok" : "muted",
     },
     {
       id: "home",
