@@ -70,6 +70,7 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 ## Known Issues
 
 - `app/api/v1/system/stream/route.ts` authenticates before opening the SSE stream.
+- The desktop also gets network and notification events from it (`lib/desktop/system-stream.ts`): one connection per visible tab, because HTTP/1.1 allows six per host.
 - Some metrics cache TTL constants are hardcoded in `lib/server/modules/system/service.ts`.
 - Server info reads Linux host files and command output where available; fields can be null on unsupported hosts or containers.
 - `modules/system/components/disk-manager.tsx` is over 500 lines.

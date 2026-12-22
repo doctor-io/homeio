@@ -252,6 +252,18 @@ export function resolveWallpaperSrc(wallpaper: string, resolvedTheme: "light" | 
   return wallpaper
 }
 
+/**
+ * Both versions of a wallpaper as CSS variables, for the `dark:` variant to
+ * pick from. The server does not know the theme: an image chosen in React was
+ * the light one in its HTML, and a dark screen downloaded it for nothing.
+ */
+export function wallpaperVars(wallpaper: string) {
+  return {
+    "--wallpaper": `url('${resolveWallpaperSrc(wallpaper, "light")}')`,
+    "--wallpaper-dark": `url('${resolveWallpaperSrc(wallpaper, "dark")}')`,
+  }
+}
+
 export function dispatchAppearanceChangedEvent() {
   if (typeof window === "undefined") return
   window.dispatchEvent(new Event(APPEARANCE_CHANGED_EVENT))

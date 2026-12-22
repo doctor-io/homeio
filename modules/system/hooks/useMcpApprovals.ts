@@ -4,7 +4,7 @@ import type { McpApproval } from "@/lib/shared/contracts/mcp";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 // What AI assistants are waiting for the owner to allow. Fetched once; after
-// that the notifications stream sends the whole list on every change.
+// that the system stream sends the whole list on every change.
 
 export const MCP_APPROVALS_QUERY_KEY = ["mcp", "approvals"] as const;
 

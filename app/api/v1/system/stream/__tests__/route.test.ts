@@ -64,7 +64,13 @@ vi.mock("@/lib/server/modules/system/service", () => ({
   })),
 }));
 
+vi.mock("@/lib/server/modules/network/events", () => ({
+  getLatestNetworkEvent: () => null,
+  subscribeToNetworkEvents: () => () => undefined,
+}));
+
 import { GET } from "@/app/api/v1/system/stream/route";
+import { emitNotificationReadAll } from "@/lib/server/modules/notifications/emitter";
 import { emitPowerAction } from "@/lib/server/modules/system/power-action-events";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
@@ -122,6 +128,23 @@ describe("GET /api/v1/system/stream", () => {
 
     expect(text).toContain("event: system.power-action");
     expect(text).toContain('"action":"update"');
+
+    controller.abort();
+    await reader?.cancel();
+  });
+
+  it("carries notifications, so the desktop needs no second stream", async () => {
+    const controller = new AbortController();
+    const response = await GET(
+      new Request("http://localhost/api/v1/system/stream", { signal: controller.signal }),
+    );
+    const reader = response.body?.getReader();
+    await reader?.read(); // initial metrics frame
+
+    emitNotificationReadAll();
+
+    const chunk = await reader?.read();
+    expect(new TextDecoder().decode(chunk?.value)).toContain("event: notification.read-all");
 
     controller.abort();
     await reader?.cancel();

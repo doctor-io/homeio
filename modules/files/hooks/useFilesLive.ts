@@ -4,7 +4,8 @@ import type { TrashSummaryResponse } from "@/lib/shared/contracts/files";
 import type { UsbSseEvent } from "@/lib/shared/contracts/usb";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { usePageVisible } from "@/hooks/usePageVisible";
 
 const TRASH = "Trash";
 
@@ -55,11 +56,17 @@ const USB_EVENTS: UsbSseEvent["type"][] = [
  */
 export function useFolderWatch(paths: readonly string[], enabled = true) {
   const queryClient = useQueryClient();
+  const visible = usePageVisible();
+  const missedRef = useRef(false);
   // A stable key, so a new array with the same folders keeps the stream.
   const key = [...new Set(paths)].sort().join("\n");
 
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") return;
+    if (!visible) {
+      missedRef.current = true;
+      return;
+    }
     const folders = key.split("\n");
     const query = new URLSearchParams(folders.map((path) => ["path", path]));
     const source = new EventSource(`/api/v1/files/watch/stream?${query}`);
@@ -72,14 +79,15 @@ export function useFolderWatch(paths: readonly string[], enabled = true) {
         // Malformed event: ignore it, the next one will do.
       }
     };
-    // After a dropped connection, catch up on what changed meanwhile.
+    // After a dropped connection or a hidden tab, catch up on what changed meanwhile.
     let opened = false;
     const onOpen = () => {
-      if (opened) {
+      if (opened || missedRef.current) {
         for (const path of folders) invalidateFolder(queryClient, path);
         onUsb();
       }
       opened = true;
+      missedRef.current = false;
     };
 
     const onUsb = () => {
@@ -95,5 +103,5 @@ export function useFolderWatch(paths: readonly string[], enabled = true) {
       for (const type of USB_EVENTS) source.removeEventListener(type, onUsb);
       source.close();
     };
-  }, [enabled, key, queryClient]);
+  }, [enabled, key, queryClient, visible]);
 }

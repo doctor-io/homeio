@@ -1,9 +1,12 @@
 "use client";
 
+import { reloadBrowserWindow } from "@/lib/desktop/browser-reload";
 import {
   readPersistedPowerActionState,
   writePersistedPowerActionState,
 } from "@/lib/desktop/reboot-state";
+import { identifyProcess, isSameProcess, type ProcessIdentity } from "@/lib/desktop/server-process";
+import { subscribeToSystemStream } from "@/lib/desktop/system-stream";
 import { dispatchSystemStreamStatus } from "@/lib/desktop/system-stream-status";
 import type {
   SystemMetricsSnapshot,
@@ -11,15 +14,8 @@ import type {
 } from "@/lib/shared/contracts/system";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { usePowerActionActive } from "@/modules/system/hooks/usePowerActionActive";
-
-type ConnectionStatus = "connecting" | "connected" | "disconnected";
-
-// The browser only retries on its own after a dropped connection. An error
-// response (a 502 from nginx, a 530 from Cloudflare while Homeio is down)
-// closes the stream for good, so reopen it ourselves.
-const REOPEN_CLOSED_STREAM_MS = 3_000;
 
 function parseMetricsEvent(rawData: string): SystemMetricsSnapshot | null {
   try {
@@ -32,38 +28,29 @@ function parseMetricsEvent(rawData: string): SystemMetricsSnapshot | null {
 export function useSystemSse(enabled = true) {
   const queryClient = useQueryClient();
   const isPowerActionActive = usePowerActionActive();
-  const [status, setStatus] = useState<ConnectionStatus>(
-    enabled && !isPowerActionActive ? "connecting" : "disconnected",
-  );
-  const [openAttempt, setOpenAttempt] = useState(0);
 
   useEffect(() => {
-    if (!enabled || isPowerActionActive) {
-      setStatus("disconnected");
-      return;
-    }
+    if (!enabled || isPowerActionActive) return;
 
-    const eventSource = new EventSource("/api/v1/system/stream");
-    let reopenTimer: ReturnType<typeof setTimeout> | null = null;
+    let processBeforeHidden: ProcessIdentity | null = null;
 
-    eventSource.onopen = () => {
-      setStatus("connected");
-      dispatchSystemStreamStatus("connected");
-    };
-
-    const metricsListener = (event: MessageEvent) => {
+    const onMetrics = (event: MessageEvent) => {
       const parsed = parseMetricsEvent(event.data);
-      if (!parsed) {
-        return;
-      }
+      if (!parsed) return;
 
+      // Homeio restarted while this tab was hidden, maybe on a new version:
+      // the desktop still runs the old one.
+      if (processBeforeHidden && !isSameProcess(processBeforeHidden, identifyProcess(parsed))) {
+        reloadBrowserWindow();
+      }
+      processBeforeHidden = null;
       queryClient.setQueryData(queryKeys.systemMetrics, parsed);
     };
 
     // Another session started a reboot, update, restore... Show the same
     // recovery screen that session shows. Time it from arrival rather than the
     // server's startedAt, which a skewed client clock would misread.
-    const powerActionListener = (event: MessageEvent) => {
+    const onPowerAction = (event: MessageEvent) => {
       let payload: SystemPowerActionEvent;
       try {
         payload = JSON.parse(event.data) as SystemPowerActionEvent;
@@ -79,30 +66,18 @@ export function useSystemSse(enabled = true) {
       });
     };
 
-    const errorListener = () => {
-      setStatus("disconnected");
-      dispatchSystemStreamStatus("disconnected");
-
-      if (eventSource.readyState === EventSource.CLOSED && !reopenTimer) {
-        reopenTimer = setTimeout(() => {
-          setOpenAttempt((attempt) => attempt + 1);
-        }, REOPEN_CLOSED_STREAM_MS);
-      }
-    };
-
-    eventSource.addEventListener("metrics.updated", metricsListener);
-    eventSource.addEventListener("system.power-action", powerActionListener);
-    eventSource.addEventListener("error", errorListener);
-
-    return () => {
-      eventSource.removeEventListener("metrics.updated", metricsListener);
-      eventSource.removeEventListener("system.power-action", powerActionListener);
-      eventSource.removeEventListener("error", errorListener);
-      eventSource.close();
-      if (reopenTimer) clearTimeout(reopenTimer);
-      setStatus("disconnected");
-    };
-  }, [enabled, isPowerActionActive, openAttempt, queryClient]);
-
-  return { status };
+    return subscribeToSystemStream(
+      {
+        open: () => dispatchSystemStreamStatus("connected"),
+        error: () => dispatchSystemStreamStatus("disconnected"),
+        "metrics.updated": onMetrics,
+        "system.power-action": onPowerAction,
+      },
+      ({ wasHidden }) => {
+        processBeforeHidden = wasHidden
+          ? identifyProcess(queryClient.getQueryData<SystemMetricsSnapshot>(queryKeys.systemMetrics))
+          : null;
+      },
+    );
+  }, [enabled, isPowerActionActive, queryClient]);
 }

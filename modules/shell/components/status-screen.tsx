@@ -2,11 +2,10 @@
 
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
-import { useDomTheme } from "@/hooks/useDomTheme";
-import { resolveWallpaperSrc } from "@/lib/desktop/appearance";
+import { wallpaperVars } from "@/lib/desktop/appearance";
 import { cn } from "@/lib/utils";
 import { useResolvedWallpaper } from "@/modules/shell/hooks/useResolvedWallpaper";
-import { type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 // The system screens of the canvas ("9 · System states"): the wallpaper
 // blurred under a veil, one card in the middle with the server illustration,
@@ -68,7 +67,6 @@ export function StatusScreen({
   wide = false,
 }: StatusScreenProps) {
   const { wallpaper } = useResolvedWallpaper();
-  const theme = useDomTheme();
 
   return (
     <div
@@ -77,11 +75,13 @@ export function StatusScreen({
     >
       <div
         aria-hidden
-        className="absolute inset-0 scale-[1.06] bg-bg bg-cover bg-center"
-        style={{
-          backgroundImage: `url('${resolveWallpaperSrc(wallpaper, theme)}')`,
-          filter: dimmed ? "grayscale(1) brightness(0.55)" : undefined,
-        }}
+        className="absolute inset-0 scale-[1.06] bg-bg bg-[image:var(--wallpaper)] bg-cover bg-center dark:bg-[image:var(--wallpaper-dark)]"
+        style={
+          {
+            ...wallpaperVars(wallpaper),
+            filter: dimmed ? "grayscale(1) brightness(0.55)" : undefined,
+          } as CSSProperties
+        }
       />
       <div
         aria-hidden

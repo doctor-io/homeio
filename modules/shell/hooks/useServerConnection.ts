@@ -8,6 +8,7 @@ import {
   SYSTEM_STREAM_STATUS_EVENT,
   type SystemStreamStatus,
 } from "@/lib/desktop/system-stream-status";
+import { identifyProcess, isSameProcess, type ProcessIdentity } from "@/lib/desktop/server-process";
 import type { SystemMetricsSnapshot } from "@/lib/shared/contracts/system";
 import { queryKeys } from "@/lib/shared/query-keys";
 
@@ -24,28 +25,6 @@ const SLOW_RETRY_MS = 5_000;
 const FAST_RETRY_WINDOW_MS = 60_000;
 const HEALTH_TIMEOUT_MS = 5_000;
 const RESTORED_HOLD_MS = 1_200;
-// Clocks and uptime are both the server's, but sampling adds a little jitter.
-const RESTART_TOLERANCE_MS = 10_000;
-
-type ProcessIdentity = { pid: number; startedAtMs: number };
-
-function identify(snapshot: SystemMetricsSnapshot | undefined): ProcessIdentity | null {
-  if (!snapshot?.process) return null;
-  const sampledAtMs = Date.parse(snapshot.timestamp);
-  if (!Number.isFinite(sampledAtMs)) return null;
-  return {
-    pid: snapshot.process.pid,
-    startedAtMs: sampledAtMs - snapshot.process.uptimeSeconds * 1_000,
-  };
-}
-
-function isSameProcess(before: ProcessIdentity | null, after: ProcessIdentity | null) {
-  if (!before || !after) return false;
-  return (
-    before.pid === after.pid &&
-    Math.abs(before.startedAtMs - after.startedAtMs) < RESTART_TOLERANCE_MS
-  );
-}
 
 async function isHealthy() {
   const controller = new AbortController();
@@ -150,7 +129,7 @@ export function useServerConnection(enabled: boolean) {
   const recover = useCallback(async () => {
     const authResponse = await fetch("/api/auth/me", { cache: "no-store" }).catch(() => null);
     if (!authResponse || authResponse.status >= 500) return false;
-    const identityAfter = identify(await fetchMetricsSnapshot());
+    const identityAfter = identifyProcess(await fetchMetricsSnapshot());
     // A new process may carry a new build, and a signed-out session needs the
     // login page: in both cases only a reload gets the desktop right.
     const needsReload =
@@ -199,7 +178,7 @@ export function useServerConnection(enabled: boolean) {
 
     if (phaseRef.current === "online") {
       const snapshot = queryClient.getQueryData<SystemMetricsSnapshot>(queryKeys.systemMetrics);
-      identityBeforeRef.current = identify(snapshot);
+      identityBeforeRef.current = identifyProcess(snapshot);
       setRuntime(snapshot?.process?.runtime ?? null);
       setLostSince(firstFailureAtRef.current);
       updatePhase("lost");

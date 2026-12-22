@@ -3,7 +3,7 @@
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Check, Eye, EyeOff, LogOut } from "@/components/icons/platform-icons";
 import { useDomTheme } from "@/hooks/useDomTheme";
-import { resolveWallpaperSrc } from "@/lib/desktop/appearance";
+import { wallpaperVars } from "@/lib/desktop/appearance";
 import type { LoginResponseData, TwoFactorErrorCode } from "@/lib/shared/contracts/auth";
 import { useDesktopPreferences } from "@/hooks/useDesktopPreferences";
 import { formatShortTime } from "@/lib/desktop/clock-format";
@@ -234,7 +234,6 @@ export function SignInScreen(props: SignInScreenProps) {
   }
 
   const name = knownUsername ?? (username.trim() || null);
-  const src = resolveWallpaperSrc(wallpaper, theme);
   const dark = theme === "dark";
 
   return (
@@ -255,8 +254,8 @@ export function SignInScreen(props: SignInScreenProps) {
     >
       <div
         aria-hidden
-        className="absolute inset-0 scale-[1.04] bg-bg bg-cover bg-center"
-        style={{ backgroundImage: `url('${src}')` }}
+        className="absolute inset-0 scale-[1.04] bg-bg bg-[image:var(--wallpaper)] bg-cover bg-center dark:bg-[image:var(--wallpaper-dark)]"
+        style={wallpaperVars(wallpaper) as React.CSSProperties}
       />
       <div aria-hidden className={cn("absolute inset-0", dark ? "bg-[rgba(5,6,9,0.28)]" : "bg-[rgba(20,12,4,0.12)]")} />
       <div
