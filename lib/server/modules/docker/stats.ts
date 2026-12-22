@@ -69,9 +69,10 @@ type DockerStatsResponse = {
     };
     system_cpu_usage: number;
   };
+  /** Docker answers `{}` for a stopped container. */
   memory_stats: {
-    usage: number;
-    limit: number;
+    usage?: number;
+    limit?: number;
   };
   networks?: Record<
     string,
@@ -168,12 +169,8 @@ function calculateCpuPercent(stats: DockerStatsResponse): number {
  * Calculate memory percentage
  */
 function calculateMemoryPercent(stats: DockerStatsResponse): number {
-  if (stats.memory_stats.limit > 0) {
-    return Number(
-      ((stats.memory_stats.usage / stats.memory_stats.limit) * 100).toFixed(2),
-    );
-  }
-  return 0;
+  const { usage = 0, limit = 0 } = stats.memory_stats;
+  return limit > 0 ? Number(((usage / limit) * 100).toFixed(2)) : 0;
 }
 
 /**
@@ -313,8 +310,8 @@ async function collectAllContainersStats(): Promise<ContainerStats[]> {
       name: container.Names[0]?.replace(/^\//, "") || container.Id.slice(0, 12),
       state: container.State,
       cpuPercent: calculateCpuPercent(stats),
-      memoryUsed: stats.memory_stats.usage,
-      memoryLimit: stats.memory_stats.limit,
+      memoryUsed: stats.memory_stats.usage ?? 0,
+      memoryLimit: stats.memory_stats.limit ?? 0,
       memoryPercent: calculateMemoryPercent(stats),
       networkRx: network.rx,
       networkTx: network.tx,
