@@ -6,7 +6,6 @@ import { logServerAction } from "@/lib/server/logging/logger";
 
 declare global {
   var __homeioPgPool: Pool | undefined;
-  var __homeioPgPoolErrorListenerAttached: boolean | undefined;
   var __homeioPgPoolInitLogged: boolean | undefined;
 }
 
@@ -24,7 +23,12 @@ if (serverEnv.NODE_ENV !== "production") {
   globalThis.__homeioPgPool = pgPool;
 }
 
-if (!globalThis.__homeioPgPoolErrorListenerAttached) {
+// One listener per pool: in production each copy of this module (the server and
+// the Next bundles) has its own, and a pool without one stops the whole process
+// when Postgres restarts.
+if (pgPool.listenerCount("error") === 0) {
+  // A connection in use has no listener of its own; its query already reports the failure.
+  pgPool.on("connect", (client) => client.on("error", () => undefined));
   pgPool.on("error", (error) => {
     logServerAction({
       level: "error",
@@ -34,7 +38,6 @@ if (!globalThis.__homeioPgPoolErrorListenerAttached) {
       error,
     });
   });
-  globalThis.__homeioPgPoolErrorListenerAttached = true;
 }
 
 if (!globalThis.__homeioPgPoolInitLogged) {
