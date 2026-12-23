@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.3] - 2026-12-23
+
+### Security
+
+- **Homeio's settings file is readable by root only.** On script installs, `/opt/home-server/.env` and its copies in the release backups could be read by any account on the server, including the session secret and the database password. New installs create it closed, and updating closes existing files. Docker installs were not affected. Reported privately by Adam Palmer ([CWA Security](https://cwasec.com)), thank you.
+
 ## [2.1.2] - 2026-12-23
 
 ### Security
