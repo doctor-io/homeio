@@ -809,6 +809,8 @@ create_env_file() {
 	local db_name="${HOMEIO_DB_NAME:-home_server}"
 	local database_url="postgresql://${db_user}:${db_password}@127.0.0.1:5432/${db_name}"
 
+	# Root only, from the first byte: it holds the session secret and the database password.
+	install -m 600 /dev/null "${ENV_FILE}"
 	cat > "${ENV_FILE}" <<EOF
 # Home Server Configuration
 # Generated on $(date)

@@ -261,6 +261,14 @@ capture_current_state() {
 	fi
 }
 
+# Up to 2.1.2 the installer left .env readable by every account on the machine,
+# and each release backup kept a copy with the same mode.
+protect_env_files() {
+	chmod 600 "${ENV_FILE}"
+	[[ -d "${HOMEIO_BACKUP_ROOT}" ]] || return 0
+	find "${HOMEIO_BACKUP_ROOT}" -mindepth 2 -maxdepth 2 -name ".env" -type f -exec chmod 600 {} +
+}
+
 create_backup() {
 	if [[ "${HOMEIO_CREATE_BACKUP}" != "true" ]]; then
 		print_warn "Skipping code backup (HOMEIO_CREATE_BACKUP=${HOMEIO_CREATE_BACKUP})."
@@ -947,6 +955,7 @@ mark_system_version() {
 # what an older updater did not know to do. The app keeps running.
 system_only() {
 	require_root
+	protect_env_files
 	ensure_service_shutdown_behavior
 	install_update_resume_unit
 	ensure_security_dependencies
@@ -996,6 +1005,7 @@ main() {
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
 	resolve_repo_ref
 	capture_current_state
+	protect_env_files
 	if [[ "${1:-}" != "--resume" ]] || ! adopt_interrupted_update; then
 		create_backup
 		[[ "${1:-}" == "--resume" ]] || keep_previous_version
