@@ -675,7 +675,7 @@ server {
         proxy_set_header Content-Length "";
         proxy_set_header Content-Type "";
         proxy_set_header Connection "";
-        proxy_set_header Host \$host;
+        proxy_set_header Host \$http_host;
     }
 
     location @homeio_upload_unauthorized {
@@ -685,7 +685,7 @@ server {
 
     location @homeio_upload_forbidden {
         default_type application/json;
-        return 403 '{"error":"This action is not available in demo mode."}';
+        return 403 '{"error":"Upload refused: demo mode, or a page from another address than Homeio."}';
     }
 
     # The Terminal window's shell and the machine consoles run over WebSockets. Everything else
@@ -711,7 +711,8 @@ server {
         proxy_request_buffering off;
         proxy_buffering off;
 
-        proxy_set_header Host \$host;
+        # With the port: Homeio compares it with the page's Origin.
+        proxy_set_header Host \$http_host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
@@ -886,6 +887,8 @@ mark_system_version() {
 system_only() {
 	require_root
 	protect_env_files
+	# Early: on a port other than 80, Homeio refuses changes until nginx passes that port on.
+	configure_reverse_proxy
 	ensure_service_shutdown_behavior
 	install_update_resume_unit
 	ensure_security_dependencies
@@ -893,7 +896,6 @@ system_only() {
 	ensure_zip_tool
 	ensure_acl_tool
 	ensure_machines_tools
-	configure_reverse_proxy
 	restart_dbus_helper_service
 	restart_upload_server_service
 	mark_system_version

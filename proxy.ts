@@ -3,10 +3,11 @@ import {
   isSessionExpired,
   parseSessionToken,
 } from "@/lib/shared/auth/session";
+import { CROSS_ORIGIN_ERROR, isSameOriginRequest } from "@/lib/server/http/same-origin";
 import { type NextRequest, NextResponse } from "next/server";
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
-const DEMO_BLOCKED_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
+const MUTATING_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
 
 const PUBLIC_ROUTES = new Set(["/login", "/register"]);
 const RECOVERY_ROUTES = new Set(["/updating"]);
@@ -231,6 +232,12 @@ export async function proxy(request: NextRequest) {
 async function route(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
+  // First, before a path ending like a file name is let through. The public
+  // routes stay open: none of them acts on the session cookie.
+  if (MUTATING_METHODS.has(request.method) && !isPublicApiRoute(pathname) && !isSameOriginRequest(request.headers)) {
+    return NextResponse.json(CROSS_ORIGIN_ERROR, { status: 403 });
+  }
+
   if (isStaticRoute(pathname)) {
     return NextResponse.next();
   }
@@ -254,7 +261,7 @@ async function route(request: NextRequest) {
 
   if (
     DEMO_MODE &&
-    DEMO_BLOCKED_METHODS.has(request.method) &&
+    MUTATING_METHODS.has(request.method) &&
     pathname.startsWith("/api/v1/")
   ) {
     return NextResponse.json(

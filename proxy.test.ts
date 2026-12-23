@@ -36,6 +36,48 @@ describe("middleware auth guard", () => {
     },
   );
 
+  describe("changes asked by a page from another address", () => {
+    const send = async (headers: Record<string, string>, { path = "/api/v1/system/power/reboot", method = "POST" } = {}) => {
+      process.env.AUTH_SESSION_SECRET = secret;
+      vi.spyOn(global, "fetch").mockImplementation(async () => Response.json({ data: { hasUsers: true } }));
+      const cookie = `homeio_session=${createToken("session-1", Math.floor(Date.now() / 1000) + 3600, secret)}`;
+      const response = await proxy(new NextRequest(`http://localhost${path}`, { method, headers: { cookie, ...headers } }));
+      return response.status;
+    };
+
+    it.each([
+      ["another port, plain HTTP", { host: "192.168.1.10", origin: "http://192.168.1.10:8096" }],
+      ["another port when Homeio has one too", { host: "192.168.1.10:8080", origin: "http://192.168.1.10:8096" }],
+      ["a sandboxed frame", { host: "192.168.1.10", origin: "null" }],
+      ["a sibling subdomain over HTTPS", { host: "home.example.com", origin: "https://app.example.com", "sec-fetch-site": "same-site" }],
+      ["localhost, other port", { host: "localhost:3000", origin: "http://localhost:8096", "sec-fetch-site": "same-site" }],
+    ])("refuses %s", async (_name, headers) => {
+      expect(await send(headers)).toBe(403);
+    });
+
+    it("refuses paths that look like files or are encoded", async () => {
+      const attack = { host: "192.168.1.10", origin: "http://192.168.1.10:8096" };
+      expect(await send(attack, { path: "/api/v1/network/domains/example.com", method: "DELETE" })).toBe(403);
+      expect(await send(attack, { path: "/%61pi/v1/system/power/reboot" })).toBe(403);
+    });
+
+    it.each([
+      ["Homeio on port 80", { host: "192.168.1.10", origin: "http://192.168.1.10" }],
+      ["Homeio on another port", { host: "homeio.local:8080", origin: "http://homeio.local:8080" }],
+      ["an HTTPS proxy that rewrites Host", { host: "127.0.0.1:12026", origin: "https://home.example.com", "sec-fetch-site": "same-origin" }],
+      ["an HTTP proxy that forwards the host", { host: "10.0.0.2:12026", "x-forwarded-host": "home.lan", origin: "http://home.lan" }],
+      ["the mobile app or curl", { host: "192.168.1.10" }],
+    ])("lets %s through", async (_name, headers) => {
+      expect(await send(headers)).toBe(200);
+    });
+
+    it("leaves reading and the public routes alone", async () => {
+      const other = { host: "192.168.1.10", origin: "http://192.168.1.10:8096" };
+      expect(await send(other, { method: "GET" })).toBe(200);
+      expect(await send(other, { path: "/api/mcp" })).toBe(200);
+    });
+  });
+
   it("verifies a valid token", async () => {
     const token = createToken(
       "session-1",
