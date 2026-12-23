@@ -103,4 +103,16 @@ describe("Premium price", () => {
     expect((await getRemoteAccessStatus()).price).toBe("2.50 € a month or 24 € a year");
     vi.unstubAllGlobals();
   });
+
+  it("shows the founder price while seats are left", async () => {
+    vi.resetModules(); // the price is kept for an hour
+    stored.remoteAccessJson = {};
+    stored.remoteAccessAccountSecret = null;
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ currency: "eur", monthly: { amount: 1.99 }, yearly: { amount: 19 }, founder: { amount: 0.99, left: 100 } }),
+    );
+    const fresh = await import("@/lib/server/modules/remote-access/service");
+    expect((await fresh.getRemoteAccessStatus()).price).toBe("0.99 € a month for life");
+    vi.unstubAllGlobals();
+  });
 });

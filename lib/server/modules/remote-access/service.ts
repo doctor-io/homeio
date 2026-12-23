@@ -274,13 +274,17 @@ let priceCache = { at: 0, ok: false, price: REMOTE_ACCESS_PRICE_FALLBACK };
 async function readPrice(): Promise<string> {
   if (Date.now() - priceCache.at < (priceCache.ok ? 3_600_000 : 60_000)) return priceCache.price;
   const { status, body } = await relayCall("/relay/prices").catch(() => ({ status: 0, body: {} as Record<string, unknown> }));
-  const p = body as { currency?: string; monthly?: { amount?: number }; yearly?: { amount?: number } };
+  const p = body as { currency?: string; monthly?: { amount?: number }; yearly?: { amount?: number }; founder?: { amount?: number } | null };
   const ok = status === 200 && typeof p.currency === "string" && typeof p.monthly?.amount === "number" && typeof p.yearly?.amount === "number";
   const money = (n: number) => `${n % 1 ? n.toFixed(2) : n} ${p.currency === "eur" ? "€" : p.currency!.toUpperCase()}`;
   priceCache = {
     at: Date.now(),
     ok,
-    price: ok ? `${money(p.monthly!.amount!)} a month or ${money(p.yearly!.amount!)} a year` : priceCache.ok ? priceCache.price : REMOTE_ACCESS_PRICE_FALLBACK,
+    price: ok
+      ? typeof p.founder?.amount === "number"
+        ? `${money(p.founder.amount)} a month for life`
+        : `${money(p.monthly!.amount!)} a month or ${money(p.yearly!.amount!)} a year`
+      : priceCache.ok ? priceCache.price : REMOTE_ACCESS_PRICE_FALLBACK,
   };
   return priceCache.price;
 }

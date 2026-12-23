@@ -23,7 +23,7 @@ export type RemoteAccessStatus = {
   account: RemoteAccessAccount | null;
   /** The address the relay took back after the plan ended, until a new one is chosen. */
   released: { name: string; domain: string; at: number; apps: string[] } | null;
-  /** "1.99 € a month or 19 € a year", from the relay (Stripe), so a price change needs no release. */
+  /** "0.99 € a month for life" while founder seats are left, then "1.99 € a month or 19 € a year"; from the relay (Stripe), so a price change needs no release. */
   price: string;
 };
 
