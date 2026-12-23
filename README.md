@@ -23,8 +23,6 @@
   &nbsp;·&nbsp;
   <a href="#install">Install</a>
   &nbsp;·&nbsp;
-  <a href="./ROADMAP.md">Roadmap</a>
-  &nbsp;·&nbsp;
   <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
@@ -226,12 +224,6 @@ What is sent: a random instance UUID (generated once, stored in your local datab
 To opt out, turn off **Settings → Advanced → Usage Stats**, or set `HOMEIO_TELEMETRY=false` in your environment, which also locks the setting off. Demo mode and development builds never send anything.
 
 </details>
-
-## Roadmap
-
-See [ROADMAP.md](./ROADMAP.md); the current release line is 2.0, and RAID is planned for 2.1. Recent releases are in [CHANGELOG.md](./CHANGELOG.md).
-
----
 
 ## Support Homeio
 
