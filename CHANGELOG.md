@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.2] - 2026-12-23
+
+### Security
+
+- **Uploads can no longer leave the data folder through a symlink.** On script installs, the upload service only checked the last folder of the destination, so a signed-in upload to a folder behind a symlink was written outside `FILES_ROOT`. Every folder of the path is now checked. Docker installs were not affected. Reported privately by Ugur Celik ([ucsurf](https://uc.surf)), thank you.
+
 ## [2.1.1] - 2026-12-21
 
 Fixes only. The features in 2.2.0-beta.1 stay on the beta channel.
