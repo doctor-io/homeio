@@ -1,0 +1,13 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "group:allNonMajor", "schedule:weekly"],
+  "baseBranchPatterns": ["develop"],
+  "rebaseWhen": "conflicted",
+  "packageRules": [
+    {
+      "description": "A major opens a pull request only once ticked in the Dependency Dashboard issue",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
