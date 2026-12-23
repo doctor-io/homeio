@@ -118,8 +118,9 @@ func authenticate(r *http.Request) bool {
 	return verifySessionToken(c.Value)
 }
 
-// resolveFilesPath resolves a client-supplied relative path to an absolute path
-// within filesRoot, rejecting any traversal attempts.
+// resolveFilesPath resolves a client-supplied relative path to an existing folder
+// within filesRoot, rejecting traversal attempts and symlinks at any level
+// (same rule as ensureNoSymlinkTraversal in the app's path-resolver.ts).
 func resolveFilesPath(rel string) (string, error) {
 	// filepath.Clean("/" + rel) collapses ".." without escaping the leading "/".
 	cleaned := filepath.Clean("/" + rel)
@@ -127,6 +128,19 @@ func resolveFilesPath(rel string) (string, error) {
 	root := filepath.Clean(filesRoot)
 	if abs != root && !strings.HasPrefix(abs, root+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes files root")
+	}
+
+	// Every level, not just the last: Lstat follows a symlink in the middle.
+	dir := root
+	for _, segment := range strings.Split(strings.Trim(cleaned, "/"), "/") {
+		dir = filepath.Join(dir, segment)
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%s is not a folder", segment)
+		}
 	}
 	return abs, nil
 }
@@ -248,14 +262,6 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 
 		destAbs, err := resolveFilesPath(destRel)
 		if err != nil {
-			_, _ = io.Copy(io.Discard, part)
-			skipped = append(skipped, uploadName)
-			continue
-		}
-
-		// Destination must be an existing real directory (not a symlink).
-		info, err := os.Lstat(destAbs)
-		if err != nil || !info.IsDir() {
 			_, _ = io.Copy(io.Discard, part)
 			skipped = append(skipped, uploadName)
 			continue
