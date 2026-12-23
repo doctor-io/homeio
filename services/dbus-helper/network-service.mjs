@@ -111,14 +111,16 @@ function createNetworkService({ log }) {
   async function getBus() {
     if (!bus) {
       bus = dbus.systemBus();
-      bus.connection.on("error", (error) => {
+      bus.on("error", (error) => {
         log({
-          level: "warn",
+          level: "error",
           action: "dbus.network.bus.error",
           status: "error",
-          message: "System DBus connection error",
+          message: "System DBus connection error, restarting the helper",
           error,
         });
+        // A lost bus never comes back, nor do its signals: systemd starts us again.
+        process.exit(1);
       });
     }
 
