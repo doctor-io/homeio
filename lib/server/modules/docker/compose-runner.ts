@@ -36,7 +36,14 @@ type ComposeCommandInput = {
   envPath: string;
   stackName: string;
   args: string[];
+  timeoutMs?: number;
 };
+
+/**
+ * A download takes as long as the image and the connection make it take. This
+ * only frees the app when one never ends, so it is far above any normal install.
+ */
+const PULL_TIMEOUT_MS = 2 * 60 * 60_000;
 
 export type MaterializedStack = {
   stackDir: string;
@@ -188,7 +195,7 @@ async function runComposeCommand(input: ComposeCommandInput) {
         );
       }
 
-      const timeoutMs = serverEnv.DOCKER_COMPOSE_TIMEOUT_MS;
+      const timeoutMs = input.timeoutMs ?? serverEnv.DOCKER_COMPOSE_TIMEOUT_MS;
       const { stdout } = await dockerPlatform
         .compose(
           {
@@ -281,7 +288,9 @@ export async function runComposePull(input: {
 }) {
   await runComposeCommand({
     ...input,
-    args: ["pull"],
+    // Quiet: hours of progress lines would go over maxBuffer, which kills the pull.
+    args: ["pull", "--quiet"],
+    timeoutMs: Math.max(PULL_TIMEOUT_MS, serverEnv.DOCKER_COMPOSE_TIMEOUT_MS),
   });
 }
 
