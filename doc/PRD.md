@@ -13,12 +13,10 @@ Homeio is a self-hosted home server dashboard with a desktop-style UI for managi
 
 ## Non-Goals
 
-From `README.md` and `ROADMAP.md`:
-
 - Not a NAS OS replacement for TrueNAS, Unraid, or similar systems.
 - Not a Kubernetes, Swarm, or cluster orchestrator.
 - Not a cloud service or hosted account system.
-- Not currently a multi-user/RBAC platform; that is roadmap work.
+- Not currently a multi-user/RBAC platform.
 - Not currently a hardened internet-facing admin panel.
 
 ## Core Features
@@ -35,12 +33,6 @@ From `README.md` and `ROADMAP.md`:
 | Notifications | [modules/notifications.md](./modules/notifications.md) |
 | Scheduled tasks | [modules/tasks.md](./modules/tasks.md) |
 | Mobile app (Tailscale access) | [modules/mobile-app.md](./modules/mobile-app.md) |
-
-## Roadmap Summary
-
-The canonical roadmap is [../ROADMAP.md](../ROADMAP.md). As of the current repo docs, v1.6.x is the current release line for storage expansion and polish, including disk/partition management, server information, safer uploads, Google Drive integration, and shell visual polish. v2.0 is planned around multi-user access, API tokens, 2FA, audit logs, and a dedicated mobile app that reaches the server over Tailscale ([modules/mobile-app.md](./modules/mobile-app.md)).
-
-Do not duplicate roadmap detail in module docs; link to `ROADMAP.md` and document only current code behavior.
 
 ## Success Metrics
 

@@ -6,7 +6,7 @@ Homeio is a self-hosted home server dashboard with a desktop-style Next.js UI fo
 
 | Document | Read this when you want to |
 |---|---|
-| [PRD.md](./PRD.md) | Understand the product vision, personas, non-goals, and roadmap links |
+| [PRD.md](./PRD.md) | Understand the product vision, personas, and non-goals |
 | [architecture.md](./architecture.md) | Understand processes, data flow, SSE/WebSocket behavior, build/deployment topology |
 | [conventions.md](./conventions.md) | Follow coding patterns, route conventions, contracts, query keys, and anti-patterns |
 | [api-reference.md](./api-reference.md) | Find HTTP, SSE, and WebSocket route behavior |
