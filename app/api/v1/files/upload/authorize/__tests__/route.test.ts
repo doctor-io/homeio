@@ -8,10 +8,10 @@ vi.mock("@/lib/server/env", () => ({ serverEnv }));
 import { GET } from "@/app/api/v1/files/upload/authorize/route";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 
-function authorize() {
+function authorize(headers: Record<string, string> = {}) {
   return GET(
     new NextRequest("http://localhost/api/v1/files/upload/authorize", {
-      headers: { cookie: "homeio_session=session-token" },
+      headers: { cookie: "homeio_session=session-token", ...headers },
     }),
   );
 }
@@ -25,6 +25,11 @@ describe("GET /api/v1/files/upload/authorize", () => {
     const response = await authorize();
 
     expect(response.status).toBe(204);
+  });
+
+  it("refuses an upload sent by another app's page on this server", async () => {
+    expect((await authorize({ host: "192.168.1.10", origin: "http://192.168.1.10:8096" })).status).toBe(403);
+    expect((await authorize({ host: "192.168.1.10", origin: "http://192.168.1.10" })).status).toBe(204);
   });
 
   it("refuses a session the database no longer knows", async () => {
