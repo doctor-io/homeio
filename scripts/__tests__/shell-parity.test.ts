@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -136,5 +136,40 @@ describe("install.sh and update.sh shared helpers", () => {
 
     // Byte for byte. "Nearly the same" is how they got here.
     expect(fromUpdate).toBe(fromInstall);
+  });
+});
+
+describe("the .env file", () => {
+  const mode = async (file: string) => (await stat(file)).mode & 0o777;
+
+  it("is written for root only, and an update closes the one older versions left open", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "homeio-env-"));
+    try {
+      const env = path.join(dir, ".env");
+      const backups = path.join(dir, "releases");
+      const copy = path.join(backups, "20261218-005639", ".env");
+      const run = async (script: string, ...functions: string[]) => {
+        const source = await readFile(path.join(SCRIPTS, script), "utf8");
+        const bodies = functions.map((name) => extractFunction(source, name)).join("\n");
+        await promisify(execFile)("bash", ["-c", `set -euo pipefail; umask 022; print_status() { :; }\n${bodies}\n${functions.at(-1)}`], {
+          env: { PATH: process.env.PATH, ENV_FILE: env, INSTALL_DIR: dir, APP_PORT: "12026", HOMEIO_BACKUP_ROOT: backups } as unknown as NodeJS.ProcessEnv,
+        });
+      };
+
+      await run("install.sh", "create_env_file");
+      expect(await readFile(env, "utf8")).toContain("AUTH_SESSION_SECRET=");
+      expect(await mode(env)).toBe(0o600);
+
+      await chmod(env, 0o644);
+      await run("update.sh", "protect_env_files");
+      expect(await mode(env)).toBe(0o600);
+
+      await mkdir(path.dirname(copy), { recursive: true });
+      await writeFile(copy, "AUTH_SESSION_SECRET=x\n", { mode: 0o644 });
+      await run("update.sh", "protect_env_files");
+      expect(await mode(copy)).toBe(0o600);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
