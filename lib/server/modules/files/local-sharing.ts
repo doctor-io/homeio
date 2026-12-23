@@ -414,6 +414,7 @@ const SMB_CONF = "/etc/samba/smb.conf";
 const SMB_MASKS_MARK = "# Homeio: what one share login creates, the others can change";
 const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks for the Homeio login";
 const SMB_USERSHARE_MARK = "# Homeio: folders are shared as user shares";
+const SMB_USERSHARE_GUEST_MARK = "# Homeio: shared folders can be read without a login";
 
 /**
  * The [global] settings Homeio owns in smb.conf, added to the file as it is.
@@ -431,6 +432,9 @@ const SMB_USERSHARE_MARK = "# Homeio: folders are shared as user shares";
  * - User shares: every share is a `net usershare`. Debian turns them on by
  *   default; other Samba builds (seen on Ubuntu) ship them off, and every
  *   share failed with "usershares are currently disabled".
+ * - Guests on user shares: Homeio's are added with guest_ok=y. Debian's file
+ *   allows it, Samba's own default does not: on a server that came from CasaOS,
+ *   which replaces smb.conf, every share was refused.
  */
 export function withHomeioSambaGlobals(conf: string) {
   let next = conf;
@@ -453,6 +457,11 @@ export function withHomeioSambaGlobals(conf: string) {
         /^\[global\][ \t]*$/m,
         (line) => `${line}\n   ${SMB_USERSHARE_MARK}\n   usershare path = ${USERSHARES}\n   usershare max shares = 100`,
       );
+  }
+  if (!next.includes(SMB_USERSHARE_GUEST_MARK) && /^\[global\][ \t]*$/m.test(next)) {
+    next = next
+      .replace(/^[ \t]*usershare[ \t]+allow[ \t]+guests[ \t]*=.*(\r?\n)?/gim, "")
+      .replace(/^\[global\][ \t]*$/m, (line) => `${line}\n   ${SMB_USERSHARE_GUEST_MARK}\n   usershare allow guests = yes`);
   }
   return next;
 }

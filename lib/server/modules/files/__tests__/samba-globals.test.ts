@@ -51,6 +51,25 @@ describe("withHomeioSambaGlobals", () => {
     expect(withHomeioSambaGlobals(next)).toBe(next);
   });
 
+  it("allows guest user shares on a server that came from CasaOS, whose smb.conf leaves them out", () => {
+    // Cut down from what CasaOS writes over Debian's file.
+    const casaos = "[global]\n   min protocol = SMB2\n   map to guest = bad user\n   include=/etc/samba/smb.casa.conf\n";
+    const next = withHomeioSambaGlobals(casaos);
+    expect(valuesOf(next, "usershare allow guests")).toEqual(["yes"]);
+    expect(next).toContain("include=/etc/samba/smb.casa.conf");
+    expect(withHomeioSambaGlobals(next)).toBe(next);
+  });
+
+  it("allows guest user shares on a server 2.2.0-beta.2 already set up, keeping a single value", () => {
+    const beta = withHomeioSambaGlobals(DEBIAN)
+      .replace(/^.*Homeio: shared folders can be read without a login.*\n.*usershare allow guests.*\n/m, "")
+      .replace("   server role", "   usershare allow guests = no\n   server role");
+    const next = withHomeioSambaGlobals(beta);
+    expect(valuesOf(next, "usershare allow guests")).toEqual(["yes"]);
+    expect(valuesOf(next, "usershare max shares")).toEqual(["100"]);
+    expect(withHomeioSambaGlobals(next)).toBe(next);
+  });
+
   it("leaves a file without a [global] section alone", () => {
     expect(withHomeioSambaGlobals("[homes]\n   map to guest = bad user\n")).toBe("[homes]\n   map to guest = bad user\n");
   });
