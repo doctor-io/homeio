@@ -14,7 +14,8 @@ import { getSystemBackupSettings } from "@/lib/server/modules/system/backup-serv
 
 const CHECK_EVERY_MS = 10 * 60_000;
 const OPERATION_POLL_MS = 5_000;
-const OPERATION_TIMEOUT_MS = 20 * 60_000;
+// Outlasts the longest image download (2 h), or an update still running is reported as failed.
+const OPERATION_TIMEOUT_MS = 130 * 60_000;
 const DEFAULT_HOUR = 4;
 
 let started = false;

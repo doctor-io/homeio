@@ -142,9 +142,10 @@ export function hasActiveOperation(appId: string) {
 /**
  * Runs `work` while nothing else can touch the app: waits for the operation in
  * progress, and refuses new ones until it ends. Used by backups, whose copy of
- * an app that starts or updates meanwhile may not open.
+ * an app that starts or updates meanwhile may not open. The wait outlasts the
+ * longest image download (2 h): giving up on one app fails the whole backup.
  */
-export async function withAppHeld<T>(appId: string, work: () => Promise<T>, waitMs = 10 * 60_000): Promise<T> {
+export async function withAppHeld<T>(appId: string, work: () => Promise<T>, waitMs = 130 * 60_000): Promise<T> {
   const deadline = Date.now() + waitMs;
   while (activeOperationsByApp.has(appId)) {
     if (Date.now() >= deadline) throw new Error(`${appId} is still busy with another operation`);

@@ -16,10 +16,10 @@ const execFileMock = vi.fn();
 vi.mock("node:child_process", () => ({
   execFile: (
     _file: string,
-    _args: string[],
-    _options: unknown,
+    args: string[],
+    options: { timeout: number },
     callback: ExecCallback,
-  ) => execFileMock(callback),
+  ) => execFileMock(callback, args, options),
 }));
 
 vi.mock("@/lib/server/env", () => ({
@@ -33,7 +33,7 @@ vi.mock("@/lib/server/logging/logger", () => ({
   withServerTiming: async <T>(_meta: unknown, fn: () => Promise<T>) => fn(),
 }));
 
-import { runComposePull } from "@/lib/server/modules/docker/compose-runner";
+import { runComposePull, runComposeUp } from "@/lib/server/modules/docker/compose-runner";
 
 describe("runComposeCommand timeout handling", () => {
   // The runner refuses to spawn when the stack is gone, so these cases — which
@@ -61,12 +61,24 @@ describe("runComposeCommand timeout handling", () => {
     });
 
     await expect(
-      runComposePull({
+      runComposeUp({
         composePath,
         envPath,
         stackName: "demo",
       }),
     ).rejects.toThrow(/timed out after 30s/);
+  });
+
+  // Issue 113: big images on a normal connection were killed at 5 minutes. Quiet,
+  // because hours of progress lines would hit maxBuffer, which kills it as well.
+  it("lets a download run for hours, without its progress output", async () => {
+    execFileMock.mockImplementationOnce((callback: ExecCallback) => callback(null, "", ""));
+
+    await runComposePull({ composePath, envPath, stackName: "demo" });
+
+    const [, args, options] = execFileMock.mock.lastCall as [ExecCallback, string[], { timeout: number }];
+    expect(args.slice(-2)).toEqual(["pull", "--quiet"]);
+    expect(options.timeout).toBe(2 * 60 * 60_000);
   });
 
   it("propagates docker stderr for non-timeout failures", async () => {
