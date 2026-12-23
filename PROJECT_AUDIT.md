@@ -500,7 +500,6 @@ Test coverage is minimal. From examining `test/setup.ts` and `vitest.config.ts`:
 | File | Purpose |
 |---|---|
 | `/README.md` | Complete: install methods, features, security notes, limitations, experimental features, development setup, telemetry disclosure |
-| `/ROADMAP.md` | Detailed v1.4/v1.5/v1.6/v2.0 roadmap with feature descriptions |
 | `/CONTRIBUTING.md` | Development setup, project structure, API conventions, design system token guide, branch/commit conventions, PR checklist |
 | `/LICENSE` | MIT license text |
 
