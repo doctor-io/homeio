@@ -1194,6 +1194,13 @@ async function runRuntimeLifecycleOperation(operationId: string, params: Operati
     throw new Error(`Cannot ${params.action} "${params.appId}" because it is not installed`);
   }
 
+  // Brought back from an export or a copy: files and no container, so there is
+  // nothing to start yet. Deploying downloads the image and prepares its folders.
+  if (params.action === "start" && (await containersForStack(stack.stackName)).length === 0) {
+    await runInstallOrRedeployOperation(operationId, { ...params, action: "redeploy", displayName: stack.displayName ?? params.displayName }, stack);
+    return;
+  }
+
   const composeInput = {
     composePath: stack.composePath,
     envPath: resolveEnvPathFromComposePath(stack.composePath),

@@ -84,6 +84,7 @@ import {
   runComposeDown,
   runComposePull,
   runComposeRestart,
+  runComposeStart,
   runComposeUp,
 } from "@/lib/server/modules/docker/compose-runner";
 import { findCustomStoreTemplateByAppId } from "@/lib/server/modules/store/custom-apps";
@@ -877,6 +878,46 @@ describe("store operations", () => {
       }),
     );
     expect(invalidateInstalledAppsCache).toHaveBeenCalledTimes(1);
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("starts an app brought back from an export, which has no container yet, by creating it", async () => {
+    const { tempDir, composePath } = await writeCatalogComposeFile("store-start-", "services:\n  vaultwarden:\n    image: vaultwarden/server\n");
+    vi.mocked(runComposeStart).mockReset();
+    vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", name: "Vaultwarden", description: "", platform: "Docker",
+      note: "", categories: [], logoUrl: null, port: 8085, repositoryUrl: "", stackFile: "", composePath,
+      env: [], screenshots: [], image: "vaultwarden/server", volumes: [], scheme: "http", index: "/",
+      mainServiceName: "vaultwarden",
+    });
+    vi.mocked(extractPrimaryServiceWithName).mockReturnValue({ serviceName: "vaultwarden", service: { image: "vaultwarden/server" } } as never);
+    vi.mocked(parseComposeFile).mockReturnValue({} as never);
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", stackName: "vaultwarden", composePath, status: "installed",
+      webUiPort: 8085, env: {}, displayName: "Passwords",
+    } as never);
+    vi.mocked(materializeInlineStackFiles).mockResolvedValue({ stackDir: tempDir, composePath, envPath: path.join(tempDir, ".env"), stackName: "vaultwarden", webUiPort: 8085 });
+    const run = () =>
+      new Promise<string>((resolve, reject) => {
+        vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
+          if (patch.status === "success" || patch.status === "error") resolve(patch.errorMessage ?? "ok");
+        });
+        startStoreOperation({ appId: "vaultwarden", action: "start" }).catch(reject);
+      });
+
+    vi.mocked(listContainers).mockResolvedValue([]);
+    expect(await run()).toBe("ok");
+    expect(runComposePull).toHaveBeenCalledTimes(1);
+    expect(runComposeUp).toHaveBeenCalledTimes(1);
+    expect(runComposeStart).not.toHaveBeenCalled();
+    // Its name stays the one the person gave it.
+    expect(upsertInstalledStack).toHaveBeenCalledWith(expect.objectContaining({ displayName: "Passwords" }));
+
+    _resetActiveOperationsForTesting();
+    vi.mocked(listContainers).mockResolvedValue([{ Labels: { "com.docker.compose.project": "vaultwarden" } }] as never);
+    expect(await run()).toBe("ok");
+    expect(runComposeStart).toHaveBeenCalledTimes(1);
+    expect(runComposeUp).toHaveBeenCalledTimes(1);
     await rm(tempDir, { recursive: true, force: true });
   });
 
