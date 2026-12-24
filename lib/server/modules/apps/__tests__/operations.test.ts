@@ -1083,7 +1083,7 @@ describe("store operations", () => {
     );
   });
 
-  it("updates only the app's images, keeps its database and other compose fields", async () => {
+  it("updates only the app's images, keeps its database, word tags and other compose fields", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "store-update-"));
     const composePath = path.join(tempDir, "docker-compose.yml");
     const storeComposePath = path.join(tempDir, "store-compose.yml");
@@ -1097,6 +1097,12 @@ describe("store operations", () => {
       - "3100:3100"
   redis:
     image: redis:6
+  worker:
+    image: ghcr.io/example/worker:stable
+  proxy:
+    image: ghcr.io/example/proxy:lts-alpine
+  docs:
+    image: ghcr.io/example/docs
 `;
     await writeFile(composePath, initialCompose, "utf8");
     await writeFile(
@@ -1106,6 +1112,12 @@ describe("store operations", () => {
     image: ghcr.io/example/app:v2
   redis:
     image: redis:7
+  worker:
+    image: ghcr.io/example/worker:1.4.0
+  proxy:
+    image: ghcr.io/example/proxy:2.1.0
+  docs:
+    image: ghcr.io/example/docs:3.0.0
 `,
       "utf8",
     );
@@ -1177,6 +1189,10 @@ describe("store operations", () => {
     expect(parsed.services.app.image).toBe("ghcr.io/example/app:v2");
     // Redis 7 and Postgres 17 cannot be undone: their data files change for good.
     expect(parsed.services.redis.image).toBe("redis:6");
+    // The user picked these tags; a pinned store version could be older.
+    expect(parsed.services.worker.image).toBe("ghcr.io/example/worker:stable");
+    expect(parsed.services.proxy.image).toBe("ghcr.io/example/proxy:lts-alpine");
+    expect(parsed.services.docs.image).toBe("ghcr.io/example/docs");
     expect(parsed.services.app.environment).toEqual({
       TZ: "UTC",
       APP_URL: "http://localhost:3100",
