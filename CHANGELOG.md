@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.4]
+
+### Security
+
+- **Update Homeio to protect signed-in sessions.** This fix applies to both script and Docker installs. Thanks to realtasty for reporting the issue privately.
+- If you run your own reverse proxy over plain HTTP, preserve the original `Host` header including the port, or forward it in `X-Forwarded-Host`.
+
 ## [2.1.3] - 2026-12-23
 
 ### Security
