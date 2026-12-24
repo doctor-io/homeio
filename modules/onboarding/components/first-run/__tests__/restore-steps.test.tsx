@@ -32,6 +32,22 @@ beforeEach(() => {
 afterEach(() => (cleanup(), vi.unstubAllGlobals()));
 
 describe("restoring in the first-run wizard", () => {
+  it("puts the fields of homeio.me in a form, so Enter goes on", async () => {
+    copies = [copy(1)];
+    await openRestore();
+    fireEvent.click(screen.getByRole("radio", { name: "homeio.me" }));
+    const inForm = (field: HTMLElement, button: string) => expect(field.closest("form")?.contains(screen.getByRole("button", { name: button }))).toBe(true);
+    const email = screen.getByLabelText(/Your homeio.me email/);
+    inForm(email, "Email me a code");
+    fireEvent.change(email, { target: { value: "ahmed@example.com" } });
+    next("Email me a code");
+    const code = await screen.findByRole("textbox", { name: "6-digit code" });
+    inForm(code, "Verify");
+    fireEvent.change(code, { target: { value: "123456" } });
+    next("Verify");
+    inForm(await screen.findByLabelText("Password you chose for the copy"), "Restore this copy");
+  });
+
   it("goes on to the restoring card once a backup of this server is being restored", async () => {
     await openRestore();
     await screen.findByText("Homeio 2.1.3 · homeio");
