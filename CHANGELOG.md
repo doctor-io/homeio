@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.2.0-beta.4]
+
+### Security
+
+- **Update Homeio to protect signed-in sessions.** This fix applies to both script and Docker installs. Thanks to realtasty for reporting the issue privately.
+- If you run your own reverse proxy over plain HTTP, preserve the original `Host` header including the port, or forward it in `X-Forwarded-Host`.
+
+### Fixed
+
+- Servers previously running CasaOS can share folders again. An existing CasaOS share with the same name still takes precedence. Thanks to Gunduman for reporting this.
+- Apps using `latest` or `stable` no longer get offered an older pinned store version. Updates also preserve these tags on companion containers ([#124](https://github.com/doctor-io/homeio/issues/124)).
+
+### Changed
+
+- Remote access shows the €0.99 monthly lifetime founder price while places remain.
+
 ## [2.1.3] - 2026-12-23
 
 ### Security
