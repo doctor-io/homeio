@@ -67,6 +67,16 @@ describe("update-check (tag-based)", () => {
       expect(isTagUpdateAvailable(null, null)).toBe(false);
     });
 
+    it("returns false when the installed tag is a word, not a version", () => {
+      // Updating would replace the tag the user picked with an older pinned image.
+      expect(isTagUpdateAvailable("homeassistant/home-assistant:stable", "homeassistant/home-assistant:2026.11.1")).toBe(false);
+      expect(isTagUpdateAvailable("homeassistant/home-assistant:latest", "homeassistant/home-assistant:2026.11.1")).toBe(false);
+    });
+
+    it("still compares versions that start with a word", () => {
+      expect(isTagUpdateAvailable("app:RELEASE.2025", "app:RELEASE.2026")).toBe(true);
+    });
+
     it("returns false when images have no tags", () => {
       expect(isTagUpdateAvailable("nginx", "nginx")).toBe(false);
     });

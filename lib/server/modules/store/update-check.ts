@@ -32,5 +32,7 @@ export function isTagUpdateAvailable(
   const installedTag = extractImageTag(installedImage);
   const catalogTag = extractImageTag(catalogImage);
   if (!installedTag || !catalogTag) return false;
+  // "latest" or "stable" has no version to compare, and an update would overwrite the user's choice.
+  if (!/\d/.test(installedTag)) return false;
   return compareImageTags(catalogTag, installedTag) > 0;
 }
