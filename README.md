@@ -5,8 +5,8 @@
 <h1 align="center">Homeio</h1>
 
 <p align="center">
-  A self-hosted server manager with a desktop-style UI.<br />
-  An alternative to CasaOS, Umbrel and Portainer, built around a modern interface, real-time system visibility and Docker app management.
+  Turn a Linux PC, mini PC or Raspberry Pi into your own private cloud.<br />
+  Install Docker apps, manage files, back up your data and monitor your server from a familiar desktop in your browser. An open-source alternative to CasaOS, Umbrel and Portainer.
 </p>
 
 <p align="center">
@@ -21,7 +21,9 @@
   &nbsp;·&nbsp;
   <a href="https://homeio.app">Website</a>
   &nbsp;·&nbsp;
-  <a href="#install">Install</a>
+  <a href="#quick-start"><strong>Quick start</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://homeio.app/stats">Usage stats</a>
   &nbsp;·&nbsp;
   <a href="./ROADMAP.md">Roadmap</a>
   &nbsp;·&nbsp;
@@ -36,9 +38,27 @@
   Try the demo with <code>homeio</code> / <code>homeio26</code>
 </p>
 
+**Free and open source (AGPL-3.0).** Run Homeio on your own hardware, on your local network, without a cloud account or subscription. The optional managed remote access service at `name.homeio.me` is separate. If Homeio looks useful, [star the repo](https://github.com/doctor-io/homeio) to follow its development.
+
 ---
 
 ## Quick start
+
+Choose how you want to run Homeio. Both options include the web desktop and Docker app management.
+
+### Linux (native install)
+
+For Debian, Ubuntu and Raspberry Pi OS on x86-64 or ARM64. Choose this for the broadest access to host features, including Samba shares, USB storage and system management.
+
+```bash
+curl -fsSL https://get.homeio.app | sudo bash
+```
+
+Open `http://your-server-ip` and create your local administrator account. You can [inspect the installer](./scripts/install.sh) before running it.
+
+### Docker Compose
+
+Already running Docker? Try Homeio as a container, with PostgreSQL included.
 
 ```bash
 git clone https://github.com/doctor-io/homeio.git
@@ -46,14 +66,11 @@ cd homeio
 docker compose up -d
 ```
 
-Open `http://localhost:12026`, create your account, and you're done. Other install options are [below](#install).
+Open `http://your-server-ip:12026` and create your local administrator account.
+
+See the [full installation guide](https://homeio.app/install) for requirements, updates, configuration and security notes.
 
 ## Features
-
-**Remote access**
-- Your server at `name.homeio.me` from anywhere, with HTTPS and nothing to set up on your router; each app gets its own address
-- Set up from the first-run wizard or Settings → Network; free for 30 days, then a subscription managed at [homeio.me/account](https://homeio.me/account)
-- Prefer your own setup? Tailscale and Cloudflare Tunnel are on the same page, and your own domain gets HTTPS through Let's Encrypt
 
 **Desktop**
 - Desktop shell with taskbar, launcher, snapping windows, command palette (`⌘K`), widgets and lock screen, in light and dark
@@ -84,6 +101,11 @@ Open `http://localhost:12026`, create your account, and you're done. Other insta
 - Local folder sharing over Samba, and SMB network mounts
 - Backup and restore: scheduled archives of the database, your files and your compose stacks, with an encrypted copy on a network share
 
+**Remote access**
+- Your server at `name.homeio.me` from anywhere, with HTTPS and nothing to set up on your router; each app gets its own address
+- Set up from the first-run wizard or Settings → Network; free for 30 days, then a subscription managed at [homeio.me/account](https://homeio.me/account)
+- Prefer your own setup? Tailscale and Cloudflare Tunnel are on the same page, and your own domain gets HTTPS through Let's Encrypt
+
 **System**
 - Terminal: a real login shell on a script install, a one-command terminal on the Docker image, or a shell inside any app's container
 - Scheduled tasks: built-in cron for shell commands, app restarts, backups and image pulls, no SSH needed
@@ -109,7 +131,7 @@ Open `http://localhost:12026`, create your account, and you're done. Other insta
 
 ## Install
 
-### Docker (recommended)
+### Docker Compose
 
 Requires Docker and Docker Compose.
 
@@ -229,7 +251,7 @@ To opt out, turn off **Settings → Advanced → Usage Stats**, or set `HOMEIO_T
 
 ## Roadmap
 
-See [ROADMAP.md](./ROADMAP.md); the current release line is 2.0, and RAID is planned for 2.1. Recent releases are in [CHANGELOG.md](./CHANGELOG.md).
+See [ROADMAP.md](./ROADMAP.md) for planned features and [CHANGELOG.md](./CHANGELOG.md) for recent releases.
 
 ---
 
