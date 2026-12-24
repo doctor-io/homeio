@@ -54,7 +54,7 @@ import type {
   StoreOperationEvent,
   StoreOperationStatus,
 } from "@/lib/shared/contracts/apps";
-import { isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
+import { hasUnversionedTag, isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import yaml from "js-yaml";
 import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
@@ -955,6 +955,9 @@ async function runUpdateOperation(
 
     const normalizedStoreImage = storeImage.trim();
     if (isDatabaseImage(normalizedStoreImage)) {
+      continue;
+    }
+    if (typeof installedService.image === "string" && hasUnversionedTag(installedService.image)) {
       continue;
     }
 

@@ -22,6 +22,14 @@ export function extractImageTag(image: string | null | undefined): string | null
 }
 
 /**
+ * True for "latest", "stable", "lts-alpine" or no tag at all: there is no version to compare,
+ * and an update would overwrite the user's choice.
+ */
+export function hasUnversionedTag(image: string): boolean {
+  return !/\d/.test(extractImageTag(image) ?? "");
+}
+
+/**
  * Returns true when the catalog template has a strictly newer tag than
  * what is currently written in the installed compose file.
  */
@@ -29,10 +37,9 @@ export function isTagUpdateAvailable(
   installedImage: string | null | undefined,
   catalogImage: string | null | undefined,
 ): boolean {
+  if (!installedImage || hasUnversionedTag(installedImage)) return false;
   const installedTag = extractImageTag(installedImage);
   const catalogTag = extractImageTag(catalogImage);
   if (!installedTag || !catalogTag) return false;
-  // "latest" or "stable" has no version to compare, and an update would overwrite the user's choice.
-  if (!/\d/.test(installedTag)) return false;
   return compareImageTags(catalogTag, installedTag) > 0;
 }
