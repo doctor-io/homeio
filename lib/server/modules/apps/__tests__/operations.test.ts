@@ -360,6 +360,79 @@ describe("store operations", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("cleans up the partly created stack when a fresh install fails", async () => {
+    const { tempDir, composePath } = await writeCatalogComposeFile(
+      "store-install-cleanup-",
+      `services:
+  adguard-home:
+    image: adguard/adguardhome:latest
+    ports:
+      - "53:53/tcp"
+`,
+    );
+
+    vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({
+      appId: "adguard-home",
+      templateName: "adguard-home",
+      name: "AdGuard Home",
+      description: "dns",
+      platform: "Docker",
+      note: "note",
+      categories: ["Network"],
+      logoUrl: null,
+      port: null,
+      repositoryUrl: "https://github.com/bigbeartechworld/big-bear-portainer",
+      stackFile: "Apps/AdGuard/docker-compose.yml",
+      composePath,
+      env: [],
+      screenshots: [],
+      image: "adguard/adguardhome:latest",
+      volumes: [],
+      scheme: "http",
+      index: "/",
+      mainServiceName: "adguard-home",
+    });
+    vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
+
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    vi.mocked(findStackByWebUiPort).mockResolvedValue(null);
+    vi.mocked(materializeInlineStackFiles).mockResolvedValue({
+      stackDir: "/tmp/store/stacks/adguard-home",
+      composePath: "/tmp/store/stacks/adguard-home/docker-compose.yml",
+      envPath: "/tmp/store/stacks/adguard-home/.env",
+      stackName: "adguard-home",
+      webUiPort: null,
+    });
+    vi.mocked(runComposePull).mockResolvedValue(undefined);
+    vi.mocked(runComposeUp).mockRejectedValue(new Error("failed to bind host port 0.0.0.0:53/tcp: address already in use"));
+    vi.mocked(runComposeDown).mockClear();
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+    vi.mocked(updateStoreOperation).mockResolvedValue(undefined);
+    vi.mocked(updateStackUpdateStatus).mockResolvedValue(undefined);
+
+    const failed = new Promise<void>((resolve) => {
+      vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
+        if (patch.status === "error") resolve();
+      });
+    });
+
+    await startStoreOperation({
+      appId: "adguard-home",
+      action: "install",
+    });
+    await failed;
+
+    expect(runComposeDown).toHaveBeenCalledWith(
+      expect.objectContaining({
+        composePath: "/tmp/store/stacks/adguard-home/docker-compose.yml",
+        envPath: "/tmp/store/stacks/adguard-home/.env",
+        stackName: "adguard-home",
+      }),
+    );
+    expect(upsertInstalledStack).not.toHaveBeenCalled();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
   it("fails install when compose runtime never reaches running", async () => {
     const { tempDir, composePath } = await writeCatalogComposeFile(
       "store-install-health-stopped-",
