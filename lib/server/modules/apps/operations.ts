@@ -782,6 +782,10 @@ async function runInstallOrRedeployOperation(
   // before and Settings doesn't show the failed file against the old port.
   const previous = params.action === "redeploy" && existingStack ? await snapshotStackFiles(existingStack) : null;
 
+  // Set once the stack's files exist, so a failed fresh install knows which
+  // compose project to take down.
+  let materializedStack: ComposeStack | null = null;
+
   try {
     const materialized = await materializeInlineStackFiles({
       appId: params.appId,
@@ -792,6 +796,7 @@ async function runInstallOrRedeployOperation(
       storageMappingStrategy,
       appDataRoot,
     });
+    materializedStack = materialized;
 
     await pullUpAndAwaitHealth(operationId, params, materialized, {
       pull: { startPercent: 15, endPercent: 80, message: "Pulling images" },
@@ -819,7 +824,36 @@ async function runInstallOrRedeployOperation(
     });
   } catch (error) {
     if (previous) await restoreStackFiles(previous, operationId, params.appId);
+    if (isFreshInstall && materializedStack) {
+      await removePartlyCreatedStack(operationId, params.appId, materializedStack);
+    }
     throw error;
+  }
+}
+
+/**
+ * A fresh install that fails part-way (say, a port is taken) leaves its
+ * containers behind in the Created state. Nothing else removes them, so the
+ * retry's name check rejects the same app. Best-effort: the original error is
+ * what the person needs to see, so a failed `down` is only logged.
+ */
+async function removePartlyCreatedStack(operationId: string, appId: string, stack: ComposeStack) {
+  try {
+    await runComposeDown({
+      composePath: stack.composePath,
+      envPath: stack.envPath,
+      stackName: stack.stackName,
+    });
+  } catch (cleanupError) {
+    logServerAction({
+      level: "error",
+      layer: "service",
+      action: "store.apps.operation.rollback",
+      status: "error",
+      message: "Failed to remove partly created stack after install error",
+      error: cleanupError,
+      meta: { operationId, appId },
+    });
   }
 }
 
