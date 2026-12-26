@@ -70,6 +70,8 @@ Open `http://your-server-ip:12026` and create your local administrator account.
 
 See the [full installation guide](https://homeio.app/install) for requirements, updates, configuration and security notes.
 
+**Real-world VM smoke tests (v2.1.3):** Debian 12 and Ubuntu 24.04 ARM64 (native), and DietPi 10.10.2 ARM64 (Docker). Registration, app deployment and reboot recovery passed, with a known native cloud-image boot-delay caveat. See the [compatibility report](./doc/qa/compatibility-2.1.3.md) for the exact results and untested configurations.
+
 ## Features
 
 **Desktop**
