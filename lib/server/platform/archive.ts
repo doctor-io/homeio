@@ -97,6 +97,8 @@ export async function extract(
   await run("unzip", args, {
     timeoutMs: 300_000,
     allowedExitCodes,
+    // On a full disk unzip asks whether to go on. Nobody is there to answer: no input makes it stop.
+    input: "",
     loggableArgs: [args[0]!, "-d", destination],
   });
 }

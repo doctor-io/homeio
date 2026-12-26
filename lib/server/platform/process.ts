@@ -236,7 +236,11 @@ export async function run(
         // Already finished, or not allowed: it runs at the usual priority.
       }
     }
-    if (options.input !== undefined) pending.child?.stdin?.end(options.input);
+    if (options.input !== undefined) {
+      // A command may end without reading its input (EPIPE). Its exit code is the answer.
+      pending.child?.stdin?.on("error", () => {});
+      pending.child?.stdin?.end(options.input);
+    }
     const result = await pending;
 
     // `promisify(execFile)` normally resolves with `{ stdout, stderr }`,
