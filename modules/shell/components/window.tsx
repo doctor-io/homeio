@@ -269,7 +269,7 @@ export function Window({
     >
       <header
         className={cn(
-          "flex h-[52px] shrink-0 touch-none items-center gap-2.5 pr-2.5 pl-[18px] select-none",
+          "group/bar flex h-[52px] shrink-0 touch-none items-center gap-2.5 pr-2.5 pl-[18px] select-none",
           fills ? "cursor-default" : isInteracting ? "cursor-grabbing" : "cursor-grab",
         )}
         onPointerDown={(event) => {
@@ -288,7 +288,7 @@ export function Window({
         <span className="flex peer-[:not(:empty)]:hidden">
           <HomeioIcon name={icon} size={24} />
         </span>
-        <h2 className="truncate text-[15px] font-bold">{title}</h2>
+        <h2 className="truncate text-[15px] font-bold group-has-[[data-covers-title]]/bar:sr-only">{title}</h2>
         {subtitle ? (
           <span className="truncate text-sm font-semibold text-fg-2">{subtitle}</span>
         ) : null}

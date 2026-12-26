@@ -38,7 +38,7 @@ import { useStoreOperation } from "@/modules/apps/hooks/useStoreOperation";
 import { useStoreSourceActions, useStoreSources } from "@/modules/apps/hooks/useStoreSources";
 import { useSystemMetrics } from "@/modules/system/hooks/useSystemMetrics";
 import { useWindowHeaderSlots } from "@/components/ui/window-leading-slot";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 const BANNER_COUNT = 5;
@@ -52,6 +52,8 @@ const COLLECTION = {
   text: "Stream what you own to every screen in the house, and away from it, without a subscription.",
 };
 const LIST_PAGE_SIZE = 40;
+/** Under this the title bar has no room for the tabs beside the search: they get a row of their own. */
+const NARROW_WIDTH = 900;
 
 function viewTitle(view: StoreView) {
   switch (view.kind) {
@@ -82,6 +84,10 @@ export function AppStore({
 }) {
   const [view, setView] = useState<StoreView>({ kind: "discover" });
   const [search, setSearch] = useState("");
+  const [narrow, setNarrow] = useState(false);
+  // In a narrow window the search is a button until it is wanted.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(LIST_PAGE_SIZE);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -94,6 +100,12 @@ export function AppStore({
   const queryClient = useQueryClient();
   const slots = useWindowHeaderSlots();
   const leadingSlot = slots.leading;
+  const measureRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const observer = new ResizeObserver(() => setNarrow(node.offsetWidth < NARROW_WIDTH));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const checkedUpdatesRef = useRef(false);
 
   const { operationsByApp, installApp, updateApp, uninstallApp } = useSharedStoreActions();
@@ -250,9 +262,18 @@ export function AppStore({
   function navigate(next: StoreView) {
     setView(next);
     setSearch("");
+    setSearchOpen(false);
     setSelectedAppId(null);
     setVisibleCount(LIST_PAGE_SIZE);
     setActionError(null);
+  }
+
+  function clearSearch() {
+    setSearch("");
+    if (!narrow) return;
+    setSearchOpen(false);
+    // The field leaves with its cross: the focus goes back to the button that opened it.
+    requestAnimationFrame(() => searchButtonRef.current?.focus());
   }
 
   function showApp(appId: string) {
@@ -510,86 +531,137 @@ export function AppStore({
   ];
   // From the refreshed boards: the places as tabs in the title bar, as in
   // Monitor, with search and Custom app on their right. No side column.
-  const toolbar = (
-    <div className={cn("@container/storebar w-full min-w-0", selectedAppId && "invisible")}>
-    <div className="flex w-full min-w-0 items-center gap-2">
-      <span className="hidden flex-1 @4xl/storebar:block" />
-      <nav aria-label="App Store sections" className="flex shrink-0 gap-0.5 rounded-[22px] bg-window-control p-1">
-        {tabs.map((tab) => {
-          const active = !searching && isSameView(view, tab.view);
-          return (
-            <button
-              key={tab.label}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              onClick={() => navigate(tab.view)}
-              className={cn(
-                "flex h-[34px] items-center gap-1.5 rounded-[17px] px-4 text-sm",
-                active ? "bg-surface font-extrabold shadow-[0_1px_3px_rgba(17,19,24,0.12)]" : "font-semibold hover:bg-hover",
-              )}
-            >
-              {tab.label}
-              {tab.count ? (
-                <span
-                  className={cn(
-                    "flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-extrabold tabular-nums",
-                    tab.news ? "bg-accent-fill text-white" : "bg-window-control text-fg-2",
-                  )}
-                >
-                  {tab.count}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-        <label className="flex h-[38px] w-[230px] min-w-[38px] shrink items-center gap-2 overflow-hidden rounded-full bg-window-control px-3 text-fg-2 focus-within:ring-[3px] focus-within:ring-ring/40">
-          <Search className="size-[15px] shrink-0" strokeWidth={2.4} />
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setVisibleCount(LIST_PAGE_SIZE);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && search) {
-                event.stopPropagation();
-                setSearch("");
-              }
-            }}
-            placeholder={apps.length > 0 ? `Search ${apps.length} apps` : "Search apps"}
-            aria-label="Search apps"
-            className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {search ? (
-            <button type="button" aria-label="Clear the search" onClick={() => setSearch("")} className="text-fg-3 hover:text-fg">
-              <X className="size-4" />
-            </button>
-          ) : null}
-        </label>
-        <button
-          type="button"
-          aria-current={!searching && view.kind === "custom" ? "page" : undefined}
-          onClick={() => navigate({ kind: "custom" })}
-          className={cn(
-            "flex h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-bold transition-colors",
-            !searching && view.kind === "custom" ? "bg-accent-soft text-accent-ink" : "bg-window-control hover:bg-pressed",
-          )}
-        >
-          <Plus className="size-3.5" strokeWidth={2.6} />
-          <span className="hidden @2xl/storebar:inline">Custom app</span>
+  // In a narrow window (T1 to T4) the tabs go under the title bar, all four in sight.
+  const sections = (
+    <nav aria-label="App Store sections" className={cn("flex shrink-0 gap-0.5 rounded-[22px] bg-window-control p-1", narrow && "mb-2.5")}>
+      {tabs.map((tab) => {
+        const active = !searching && isSameView(view, tab.view);
+        return (
+          <button
+            key={tab.label}
+            type="button"
+            aria-current={active ? "page" : undefined}
+            onClick={() => navigate(tab.view)}
+            className={cn(
+              "flex items-center",
+              narrow ? "h-9 flex-auto justify-center gap-[5px] rounded-[18px] text-[13.5px]" : "h-[34px] gap-1.5 rounded-[17px] px-4 text-sm",
+              active ? "bg-surface font-extrabold shadow-[0_1px_3px_rgba(17,19,24,0.12)]" : "font-semibold hover:bg-hover",
+            )}
+          >
+            {tab.label}
+            {tab.count ? (
+              <span
+                className={cn(
+                  "flex items-center justify-center rounded-full font-extrabold tabular-nums",
+                  narrow ? "h-[19px] min-w-[19px] px-[5px] text-[11.5px]" : "h-5 min-w-5 px-1.5 text-xs",
+                  tab.news ? "bg-accent-fill text-white" : "bg-window-control text-fg-2",
+                )}
+              >
+                {tab.count}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </nav>
+  );
+  const fieldOpen = !narrow || searchOpen || searching;
+  const field = (
+    <label
+      className={cn(
+        "flex h-[38px] min-w-[38px] items-center gap-2 overflow-hidden rounded-full bg-window-control px-3 text-fg-2 focus-within:ring-[3px] focus-within:ring-ring/40",
+        narrow ? "flex-1" : "w-[230px] shrink",
+      )}
+    >
+      <Search className="size-[15px] shrink-0" strokeWidth={2.4} />
+      <input
+        type="search"
+        autoFocus={narrow && searchOpen}
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+          setVisibleCount(LIST_PAGE_SIZE);
+          // Emptied by hand, the field stays: only its cross or a tab closes it.
+          setSearchOpen(narrow);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && (search || narrow)) {
+            event.stopPropagation();
+            clearSearch();
+          }
+        }}
+        placeholder={apps.length > 0 ? `Search ${apps.length} apps` : "Search apps"}
+        aria-label="Search apps"
+        className={cn(
+          "min-w-0 flex-1 bg-transparent font-semibold text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden",
+          // Under 16px, iOS zooms the page into the field.
+          narrow ? "text-base" : "text-sm",
+        )}
+      />
+      {search || narrow ? (
+        <button type="button" aria-label={narrow ? "Close the search" : "Clear the search"} onClick={clearSearch} className="text-fg-3 hover:text-fg">
+          <X className="size-4" />
         </button>
-        <span className="mx-0.5 h-[22px] w-px bg-line" />
-      </div>
+      ) : null}
+    </label>
+  );
+  const onCustom = !searching && view.kind === "custom";
+  const customButton = (
+    <button
+      type="button"
+      aria-label={narrow ? "Custom app" : undefined}
+      aria-current={onCustom ? "page" : undefined}
+      onClick={() => navigate({ kind: "custom" })}
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full text-sm font-bold transition-colors",
+        narrow ? "size-[34px]" : "h-[38px] gap-1.5 px-3.5",
+        onCustom ? "bg-accent-soft text-accent-ink" : "bg-window-control hover:bg-pressed",
+      )}
+    >
+      <Plus className={narrow ? "size-[15px]" : "size-3.5"} strokeWidth={narrow ? 2.4 : 2.6} />
+      {narrow ? null : "Custom app"}
+    </button>
+  );
+  // Gone, not just invisible, on an app's page: too wide for a phone, it let the whole window slide sideways.
+  const toolbar = selectedAppId ? null : narrow ? (
+    // Open, the search takes the place of the window's title (see Window).
+    <div data-covers-title={fieldOpen || undefined} className="flex w-full min-w-0 items-center justify-end gap-2">
+      {fieldOpen ? (
+        field
+      ) : (
+        <>
+          <button
+            ref={searchButtonRef}
+            type="button"
+            aria-label="Search apps"
+            onClick={() => setSearchOpen(true)}
+            className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-window-control transition-colors hover:bg-pressed"
+          >
+            <Search className="size-[15px]" strokeWidth={2.4} />
+          </button>
+          {customButton}
+          <span className="mx-0.5 h-[22px] w-px bg-line" />
+        </>
+      )}
     </div>
+  ) : (
+    <div className="@container/storebar w-full min-w-0">
+      <div className="flex w-full min-w-0 items-center gap-2">
+        <span className="hidden flex-1 @4xl/storebar:block" />
+        {sections}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {field}
+          {customButton}
+          <span className="mx-0.5 h-[22px] w-px bg-line" />
+        </div>
+      </div>
     </div>
   );
 
   return (
-    <div className="@container/storewin flex h-full flex-col px-3.5 pb-3.5 font-sans text-fg">
+    <div ref={measureRef} className="@container/storewin flex h-full flex-col px-3.5 pb-3.5 font-sans text-fg">
       {slots.center ? createPortal(toolbar, slots.center) : <div className="flex shrink-0 pb-3">{toolbar}</div>}
+      {narrow && !selectedAppId ? sections : null}
       <main className="@container/store relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-bg">
         {renderPage()}
         {configureTemplate ? (
