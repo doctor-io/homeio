@@ -11,12 +11,11 @@ import { db } from "@/lib/server/db/drizzle";
 import { photoAlbumItems, photos } from "@/lib/server/db/schema";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
+import { hasHeicTool, withImage } from "@/lib/server/platform/image";
 import { hasVideoTools, probeVideo, videoFrame } from "@/lib/server/platform/media";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
-
-// Its cache goes by file name: an edited WebP came out as its old version.
-sharp.cache(false);
+import { isHeic } from "@/lib/shared/media-types";
 
 /**
  * The Photos app's library: every picture and video under the Files root's
@@ -146,14 +145,15 @@ async function makeVideoThumb(file: string, id: string) {
 
 async function makeThumb(file: string, id: string) {
   await mkdir(thumbsDir(), { recursive: true });
-  await sharp(file, { failOn: "none", limitInputPixels: 200_000_000 })
-    .rotate()
-    .resize(THUMB, THUMB, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 72 })
-    .toFile(path.join(thumbsDir(), `${id}.webp`));
+  await withImage(file, (image) =>
+    image
+      .resize(THUMB, THUMB, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 72 })
+      .toFile(path.join(thumbsDir(), `${id}.webp`)),
+  );
 }
 
-type ScanState = { running: Promise<void> | null; lastScanAt: Date | null; progress: { done: number; total: number } };
+type ScanState = { running: Promise<void> | null; lastScanAt: Date | null; progress: { done: number; total: number }; heicRetried?: boolean };
 // On globalThis: the timer (instrumentation.ts) and the routes each load their own copy of this module.
 const shared = globalThis as { __homeioPhotoScan?: ScanState };
 const scan = (shared.__homeioPhotoScan ??= { running: null, lastScanAt: null, progress: { done: 0, total: 0 } });
@@ -164,13 +164,15 @@ async function scanOnce() {
   const found: Found[] = [];
   await walk(root.absolutePath, root.relativePath, root.absolutePath, found);
   const known = new Map(
-    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width }).from(photos)).map((row) => [row.path, row]),
+    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width, hasThumb: photos.hasThumb }).from(photos)).map((row) => [row.path, row]),
   );
   const videoTools = await hasVideoTools();
+  // HEIC photos left without a picture are tried again once per start, as soon as the tool is here.
+  const retryHeic = !scan.heicRetried && (await hasHeicTool());
   const changed = found.filter((f) => {
     const row = known.get(f.relative);
     // A video indexed without ffprobe (no size) is read again once the tools are here.
-    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime() || (videoTools && row.isVideo && row.width == null);
+    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime() || (videoTools && row.isVideo && row.width == null) || (retryHeic && !row.hasThumb && isHeic(f.relative));
   });
   scan.progress = { done: 0, total: changed.length };
 
@@ -218,6 +220,7 @@ async function scanOnce() {
     await rm(path.join(previewsDir(), `${row.id}.webp`), { force: true });
   }
   scan.lastScanAt = new Date();
+  if (retryHeic) scan.heicRetried = true;
   if (changed.length) logServerAction({ level: "info", layer: "service", action: "photos.scan", status: "success", message: `Indexed ${changed.length} photos` });
 }
 
@@ -323,10 +326,8 @@ export async function previewFile(id: string) {
   const original = await originalPath(id);
   if (!original || original.photo.isVideo) return null;
   await mkdir(previewsDir(), { recursive: true });
-  await sharp(original.absolute, { failOn: "none", limitInputPixels: 200_000_000 })
-    .rotate()
-    .resize(PREVIEW, PREVIEW, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 82 })
-    .toFile(file);
+  await withImage(original.absolute, (image) =>
+    image.resize(PREVIEW, PREVIEW, { fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toFile(file),
+  );
   return file;
 }

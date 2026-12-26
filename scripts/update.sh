@@ -203,6 +203,22 @@ ensure_acl_tool() {
 		print_warn "Could not install acl; shared folders stay read-only over SMB."
 }
 
+# Photos and Files show an iPhone's HEIC pictures through heif-convert. Ubuntu
+# and Debian 13 ship the decoder itself in a package of its own.
+ensure_heic_tool() {
+	local plugin="libheif-plugin-libde265"
+	if command_exists heif-convert; then
+		dpkg-query -W -f='${Status}' "${plugin}" 2>/dev/null | grep -q "install ok installed" && return 0
+		apt-cache show "${plugin}" >/dev/null 2>&1 || return 0
+	fi
+	print_status "Installing the HEIC photo decoder..."
+	apt-get update -qq >/dev/null 2>&1 || true
+	local packages=(libheif-examples)
+	apt-cache show "${plugin}" >/dev/null 2>&1 && packages+=("${plugin}")
+	apt-get install -y -qq --no-install-recommends "${packages[@]}" >/dev/null 2>&1 ||
+		print_warn "Could not install the HEIC decoder; iPhone photos in HEIC will have no preview."
+}
+
 # Machines (virtual machines) run on libvirt + QEMU. Only where the server can
 # actually run them: hardware virtualization present, not inside a container.
 # Without recommends: those pull in a desktop's worth of packages.
@@ -973,6 +989,7 @@ system_only() {
 	ensure_disk_health_tool
 	ensure_zip_tool
 	ensure_acl_tool
+	ensure_heic_tool
 	ensure_machines_tools
 	restart_dbus_helper_service
 	restart_upload_server_service
@@ -1042,6 +1059,7 @@ main() {
 	ensure_disk_health_tool
 	ensure_zip_tool
 	ensure_acl_tool
+	ensure_heic_tool
 	ensure_machines_tools
 	install_go
 	install_dependencies_if_needed

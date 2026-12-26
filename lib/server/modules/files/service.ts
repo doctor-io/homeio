@@ -34,6 +34,7 @@ import {
 import { copyEntry, FOLDER_IN_USE, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
 import * as archive from "@/lib/server/platform/archive";
+import { hasHeicTool } from "@/lib/server/platform/image";
 import type {
   FileInfoResponse,
   FileListEntry,
@@ -50,13 +51,19 @@ import type {
   FileUploadResponse,
   FileWriteResponse,
 } from "@/lib/shared/contracts/files";
+import {
+  AUDIO_MIME_BY_EXTENSION,
+  IMAGE_MIME_BY_EXTENSION,
+  isHeic,
+  VIDEO_MIME_BY_EXTENSION,
+} from "@/lib/shared/media-types";
 
 const TEXT_EXTENSIONS = new Set([
   "txt", "md", "json", "yaml", "yml", "conf", "env", "log", "csv",
   "sh", "bash", "zsh", "fish",
   "py", "js", "ts", "jsx", "tsx", "mjs", "cjs",
   "css", "scss", "sass", "less",
-  "html", "htm", "xml", "svg",
+  "html", "htm", "xml",
   "sql", "ini", "toml", "cfg",
   "go", "rs", "rb", "php", "kt", "kts", "java",
   "c", "cpp", "cc", "cxx", "h", "hpp",
@@ -65,38 +72,6 @@ const TEXT_EXTENSIONS = new Set([
   "editorconfig", "prettierrc", "eslintrc", "babelrc",
   "lock", "gradle", "pom",
 ]);
-
-const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-};
-
-const VIDEO_MIME_BY_EXTENSION: Record<string, string> = {
-  mp4: "video/mp4",
-  webm: "video/webm",
-  ogg: "video/ogg",
-  ogv: "video/ogg",
-  mov: "video/quicktime",
-  mkv: "video/x-matroska",
-  avi: "video/x-msvideo",
-  m4v: "video/mp4",
-};
-
-const AUDIO_MIME_BY_EXTENSION: Record<string, string> = {
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  flac: "audio/flac",
-  aac: "audio/aac",
-  m4a: "audio/mp4",
-  opus: "audio/opus",
-  oga: "audio/ogg",
-  weba: "audio/webm",
-};
 
 export const MAX_TEXT_READ_BYTES = 2 * 1024 * 1024;
 
@@ -571,7 +546,7 @@ export async function readFileForViewer(params: ReadFileForViewerParams): Promis
 
       const name = path.basename(resolved.absolutePath);
       const ext = getExtension(name);
-      const mode = toViewerMode(ext);
+      const mode = isHeic(name) && !(await hasHeicTool()) ? "binary_unsupported" : toViewerMode(ext);
       const mimeType = getMimeTypeForExtension(ext);
 
       const response = (mode: FileReadMode, content: string | null): FileReadResponse => ({
