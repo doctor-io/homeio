@@ -1,9 +1,14 @@
 import "server-only";
 
+/** "v4.2.0" and "version-4.2.0" → [4, 2, 0]: without the prefix gone, the first number was lost. */
+function tagSegments(tag: string): number[] {
+  return tag.replace(/^v(?:ersion-)?(?=\d)/i, "").split(".").map((s) => parseInt(s, 10) || 0);
+}
+
 /** Compare two image tags as dot-separated numeric segments. Returns >0 if a > b. */
 export function compareImageTags(a: string, b: string): number {
-  const pa = a.split(".").map((s) => parseInt(s, 10) || 0);
-  const pb = b.split(".").map((s) => parseInt(s, 10) || 0);
+  const pa = tagSegments(a);
+  const pb = tagSegments(b);
   const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i++) {
     const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
@@ -42,4 +47,18 @@ export function isTagUpdateAvailable(
   const catalogTag = extractImageTag(catalogImage);
   if (!installedTag || !catalogTag) return false;
   return compareImageTags(catalogTag, installedTag) > 0;
+}
+
+/**
+ * True when the first number changes (v4 → v5): it can need a change by hand, so the person
+ * installs it, never the nightly update. A year or a date (2026.12 → 2027.1) is not a major version.
+ */
+export function isMajorTagUpdate(
+  installedImage: string | null | undefined,
+  catalogImage: string | null | undefined,
+): boolean {
+  if (!isTagUpdateAvailable(installedImage, catalogImage)) return false;
+  const [from] = tagSegments(extractImageTag(installedImage) ?? "");
+  const [to] = tagSegments(extractImageTag(catalogImage) ?? "");
+  return from !== to && !(from >= 1000 && to >= 1000);
 }
