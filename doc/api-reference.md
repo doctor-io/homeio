@@ -136,7 +136,7 @@ Contracts: `lib/shared/contracts/files.ts`, `lib/shared/contracts/usb.ts`, `lib/
 | `GET` | `/api/v1/settings/remote-access` | Y | Remote access (beta) state: name, connected, apps |
 | `POST` | `/api/v1/settings/remote-access` | Y | Turn on with `{name}` (claims `<name>.homeio.me` on api.homeio.me) |
 | `PUT` | `/api/v1/settings/remote-access` | Y | Recreate the tunnel ("Try now") |
-| `PATCH` | `/api/v1/settings/remote-access` | Y | Apps opened from outside, `{apps: appId[]}` |
+| `PATCH` | `/api/v1/settings/remote-access` | Y | Apps opened from outside, `{apps: appId[]}`, or who may open one, `{appId, access: "anyone" \| "signed-in"}` |
 | `DELETE` | `/api/v1/settings/remote-access` | Y | Turn off and free the name |
 | `GET` | `/api/v1/settings/remote-access/name?name=` | Y | Is the name free |
 | `GET` | `/api/public/remote-access/ask?domain=` | N | Caddy on-demand TLS check: 200 only for this server's name and opened apps |

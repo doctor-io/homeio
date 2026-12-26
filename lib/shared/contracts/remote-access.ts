@@ -7,6 +7,8 @@ export type RemoteAccessApp = {
   /** <app>.<name>.homeio.me */
   host: string;
   enabled: boolean;
+  /** "signed-in" asks for the Homeio sign-in before the app; "anyone" leaves it to the app's own. */
+  access: "anyone" | "signed-in";
 };
 
 export type RemoteAccessStatus = {

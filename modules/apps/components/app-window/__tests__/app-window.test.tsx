@@ -240,6 +240,29 @@ describe("app window", () => {
     );
     expect(within(screen.getByRole("article", { name: "Home network" })).getByRole("switch").hasAttribute("disabled")).toBe(true);
   });
+
+  it("lets phone apps in through homeio.me, one app at a time", async () => {
+    const remote = (access: string) => ({
+      enabled: true, connected: true, account: null,
+      apps: [{ appId: "uptimekuma", name: "Uptime Kuma", iconUrl: null, host: "uptimekuma.me.homeio.me", enabled: true, access }],
+    });
+    const others = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === "/api/v1/settings/remote-access"
+        ? { ok: true, json: async () => ({ data: remote(init?.method === "PATCH" ? "anyone" : "signed-in") }) }
+        : others(url, init),
+    );
+    setup("network");
+    const rule = await screen.findByRole("radiogroup", { name: "Who can open it through homeio.me" });
+    expect(within(rule).getByRole("radio", { name: /People signed in to Homeio/ }).getAttribute("aria-checked")).toBe("true");
+    const anyone = within(rule).getByRole("radio", { name: /Anyone with the address/ });
+    fireEvent.click(anyone);
+    await waitFor(() => expect(anyone.getAttribute("aria-checked")).toBe("true"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/settings/remote-access",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ appId: "uptimekuma", access: "anyone" }) }),
+    );
+  });
 });
 
 describe("app window helpers", () => {

@@ -10,7 +10,7 @@ vi.mock("@/lib/server/modules/system/settings-store", () => ({
 vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({ listInstalledStacksFromDb: async () => [] }));
 vi.mock("@/lib/server/modules/integrations/app-gate", () => ({ clearAppGateCache: () => undefined }));
 
-const { caddyConfig, enableRemoteAccess, frpcConfig, getRemoteAccessStatus, isRemoteHost, readAccount, remoteGateHosts, verifyAccountSignIn } = await import(
+const { caddyConfig, enableRemoteAccess, forgetRemoteAppAccess, frpcConfig, getRemoteAccessStatus, isRemoteHost, readAccount, remoteGateHosts, setRemoteAccessApps, setRemoteAppAccess, verifyAccountSignIn } = await import(
   "@/lib/server/modules/remote-access/service"
 );
 
@@ -65,10 +65,11 @@ describe("remote access", () => {
   });
 
   it("gates each app opened from outside by its host", async () => {
-    expect([...(await remoteGateHosts()).entries()]).toEqual([
+    expect([...(await remoteGateHosts("signed-in")).entries()]).toEqual([
       ["immich.ahmed.homeio.me", "immich"],
       ["home-assistant.ahmed.homeio.me", "Home Assistant"],
     ]);
+    expect((await remoteGateHosts("anyone")).size).toBe(0);
   });
 
   it("writes a tunnel that only claims our own domains and sends the real IP", () => {
@@ -101,6 +102,28 @@ describe("Premium price", () => {
         : Response.json({}, { status: 404 }),
     );
     expect((await getRemoteAccessStatus()).price).toBe("2.50 € a month or 24 € a year");
+    vi.unstubAllGlobals();
+  });
+});
+
+// Last: these calls fill the price cache the tests above start without.
+describe("who can open an app from outside", () => {
+  it("opens one app to anyone, and puts it back behind the sign-in once closed or uninstalled", async () => {
+    stored.remoteAccessJson = { name: "ahmed", apps: ["immich", "Home Assistant"] };
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 503 }));
+    await setRemoteAppAccess("immich", "anyone");
+    expect([...(await remoteGateHosts("anyone")).values()]).toEqual(["immich"]);
+    expect([...(await remoteGateHosts("signed-in")).values()]).toEqual(["Home Assistant"]);
+
+    await setRemoteAccessApps(["Home Assistant"]);
+    await setRemoteAccessApps(["Home Assistant", "immich"]);
+    expect((await remoteGateHosts("anyone")).size).toBe(0);
+
+    await setRemoteAppAccess("immich", "anyone");
+    await forgetRemoteAppAccess("immich");
+    expect((await remoteGateHosts("anyone")).size).toBe(0);
+
+    await expect(setRemoteAppAccess("jellyfin", "anyone")).rejects.toMatchObject({ status: 409 });
     vi.unstubAllGlobals();
   });
 });
