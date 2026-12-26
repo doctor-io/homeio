@@ -729,7 +729,7 @@ async function resolveDeploySource(
       composeContent: await resolveStoreComposeSource(params.appId),
       primary: null,
       env: withComposeInterpolationEnv(
-        mergeEnv(allowedEnvKeys, templateDefaults, existingStack?.env ?? {}, requestedEnv),
+        withoutAnswerSlots(mergeEnv(allowedEnvKeys, templateDefaults, existingStack?.env ?? {}, requestedEnv)),
         params.appId,
       ),
     };
@@ -746,7 +746,7 @@ async function resolveDeploySource(
     primary,
     env: withComposeInterpolationEnv(
       {
-        ...(existingStack?.env ?? {}),
+        ...withoutAnswerSlots(existingStack?.env ?? {}),
         ...withoutAnswerSlots(primary.service.environment ?? {}),
         ...withoutAnswerSlots(requestedEnv),
       },

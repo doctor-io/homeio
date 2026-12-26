@@ -13,6 +13,7 @@ type ExecCallback = (
 
 const execFileMock = vi.fn();
 
+vi.mock("@/lib/server/platform/host", () => ({ getTimezoneOrOwn: async () => "Europe/Paris" }));
 vi.mock("node:child_process", () => ({
   execFile: (
     _file: string,

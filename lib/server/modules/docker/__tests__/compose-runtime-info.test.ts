@@ -12,6 +12,7 @@ const { calls, respond } = vi.hoisted(() => ({
   respond: { stdout: "" },
 }));
 
+vi.mock("@/lib/server/platform/host", () => ({ getTimezoneOrOwn: async () => "Europe/Paris" }));
 vi.mock("node:child_process", () => ({
   execFile: (_file: string, args: string[], _options: unknown, callback: ExecCallback) => {
     calls.push(args);

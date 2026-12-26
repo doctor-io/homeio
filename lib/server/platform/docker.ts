@@ -1,5 +1,7 @@
 import "server-only";
 
+import { readFile } from "node:fs/promises";
+import { getTimezoneOrOwn } from "@/lib/server/platform/host";
 import { run, type RunOptions, type RunResult } from "@/lib/server/platform/process";
 
 /**
@@ -38,6 +40,16 @@ export type ComposeOptions = {
 };
 
 /**
+ * What compose reads `${TZ}` from. Catalog apps say `${TZ:-UTC}`, so without
+ * this they all run on UTC. A zone set for the app is left to its .env, which
+ * Homeio's own TZ would otherwise beat. `TZ=$TZ` in there sets nothing.
+ */
+async function composeEnvironment(envPath: string): Promise<NodeJS.ProcessEnv> {
+  const own = /^TZ=["']?[\w/]/m.test(await readFile(envPath, "utf8").catch(() => ""));
+  return { ...process.env, TZ: own ? undefined : await getTimezoneOrOwn() };
+}
+
+/**
  * `docker compose -f … --env-file … -p … <args>`.
  *
  * The cwd is the stack directory, and it has to exist: Node reports a missing
@@ -45,7 +57,7 @@ export type ComposeOptions = {
  * for a broken Docker install when the truth is that the stack's files are
  * gone. Callers check the compose file before calling.
  */
-export function compose(
+export async function compose(
   { composePath, envPath, projectName, cwd, timeoutMs, maxBuffer }: ComposeOptions,
   args: readonly string[],
 ): Promise<RunResult> {
@@ -56,6 +68,7 @@ export function compose(
       cwd,
       timeoutMs,
       maxBuffer,
+      env: await composeEnvironment(envPath),
       // Paths and the project name are safe to log; a compose file can carry
       // secrets in its environment, so nothing else is.
       loggableArgs: ["compose", "-f", composePath, "-p", projectName, ...args],

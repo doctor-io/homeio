@@ -243,7 +243,7 @@ describe("store operations", () => {
       repositoryUrl: "https://github.com/bigbeartechworld/big-bear-portainer",
       stackFile: "Apps/adguard-home/docker-compose.yml",
       composePath,
-      env: [{ name: "TZ", default: "UTC" }],
+      env: [{ name: "TZ", default: "UTC" }, { name: "PUID", default: "$PUID" }],
       screenshots: [],
       image: "ghcr.io/example/app:latest",
       volumes: [],
@@ -303,6 +303,8 @@ describe("store operations", () => {
       expect.objectContaining({
         appId: "adguard-home",
         storageMappingStrategy: "app_target_path",
+        // `PUID: $PUID` in a CasaOS compose is a question, not an answer: written down, the app would get "$PUID".
+        env: { AppID: "adguard-home", TZ: "Africa/Tunis" },
       }),
     );
     expect(invalidateInstalledAppsCache).toHaveBeenCalledTimes(1);

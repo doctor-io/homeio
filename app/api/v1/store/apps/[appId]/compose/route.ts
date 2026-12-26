@@ -14,10 +14,13 @@ import {
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import { getTimezoneOrOwn } from "@/lib/server/platform/host";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { parseEnvFileContent } from "@/lib/shared/env-file";
 
 export const runtime = "nodejs";
+
+const TIMEZONE_PATTERN = /(?<!\$)\$(?:TZ\b|\{TZ(?::?-[^{}]*)?\})/g;
 
 type RouteContext = {
   params: Promise<{ appId: string }>;
@@ -88,6 +91,8 @@ export async function GET(request: Request, context: RouteContext) {
           } else {
             compose = await readFile(template.composePath, "utf8");
           }
+          // The form shows the zone the app will really get.
+          compose = compose.replace(TIMEZONE_PATTERN, await getTimezoneOrOwn());
           primaryAppId = template.appId;
         } else {
           const installed = await findInstalledStackByAppId(appId);

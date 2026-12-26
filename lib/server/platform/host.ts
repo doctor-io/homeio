@@ -35,6 +35,11 @@ export async function getTimezone(): Promise<string> {
   return stdout.trim();
 }
 
+/** The server's time zone, always a usable name: without systemd, the one Homeio itself runs with. */
+export async function getTimezoneOrOwn(): Promise<string> {
+  return (await getTimezone().catch(() => "")) || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
 /** `ufw status verbose`, raw, for the caller to parse. */
 export async function firewallStatus(): Promise<string> {
   const args = ["status", "verbose"];
