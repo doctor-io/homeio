@@ -204,7 +204,6 @@ async function startWhatCameIn(payload: Payload) {
       logServerAction({ level: "warn", layer: "service", action: "settings-import.backup", status: "error", message: "The backup schedule could not be set", error }),
     );
   }
-  if (payload.parts.integrations) void import("@/lib/server/modules/vpn/service").then(({ ensureVpn }) => ensureVpn());
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];

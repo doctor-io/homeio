@@ -156,7 +156,7 @@ function isTrashPathSegments(segments: string[]) {
   return segments[0] === "Trash";
 }
 
-function mapFsError(
+export function mapFsError(
   error: unknown,
   fallbackMessage: string,
   absolutePath?: string,
