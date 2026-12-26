@@ -4,6 +4,7 @@ import { Check, Loader2, MoreHorizontal } from "@/components/icons/platform-icon
 import { canBeFavorite, endFolderDrag, startFolderDrag } from "@/modules/files/lib/favorite-drag";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { IMAGE_EXTS } from "@/lib/shared/media-types";
 import { cn } from "@/lib/utils";
 import { buildThumbUrl } from "@/modules/files/hooks/files-api";
 import {
@@ -70,7 +71,6 @@ function EntryActionsButton({
   );
 }
 
-const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp"]);
 const VIRTUAL_BATCH = 100;
 
 function useVirtualLimit(total: number): [number, React.RefObject<HTMLDivElement | null>] {

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockDataRoot = "";
 
+const heicTool = vi.hoisted(() => ({ here: false }));
+vi.mock("@/lib/server/platform/image", () => ({ hasHeicTool: async () => heicTool.here }));
+
 vi.mock("@/lib/server/modules/files/favorites", () => ({
   moveFavorites: vi.fn(async () => undefined),
 }));
@@ -255,6 +258,24 @@ describe("files service", () => {
     expect(imageResult.content).toBeNull();
     expect(pdfResult.mode).toBe("pdf");
     expect(pdfResult.content).toBeNull();
+  });
+
+  it.each([
+    ["photo.avif", "image", "image/avif"],
+    ["song.ogg", "audio", "audio/ogg"],
+    ["clip.ogv", "video", "video/ogg"],
+    ["logo.svg", "image", "image/svg+xml"],
+    ["photo.HEIC", "image", "image/heic"],
+  ])("opens %s as %s", async (name, mode, mimeType) => {
+    heicTool.here = true;
+    await writeFile(path.join(mockDataRoot, name), "x");
+    expect(await readFileForViewer({ path: name })).toMatchObject({ mode, mimeType });
+  });
+
+  it("offers a HEIC as a download on a server that cannot decode it", async () => {
+    heicTool.here = false;
+    await writeFile(path.join(mockDataRoot, "photo.heic"), "x");
+    expect((await readFileForViewer({ path: "photo.heic" })).mode).toBe("binary_unsupported");
   });
 
   it("returns too_large mode for oversized text files", async () => {

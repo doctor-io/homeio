@@ -6,6 +6,7 @@ import { db } from "@/lib/server/db/drizzle";
 import { fileShareLinks } from "@/lib/server/db/schema";
 import { serverEnv } from "@/lib/server/env";
 import { hashPassword, verifyPassword } from "@/lib/server/modules/auth/password";
+import { isHeic } from "@/lib/shared/media-types";
 import { getMimeTypeForExtension, resolveReadableFileAbsolutePath } from "@/lib/server/modules/files/service";
 import type { FileShareLink, SaveFileShareLinkRequest } from "@/lib/shared/contracts/files";
 
@@ -115,13 +116,14 @@ export function resolveSharedFile(row: ShareLinkRow) {
 /**
  * How a shared file is shown to a visitor. Only pictures, video and sound play
  * on the page: anything else (HTML, SVG, PDF, text) could run script under this
- * server's address, so it is only ever handed over as a download.
+ * server's address, so it is only ever handed over as a download. A HEIC too: most
+ * browsers cannot show it.
  */
 export function sharedFileKind(name: string) {
   const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : null;
   const mime = getMimeTypeForExtension(extension);
   const inline =
-    mime && mime !== "image/svg+xml"
+    mime && mime !== "image/svg+xml" && !isHeic(name)
       ? mime.startsWith("image/")
         ? ("image" as const)
         : mime.startsWith("video/")

@@ -19,10 +19,6 @@ import { useState, type ReactNode } from "react";
 // "PDF viewer", "Text editor"). A file opens over the whole Files window, the
 // way an app would, and "Files" takes you back to the folder.
 
-export const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "svg"]);
-export const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "mkv", "ogv"]);
-export const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "oga", "m4a", "flac", "aac", "opus"]);
-
 export function siblingsOfKind(entries: FileEntry[], exts: Set<string>) {
   return entries.filter((entry) => entry.type === "file" && exts.has((entry.ext ?? "").toLowerCase()));
 }
