@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "js-yaml";
 
+vi.mock("@/lib/server/modules/notifications/service", () => ({ createNotification: vi.fn(async () => undefined) }));
 vi.mock("@/lib/server/modules/remote-access/service", () => ({ forgetRemoteAppAccess: async () => undefined }));
 vi.mock("@/lib/server/modules/store/catalog", () => ({
   findStoreCatalogTemplateByAppId: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
   upsertInstalledStack: vi.fn(),
 }));
 
+import { createNotification } from "@/lib/server/modules/notifications/service";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import { findStoreCatalogTemplateByAppId } from "@/lib/server/modules/store/catalog";
 import {
@@ -1119,7 +1121,10 @@ describe("store operations", () => {
       mainServiceName: "home-assistant",
     });
     vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
-    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    vi.mocked(upsertInstalledStack).mockClear();
+    vi.mocked(findInstalledStackByAppId).mockImplementation(async () =>
+      vi.mocked(upsertInstalledStack).mock.calls.length ? ({ displayName: "Home Assistant" } as never) : null,
+    );
     vi.mocked(findStackByWebUiPort).mockResolvedValue(null);
     vi.mocked(parseComposeFile).mockReturnValue({
       services: {
@@ -1176,6 +1181,8 @@ describe("store operations", () => {
         }),
       }),
     );
+    // Told by its name, not by its id, though the request gave none.
+    await vi.waitFor(() => expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ body: "Home Assistant is installed and running" })));
   });
 
   it("updates only the app's images, keeps its database, word tags and other compose fields", async () => {

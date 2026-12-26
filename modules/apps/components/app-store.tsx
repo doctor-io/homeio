@@ -22,7 +22,7 @@ import {
 import {
   appWebUrl,
   isSameView,
-  matchesSearch,
+  searchApps,
   pickedThenTurned,
   weekNumber,
   type StoreView,
@@ -194,7 +194,7 @@ export function AppStore({
 
   const searching = search.trim().length > 0;
   const listApps = useMemo(() => {
-    if (searching) return apps.filter((app) => matchesSearch(app, search));
+    if (searching) return searchApps(apps, search);
     switch (view.kind) {
       case "installed":
         return [...apps.filter((app) => app.status !== "not_installed"), ...orphans];

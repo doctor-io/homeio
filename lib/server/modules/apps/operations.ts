@@ -1310,8 +1310,11 @@ async function executeStoreOperation(operationId: string, params: OperationParam
     message: "Operation started",
   });
 
+  // What notifications call the app: its name, not its id, whenever one is known.
+  let appLabel = params.displayName ?? params.appId;
   try {
     const existingStack = await findInstalledStackByAppId(params.appId);
+    appLabel = params.displayName ?? existingStack?.displayName ?? params.appId;
 
     if (params.action === "install" || params.action === "redeploy") {
       await runInstallOrRedeployOperation(operationId, params, existingStack);
@@ -1355,7 +1358,9 @@ async function executeStoreOperation(operationId: string, params: OperationParam
 
     const notice = NOTIFIED_ACTIONS[params.action];
     if (notice) {
-      const { title, body, kind } = notice(params.displayName ?? params.appId);
+      // A first install has its name only now, from the catalog.
+      if (appLabel === params.appId) appLabel = (await findInstalledStackByAppId(params.appId).catch(() => null))?.displayName ?? appLabel;
+      const { title, body, kind } = notice(appLabel);
       void createNotification({ title, body, kind, category: "apps" }).catch(() => undefined);
     }
   } catch (error) {
@@ -1375,7 +1380,6 @@ async function executeStoreOperation(operationId: string, params: OperationParam
     });
 
     if (NOTIFIED_ACTIONS[params.action]) {
-      const appLabel = params.displayName ?? params.appId;
       void createNotification({ title: "App action failed", body: `Failed to ${params.action} ${appLabel}: ${message}`, kind: "error", category: "apps" }).catch(() => undefined);
     }
   } finally {
