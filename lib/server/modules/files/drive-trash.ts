@@ -75,6 +75,18 @@ export function driveOf(drives: TrashDrive[], absolutePath: string): TrashDrive 
     .sort((a, b) => b.absolutePath.length - a.absolutePath.length)[0];
 }
 
+/**
+ * Fails with EBUSY when a drive or a network share is mounted in that folder.
+ * Linux refuses to rename the mount folder itself, but moves a folder above it
+ * together with the drive, and deleting that would empty the drive.
+ */
+export async function assertNothingMountedIn(folder: string) {
+  const mounts = parseMountInfo(await storage.readMountInfo());
+  if (mounts.some((mount) => holds(folder, mount.point))) {
+    throw Object.assign(new Error("Something is mounted in this folder"), { code: "EBUSY" });
+  }
+}
+
 async function isSameFile(a: string, b: string) {
   const [one, other] = await Promise.all([lstat(a), lstat(b)]).catch(() => []);
   return Boolean(one && other && one.dev === other.dev && one.ino === other.ino);

@@ -201,4 +201,25 @@ describe("Trash on other drives", () => {
     expect(summary.biggest).toEqual([]);
     expect(summary.trash).toEqual({ count: 1, bytes: 4 });
   });
+
+  it("refuses a folder a drive is mounted in, which Linux would move along with the drive", async () => {
+    await mkdir(at("Box", "Drive"), { recursive: true });
+    await writeFile(at("Box", "Drive", "keep.txt"), "keep");
+    env.mountinfo += mount(at("Box", "Drive"), { type: "cifs", source: "//nas/films" });
+
+    await expect(moveToTrash("Box")).rejects.toMatchObject({ code: "operation_conflict", statusCode: 409 });
+    expect(await readFile(at("Box", "Drive", "keep.txt"), "utf8")).toBe("keep");
+  });
+
+  it("never empties a drive an older version moved into the Trash with its folder", async () => {
+    await mkdir(at(".Trash", "Box", "Drive"), { recursive: true });
+    await writeFile(at(".Trash", "Box", "Drive", "keep.txt"), "keep");
+    await writeFile(at(".Trash", "other.txt"), "x");
+    env.mountinfo += mount(at(".Trash", "Box", "Drive"));
+
+    await expect(deleteFromTrash("Trash/Box")).rejects.toMatchObject({ code: "operation_conflict" });
+    await expect(emptyTrash()).rejects.toMatchObject({ code: "operation_conflict" });
+    expect(await readFile(at(".Trash", "Box", "Drive", "keep.txt"), "utf8")).toBe("keep");
+    expect(await names(at(".Trash"))).toEqual(["Box"]);
+  });
 });

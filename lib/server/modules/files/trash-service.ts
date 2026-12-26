@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
-import { behindShare, DRIVE_TRASH_FOLDER, driveOf, listTrashDrives, type TrashDrive } from "@/lib/server/modules/files/drive-trash";
+import { assertNothingMountedIn, behindShare, DRIVE_TRASH_FOLDER, driveOf, listTrashDrives, type TrashDrive } from "@/lib/server/modules/files/drive-trash";
 import { FOLDER_IN_USE, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import {
   FilesPathError,
@@ -333,6 +333,7 @@ export async function moveToTrash(pathInput: string) {
     }
 
     const absoluteSource = await behindShare(source.rootPath, source.absolutePath);
+    await assertNothingMountedIn(absoluteSource);
     const drive = driveOf(await listTrashDrives(source.rootPath), absoluteSource);
     const onDrive = drive !== undefined && (await makeDriveTrash(drive));
     const trashRoot = await resolvePath(onDrive ? `Trash/${drive.key}` : "Trash");
@@ -505,6 +506,7 @@ export async function deleteFromTrash(pathInput: string) {
     }
 
     await assertMutationTargetSafe(trashPath.rootPath, trashPath.relativePath);
+    await assertNothingMountedIn(trashPath.absolutePath);
     await rm(trashPath.absolutePath, {
       recursive: true,
       force: false,
@@ -528,10 +530,14 @@ export async function emptyTrash() {
     let failure: unknown = null;
     for (const folder of folders) {
       for (const name of await readdir(folder.absolutePath)) {
-        // One drive that fails (read-only, unplugged just now) must not keep the others full.
-        await rm(path.join(folder.absolutePath, name), { recursive: true, force: true }).catch((error) => {
+        const item = path.join(folder.absolutePath, name);
+        // One that fails (read-only drive, unplugged just now) must not keep the rest.
+        try {
+          await assertNothingMountedIn(item);
+          await rm(item, { recursive: true, force: true });
+        } catch (error) {
           failure ??= error;
-        });
+        }
       }
     }
 
