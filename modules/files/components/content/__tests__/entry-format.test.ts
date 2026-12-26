@@ -21,9 +21,19 @@ describe("file sizes", () => {
     const { formatFileSize } = await import("@/modules/files/components/file-manager-presenters");
     expect(formatFileSize(1)).toBe("1 byte");
     expect(formatFileSize(6)).toBe("6 bytes");
-    expect(formatFileSize(2048)).toBe("2 KB");
-    expect(formatFileSize(3.1 * 1024 ** 2)).toBe("3.1 MB");
-    expect(formatFileSize(14.2 * 1024 ** 3)).toBe("14.2 GB");
-    expect(formatFileSize(318 * 1024 ** 3)).toBe("318 GB");
+    expect(formatFileSize(2000)).toBe("2 KB");
+    expect(formatFileSize(3.1e6)).toBe("3.1 MB");
+    expect(formatFileSize(14.2e9)).toBe("14.2 GB");
+    expect(formatFileSize(318e9)).toBe("318 GB");
+  });
+
+  it("gives a disk the same size in Files, in Settings and on the empty desktop", async () => {
+    const { formatStorageValue } = await import("@/modules/files/components/manager/file-manager-derived");
+    const { formatSize } = await import("@/modules/settings/components/settings-model");
+    const { formatBytesCompact } = await import("@/lib/client/format");
+    expect(formatStorageValue(378e9)).toBe("378 GB");
+    expect(formatStorageValue(4e12)).toBe("4 TB");
+    expect(formatSize(378e9)).toBe("378 GB");
+    expect(formatBytesCompact(378e9)).toMatch(/^378(\.0+)? ?GB$/);
   });
 });

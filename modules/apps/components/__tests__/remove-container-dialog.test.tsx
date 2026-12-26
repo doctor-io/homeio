@@ -20,7 +20,7 @@ const details: UnmanagedContainerDetails = {
   imageUsedElsewhere: false,
   ports: ["9443 → 9443"],
   mounts: [
-    { kind: "volume", source: "portainer_data", target: "/data", readOnly: false, sizeBytes: 182 * 1024 * 1024 },
+    { kind: "volume", source: "portainer_data", target: "/data", readOnly: false, sizeBytes: 182e6 },
     { kind: "bind", source: "/var/run/docker.sock", target: "/var/run/docker.sock", readOnly: false, sizeBytes: null },
   ],
   restart: "unless-stopped",

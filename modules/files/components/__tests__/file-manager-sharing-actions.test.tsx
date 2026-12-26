@@ -67,7 +67,7 @@ describe("FileManager sharing and actions", () => {
       data: {
         hostname: "home-server",
         wifi: { ipv4: "192.168.1.12" },
-        storage: { mountPath: "/DATA", totalBytes: 4 * 1024 ** 4, availableBytes: 2.2 * 1024 ** 4, usedBytes: 1.8 * 1024 ** 4, usedPercent: 45 },
+        storage: { mountPath: "/DATA", totalBytes: 4 * 1e12, availableBytes: 2.2 * 1e12, usedBytes: 1.8 * 1e12, usedPercent: 45 },
       },
       isLoading: false,
       isError: false,
