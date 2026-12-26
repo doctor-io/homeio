@@ -10,7 +10,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- Pictures and store icons are now sent with their own, stricter content policy.
 - Updated `axios`, used to get certificates for your own domains.
 
 ### Fixed
