@@ -410,9 +410,6 @@ export function useStoreActions(): StoreActionsHandle {
 
       const invalidateTerminalState = (terminalAppId: string, terminalOperationId: string) => {
         void Promise.all([
-          queryClient.invalidateQueries({ queryKey: queryKeys.storeCatalog }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.installedApps }),
-          queryClient.invalidateQueries({ queryKey: queryKeys.storeApp(terminalAppId) }),
           queryClient.invalidateQueries({
             queryKey: queryKeys.appCompose(terminalAppId, "installed"),
           }),
@@ -425,6 +422,24 @@ export function useStoreActions(): StoreActionsHandle {
           // Installing or removing an app adds or deletes its data folder.
           queryClient.invalidateQueries({ queryKey: ["files", "list"] }),
         ]);
+        return Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.storeCatalog }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.installedApps }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.storeApp(terminalAppId) }),
+        ]);
+      };
+
+      const finishTracking = (state: AppOperationState) => {
+        reportOperationOutcome(state);
+        stopTracking();
+        const refreshed = invalidateTerminalState(state.appId, state.operationId);
+        if (lingers(state)) return;
+        const lingerMs = state.status === "success" ? OPERATION_SUCCESS_LINGER_MS : OPERATION_ERROR_LINGER_MS;
+        // Not before the store has been read again: until then it still says
+        // "not installed", and the button would go back to "Install" for a moment.
+        setTimeout(() => {
+          void refreshed.then(() => clearTrackedOperation(state.appId, state.operationId));
+        }, lingerMs);
       };
 
       const applySnapshotState = (snapshot: StoreOperation) => {
@@ -441,17 +456,7 @@ export function useStoreActions(): StoreActionsHandle {
         queryClient.setQueryData(queryKeys.storeOperation(snapshot.id), snapshot);
 
         if (isTerminalStatus(snapshot.status)) {
-          reportOperationOutcome(mapOperationToState(snapshot));
-          stopTracking();
-          invalidateTerminalState(snapshot.appId, snapshot.id);
-          const lingerMs = snapshot.status === "success"
-            ? OPERATION_SUCCESS_LINGER_MS
-            : OPERATION_ERROR_LINGER_MS;
-          if (!lingers(nextState)) {
-            setTimeout(() => {
-              clearTrackedOperation(snapshot.appId, snapshot.id);
-            }, lingerMs);
-          }
+          finishTracking(nextState);
         }
       };
 
@@ -533,17 +538,7 @@ export function useStoreActions(): StoreActionsHandle {
           );
 
           if (isTerminalStatus(event.status)) {
-            reportOperationOutcome(mapEventToState(event));
-            stopTracking();
-            invalidateTerminalState(event.appId, event.operationId);
-            const lingerMs = event.status === "success"
-              ? OPERATION_SUCCESS_LINGER_MS
-              : OPERATION_ERROR_LINGER_MS;
-            if (!lingers(mapEventToState(event))) {
-              setTimeout(() => {
-                clearTrackedOperation(event.appId, event.operationId);
-              }, lingerMs);
-            }
+            finishTracking(mapEventToState(event));
           }
         },
         onError: () => {
