@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readdirSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
@@ -111,6 +112,14 @@ export function applyWebUiPortOverride(composeContent: string, webUiPort: number
 /** Where CasaOS templates write app data, whatever this server's own folder is. */
 const CASAOS_APP_DATA_ROOT = "/DATA/AppData";
 
+function isFilled(entry: string) {
+  try {
+    return statSync(entry).isDirectory() ? readdirSync(entry).length > 0 : true;
+  } catch {
+    return false;
+  }
+}
+
 export async function materializeInlineStackFiles(input: {
   appId: string;
   stackName: string;
@@ -134,6 +143,7 @@ export async function materializeInlineStackFiles(input: {
     appId: input.appId,
     strategy: input.storageMappingStrategy,
     otherAppDataRoots: [CASAOS_APP_DATA_ROOT, defaultAppDataRoot].filter((root) => root !== appDataRoot),
+    hasData: isFilled,
   });
   const ownershipOverrides = resolveComposeBindMountOwnershipOverrides(normalized.composeContent, {
     ...input.env,

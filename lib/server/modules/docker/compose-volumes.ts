@@ -264,6 +264,62 @@ function shouldRewriteAppDataBindSource(input: {
   return path.resolve(input.source) !== path.resolve(desiredSource);
 }
 
+/** The folder the compose itself names for a volume, inside the app's own; null when it is not app data. */
+function resolveDeclaredBindSource(input: {
+  appDataRoot: string;
+  otherAppDataRoots?: string[];
+  appId: string;
+  source: string;
+}) {
+  const { appDataRoot, appId } = input;
+  const appScopedRoot = path.join(appDataRoot, appId);
+  if (isLikelyNamedVolumeSource(input.source)) {
+    const named = path.join(appScopedRoot, input.source);
+    return isPathWithinRoot(named, appScopedRoot) ? named : null;
+  }
+
+  // Store templates write /DATA/AppData/$AppID/...
+  const source = input.source.replace(/\$(?:AppID\b|\{AppID\})/g, () => appId);
+  if (!path.isAbsolute(source)) return null;
+  const root = [appDataRoot, ...(input.otherAppDataRoots ?? [])].find((candidate) => isPathWithinRoot(source, candidate));
+  const relative = root ? path.relative(root, source) : "";
+  if (!relative) return null;
+  return relative.split(path.sep)[0] === appId ? path.join(appDataRoot, relative) : path.join(appScopedRoot, relative);
+}
+
+/**
+ * Naming each folder after its path in the container breaks two things: a folder
+ * two services share under different paths becomes two, and two folders mounted
+ * at the same path become one. Returns the declared folders to keep as written.
+ *
+ * Only those: every other app keeps the folders it has always had, so installing
+ * it again finds its data. For the same reason a folder already filled under its
+ * old name stays there.
+ */
+function findFoldersToKeep(
+  volumes: Array<{ declared: string; mapped: string }>,
+  hasData: (directory: string) => boolean,
+) {
+  const candidates = volumes.filter(
+    ({ declared }) =>
+      hasData(declared) || !volumes.some((other) => other.declared === declared && hasData(other.mapped)),
+  );
+  const kept = new Set<string>();
+
+  for (;;) {
+    const placed = volumes.map(({ declared, mapped }) => ({ declared, at: kept.has(declared) ? declared : mapped }));
+    // Two volumes must share a place exactly when the compose gives them the same folder.
+    const broken = new Set(
+      placed
+        .filter((volume) => placed.some((other) => (other.declared === volume.declared) !== (other.at === volume.at)))
+        .map((volume) => volume.declared),
+    );
+    const found = candidates.filter(({ declared }) => broken.has(declared) && !kept.has(declared));
+    if (found.length === 0) return kept;
+    for (const { declared } of found) kept.add(declared);
+  }
+}
+
 function parseLongFormVolumeItem(lines: string[], startIndex: number): ParsedLongFormVolumeItem {
   const startLine = lines[startIndex];
   const itemIndent = getIndentation(startLine);
@@ -672,6 +728,8 @@ export function normalizeComposeStorageBindings(
     appId?: string;
     strategy?: ComposeStorageMappingStrategy;
     otherAppDataRoots?: string[];
+    /** Whether a folder already holds something, from an install before this one. */
+    hasData?: (directory: string) => boolean;
   },
 ) {
   const strategy = options?.strategy ?? "legacy_named_source";
@@ -683,8 +741,7 @@ export function normalizeComposeStorageBindings(
   const convertedNamedVolumes = new Set<string>();
   const externalVolumes = readExternalVolumeNames(composeContent);
 
-  // The folder a volume should bind instead of what it names, or null to leave it.
-  const resolveBindSource = (source: string, target: string) => {
+  const mapToTarget = (source: string, target: string) => {
     if (externalVolumes.has(source)) return null;
     if (isLikelyNamedVolumeSource(source)) {
       convertedNamedVolumes.add(source);
@@ -697,6 +754,25 @@ export function normalizeComposeStorageBindings(
       return { bindSource: resolveAppScopedBindSource(appDataRoot, appId, target), wasNamedVolume: false };
     }
     return null;
+  };
+
+  const declaredFolder = (source: string) => resolveDeclaredBindSource({ appDataRoot, otherAppDataRoots, appId, source });
+  const appFolders: Array<{ declared: string; mapped: string }> = [];
+  if (strategy === "app_target_path") {
+    forEachServiceVolume(lines, (volume) => {
+      const { source, target } = volume.form === "short" ? volume.spec : volume.item.fields;
+      if (!source || !target || externalVolumes.has(source)) return;
+      const declared = declaredFolder(source);
+      if (declared) appFolders.push({ declared, mapped: mapToTarget(source, target)?.bindSource ?? path.resolve(source) });
+    });
+  }
+  const foldersToKeep = findFoldersToKeep(appFolders, options?.hasData ?? (() => false));
+
+  // The folder a volume should bind instead of what it names, or null to leave it.
+  const resolveBindSource = (source: string, target: string) => {
+    const resolved = mapToTarget(source, target);
+    const declared = resolved && declaredFolder(source);
+    return resolved && declared && foldersToKeep.has(declared) ? { ...resolved, bindSource: declared } : resolved;
   };
 
   forEachServiceVolume(lines, (volume) => {
