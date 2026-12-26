@@ -263,10 +263,10 @@ export function Taskbar({
     // Three flex items: a spacer as wide as the right island, the apps island
     // centred in what is left, then the right island. On a wide screen that
     // centres the apps on the screen; when space runs out the spacer shrinks
-    // first, so the two islands never overlap.
+    // first, then the apps scroll, so the right island always stays on screen.
     <div className="pointer-events-none absolute inset-x-3 bottom-3 z-[350] flex h-[60px] items-end gap-3">
-      <span aria-hidden className="min-w-0 shrink" style={{ flexBasis: rightWidth }} />
-      <div className="flex flex-1 justify-center">
+      <span aria-hidden className="min-w-0 shrink-[999]" style={{ flexBasis: rightWidth }} />
+      <div className="flex min-w-0 flex-auto justify-center">
       <nav
         aria-label="Apps"
         data-tour="taskbar"
@@ -314,7 +314,7 @@ export function Taskbar({
           aria-expanded={panel === "calendar"}
           data-tour="clock"
           onClick={() => onTogglePanel("calendar")}
-          className={cn(panelButton(panel === "calendar"), "h-12 flex-col items-start px-2.5 leading-[1.1]")}
+          className={cn(panelButton(panel === "calendar"), "h-12 flex-col items-start px-2.5 leading-[1.1] max-sm:hidden")}
         >
           <span className="text-[19px] font-extrabold tracking-[-0.01em]">
             {now ? formatShortTime(now, timeFormat) : "--:--"}
@@ -323,7 +323,10 @@ export function Taskbar({
             {now ? now.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : ""}
           </span>
         </button>
-        <Separator />
+        {/* A phone shows the time itself: its width goes to the apps. */}
+        <span className="contents max-sm:hidden">
+          <Separator />
+        </span>
         <button
           type="button"
           aria-label={`Server ${serverName}, notifications and quick settings${unreadCount > 0 ? `, ${unreadCount} new` : ""}`}
