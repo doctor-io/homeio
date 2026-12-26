@@ -139,6 +139,19 @@ async function uniquePathFromTarget(targetAbsolutePath: string) {
   });
 }
 
+/** Moves to the first free name there, looking again when another move takes it meanwhile. */
+async function moveToFreeName(source: string, target: string, options?: { keepFreeBytes?: number }) {
+  for (;;) {
+    const free = await uniquePathFromTarget(target);
+    try {
+      await moveEntry(source, free, options);
+      return free;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
 async function assertMutationTargetSafe(rootPath: string, relativePath: string) {
   await resolvePathWithinFilesRoot({
     inputPath: relativePath,
@@ -337,9 +350,7 @@ export async function moveToTrash(pathInput: string) {
     const drive = driveOf(await listTrashDrives(source.rootPath), absoluteSource);
     const onDrive = drive !== undefined && (await makeDriveTrash(drive));
     const trashRoot = await resolvePath(onDrive ? `Trash/${drive.key}` : "Trash");
-    const trashTarget = await uniquePathFromTarget(
-      path.join(trashRoot.absolutePath, path.basename(absoluteSource)),
-    );
+    const wanted = path.join(trashRoot.absolutePath, path.basename(absoluteSource));
     const sourceCheck = await resolvePath(source.relativePath);
     if (sourceCheck.absolutePath !== source.absolutePath) {
       throw new TrashServiceError("Source path changed during operation", {
@@ -347,10 +358,9 @@ export async function moveToTrash(pathInput: string) {
         statusCode: 409,
       });
     }
-    const trashRelativeTarget = toPosixRelative(source.rootPath, trashTarget);
-    await assertMutationTargetSafe(source.rootPath, trashRelativeTarget);
+    await assertMutationTargetSafe(source.rootPath, toPosixRelative(source.rootPath, wanted));
 
-    await moveEntry(absoluteSource, trashTarget, { keepFreeBytes: TRASH_KEEPS_FREE_BYTES }).catch((error: NodeJS.ErrnoException) => {
+    const trashTarget = await moveToFreeName(absoluteSource, wanted, { keepFreeBytes: TRASH_KEEPS_FREE_BYTES }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOSPC") throw error;
       if (onDrive) throw error;
       throw new TrashServiceError("It is too big for the Trash, which is on the system disk. Nothing was deleted. Free some space there, or delete it in smaller parts.", {
@@ -423,7 +433,7 @@ export async function restoreFromTrash(
     });
 
     let replacing = false;
-    let destinationAbsolutePath = restoreTarget.absolutePath;
+    const destinationAbsolutePath = restoreTarget.absolutePath;
     const destinationExists = await pathExists(destinationAbsolutePath);
     if (destinationExists) {
       if (collisionMode === "fail") {
@@ -442,9 +452,6 @@ export async function restoreFromTrash(
           destinationRelativePath,
         );
         replacing = true;
-      }
-      if (collisionMode === "keep-both") {
-        destinationAbsolutePath = await uniquePathFromTarget(destinationAbsolutePath);
       }
     }
 
@@ -477,14 +484,19 @@ export async function restoreFromTrash(
     );
     await assertMutationTargetSafe(trashPath.rootPath, destinationRelativePath);
 
-    const put = () => moveEntry(sourceAbsolutePath, destinationAbsolutePath);
-    await (replacing ? replaceEntry(destinationAbsolutePath, put) : put());
+    let restored = destinationAbsolutePath;
+    if (collisionMode === "keep-both") {
+      restored = await moveToFreeName(sourceAbsolutePath, destinationAbsolutePath);
+    } else {
+      const put = () => moveEntry(sourceAbsolutePath, destinationAbsolutePath);
+      await (replacing ? replaceEntry(destinationAbsolutePath, put) : put());
+    }
     await deleteTrashEntryFromDb(trashPath.relativePath);
     const trashRoot = await assertTrashPath(trashFolderPath(trashPath.segments));
     await pruneEmptyAncestors(trashRoot.absolutePath, trashPath.absolutePath);
 
     return {
-      restoredPath: toPosixRelative(trashPath.rootPath, destinationAbsolutePath),
+      restoredPath: toPosixRelative(trashPath.rootPath, restored),
       sourceTrashPath: trashPath.relativePath,
     };
   } catch (error) {

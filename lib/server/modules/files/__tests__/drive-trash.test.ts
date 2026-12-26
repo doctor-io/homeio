@@ -222,4 +222,22 @@ describe("Trash on other drives", () => {
     expect(await readFile(at(".Trash", "Box", "Drive", "keep.txt"), "utf8")).toBe("keep");
     expect(await names(at(".Trash"))).toEqual(["Box"]);
   });
+
+  it("loses nothing when files of the same name are deleted, then put back, at the same time", async () => {
+    const texts = ["1", "2", "3", "4", "5", "6"];
+    for (const text of texts) {
+      await mkdir(at("HDD", text));
+      await writeFile(at("HDD", text, "same.txt"), text);
+    }
+    const read = (folder: string) => names(folder).then((files) => Promise.all(files.map((file) => readFile(path.join(folder, file), "utf8"))));
+
+    const moved = await Promise.all(texts.map((text) => moveToTrash(`HDD/${text}/same.txt`)));
+    expect((await read(at("HDD", ".homeio-trash"))).sort()).toEqual(texts);
+    expect(env.rows.size).toBe(6);
+
+    await mkdir(at("HDD", "one"));
+    for (const row of env.rows.values()) row.originalPath = "HDD/one/same.txt";
+    await Promise.all(moved.map(({ trashPath }) => restoreFromTrash(trashPath)));
+    expect((await read(at("HDD", "one"))).sort()).toEqual(texts);
+  });
 });

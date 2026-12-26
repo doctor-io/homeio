@@ -35,11 +35,31 @@ async function ensureRoom(source: string, folder: string, keepFreeBytes: number)
   }
 }
 
+/** Destinations of the moves under way. In lower case: exFAT and NTFS ignore case. */
+const taken = new Set<string>();
+
 /**
  * Moves to a path that is free; between two disks, the source goes only once
  * its copy is whole. `keepFreeBytes` is what the copy must leave on that disk.
+ *
+ * Fails with EEXIST when the path is not free: `rename` replaces what is there
+ * without a word, so of two moves to one name at once, one file was lost.
  */
-export async function moveEntry(source: string, destination: string, { keepFreeBytes = 0 } = {}) {
+export async function moveEntry(source: string, destination: string, options: { keepFreeBytes?: number } = {}) {
+  const exists = () => Object.assign(new Error("Destination already exists"), { code: "EEXIST" });
+  const key = destination.toLowerCase();
+  if (taken.has(key)) throw exists();
+  // Taken before looking: whoever had it before has finished, and is seen.
+  taken.add(key);
+  try {
+    if (await lstat(destination).catch(() => null)) throw exists();
+    await moveToFreePath(source, destination, options.keepFreeBytes ?? 0);
+  } finally {
+    taken.delete(key);
+  }
+}
+
+async function moveToFreePath(source: string, destination: string, keepFreeBytes: number) {
   try {
     await rename(source, destination);
     return;
