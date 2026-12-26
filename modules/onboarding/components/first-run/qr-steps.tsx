@@ -1,5 +1,6 @@
 "use client";
 
+import { copyAndTell } from "@/lib/client/copy-text";
 import { Clock, Copy, Download } from "@/components/icons/platform-icons";
 import type { TwoFactorSetupResponse } from "@/lib/shared/contracts/auth";
 import { cn } from "@/lib/utils";
@@ -141,7 +142,7 @@ export function TwoFactorStep({
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="flex h-[38px] items-center gap-2 rounded-full bg-window-control px-4 text-sm font-bold hover:bg-hover" onClick={() => void navigator.clipboard?.writeText(codes.join("\n"))}>
+            <button type="button" className="flex h-[38px] items-center gap-2 rounded-full bg-window-control px-4 text-sm font-bold hover:bg-hover" onClick={() => void copyAndTell(codes.join("\n"), "Codes")}>
               <Copy className="size-4" /> Copy
             </button>
             <button type="button" className="flex h-[38px] items-center gap-2 rounded-full bg-window-control px-4 text-sm font-bold hover:bg-hover" onClick={() => downloadCodes(codes)}>

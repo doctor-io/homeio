@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/client/copy-text";
 import { useMemo } from "react";
 import { toast } from "sonner";
 import {
@@ -373,23 +374,8 @@ export function useFileManagerEntryActions({
             ? `smb://${networkBase}${basePath}`
             : basePath
           : basePath;
-      try {
-        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(fullPath);
-        else {
-          const el = document.createElement("textarea");
-          el.value = fullPath;
-          el.style.position = "fixed";
-          el.style.opacity = "0";
-          document.body.appendChild(el);
-          el.select();
-          const ok = document.execCommand("copy");
-          document.body.removeChild(el);
-          if (!ok) throw new Error("execCommand failed");
-        }
-        toast.success("Path copied to clipboard");
-      } catch {
-        toast.error("Could not copy automatically", { description: fullPath });
-      }
+      if (await copyText(fullPath)) toast.success("Path copied to clipboard");
+      else toast.error("Could not copy automatically", { description: fullPath });
     }
 
     async function handleSaveOpenFile() {

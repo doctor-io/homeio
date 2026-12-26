@@ -10,6 +10,7 @@ import {
   type AppGridStatus,
   type AppItem,
 } from "@/modules/apps/components/app-grid-presenters";
+import { copyText } from "@/lib/client/copy-text";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
@@ -272,8 +273,7 @@ export function useAppGridController({
 
         if (onCopyUrl) {
           onCopyUrl(resolvedTarget);
-        } else if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(resolvedTarget.dashboardUrl);
+        } else if (await copyText(resolvedTarget.dashboardUrl)) {
           toast.success("URL copied to clipboard");
         } else {
           setActionError("Clipboard is not available. Copy the URL manually: " + resolvedTarget.dashboardUrl);
