@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- A picture or a store icon opened on its own address can no longer run a script: the stricter rules meant for it were not sent.
+- Pictures and store icons are now sent with their own, stricter content policy.
 - Updated `axios`, used to get certificates for your own domains.
 
 ### Fixed
