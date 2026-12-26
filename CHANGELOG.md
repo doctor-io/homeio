@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - **Files:** "Unzip here" no longer replaces files that have the same name as one in the ZIP. The content now goes into its own folder, named after the ZIP, and a ZIP that fails halfway leaves nothing behind.
+- **Backups:** restoring a backup no longer empties a drive or network share mounted inside `/DATA`, such as `/DATA/Movies`. Backups no longer copy those drives either, which could fill the system disk. Thanks to CounterFlow, whose question led to this one.
 - **Remote access:** apps that keep a live connection open, such as Home Assistant, now work through homeio.me. On script installs they loaded, then said they could not connect. The same fix covers the other addresses that go through Homeio's sign-in.
 - **Copy buttons** work when Homeio is opened over plain `http://`, and say so when the address is copied.
 - Homeio no longer shows a fixed Premium price when homeio.me does not answer.

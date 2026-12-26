@@ -88,10 +88,30 @@ if command -v tailscale >/dev/null 2>&1; then
 fi
 
 # ── Step 5: Wipe data root ────────────────────────────────────────────────────
-# Use find -mindepth 1 to delete everything inside without removing the root
-# directory itself, so the mount point survives if it is a separate partition.
+# Everything inside goes, but not the root directory itself, so the mount point
+# survives if it is a separate partition. Drives and network shares mounted in
+# it are left alone: rm -rf followed them and emptied the NAS. AppData on a disk
+# of its own is Homeio's, so it is cleared by name.
+keep=()
+while read -r _ mount_point _; do
+  mount_point="$(printf '%b' "${mount_point}")" # \040 is a space
+  case "${mount_point}" in
+    "${HOMEIO_RESET_DATA_ROOT}/AppData") ;;
+    "${HOMEIO_RESET_DATA_ROOT}"/*)
+      keep+=(-path "$(printf '%s' "${mount_point}" | sed 's/[][\\*?]/\\&/g')" -prune -o)
+      ;;
+  esac
+done < /proc/mounts
+
+clear_tree() {
+  find "$1" -mindepth 1 -xdev "${keep[@]}" ! -type d -exec rm -f {} + || true
+  find "$1" -mindepth 1 -xdev "${keep[@]}" -type d -print0 \
+    | LC_ALL=C sort -rz | xargs -0 rmdir 2>/dev/null || true
+}
+
 if [ -d "${HOMEIO_RESET_DATA_ROOT}" ]; then
-  find "${HOMEIO_RESET_DATA_ROOT}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  clear_tree "${HOMEIO_RESET_DATA_ROOT}"
+  if [ -d "${HOMEIO_RESET_DATA_ROOT}/AppData" ]; then clear_tree "${HOMEIO_RESET_DATA_ROOT}/AppData"; fi
 else
   mkdir -p "${HOMEIO_RESET_DATA_ROOT}"
 fi

@@ -31,6 +31,7 @@ const tempRoots = {
 vi.mock("@/lib/server/storage/data-root", () => ({
   resolveDataRootDirectory: () => tempRoots.dataRoot,
   resolveStoreStacksRoot: () => tempRoots.stacksRoot,
+  resolveStoreAppDataRoot: () => serverEnvMock.STORE_APP_DATA_ROOT ?? path.join(tempRoots.dataRoot, "AppData"),
 }));
 
 vi.mock("@/lib/server/env", () => ({
@@ -40,6 +41,7 @@ vi.mock("@/lib/server/env", () => ({
 import {
     buildRestoreShellCommand,
     buildScheduledBackupServiceFile,
+    drivesInside,
     getSystemBackupAvailability,
     getSystemBackupsSnapshot,
     listBackupsInDirectory,
@@ -140,6 +142,18 @@ describe("backup-service", () => {
     await expect(runSystemBackupNow()).rejects.toThrow();
     const left = (await import("node:fs/promises")).readdir(backupRoot);
     expect((await left).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
+  });
+
+  it("tells the user's drives from the disk that carries Homeio's own data", () => {
+    const mounts = [
+      "/dev/sda1 / ext4 rw 0 0",
+      "/dev/sda2 /DATA ext4 rw 0 0",
+      "/dev/sdb1 /DATA/My\\0401TB ext4 rw 0 0",
+      "//nas/films /DATA/.Network/nas/films cifs rw 0 0",
+      "/dev/sdc1 /DATA/AppData ext4 rw 0 0",
+      "/dev/sdd1 /DATA2/other ext4 rw 0 0",
+    ].join("\n");
+    expect(drivesInside(mounts, "/DATA", ["/DATA/AppData", "/var/lib/home-server/stacks"])).toEqual(["/DATA/My 1TB", "/DATA/.Network/nas/films"]);
   });
 
   it("leaves the user's files out of the archive", async () => {
@@ -330,7 +344,7 @@ describe("backup-service", () => {
     // The dump has to be there before anything is deleted; an archive without
     // one used to take the database with it.
     expect(command).toContain(`test -s '${restoreRoot}/db/database.sql'`);
-    expect(command.indexOf("test -s")).toBeLessThan(command.indexOf("rm -rf {} +"));
+    expect(command.indexOf("test -s")).toBeLessThan(command.indexOf("then clear_tree"));
 
     // drizzle holds the migration journal outside `public`; leaving it behind
     // made the dump's own CREATE SCHEMA fail 25 lines in.
@@ -342,7 +356,7 @@ describe("backup-service", () => {
 
     // Backups live under the data root but are excluded from the archive, so
     // wiping it wholesale destroyed every backup, including this one.
-    expect(command).toContain("! -name 'Backups'");
+    expect(command).toContain("/Backups' -prune -o ");
 
     // And the reset has to come before the dump in the same file, or the
     // transaction would load into a schema it is about to drop.
@@ -377,9 +391,8 @@ describe("backup-service", () => {
 
     // Backups sit outside this data root here, so there is nothing to spare
     // and the wipe stays unguarded.
-    expect(command).toContain(
-      "find '/DATA' -mindepth 1 -maxdepth 1 -exec rm -rf {} +",
-    );
+    expect(command).toContain(`find "$1" -mindepth 1 -xdev ! -type d -exec rm -f {} +`);
+    expect(command).toContain("then clear_tree '/DATA'; else");
     expect(command).toContain(`cp -a '${restoreRoot}/data-root/.' '/DATA/'`);
     expect(command).toContain(
       `cp -a '${restoreRoot}/stacks-root' '/var/lib/home-server/stacks'`,
@@ -407,9 +420,8 @@ describe("backup-service", () => {
     });
 
     // FILES_ROOT is /DATA/data-root, so that folder holds the user's files and the restore keeps it.
-    expect(command).toContain(
-      "find '/DATA' -mindepth 1 -maxdepth 1 ! -name 'data-root' -exec rm -rf {} +",
-    );
+    expect(command).toContain(`find "$1" -mindepth 1 -xdev -path '/DATA/data-root' -prune -o ! -type d -exec rm -f {} +`);
+    expect(command).toContain("then clear_tree '/DATA'; else");
     expect(command).toContain(`cp -a '${restoreRoot}/data-root/.' '/DATA/'`);
   });
 
@@ -541,6 +553,8 @@ describe("backup-service", () => {
     async function runRestore(options: {
       dump: string | null;
       knownStacks: (stacksRoot: string) => string[];
+      /** A drive mounted at /DATA/<name>, also copied in the archive as older versions did. */
+      drive?: string;
     }): Promise<Run> {
       const { spawnSync } = await vi.importActual<typeof ChildProcess>("node:child_process");
       const root = await mkdtemp(path.join(os.tmpdir(), "homeio-restore-run-"));
@@ -571,6 +585,14 @@ describe("backup-service", () => {
       await writeFile(path.join(archiveSource, "data-root", "Documents", "archived.txt"), "archived");
       await mkdir(path.join(archiveSource, "data-root", "AppData", "memos"), { recursive: true });
       await writeFile(path.join(archiveSource, "data-root", "AppData", "memos", "archived.db"), "archived");
+
+      if (options.drive) {
+        await mkdir(path.join(tempRoots.dataRoot, options.drive, "empty"), { recursive: true });
+        await writeFile(path.join(tempRoots.dataRoot, options.drive, "film.mkv"), "today");
+        await mkdir(path.join(archiveSource, "data-root", options.drive), { recursive: true });
+        await writeFile(path.join(archiveSource, "data-root", options.drive, "film.mkv"), "older copy");
+        await mkdir(path.join(tempRoots.dataRoot, "Leftover", "deep"), { recursive: true });
+      }
 
       const backupRoot = resolveManagedBackupRoot();
       await mkdir(backupRoot, { recursive: true });
@@ -610,7 +632,7 @@ describe("backup-service", () => {
         stacksRootIncluded: false,
         storeConfigIncluded: false,
         status: "completed",
-      }, "restore-under-test")
+      }, "restore-under-test", options.drive ? [path.join(tempRoots.dataRoot, options.drive)] : [])
         .replace("/var/log/homeio-restore.log", restoreLog)
         .replaceAll("/var/lib/homeio", path.join(root, "state"));
 
@@ -696,6 +718,17 @@ describe("backup-service", () => {
       expect(await exists(path.join(run.dataRoot, "Documents", "today.txt"))).toBe(true);
       expect(run.outcome).toMatchObject({ status: "failed", step: "checking-dump" });
       expect(run.outcome?.message).toContain("has no database dump");
+    });
+
+    it("leaves a drive mounted in the data root exactly as it is", async () => {
+      const run = await runRestore({ dump: "CREATE TABLE t ();\n", knownStacks: () => [], drive: "My [1TB] disk" });
+
+      expect(run.status).toBe(0);
+      expect(await readFile(path.join(run.dataRoot, "My [1TB] disk", "film.mkv"), "utf8")).toBe("today");
+      expect(await exists(path.join(run.dataRoot, "My [1TB] disk", "empty"))).toBe(true);
+      // While Homeio's own folders are still replaced.
+      expect(await exists(path.join(run.dataRoot, "AppData", "memos", "today.db"))).toBe(false);
+      expect(await exists(path.join(run.dataRoot, "Leftover"))).toBe(false);
     });
 
     it("replaces the files and loads the dump when it does load", async () => {
