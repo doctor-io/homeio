@@ -71,6 +71,7 @@ vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
   upsertInstalledStack: vi.fn(),
 }));
 
+import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import { findStoreCatalogTemplateByAppId } from "@/lib/server/modules/store/catalog";
 import {
   extractPrimaryServiceWithName,
@@ -377,6 +378,49 @@ describe("store operations", () => {
     const latest = await waitForLatestEventType(operationId, "operation.failed");
     expect(latest?.status).toBe("error");
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  describe("a fresh install that fails", () => {
+    const ours = path.join(resolveStoreStacksRoot(), "adguard-home", "docker-compose.yml");
+    const container = (State: string, Status: string, file = ours) => ({
+      Names: ["/adguard-home"],
+      State,
+      Status,
+      Labels: { "com.docker.compose.project": "adguard-home", "com.docker.compose.project.config_files": file },
+    });
+
+    async function failToStart(containers: ReturnType<typeof container>[]) {
+      const { tempDir, composePath } = await writeCatalogComposeFile("store-install-cleanup-", "services:\n  adguard-home:\n    image: adguard/adguardhome:v1\n");
+      vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({ appId: "adguard-home", templateName: "adguard-home", name: "AdGuard Home", port: null, composePath, env: [] } as never);
+      vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
+      vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+      vi.mocked(materializeInlineStackFiles).mockResolvedValue({ stackDir: path.dirname(ours), composePath: ours, envPath: path.join(path.dirname(ours), ".env"), stackName: "adguard-home", webUiPort: null });
+      vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+      vi.mocked(updateStoreOperation).mockResolvedValue(undefined);
+      vi.mocked(runComposePull).mockResolvedValue(undefined);
+      vi.mocked(runComposeUp).mockRejectedValueOnce(new Error("failed to bind host port 0.0.0.0:53/tcp: address already in use"));
+      vi.mocked(runComposeDown).mockClear();
+      vi.mocked(listContainers).mockResolvedValue(containers as never);
+      const { operationId } = await startStoreOperation({ appId: "adguard-home", action: "install" });
+      await waitForLatestEventType(operationId, "operation.failed");
+      vi.mocked(listContainers).mockResolvedValue([]);
+      await rm(tempDir, { recursive: true, force: true });
+    }
+
+    it("leaves no container behind when it never started", async () => {
+      await failToStart([container("created", "Created"), container("exited", "Exited (0) 2 seconds ago")]);
+      expect(runComposeDown).toHaveBeenCalledWith({ composePath: ours, envPath: path.join(path.dirname(ours), ".env"), stackName: "adguard-home" });
+    });
+
+    it("keeps the containers, and their logs, when one started and failed", async () => {
+      await failToStart([container("created", "Created"), container("exited", "Exited (1) 2 seconds ago")]);
+      expect(runComposeDown).not.toHaveBeenCalled();
+    });
+
+    it("never touches a stack of the same name made outside Homeio", async () => {
+      await failToStart([container("created", "Created", "/home/me/adguard/docker-compose.yml")]);
+      expect(runComposeDown).not.toHaveBeenCalled();
+    });
   });
 
   it("fails install when compose runtime never reaches running", async () => {

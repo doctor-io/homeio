@@ -46,7 +46,7 @@ import { resolveInstalledComposePath } from "@/lib/server/modules/apps/installed
 import { logServerAction } from "@/lib/server/logging/logger";
 import { serverEnv } from "@/lib/server/env";
 import { findOnboardingRow } from "@/lib/server/modules/onboarding/repository";
-import { resolveAppDataRootFor, resolveStoreAppDataRoot } from "@/lib/server/storage/data-root";
+import { resolveAppDataRootFor, resolveStoreAppDataRoot, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type {
   InstalledStackConfig,
   StoreOperation,
@@ -54,6 +54,7 @@ import type {
   StoreOperationEvent,
   StoreOperationStatus,
 } from "@/lib/shared/contracts/apps";
+import { belongsToApp } from "@/lib/server/modules/store/compose-conflicts";
 import { hasUnversionedTag, isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import yaml from "js-yaml";
@@ -334,7 +335,7 @@ function haveEqualServiceSet(
   return leftNames.every((name, index) => name === rightNames[index]);
 }
 
-async function resolveStoreComposeSource(appId: string) {
+export async function resolveStoreComposeSource(appId: string) {
   const template =
     (await findStoreCatalogTemplateByAppId(appId)) ??
     (await findCustomStoreTemplateByAppId(appId));
@@ -841,7 +842,36 @@ async function runInstallOrRedeployOperation(
     });
   } catch (error) {
     if (previous) await restoreStackFiles(previous, operationId, params.appId);
+    if (isFreshInstall) await removeUnstartedStack(operationId, params.appId, stackName);
     throw error;
+  }
+}
+
+/**
+ * A port taken by something else leaves the containers of a new app created but
+ * never started: nothing shows them, and nothing else removes them. An app that
+ * did start and then failed keeps its containers, because their logs say why.
+ * A stack of the same name made outside Homeio is never touched.
+ */
+async function removeUnstartedStack(operationId: string, appId: string, stackName: string) {
+  try {
+    const containers = (await listContainers()).filter((entry) => entry.Labels?.["com.docker.compose.project"] === stackName);
+    if (!containers.every((entry) => belongsToApp(entry, appId))) return;
+    if (!containers.some((entry) => entry.State === "created")) return;
+    if (containers.some((entry) => entry.State === "restarting" || /unhealthy|Exited \((?!0\))/.test(entry.Status))) return;
+    const composePath = path.join(resolveStoreStacksRoot(), appId, "docker-compose.yml");
+    await runComposeDown({ composePath, envPath: resolveEnvPathFromComposePath(composePath), stackName });
+  } catch (cleanupError) {
+    // The install's own error is what the person needs to see.
+    logServerAction({
+      level: "warn",
+      layer: "service",
+      action: "store.apps.operation.cleanup",
+      status: "error",
+      message: "Failed to remove the containers of an app that never started",
+      error: cleanupError,
+      meta: { operationId, appId },
+    });
   }
 }
 
