@@ -1,3 +1,4 @@
+import { isDriveTrashSegments } from "@/lib/shared/drive-trash";
 import type { FileListEntry } from "@/lib/shared/contracts/files";
 import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS } from "@/lib/shared/media-types";
 import {
@@ -102,9 +103,11 @@ export function normalizePathForBackend(pathSegments: string[]) {
 }
 
 export function normalizePathForDisplay(pathSegments: string[]) {
-  return pathSegments.map(
+  const names = pathSegments.map(
     (segment) => DISPLAY_PATH_ALIAS_MAP[segment] ?? segment,
   );
+  if (isDriveTrashSegments(pathSegments)) names[1] = names[1]!.split(":").at(-1)!;
+  return names;
 }
 
 export function toUiFileEntry(entry: FileListEntry): FileEntry {

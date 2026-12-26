@@ -33,6 +33,7 @@ import {
 } from "@/lib/server/modules/files/stars-repository";
 import { copyEntry, FOLDER_IN_USE, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
+import { listTrashFolders } from "@/lib/server/modules/files/trash-service";
 import * as archive from "@/lib/server/platform/archive";
 import { hasHeicTool } from "@/lib/server/platform/image";
 import type {
@@ -440,9 +441,19 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
       }
 
       try {
-        const entries = await readdir(resolved.absolutePath, {
-          withFileTypes: true,
-        });
+        // The Trash is one folder to the user, and one per drive on disk.
+        const folders = resolved.relativePath === "Trash" ? await listTrashFolders() : [resolved];
+        const entries = (
+          await Promise.all(
+            folders.map(async (folder) => {
+              const found = await readdir(folder.absolutePath, { withFileTypes: true }).catch((error) => {
+                if (folder.relativePath === resolved?.relativePath) throw error;
+                return []; // A drive that fails must not hide the rest of the Trash.
+              });
+              return found.map((entry) => ({ folder, name: entry.name }));
+            }),
+          )
+        ).flat();
         const output: FileListEntry[] = [];
         const listingTrash = isTrashPathSegments(resolved.segments);
 
@@ -461,7 +472,7 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
 
         const statResults = await Promise.all(
           visibleEntries.map(async (entry) => {
-            const absoluteEntryPath = path.join(resolved.absolutePath, entry.name);
+            const absoluteEntryPath = path.join(entry.folder.absolutePath, entry.name);
             const info = await lstat(absoluteEntryPath);
             return { entry, info };
           }),
@@ -473,7 +484,7 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
           const type = info.isDirectory() ? "folder" : info.isFile() ? "file" : null;
           if (!type) continue;
 
-          const entryPublicPath = toPublicPath([...resolved.segments, entry.name]);
+          const entryPublicPath = toPublicPath([...entry.folder.segments, entry.name]);
           const trashMeta = trashMetaMap.get(entryPublicPath);
           output.push({
             name: entry.name,
