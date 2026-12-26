@@ -202,7 +202,7 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
       <div
         ref={bubbleRef}
         data-testid="tour-bubble"
-        className="desktop-tour-bubble absolute w-[320px] -translate-x-1/2 rounded-[22px] bg-surface p-[18px] text-left font-sans text-fg shadow-[var(--shadow-panel)]"
+        className="desktop-tour-bubble absolute w-[320px] rounded-[22px] bg-surface p-[18px] text-left font-sans text-fg shadow-[var(--shadow-panel)]"
         style={
           placement
             ? { top: placement.top, left: placement.left, transform: "translateX(-50%)" }
