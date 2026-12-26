@@ -143,18 +143,3 @@ export async function listTrashEntriesFromDb() {
 
   return rows.map(toRecord);
 }
-
-export async function deleteAllTrashEntriesFromDb() {
-  await ensureTrashEntriesTable();
-
-  const rows = await db
-    .delete(filesTrashEntries)
-    .returning({
-      id: filesTrashEntries.id,
-      trashPath: filesTrashEntries.trashPath,
-      originalPath: filesTrashEntries.originalPath,
-      deletedAt: filesTrashEntries.deletedAt,
-    });
-
-  return rows.map(toRecord);
-}

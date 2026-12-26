@@ -379,6 +379,41 @@ describe("AppStore", () => {
     expect(within(results).queryByText("Plex")).toBeNull();
   });
 
+  it("keeps every section in sight in a narrow window, the search a button until it is wanted", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(388);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly resized: () => void) {}
+      observe() { this.resized(); }
+      disconnect() {}
+    });
+    setup({ apps: [summaryApp] });
+
+    const nav = screen.getByRole("navigation", { name: "App Store sections" });
+    expect(within(nav).getAllByRole("button").map((tab) => tab.textContent?.replace(/\d+/, ""))).toEqual(["Discover", "Installed", "Updates", "Sources"]);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Search apps" }));
+    const field = screen.getByRole("searchbox", { name: "Search apps" });
+    expect(document.activeElement).toBe(field);
+    expect(field.closest("[data-covers-title]")).toBeTruthy();
+    fireEvent.change(field, { target: { value: "plex" } });
+    expect(screen.getByRole("heading", { name: "Results for “plex”" })).toBeTruthy();
+    // Emptied by hand it stays open, to type something else.
+    fireEvent.change(field, { target: { value: "" } });
+    expect(screen.getByRole("searchbox")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close the search" }));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search apps" })));
+
+    // An app's page has the title back, even when it was found by a search.
+    fireEvent.click(screen.getByRole("button", { name: "Search apps" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "plex" } });
+    fireEvent.click(screen.getByRole("button", { name: "View details for Plex" }));
+    expect(document.querySelector("[data-covers-title]")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "App Store sections" })).toBeNull();
+  });
+
   it("shows only apps with an update under Updates", () => {
     const { updateApp } = setup({
       apps: [updatableSummaryApp, { ...summaryApp, id: "gitea", name: "Gitea" }],

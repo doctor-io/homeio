@@ -18,6 +18,9 @@ import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
 import { isHeic } from "@/lib/shared/media-types";
 
+// Its cache goes by file name: an edited WebP came out as its old version.
+sharp.cache(false);
+
 /**
  * The Photos app's library: every picture and video under the Files root's
  * Pictures folder (where Camera backup and Import photos put them). A scan
@@ -202,7 +205,7 @@ async function scanOnce() {
   const found: Found[] = [];
   await walk(root.absolutePath, root.relativePath, root.absolutePath, found);
   const known = new Map(
-    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width, hasThumb: photos.hasThumb, missingSince: photos.missingSince }).from(photos)).map((row) => [row.path, row]),
+    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width, missingSince: photos.missingSince, hasThumb: photos.hasThumb }).from(photos)).map((row) => [row.path, row]),
   );
   const videoTools = await hasVideoTools();
   // HEIC photos left without a picture are tried again once per start, as soon as the tool is here.

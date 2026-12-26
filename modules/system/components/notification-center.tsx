@@ -65,7 +65,7 @@ const TITLE_ICONS: [RegExp, HomeioIconName][] = [
   [/memory/i, "metric-memory"],
   [/cpu/i, "metric-cpu"],
   [/disk|storage/i, "storage"],
-  [/backup/i, "backup"],
+  [/backup|not copied/i, "backup"],
   [/sign-in|security|firewall/i, "firewall"],
   [/update/i, "update"],
   [/^app/i, "apps"],

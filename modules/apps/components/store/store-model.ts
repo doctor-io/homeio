@@ -99,6 +99,16 @@ export function matchesSearch(app: StoreAppSummary, query: string) {
   );
 }
 
+/** The apps a search finds, those with the words in their name first. */
+export function searchApps<T extends StoreAppSummary>(apps: T[], query: string) {
+  const needle = query.trim().toLowerCase();
+  const rank = (app: T) => {
+    const at = app.name.toLowerCase().indexOf(needle);
+    return at === -1 ? 2 : Math.min(at, 1);
+  };
+  return apps.filter((app) => matchesSearch(app, query)).sort((a, b) => rank(a) - rank(b));
+}
+
 export function sourceTag(source: Pick<StoreCatalogSource, "kind">) {
   return source.kind === "official" ? "Official" : "Community";
 }
