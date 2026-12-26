@@ -1286,6 +1286,16 @@ EOF
 }
 
 # Read by Homeio at start: see SYSTEM_VERSION_FILE in update.sh.
+# The same lock as update.sh: Homeio starts before this script is over, and its
+# own `update.sh --system-only` must wait instead of changing the same units.
+take_update_lock() {
+	exec 9>"${HOMEIO_UPDATE_LOCK_FILE:-/run/lock/homeio-update.lock}"
+	if ! flock -n 9; then
+		print_error "Another Homeio install or update is already running. Wait for it to finish."
+		exit 1
+	fi
+}
+
 mark_system_version() {
 	local file="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}" version
 	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
@@ -1441,6 +1451,7 @@ redirect_to_update_if_installed() {
 main() {
 	run_step "Checking root privileges..." require_root
 	redirect_to_update_if_installed
+	run_step "Checking that nothing else is running..." take_update_lock
 	run_step "Checking apt availability..." ensure_apt
 	run_step "Validating installer configuration..." validate_identifiers
 	run_step "Configuring hostname..." configure_hostname

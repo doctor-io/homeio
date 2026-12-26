@@ -65,6 +65,7 @@ fi
 # updater (1.x runs its own copy) leaves it behind, and Homeio then runs this
 # script with --system-only once to catch up.
 SYSTEM_VERSION_FILE="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}"
+UPDATE_LOCK_FILE="${HOMEIO_UPDATE_LOCK_FILE:-/run/lock/homeio-update.lock}"
 # Present only while an update runs. See install_update_resume_unit.
 UPDATE_RESUME_FILE="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
 UPDATE_LOG_FILE="${HOMEIO_UPDATE_LOG_PATH:-/var/log/homeio-self-update.log}"
@@ -969,9 +970,13 @@ print_summary() {
 	fi
 }
 
+installed_version() {
+	sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1
+}
+
 mark_system_version() {
 	local version
-	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
+	version="$(installed_version)"
 	[[ -n "${version}" ]] || return 0
 	mkdir -p "$(dirname "${SYSTEM_VERSION_FILE}")"
 	printf '%s\n' "${version}" >"${SYSTEM_VERSION_FILE}"
@@ -981,6 +986,18 @@ mark_system_version() {
 # what an older updater did not know to do. The app keeps running.
 system_only() {
 	require_root
+	# Homeio starts this as soon as it runs, which is before the install or the
+	# update that started Homeio is over. Both change the same files and units:
+	# let it finish, then there is usually nothing left to do.
+	exec 9>"${UPDATE_LOCK_FILE}"
+	if ! flock -n 9; then
+		print_status "Waiting for the running install or update to finish..."
+		flock 9
+		if [[ "$(cat "${SYSTEM_VERSION_FILE}" 2>/dev/null)" == "$(installed_version)" ]]; then
+			print_status "The system part is already in place."
+			return
+		fi
+	fi
 	protect_env_files
 	# Early: on a port other than 80, Homeio refuses changes until nginx passes that port on.
 	configure_reverse_proxy
@@ -1024,7 +1041,7 @@ main() {
 	[[ "${1:-}" == "--resume" ]] && prepare_resume
 	require_root
 	# Two updates at once would each undo the other's files.
-	exec 9>/run/lock/homeio-update.lock
+	exec 9>"${UPDATE_LOCK_FILE}"
 	if ! flock -n 9; then
 		print_error "Another Homeio update is already running. Wait for it to finish."
 		exit 1
