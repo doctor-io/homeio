@@ -270,7 +270,7 @@ function AppsWidget({ onOpen }: { onOpen: () => void }) {
       </span>
       {shown.length > 0 ? (
         // Five fixed slots: two apps sit on the left, not pushed to both edges.
-        <span className="grid grid-cols-5">
+        <span className="grid grid-cols-5 gap-x-1.5">
           {shown.map(({ app, view }) => (
             <span key={app.id} className="flex min-w-0 flex-col items-center gap-1.5">
               <span className="relative">
@@ -283,7 +283,15 @@ function AppsWidget({ onOpen }: { onOpen: () => void }) {
                   )}
                 />
               </span>
-              <span className="max-w-full truncate text-xs font-semibold">{app.name}</span>
+              {/* "Music Assistant" goes on two lines; a single long word is cut. */}
+              <span
+                className={cn(
+                  "max-w-full text-center text-[11.5px] leading-[1.15] font-semibold",
+                  app.name.includes(" ") ? "line-clamp-2" : "truncate",
+                )}
+              >
+                {app.name}
+              </span>
             </span>
           ))}
         </span>
