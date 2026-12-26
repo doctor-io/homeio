@@ -24,6 +24,7 @@ vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
 
 vi.mock("@/lib/server/modules/apps/operations", () => ({
   startStoreOperation: vi.fn(),
+  resolveStoreComposeSource: vi.fn(),
   StoreOperationError: class StoreOperationError extends Error {
     constructor(message: string, public code: string, public statusCode: number) {
       super(message);
@@ -56,7 +57,9 @@ import {
   findCustomStoreTemplateByAppId,
   listCustomStoreTemplates,
 } from "@/lib/server/modules/store/custom-apps";
-import { startStoreOperation } from "@/lib/server/modules/apps/operations";
+import { resolveStoreComposeSource, startStoreOperation } from "@/lib/server/modules/apps/operations";
+import { listContainers } from "@/lib/server/modules/docker/stats";
+import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import {
   findInstalledStackByAppId,
   listInstalledStacksFromDb,
@@ -195,7 +198,7 @@ describe("store service", () => {
         id: "adguard-home",
         status: "installed",
         webUiPort: 3001,
-        updateAvailable: false,
+        updateAvailable: true,
         installedImage: "adguard/adguardhome:v0.107.0",
         description: `${"A".repeat(219)}…`,
       }),
@@ -293,6 +296,64 @@ describe("store service", () => {
     await expect(startAppLifecycleAction({ appId: "whoami", action: "install", composeSource: publish("8090") }))
       .resolves.toBeUndefined();
     expect(startStoreOperation).toHaveBeenCalledTimes(1);
+  });
+
+  describe("Install without changing the settings", () => {
+    const adguard = [
+      "services:",
+      "  adguard-home:",
+      "    image: adguard/adguardhome:v1.0.3",
+      "    container_name: adguard-home",
+      "    ports:",
+      "      - target: 3000",
+      '        published: "8111"',
+      "      - target: 53",
+      '        published: "53"',
+    ].join("\n");
+    const listening = (...hexPorts: string[]) =>
+      ["  sl  local_address rem_address   st", ...hexPorts.map((port, i) => `   ${i}: 3500007F:${port} 00000000:0000 0A 0 0 0`)].join("\n");
+
+    beforeEach(() => {
+      vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue(createCatalogApp({ appId: "adguard-home", port: 8111 }));
+      vi.mocked(resolveStoreComposeSource).mockResolvedValue(adguard);
+      vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+      vi.mocked(listInstalledStacksFromDb).mockResolvedValue([]);
+      vi.mocked(listContainers).mockResolvedValue([]);
+    });
+
+    it("refuses before the download when the app's port is taken", async () => {
+      // systemd-resolved on 127.0.0.53:53 (0x0035), as on Ubuntu.
+      procNetTcp.value = listening("0035");
+      await expect(startAppLifecycleAction({ appId: "adguard-home", action: "install" })).rejects.toThrow("Port 53 is already in use on this server");
+      expect(startStoreOperation).not.toHaveBeenCalled();
+    });
+
+    it("goes on when the ports are free, a low port next to the page's own included", async () => {
+      procNetTcp.value = listening("0016");
+      await startAppLifecycleAction({ appId: "adguard-home", action: "install" });
+      expect(startStoreOperation).toHaveBeenCalledTimes(1);
+    });
+
+    it("checks the port that was asked for, not the store's", async () => {
+      procNetTcp.value = listening("1FAF"); // 8111
+      await expect(startAppLifecycleAction({ appId: "adguard-home", action: "install" })).rejects.toThrow("Port 8111");
+      await startAppLifecycleAction({ appId: "adguard-home", action: "install", webUiPort: 8222 });
+      expect(startStoreOperation).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets a new try take over what a failed one left, but not another stack's containers", async () => {
+      const left = (file: string) => ({
+        Id: "abc", Names: ["/adguard-home"], Ports: [{ PublicPort: 53 }],
+        Labels: { "com.docker.compose.project": "adguard-home", "com.docker.compose.project.config_files": file },
+      });
+      procNetTcp.value = listening("0035");
+      vi.mocked(listContainers).mockResolvedValue([left(path.join(resolveStoreStacksRoot(), "adguard-home", "docker-compose.yml"))] as never);
+      await startAppLifecycleAction({ appId: "adguard-home", action: "install" });
+      expect(startStoreOperation).toHaveBeenCalledTimes(1);
+
+      vi.mocked(listContainers).mockResolvedValue([left("/home/me/adguard/docker-compose.yml")] as never);
+      await expect(startAppLifecycleAction({ appId: "adguard-home", action: "install" })).rejects.toThrow('already published by "adguard-home"');
+    });
   });
 
   it("proxies lifecycle action start", async () => {

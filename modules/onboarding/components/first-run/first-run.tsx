@@ -327,7 +327,7 @@ export function FirstRun({ hostname, version, wallpaper, telemetryNote, resume, 
               aria-label={copy.title}
               className={cn(
                 GLASS,
-                "absolute top-0 left-[calc(50%_-_min(380px,_50vw_-_16px))] flex max-h-full w-[min(760px,_calc(100vw_-_32px))] flex-col gap-5 overflow-y-auto rounded-[40px] px-6 py-8 sm:min-h-[min(660px,_100%)] sm:justify-center sm:px-12 sm:pt-10 sm:pb-9",
+                "absolute top-0 left-[calc(50%_-_min(380px,_50vw_-_16px))] flex max-h-full w-[min(760px,_calc(100vw_-_32px))] flex-col gap-5 overflow-y-auto rounded-[40px] px-6 py-8 sm:min-h-[min(660px,_100%)] sm:justify-center-safe sm:px-12 sm:pt-10 sm:pb-9",
                 step === "welcome" ? "animate-[homeio-wiz-rise_520ms_cubic-bezier(0.2,0.8,0.2,1)_both]" : "animate-[homeio-wiz-focus_720ms_cubic-bezier(0.2,0.8,0.2,1)_both]",
               )}
             >

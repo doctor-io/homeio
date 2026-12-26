@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readFile } from "node:fs/promises";
 import { run } from "@/lib/server/platform/process";
 
 /**
@@ -43,6 +44,11 @@ export async function listBlockDevices(columns: readonly string[]): Promise<stri
   const args = ["--json", "--bytes", "--output", columns.join(",")];
   const { stdout } = await run("lsblk", args, { timeoutMs: 15_000, loggableArgs: args });
   return stdout;
+}
+
+/** What is mounted, as this process sees it. Empty where there is no /proc (macOS in local dev). */
+export async function readMountInfo(): Promise<string> {
+  return readFile("/proc/self/mountinfo", "utf8").catch(() => "");
 }
 
 export type MountOptions = {

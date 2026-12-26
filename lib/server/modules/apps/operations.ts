@@ -46,7 +46,7 @@ import { resolveInstalledComposePath } from "@/lib/server/modules/apps/installed
 import { logServerAction } from "@/lib/server/logging/logger";
 import { serverEnv } from "@/lib/server/env";
 import { findOnboardingRow } from "@/lib/server/modules/onboarding/repository";
-import { resolveAppDataRootFor, resolveStoreAppDataRoot } from "@/lib/server/storage/data-root";
+import { resolveAppDataRootFor, resolveStoreAppDataRoot, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type {
   InstalledStackConfig,
   StoreOperation,
@@ -54,6 +54,7 @@ import type {
   StoreOperationEvent,
   StoreOperationStatus,
 } from "@/lib/shared/contracts/apps";
+import { belongsToApp } from "@/lib/server/modules/store/compose-conflicts";
 import { hasUnversionedTag, isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import yaml from "js-yaml";
@@ -253,6 +254,16 @@ function mergeEnv(
   return merged;
 }
 
+/**
+ * A compose's own variables, without those that only read an answer back
+ * (`PASSWORD: ${PASSWORD:-}`): written to the .env, they would erase that answer.
+ */
+function withoutAnswerSlots(env: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key, value]) => value !== `$${key}` && /^\$\{(\w+)(?:[:?+-][^}]*)?\}$/.exec(value)?.[1] !== key),
+  );
+}
+
 function withComposeInterpolationEnv(env: Record<string, string>, appId: string) {
   return {
     AppID: appId,
@@ -334,7 +345,7 @@ function haveEqualServiceSet(
   return leftNames.every((name, index) => name === rightNames[index]);
 }
 
-async function resolveStoreComposeSource(appId: string) {
+export async function resolveStoreComposeSource(appId: string) {
   const template =
     (await findStoreCatalogTemplateByAppId(appId)) ??
     (await findCustomStoreTemplateByAppId(appId));
@@ -718,7 +729,7 @@ async function resolveDeploySource(
       composeContent: await resolveStoreComposeSource(params.appId),
       primary: null,
       env: withComposeInterpolationEnv(
-        mergeEnv(allowedEnvKeys, templateDefaults, existingStack?.env ?? {}, requestedEnv),
+        withoutAnswerSlots(mergeEnv(allowedEnvKeys, templateDefaults, existingStack?.env ?? {}, requestedEnv)),
         params.appId,
       ),
     };
@@ -734,7 +745,11 @@ async function resolveDeploySource(
     composeContent: customCompose as string,
     primary,
     env: withComposeInterpolationEnv(
-      { ...(existingStack?.env ?? {}), ...(primary.service.environment ?? {}), ...requestedEnv },
+      {
+        ...withoutAnswerSlots(existingStack?.env ?? {}),
+        ...withoutAnswerSlots(primary.service.environment ?? {}),
+        ...withoutAnswerSlots(requestedEnv),
+      },
       params.appId,
     ),
   };
@@ -841,7 +856,36 @@ async function runInstallOrRedeployOperation(
     });
   } catch (error) {
     if (previous) await restoreStackFiles(previous, operationId, params.appId);
+    if (isFreshInstall) await removeUnstartedStack(operationId, params.appId, stackName);
     throw error;
+  }
+}
+
+/**
+ * A port taken by something else leaves the containers of a new app created but
+ * never started: nothing shows them, and nothing else removes them. An app that
+ * did start and then failed keeps its containers, because their logs say why.
+ * A stack of the same name made outside Homeio is never touched.
+ */
+async function removeUnstartedStack(operationId: string, appId: string, stackName: string) {
+  try {
+    const containers = (await listContainers()).filter((entry) => entry.Labels?.["com.docker.compose.project"] === stackName);
+    if (!containers.every((entry) => belongsToApp(entry, appId))) return;
+    if (!containers.some((entry) => entry.State === "created")) return;
+    if (containers.some((entry) => entry.State === "restarting" || /unhealthy|Exited \((?!0\))/.test(entry.Status))) return;
+    const composePath = path.join(resolveStoreStacksRoot(), appId, "docker-compose.yml");
+    await runComposeDown({ composePath, envPath: resolveEnvPathFromComposePath(composePath), stackName });
+  } catch (cleanupError) {
+    // The install's own error is what the person needs to see.
+    logServerAction({
+      level: "warn",
+      layer: "service",
+      action: "store.apps.operation.cleanup",
+      status: "error",
+      message: "Failed to remove the containers of an app that never started",
+      error: cleanupError,
+      meta: { operationId, appId },
+    });
   }
 }
 
@@ -1164,6 +1208,13 @@ async function runRuntimeLifecycleOperation(operationId: string, params: Operati
     throw new Error(`Cannot ${params.action} "${params.appId}" because it is not installed`);
   }
 
+  // Brought back from an export or a copy: files and no container, so there is
+  // nothing to start yet. Deploying downloads the image and prepares its folders.
+  if (params.action === "start" && (await containersForStack(stack.stackName)).length === 0) {
+    await runInstallOrRedeployOperation(operationId, { ...params, action: "redeploy", displayName: stack.displayName ?? params.displayName }, stack);
+    return;
+  }
+
   const composeInput = {
     composePath: stack.composePath,
     envPath: resolveEnvPathFromComposePath(stack.composePath),
@@ -1259,8 +1310,11 @@ async function executeStoreOperation(operationId: string, params: OperationParam
     message: "Operation started",
   });
 
+  // What notifications call the app: its name, not its id, whenever one is known.
+  let appLabel = params.displayName ?? params.appId;
   try {
     const existingStack = await findInstalledStackByAppId(params.appId);
+    appLabel = params.displayName ?? existingStack?.displayName ?? params.appId;
 
     if (params.action === "install" || params.action === "redeploy") {
       await runInstallOrRedeployOperation(operationId, params, existingStack);
@@ -1304,7 +1358,9 @@ async function executeStoreOperation(operationId: string, params: OperationParam
 
     const notice = NOTIFIED_ACTIONS[params.action];
     if (notice) {
-      const { title, body, kind } = notice(params.displayName ?? params.appId);
+      // A first install has its name only now, from the catalog.
+      if (appLabel === params.appId) appLabel = (await findInstalledStackByAppId(params.appId).catch(() => null))?.displayName ?? appLabel;
+      const { title, body, kind } = notice(appLabel);
       void createNotification({ title, body, kind, category: "apps" }).catch(() => undefined);
     }
   } catch (error) {
@@ -1324,7 +1380,6 @@ async function executeStoreOperation(operationId: string, params: OperationParam
     });
 
     if (NOTIFIED_ACTIONS[params.action]) {
-      const appLabel = params.displayName ?? params.appId;
       void createNotification({ title: "App action failed", body: `Failed to ${params.action} ${appLabel}: ${message}`, kind: "error", category: "apps" }).catch(() => undefined);
     }
   } finally {

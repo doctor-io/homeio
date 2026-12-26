@@ -73,6 +73,7 @@ export const ALLOWED_BINARIES = {
   xz: "unpacking the Home Assistant OS disk image",
   ffprobe: "reading a video's date, size and place for Photos",
   ffmpeg: "a video's thumbnail and 720p copy for Photos",
+  "heif-convert": "an iPhone's HEIC photo as a JPEG, for Photos and Files",
   bash: "restore and factory-reset scripts, which are shell by nature",
   sh: "vendor install scripts",
 } as const;

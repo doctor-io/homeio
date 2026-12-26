@@ -87,7 +87,7 @@ export async function POST(request: Request) {
         // a webUiPort collision, but only that one port, and only once the
         // install is underway — by which point the failure reads as a compose
         // subprocess error rather than "port 8096 belongs to jellyfin".
-        const dockerState = await collectDockerConflictSources();
+        const dockerState = await collectDockerConflictSources(customTemplate.appId);
         const conflicts = detectComposeConflicts({
           composeContent: customTemplate.composeContent,
           appId: customTemplate.appId,

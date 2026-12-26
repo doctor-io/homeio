@@ -5,8 +5,8 @@
 <h1 align="center">Homeio</h1>
 
 <p align="center">
-  A self-hosted server manager with a desktop-style UI.<br />
-  An alternative to CasaOS, Umbrel and Portainer, built around a modern interface, real-time system visibility and Docker app management.
+  Turn a Linux PC, mini PC or Raspberry Pi into your own private cloud.<br />
+  Install Docker apps, manage files, back up your data and monitor your server from a familiar desktop in your browser. An open-source alternative to CasaOS, Umbrel and Portainer.
 </p>
 
 <p align="center">
@@ -21,7 +21,9 @@
   &nbsp;·&nbsp;
   <a href="https://homeio.app">Website</a>
   &nbsp;·&nbsp;
-  <a href="#install">Install</a>
+  <a href="#quick-start"><strong>Quick start</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://homeio.app/stats">Usage stats</a>
   &nbsp;·&nbsp;
   <a href="./CHANGELOG.md">Changelog</a>
 </p>
@@ -34,9 +36,27 @@
   Try the demo with <code>homeio</code> / <code>homeio26</code>
 </p>
 
+**Free and open source (AGPL-3.0).** Run Homeio on your own hardware, on your local network, without a cloud account or subscription. The optional managed remote access service at `name.homeio.me` is separate. If Homeio looks useful, [star the repo](https://github.com/doctor-io/homeio) to follow its development.
+
 ---
 
 ## Quick start
+
+Choose how you want to run Homeio. Both options include the web desktop and Docker app management.
+
+### Linux (native install)
+
+For Debian, Ubuntu and Raspberry Pi OS on x86-64 or ARM64. Choose this for the broadest access to host features, including Samba shares, USB storage and system management.
+
+```bash
+curl -fsSL https://get.homeio.app | sudo bash
+```
+
+Open `http://your-server-ip` and create your local administrator account. You can [inspect the installer](./scripts/install.sh) before running it.
+
+### Docker Compose
+
+Already running Docker? Try Homeio as a container, with PostgreSQL included.
 
 ```bash
 git clone https://github.com/doctor-io/homeio.git
@@ -44,14 +64,20 @@ cd homeio
 docker compose up -d
 ```
 
-Open `http://localhost:12026`, create your account, and you're done. Other install options are [below](#install).
+Open `http://your-server-ip:12026` and create your local administrator account.
+
+See the [full installation guide](https://homeio.app/install) for requirements, updates, configuration and security notes.
+
+**Real-world VM smoke tests (v2.1.3):** Debian 12 and Ubuntu 24.04 ARM64 (native), and DietPi 10.10.2 ARM64 (Docker). Registration, app deployment and reboot recovery passed, with a known native cloud-image boot-delay caveat. See the [compatibility report](./doc/qa/compatibility-2.1.3.md) for the exact results and untested configurations.
+
+## Independent reviews and projects
+
+- [Homeio: A Friendly Starting Point for Your First Home Server](https://www.digikey.com/en/maker/blogs/2026/homeio-a-friendly-starting-point-for-your-first-home-server) — Nate Larson, DigiKey Maker (October 2026). A hands-on installation and overview of an earlier Homeio release.
+- [Build a local NVR with Frigate, Homeio and LattePanda Mu Ultra](https://www.digikey.com/en/maker/projects/build-an-ai-powered-nvr-with-the-lattepanda-mu-ultra-and-frigate/31288093d7d1496bb9c34fc059f8cab0) — a real-world self-hosted camera recording project from DigiKey Maker.
+
+These articles cover earlier Homeio releases. For current setup instructions, see the [installation guide](https://homeio.app/install) and [release notes](./CHANGELOG.md).
 
 ## Features
-
-**Remote access**
-- Your server at `name.homeio.me` from anywhere, with HTTPS and nothing to set up on your router; each app gets its own address
-- Set up from the first-run wizard or Settings → Network; free for 30 days, then a subscription managed at [homeio.me/account](https://homeio.me/account)
-- Prefer your own setup? Tailscale and Cloudflare Tunnel are on the same page, and your own domain gets HTTPS through Let's Encrypt
 
 **Desktop**
 - Desktop shell with taskbar, launcher, snapping windows, command palette (`⌘K`), widgets and lock screen, in light and dark
@@ -80,7 +106,12 @@ Open `http://localhost:12026`, create your account, and you're done. Other insta
 - USB drives: auto-detect, mount, browse, eject, import new photos, back up or format
 - Google Drive: browse, quota, Shared with me, and copy to this server
 - Local folder sharing over Samba, and SMB network mounts
-- Backup and restore: scheduled archives of the database, your files and your compose stacks, with an encrypted copy on a network share
+- Backup and restore: scheduled archives of the database, app data, app definitions and settings, with an optional encrypted copy on a network share. Personal files (Documents, Downloads, Media, Pictures), USB drives, network shares and Trash need separate backups
+
+**Remote access**
+- Your server at `name.homeio.me` from anywhere, with HTTPS and nothing to set up on your router; each app gets its own address
+- Set up from the first-run wizard or Settings → Network; free for 30 days, then a subscription managed at [homeio.me/account](https://homeio.me/account)
+- Prefer your own setup? Tailscale and Cloudflare Tunnel are on the same page, and your own domain gets HTTPS through Let's Encrypt
 
 **System**
 - Terminal: a real login shell on a script install, a one-command terminal on the Docker image, or a shell inside any app's container
@@ -107,7 +138,7 @@ Open `http://localhost:12026`, create your account, and you're done. Other insta
 
 ## Install
 
-### Docker (recommended)
+### Docker Compose
 
 Requires Docker and Docker Compose.
 

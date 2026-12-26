@@ -478,3 +478,20 @@ describe("shared caching", () => {
     expect(await ask(`${asset}&thumb=1`, false)).toBe("private, no-store");
   });
 });
+
+describe("self lookups behind an HTTPS proxy", () => {
+  it("asks itself over plain HTTP, even when the request says https", async () => {
+    resetAuthStatusCacheForTests();
+    const fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ data: { hasUsers: true } }), { status: 200 }),
+    );
+
+    await proxy(new NextRequest("https://0.0.0.0:3000/login"));
+
+    expect(fetchSpy).toHaveBeenCalled();
+    for (const [input] of fetchSpy.mock.calls) {
+      expect(new URL(String(input)).protocol).toBe("http:");
+    }
+    fetchSpy.mockRestore();
+  });
+});

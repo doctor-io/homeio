@@ -95,8 +95,8 @@ export function RestoreStep({
     setError(null);
     try {
       const body = drive ? { source: "usb", driveId: drive.driveId, backupId: chosen.id } : { source: "server", backupId: chosen.id };
-      const started = await sendJson<{ data: { restoreId: string } }>("/api/public/setup/restore", "POST", body, "The restore couldn’t start.");
-      onStarted({ restoreId: started.data.restoreId, backup: chosen });
+      const started = await sendJson<{ restoreId: string }>("/api/public/setup/restore", "POST", body, "The restore couldn’t start.");
+      onStarted({ restoreId: started.restoreId, backup: chosen });
     } catch (reason) {
       setError(errorMessage(reason, "The restore couldn’t start."));
       setBusy(false);

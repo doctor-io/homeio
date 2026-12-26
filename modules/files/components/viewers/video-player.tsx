@@ -3,7 +3,8 @@
 import { Film, Maximize2, Pause, Play } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
-import { siblingsOfKind, VIDEO_EXTS, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
+import { VIDEO_EXTS } from "@/lib/shared/media-types";
+import { siblingsOfKind, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
 import { formatTime, Scrubber } from "@/modules/files/components/viewers/media-controls";
 import { useEffect, useRef, useState } from "react";
 

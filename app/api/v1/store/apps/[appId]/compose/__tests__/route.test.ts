@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/server/platform/host", () => ({ getTimezoneOrOwn: async () => "Europe/Paris" }));
 vi.mock("node:fs/promises", () => ({
   readFile: vi.fn(),
 }));
@@ -37,8 +38,8 @@ import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import { readFile } from "node:fs/promises";
 
 describe("GET /api/v1/store/apps/:appId/compose", () => {
-  it("returns raw catalog compose with primary service metadata", async () => {
-    const rawCompose = `services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v2.5.6\n  redis:\n    image: redis:6\n`;
+  it("returns the catalog compose with the server's time zone and primary service metadata", async () => {
+    const rawCompose = `services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v2.5.6\n    environment:\n      TZ: \${TZ:-UTC}\n      ZONE: $$TZ\n  redis:\n    image: redis:6\n`;
 
     vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({
       appId: "immich",
@@ -103,7 +104,8 @@ describe("GET /api/v1/store/apps/:appId/compose", () => {
     };
 
     expect(response.status).toBe(200);
-    expect(json.data.compose).toBe(rawCompose);
+    // The form shows the zone the app will get, not the catalog's UTC.
+    expect(json.data.compose).toBe(rawCompose.replace("${TZ:-UTC}", "Europe/Paris"));
     expect(json.data.primaryServiceName).toBe("immich-server");
     expect(json.data.primary.image).toBe(
       "ghcr.io/immich-app/immich-server:v2.5.6",

@@ -17,7 +17,7 @@
 
 ## API Endpoints
 - `GET /api/health`
-- `POST /api/auth/register` (enabled when no users exist, or when `AUTH_ALLOW_REGISTRATION=true`)
+- `POST /api/auth/register` (enabled only when no users exist)
 - `POST /api/auth/login`
 - `POST /api/auth/logout`
 - `GET /api/auth/me`

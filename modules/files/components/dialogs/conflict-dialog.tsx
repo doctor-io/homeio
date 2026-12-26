@@ -3,6 +3,7 @@
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Check } from "@/components/icons/platform-icons";
 import type { FileInfoResponse } from "@/lib/shared/contracts/files";
+import { IMAGE_EXTS } from "@/lib/shared/media-types";
 import { cn } from "@/lib/utils";
 import { buildThumbUrl, getFileInfo } from "@/modules/files/hooks/files-api";
 import { formatFileSize, getLargeFileIcon } from "@/modules/files/components/file-manager-presenters";
@@ -14,7 +15,6 @@ import { useState } from "react";
 // "Name conflict while moving" from the canvas: both items side by side, three
 // answers, and one box to stop being asked for the rest.
 
-const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp"]);
 
 function useInfo(path: string) {
   return useQuery({

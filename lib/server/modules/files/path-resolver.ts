@@ -4,7 +4,9 @@ import { constants as fsConstants } from "node:fs";
 import { access, lstat, mkdir, readdir, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
+import { DRIVE_TRASH_FOLDER, listTrashDrives } from "@/lib/server/modules/files/drive-trash";
 import type { FileServiceErrorCode } from "@/lib/shared/contracts/files";
+import { isDriveTrashSegments } from "@/lib/shared/drive-trash";
 
 type FilesPathErrorCode = FileServiceErrorCode;
 
@@ -135,9 +137,15 @@ function assertAllowedSegments(
   }
 }
 
-function toFilesystemSegments(segments: string[]) {
+async function toFilesystemSegments(rootPath: string, segments: string[]) {
   if (segments.length === 0) {
     return segments;
+  }
+
+  if (isDriveTrashSegments(segments)) {
+    // Only a drive that is there now: an unplugged one is simply not found.
+    const drive = (await listTrashDrives(rootPath)).find(({ key }) => key === segments[1]);
+    if (drive) return [...drive.relativePath.split("/"), DRIVE_TRASH_FOLDER, ...segments.slice(2)];
   }
 
   const [rootSegment, ...rest] = segments;
@@ -198,7 +206,7 @@ export async function resolvePathWithinFilesRoot(
     input.allowEmpty ?? false,
   );
   const segments = relativePath ? relativePath.split("/") : [];
-  const filesystemSegments = toFilesystemSegments(segments);
+  const filesystemSegments = await toFilesystemSegments(rootPath, segments);
 
   assertAllowedSegments(
     segments,

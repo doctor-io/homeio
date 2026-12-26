@@ -21,7 +21,7 @@ import {
   extractPrimaryServiceWithName,
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
-import { isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
+import { isMajorTagUpdate, isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import {
   collectDockerConflictSources,
   detectComposeConflicts,
@@ -36,7 +36,8 @@ import type {
   StoreAppSourceKind,
   StoreOperationAction,
 } from "@/lib/shared/contracts/apps";
-import { StoreOperationError, startStoreOperation } from "@/lib/server/modules/apps/operations";
+import { applyWebUiPortOverride } from "@/lib/server/modules/docker/compose-runner";
+import { resolveStoreComposeSource, StoreOperationError, startStoreOperation } from "@/lib/server/modules/apps/operations";
 import { patchInstalledStackMeta } from "@/lib/server/modules/apps/stacks-repository";
 
 function includesSearch(text: string, search: string) {
@@ -147,9 +148,22 @@ async function assertServerNetworkPortFree(appId: string, composeSource: string,
  * A fresh install whose ports are taken used to be accepted, then fail in the
  * background. Refuse it before it is queued, in a sentence that names the port.
  */
-async function assertInstallPortsFree(appId: string, composeSource: string, webUiPort?: number) {
+async function assertInstallPortsFree(appId: string, askedCompose: string | undefined, askedPort?: number) {
   // A reinstall's own containers hold its ports; the run checks those.
   if (await findInstalledStackByAppId(appId)) return;
+
+  let composeSource = askedCompose ?? "";
+  let webUiPort = askedPort;
+  if (!composeSource.trim()) {
+    // "Install" without changing the settings: the store's own compose, on its own port.
+    const template = (await findStoreCatalogTemplateByAppId(appId)) ?? (await findCustomStoreTemplateByAppId(appId));
+    // Not in the store, or not readable: the run says so.
+    if (!template) return;
+    composeSource = await resolveStoreComposeSource(appId).catch(() => "");
+    webUiPort ??= template.port ?? undefined;
+  }
+  // As the run does: the port asked for replaces the compose's own.
+  if (webUiPort !== undefined) composeSource = applyWebUiPortOverride(composeSource, webUiPort);
 
   const parsed = parseComposeFile(composeSource);
   const primary = parsed ? extractPrimaryServiceWithName(parsed, appId)?.service : null;
@@ -170,7 +184,7 @@ async function assertInstallPortsFree(appId: string, composeSource: string, webU
     composeContent: composeSource,
     appId,
     installedStacks: await listInstalledStacksFromDb(),
-    ...(await collectDockerConflictSources()),
+    ...(await collectDockerConflictSources(appId)),
   });
   if (conflict) {
     throw new StoreOperationError(`${conflict.detail}. Choose another one.`, conflict.code, 409);
@@ -352,7 +366,7 @@ export async function startAppLifecycleAction(input: {
       },
     },
     async () => {
-      if (input.action === "install" && input.composeSource !== undefined) {
+      if (input.action === "install") {
         await assertInstallPortsFree(input.appId, input.composeSource, input.webUiPort);
       }
       return startStoreOperation({
@@ -441,7 +455,7 @@ export async function checkAllAppsForUpdates() {
         [...catalogSnapshot.apps, ...customTemplates].map((t) => [t.appId, t]),
       );
 
-      const results: Array<{ appId: string; updateAvailable: boolean }> = [];
+      const results: Array<{ appId: string; updateAvailable: boolean; majorUpdate: boolean }> = [];
 
       for (const app of installed) {
         if (app.status === "not_installed") {
@@ -459,7 +473,7 @@ export async function checkAllAppsForUpdates() {
             isUpToDate: !updateAvailable,
           });
 
-          results.push({ appId: app.appId, updateAvailable });
+          results.push({ appId: app.appId, updateAvailable, majorUpdate: isMajorTagUpdate(installedImage, template?.image) });
         } catch (error) {
           logServerAction({
             level: "warn",

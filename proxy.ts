@@ -113,9 +113,21 @@ export async function verifySessionTokenInMiddleware(
   return safeEqual(expected, parsed.signature);
 }
 
+/**
+ * The URL for asking this server something from inside the proxy.
+ *
+ * Behind a tunnel or TLS proxy, `x-forwarded-proto: https` makes `request.url`
+ * say https, but this server only speaks plain HTTP: the lookup fails.
+ */
+function selfUrl(path: string, request: NextRequest) {
+  const url = new URL(path, request.url);
+  url.protocol = "http:";
+  return url;
+}
+
 async function isSessionLive(request: NextRequest) {
   try {
-    const response = await fetch(new URL("/api/auth/me", request.url), {
+    const response = await fetch(selfUrl("/api/auth/me", request), {
       headers: { cookie: request.headers.get("cookie") ?? "" },
       cache: "no-store",
     });
@@ -139,7 +151,7 @@ async function hasUsersInDb(request: NextRequest, { fresh = false } = {}) {
 
 async function lookUpHasUsers(request: NextRequest) {
   try {
-    const response = await fetch(new URL("/api/auth/status", request.url), {
+    const response = await fetch(selfUrl("/api/auth/status", request), {
       method: "GET",
       cache: "no-store",
     });
