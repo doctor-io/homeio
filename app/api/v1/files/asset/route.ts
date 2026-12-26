@@ -13,7 +13,7 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  return handleApiAction(
+  const response = await handleApiAction(
     request,
     {
       action: "files.asset.get",
@@ -110,7 +110,7 @@ export async function GET(request: NextRequest) {
           "Cache-Control": "no-store",
           // An SVG opened on its own address could run script as Homeio.
           ...(details.mimeType === "image/svg+xml"
-            ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox" }
+            ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'; sandbox" }
             : {}),
           "Content-Type": details.mimeType ?? "application/octet-stream",
           "Content-Length": String(details.sizeBytes),
@@ -119,4 +119,9 @@ export async function GET(request: NextRequest) {
       });
     },
   );
+  // next.config.mjs sends no policy here, so every answer needs one.
+  if (!response.headers.has("Content-Security-Policy")) {
+    response.headers.set("Content-Security-Policy", "frame-ancestors 'self'");
+  }
+  return response;
 }

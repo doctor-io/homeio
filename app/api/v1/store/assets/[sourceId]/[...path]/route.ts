@@ -28,7 +28,7 @@ export async function GET(request: Request, context: RouteContext) {
     headers: {
       "Content-Type": asset.contentType,
       // A third-party SVG opened on its own must not be able to run script.
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox",
       "Cache-Control": "private, max-age=3600",
     },
   });
