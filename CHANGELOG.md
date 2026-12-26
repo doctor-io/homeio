@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 This beta has everything in 2.1.4 and 2.1.5, listed below.
 
+The clean-up after an install that cannot start is adapted from [#129](https://github.com/doctor-io/homeio/pull/129) by jay23606.
+
 ### Security
 
 - **Update Homeio to protect signed-in sessions.** This fix applies to both script and Docker installs. Thanks to realtasty for reporting the issue privately.
