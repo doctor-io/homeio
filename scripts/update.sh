@@ -604,6 +604,14 @@ map "\$remote_addr:\$http_x_forwarded_proto" \$homeio_forwarded_proto {
     "127.0.0.1:https" https;
 }
 
+# Apps opened from outside go through location / and may use WebSockets. Only
+# those requests carry the upgrade; for the rest the header stays empty, which
+# keeps the connections to Homeio reusable.
+map \$http_upgrade \$homeio_connection {
+    default "";
+    "~*^websocket\$" upgrade;
+}
+
 upstream homeio_backend {
     server 127.0.0.1:${APP_PORT};
     # Idle connections kept per nginx worker for reuse. With too few, every
@@ -716,7 +724,8 @@ server {
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
-        proxy_set_header Connection "";
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$homeio_connection;
 
         gzip off;
     }
