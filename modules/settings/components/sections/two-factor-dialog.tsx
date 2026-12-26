@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/client/copy-text";
 import { Check, Copy, Download } from "@/components/icons/platform-icons";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { TwoFactorErrorCode, TwoFactorStatus } from "@/lib/shared/contracts/auth";
@@ -112,13 +113,9 @@ export function TwoFactorDialog({
   }
 
   async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // The text stays on screen to copy by hand.
-    }
+    if (!(await copyText(text))) return; // It stays on screen to copy by hand.
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
   }
 
   // The codes are shown once; closing before saving them would lose them.

@@ -1,5 +1,6 @@
 "use client";
 
+import { copyAndTell } from "@/lib/client/copy-text";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -93,7 +94,7 @@ function AddressBar({ url }: { url: string }) {
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex h-12 min-w-0 grow items-center truncate rounded-[14px] border border-line px-4 font-mono text-[15px]">{url}</span>
-      <button type="button" className={SECONDARY_BUTTON} onClick={() => void navigator.clipboard?.writeText(url)}>Copy</button>
+      <button type="button" className={SECONDARY_BUTTON} onClick={() => void copyAndTell(url)}>Copy</button>
       <a className={cn(PRIMARY_BUTTON, "inline-flex items-center")} href={url} target="_blank" rel="noreferrer">Open</a>
     </div>
   );
@@ -106,7 +107,7 @@ function CopyOpen({ name, url }: { name: string; url: string }) {
         type="button"
         aria-label={`Copy the ${name} address`}
         className="flex size-[34px] items-center justify-center rounded-full bg-surface-2 text-fg hover:bg-surface-3"
-        onClick={() => void navigator.clipboard?.writeText(url)}
+        onClick={() => void copyAndTell(url)}
       >
         <Copy className="size-4" strokeWidth={2.4} />
       </button>

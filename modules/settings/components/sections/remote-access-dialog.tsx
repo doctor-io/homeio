@@ -1,5 +1,6 @@
 "use client";
 
+import { copyAndTell } from "@/lib/client/copy-text";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -383,7 +384,7 @@ export function RemoteAccessDialog({
             ) : null}
             <div className="flex items-center gap-2.5">
               <span className="flex h-12 min-w-0 grow items-center truncate rounded-[14px] border border-line px-4 font-mono text-[15px]">https://{data.domain}</span>
-              <button type="button" className={SECONDARY_BUTTON} onClick={() => void navigator.clipboard?.writeText(`https://${data.domain}`)}>Copy</button>
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => void copyAndTell(`https://${data.domain}`)}>Copy</button>
               <a className={cn(PRIMARY_BUTTON, "inline-flex items-center")} href={`https://${data.domain}`} target="_blank" rel="noreferrer">Open</a>
             </div>
             {data.apps.length ? (
@@ -405,7 +406,7 @@ export function RemoteAccessDialog({
                             type="button"
                             aria-label={`Copy the ${app.name} address`}
                             className="flex size-[34px] items-center justify-center rounded-full bg-surface-2 text-fg hover:bg-surface-3"
-                            onClick={() => void navigator.clipboard?.writeText(`https://${app.host}`)}
+                            onClick={() => void copyAndTell(`https://${app.host}`)}
                           >
                             <Copy className="size-4" strokeWidth={2.4} />
                           </button>

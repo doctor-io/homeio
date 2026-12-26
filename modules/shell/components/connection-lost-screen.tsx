@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/client/copy-text";
 import { useEffect, useRef, useState } from "react";
 import type {
   ServerConnectionPhase,
@@ -62,34 +63,6 @@ function CopyGlyph({ className }: { className?: string }) {
       <path d="M13 4.5A1.5 1.5 0 0 0 11.5 3H5a2 2 0 0 0-2 2v6.5A1.5 1.5 0 0 0 4.5 13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
-}
-
-function copyWithSelection(text: string) {
-  const field = document.createElement("textarea");
-  field.value = text;
-  field.style.position = "fixed";
-  field.style.opacity = "0";
-  document.body.appendChild(field);
-  field.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    document.body.removeChild(field);
-  }
-}
-
-// navigator.clipboard is missing on plain http (how Homeio is often opened on
-// the LAN) and some browsers refuse it outright, so fall back to the older
-// copy command before giving up.
-export async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return copyWithSelection(text);
-  }
 }
 
 function RestartCommand({ label, command }: { label: string; command: string }) {

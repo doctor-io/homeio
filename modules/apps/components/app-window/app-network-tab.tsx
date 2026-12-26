@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/client/copy-text";
 import { Check, Loader2 } from "@/components/icons/platform-icons";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -18,8 +19,8 @@ function CopyButton({ text }: { text: string }) {
       type="button"
       aria-label="Copy address"
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
+        void copyText(text).then((ok) => {
+          setCopied(ok);
           setTimeout(() => setCopied(false), 1500);
         });
       }}

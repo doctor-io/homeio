@@ -1,5 +1,6 @@
 "use client";
 
+import { copyAndTell } from "@/lib/client/copy-text";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Check } from "@/components/icons/platform-icons";
 import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
@@ -387,7 +388,7 @@ export function RemoteStep({
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center gap-2.5">
               <span className="flex h-12 min-w-0 flex-1 items-center truncate rounded-[14px] border border-line-strong bg-surface px-4 font-mono text-[15px]">https://{shownDomain}</span>
-              <button type="button" className="h-11 rounded-full bg-window-control px-5 text-[15px] font-bold hover:bg-hover" onClick={() => void navigator.clipboard?.writeText(`https://${shownDomain}`)}>Copy</button>
+              <button type="button" className="h-11 rounded-full bg-window-control px-5 text-[15px] font-bold hover:bg-hover" onClick={() => void copyAndTell(`https://${shownDomain}`)}>Copy</button>
               <a href={`https://${shownDomain}`} target="_blank" rel="noreferrer" className="flex h-11 items-center rounded-full bg-window-control px-5 text-[15px] font-bold hover:bg-hover">Open</a>
             </div>
             {account ? <p className="text-[13.5px] font-semibold text-fg-2">Free until {dateOf(account.accessUntil)}. No card until then.</p> : null}
