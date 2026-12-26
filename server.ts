@@ -4,12 +4,16 @@ import { parse } from "node:url";
 import compression from "compression";
 import { closeServerGracefully } from "./lib/server/http/graceful-shutdown";
 import { LISTEN_BACKLOG, configureUpstreamKeepAlive } from "./lib/server/http/keep-alive";
+import { closeUpgradeSocket } from "./lib/server/http/upgrade-auth";
 import { CLIENT_IP_HEADER, resolveClientIp } from "./lib/server/modules/auth/client-ip";
 
 const dev = process.env.NODE_ENV !== "production";
 const hostname =
   process.env.HOMEIO_HTTP_HOST || (dev ? "localhost" : "0.0.0.0");
 const port = parseInt(process.env.HOMEIO_HTTP_PORT || process.env.PORT || "3000", 10);
+
+/** Homeio's own WebSockets: the Terminal and the machine consoles. */
+const HOMEIO_SOCKETS = /^\/api\/(terminal|v1\/machines\/[a-z0-9-]+\/console)(\?|$)/;
 
 const app = next({ dev, hostname, port, turbopack: false });
 const handle = app.getRequestHandler();
@@ -123,6 +127,14 @@ async function main() {
       console.log("  The application will work without terminal functionality");
       console.log("  To enable terminal, run: npm install @lydell/node-pty");
     });
+
+  // nginx passes every WebSocket on, for the apps behind the gate. One that is
+  // neither an app's nor Homeio's own would stay open with no answer.
+  const { gatedRequests } = await import("./lib/server/modules/integrations/app-gate-registry");
+  server.on("upgrade", (req, socket) => {
+    if (dev || gatedRequests.has(req) || HOMEIO_SOCKETS.test(req.url ?? "")) return;
+    closeUpgradeSocket(socket, 404, "Not Found");
+  });
 
   // Network storage watcher starts from files API route modules.
   // Avoid eager server-level import here to keep startup runtime-only.

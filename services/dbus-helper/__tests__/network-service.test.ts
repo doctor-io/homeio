@@ -76,7 +76,7 @@ function systemBusWith(devices: DeviceSpec[]) {
   }
 
   return {
-    connection: { on() {} },
+    on() {},
     getProxyObject: async (_service: string, path: string) => ({
       getInterface: (name: string) => {
         if (path === DBUS_PATH && name === DBUS_IFACE) {

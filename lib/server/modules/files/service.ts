@@ -1,8 +1,8 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import {
-  cp,
-  copyFile,
+  link,
   lstat,
   mkdir,
   readFile,
@@ -31,8 +31,11 @@ import {
   listStarredPathsFromDb,
   setPathStarredInDb,
 } from "@/lib/server/modules/files/stars-repository";
+import { copyEntry, FOLDER_IN_USE, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import { listTrashEntriesFromDb } from "@/lib/server/modules/files/trash-repository";
+import { listTrashFolders } from "@/lib/server/modules/files/trash-service";
 import * as archive from "@/lib/server/platform/archive";
+import { hasHeicTool } from "@/lib/server/platform/image";
 import type {
   FileInfoResponse,
   FileListEntry,
@@ -49,13 +52,19 @@ import type {
   FileUploadResponse,
   FileWriteResponse,
 } from "@/lib/shared/contracts/files";
+import {
+  AUDIO_MIME_BY_EXTENSION,
+  IMAGE_MIME_BY_EXTENSION,
+  isHeic,
+  VIDEO_MIME_BY_EXTENSION,
+} from "@/lib/shared/media-types";
 
 const TEXT_EXTENSIONS = new Set([
   "txt", "md", "json", "yaml", "yml", "conf", "env", "log", "csv",
   "sh", "bash", "zsh", "fish",
   "py", "js", "ts", "jsx", "tsx", "mjs", "cjs",
   "css", "scss", "sass", "less",
-  "html", "htm", "xml", "svg",
+  "html", "htm", "xml",
   "sql", "ini", "toml", "cfg",
   "go", "rs", "rb", "php", "kt", "kts", "java",
   "c", "cpp", "cc", "cxx", "h", "hpp",
@@ -64,38 +73,6 @@ const TEXT_EXTENSIONS = new Set([
   "editorconfig", "prettierrc", "eslintrc", "babelrc",
   "lock", "gradle", "pom",
 ]);
-
-const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-};
-
-const VIDEO_MIME_BY_EXTENSION: Record<string, string> = {
-  mp4: "video/mp4",
-  webm: "video/webm",
-  ogg: "video/ogg",
-  ogv: "video/ogg",
-  mov: "video/quicktime",
-  mkv: "video/x-matroska",
-  avi: "video/x-msvideo",
-  m4v: "video/mp4",
-};
-
-const AUDIO_MIME_BY_EXTENSION: Record<string, string> = {
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  flac: "audio/flac",
-  aac: "audio/aac",
-  m4a: "audio/mp4",
-  opus: "audio/opus",
-  oga: "audio/ogg",
-  weba: "audio/webm",
-};
 
 export const MAX_TEXT_READ_BYTES = 2 * 1024 * 1024;
 
@@ -180,7 +157,7 @@ function isTrashPathSegments(segments: string[]) {
   return segments[0] === "Trash";
 }
 
-function mapFsError(
+export function mapFsError(
   error: unknown,
   fallbackMessage: string,
   absolutePath?: string,
@@ -237,6 +214,20 @@ function mapFsError(
     return new FileServiceError("Destination already exists", {
       code: "destination_exists",
       statusCode: 409,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "EBUSY") {
+    return new FileServiceError(FOLDER_IN_USE, {
+      code: "operation_conflict",
+      statusCode: 409,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "ENOSPC") {
+    return new FileServiceError("Not enough free space on that disk", {
+      code: "no_space",
+      statusCode: 507,
       cause: error,
     });
   }
@@ -450,9 +441,19 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
       }
 
       try {
-        const entries = await readdir(resolved.absolutePath, {
-          withFileTypes: true,
-        });
+        // The Trash is one folder to the user, and one per drive on disk.
+        const folders = resolved.relativePath === "Trash" ? await listTrashFolders() : [resolved];
+        const entries = (
+          await Promise.all(
+            folders.map(async (folder) => {
+              const found = await readdir(folder.absolutePath, { withFileTypes: true }).catch((error) => {
+                if (folder.relativePath === resolved?.relativePath) throw error;
+                return []; // A drive that fails must not hide the rest of the Trash.
+              });
+              return found.map((entry) => ({ folder, name: entry.name }));
+            }),
+          )
+        ).flat();
         const output: FileListEntry[] = [];
         const listingTrash = isTrashPathSegments(resolved.segments);
 
@@ -471,7 +472,7 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
 
         const statResults = await Promise.all(
           visibleEntries.map(async (entry) => {
-            const absoluteEntryPath = path.join(resolved.absolutePath, entry.name);
+            const absoluteEntryPath = path.join(entry.folder.absolutePath, entry.name);
             const info = await lstat(absoluteEntryPath);
             return { entry, info };
           }),
@@ -483,7 +484,7 @@ export async function listDirectory(params: ListDirectoryParams = {}): Promise<F
           const type = info.isDirectory() ? "folder" : info.isFile() ? "file" : null;
           if (!type) continue;
 
-          const entryPublicPath = toPublicPath([...resolved.segments, entry.name]);
+          const entryPublicPath = toPublicPath([...entry.folder.segments, entry.name]);
           const trashMeta = trashMetaMap.get(entryPublicPath);
           output.push({
             name: entry.name,
@@ -556,7 +557,7 @@ export async function readFileForViewer(params: ReadFileForViewerParams): Promis
 
       const name = path.basename(resolved.absolutePath);
       const ext = getExtension(name);
-      const mode = toViewerMode(ext);
+      const mode = isHeic(name) && !(await hasHeicTool()) ? "binary_unsupported" : toViewerMode(ext);
       const mimeType = getMimeTypeForExtension(ext);
 
       const response = (mode: FileReadMode, content: string | null): FileReadResponse => ({
@@ -788,36 +789,6 @@ export const createDirectoryEntry = (params: CreateEntryParams) => createEntry(p
 
 export const createFileEntry = (params: CreateEntryParams) => createEntry(params, "file");
 
-async function movePath(
-  sourceAbsolutePath: string,
-  destinationAbsolutePath: string,
-  isDirectory: boolean,
-) {
-  try {
-    await rename(sourceAbsolutePath, destinationAbsolutePath);
-    return;
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError?.code !== "EXDEV") {
-      throw error;
-    }
-  }
-
-  if (isDirectory) {
-    await cp(sourceAbsolutePath, destinationAbsolutePath, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    });
-  } else {
-    await copyFile(sourceAbsolutePath, destinationAbsolutePath);
-  }
-  await rm(sourceAbsolutePath, {
-    recursive: true,
-    force: true,
-  });
-}
-
 export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteResponse> {
   return withServerTiming(
     {
@@ -864,6 +835,22 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
           });
         }
 
+        // Checked before anything is touched: replacing `photos` with the
+        // `photos` folder inside it deleted both.
+        if (isDirectory && isInside(sourcePath.absolutePath, targetPath.absolutePath)) {
+          throw new FileServiceError(`Cannot ${params.operation} folder into itself`, {
+            code: "invalid_path",
+            statusCode: 400,
+          });
+        }
+        if (params.collision === "replace" && isInside(targetPath.absolutePath, sourcePath.absolutePath)) {
+          throw new FileServiceError("Cannot replace a folder with something inside it", {
+            code: "invalid_path",
+            statusCode: 400,
+          });
+        }
+
+        let replacing = false;
         const targetExists = targetPath.exists || (await pathExists(targetPath.absolutePath));
 
         if (targetExists) {
@@ -887,29 +874,15 @@ export async function pasteEntry(params: PasteEntryParams): Promise<FilePasteRes
               allowMissingLeaf: true,
             });
           } else if (params.collision === "replace") {
-            await rm(targetPath.absolutePath, { recursive: true, force: true });
+            replacing = true;
           }
         }
 
-        if (
-          params.operation === "move" &&
-          isDirectory &&
-          targetPath.relativePath.startsWith(`${sourcePath.relativePath}/`)
-        ) {
-          throw new FileServiceError("Cannot move folder into itself", {
-            code: "invalid_path",
-            statusCode: 400,
-          });
-        }
-
-        if (params.operation === "copy") {
-          await cp(sourcePath.absolutePath, targetPath.absolutePath, {
-            recursive: isDirectory,
-            force: params.collision === "replace",
-            errorOnExist: params.collision !== "replace",
-          });
-        } else {
-          await movePath(sourcePath.absolutePath, targetPath.absolutePath, isDirectory);
+        const from = sourcePath.absolutePath;
+        const to = targetPath.absolutePath;
+        const put = () => (params.operation === "copy" ? copyEntry(from, to) : moveEntry(from, to));
+        await (replacing ? replaceEntry(to, put) : put());
+        if (params.operation === "move") {
           await moveStar(sourcePath.relativePath, targetPath.relativePath);
         }
 
@@ -1372,18 +1345,33 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
 
       await assertSafeZipEntries(resolved.absolutePath, parentAbsolutePath);
 
+      // Unzipped out of sight, then put down whole under a name that is free: nothing
+      // in the folder is ever replaced, and a ZIP that fails halfway leaves nothing.
+      const staging = path.join(parentAbsolutePath, `.homeio-unzip-${randomUUID()}`);
       try {
-        await archive.extract(resolved.absolutePath, parentAbsolutePath, {
+        await mkdir(staging);
+        await archive.extract(resolved.absolutePath, staging, {
           // unzip answers 1 for "extracted, with warnings".
           allowedExitCodes: [1],
           verbose: true,
         });
+
+        // A ZIP that holds one folder gives that folder, not a folder in a folder.
+        const [only, ...others] = await readdir(staging, { withFileTypes: true });
+        const single = only?.isDirectory() && others.length === 0 && !only.name.startsWith(".") ? only.name : null;
+        const wanted = single ?? path.basename(fileName, path.extname(fileName));
+        const name = (await pathExists(path.join(parentAbsolutePath, wanted)))
+          ? await findFreeName(parentAbsolutePath, wanted, true)
+          : wanted;
+        await rename(single ? path.join(staging, single) : staging, path.join(parentAbsolutePath, name));
       } catch (err) {
         throw new FileServiceError("Failed to run unzip", {
           code: "internal_error",
           statusCode: 500,
           cause: err,
         });
+      } finally {
+        await rm(staging, { recursive: true, force: true });
       }
 
       return { destinationPath };
@@ -1404,6 +1392,19 @@ async function ensureUploadFolder(relativePath: string, includeHidden: boolean) 
     });
   }
   await assertEntryKind(folder.absolutePath, "directory");
+}
+
+/** Gives a whole upload its name, never over a file that has it: fails with EEXIST. */
+async function publishUpload(partial: string, target: string) {
+  try {
+    await link(partial, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+    // No hard links on FAT, exFAT and many network shares.
+    // shortcut: two uploads of one name ending in the same instant could overwrite here; lock by path if it matters.
+    if (await pathExists(target)) throw Object.assign(new Error("File exists"), { code: "EEXIST" });
+    await rename(partial, target);
+  }
 }
 
 export async function uploadFiles(params: UploadFilesParams): Promise<FileUploadResponse> {
@@ -1457,16 +1458,21 @@ export async function uploadFiles(params: UploadFilesParams): Promise<FileUpload
         return;
       }
 
+      // Under its own name only once whole: a cut upload left half a photo
+      // there, and sending it again was skipped as already present.
+      const partial = path.join(path.dirname(targetPath.absolutePath), `.homeio-upload-${randomUUID()}`);
       try {
-        // wx: two parts with the same name in one request both pass the check above; the second must not overwrite.
         await pipeline(
           Readable.fromWeb(stream() as WebReadableStream),
-          createWriteStream(targetPath.absolutePath, { flags: "wx" }),
+          createWriteStream(partial, { flags: "wx" }),
         );
+        await publishUpload(partial, targetPath.absolutePath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         skipped.push(name);
         return;
+      } finally {
+        await rm(partial, { force: true }).catch(() => undefined);
       }
       uploaded.push({
         name: safeName,

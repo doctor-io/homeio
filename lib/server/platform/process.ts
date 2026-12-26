@@ -43,6 +43,7 @@ export const ALLOWED_BINARIES = {
   "avahi-browse": "discovering shares advertised on the local network",
   umount: "removable and network storage",
   lsblk: "disk inventory",
+  blkid: "reading a partition's UUID and filesystem before mounting it",
   parted: "partitioning",
   wipefs: "erasing a disk the operator asked to erase",
   // One entry per filesystem rather than a pattern: the point of the list is
@@ -71,6 +72,7 @@ export const ALLOWED_BINARIES = {
   xz: "unpacking the Home Assistant OS disk image",
   ffprobe: "reading a video's date, size and place for Photos",
   ffmpeg: "taking one frame of a video as its Photos thumbnail",
+  "heif-convert": "an iPhone's HEIC photo as a JPEG, for Photos and Files",
   bash: "restore and factory-reset scripts, which are shell by nature",
   sh: "vendor install scripts",
 } as const;
@@ -225,7 +227,11 @@ export async function run(
       maxBuffer: options.maxBuffer ?? 1024 * 1024,
       env: options.env,
     });
-    if (options.input !== undefined) pending.child?.stdin?.end(options.input);
+    if (options.input !== undefined) {
+      // A command may end without reading its input (EPIPE). Its exit code is the answer.
+      pending.child?.stdin?.on("error", () => {});
+      pending.child?.stdin?.end(options.input);
+    }
     const result = await pending;
 
     // `promisify(execFile)` normally resolves with `{ stdout, stderr }`,

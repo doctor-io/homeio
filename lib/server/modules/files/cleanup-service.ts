@@ -4,6 +4,7 @@ import { lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { pruneDockerImages } from "@/lib/server/modules/docker/maintenance-service";
+import { DRIVE_TRASH_FOLDER } from "@/lib/server/modules/files/drive-trash";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
 import { emptyTrash, getTrashSummary } from "@/lib/server/modules/files/trash-service";
 import * as dockerPlatform from "@/lib/server/platform/docker";
@@ -31,6 +32,7 @@ async function walk(root: string, rootRelative: string, skipTop?: (name: string)
     const names = await readdir(current.abs).catch(() => [] as string[]);
     for (const name of names) {
       if (current.top && skipTop?.(name)) continue;
+      if (name === DRIVE_TRASH_FOLDER) continue;
       visited += 1;
       const abs = path.join(current.abs, name);
       const rel = current.rel ? `${current.rel}/${name}` : name;

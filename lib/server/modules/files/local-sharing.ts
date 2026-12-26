@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { access, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import * as sharing from "@/lib/server/platform/sharing";
@@ -25,6 +25,7 @@ import type {
   FileServiceErrorCode,
   LocalFolderShareStatus,
 } from "@/lib/shared/contracts/files";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 const PG_UNIQUE_VIOLATION = "23505";
 const SHARE_NAME_UNIQUE_CONSTRAINT = "files_local_shares_share_name_idx";
@@ -412,6 +413,8 @@ async function ensureShareMounted(sourceAbsolutePath: string, exportAbsolutePath
 const SMB_CONF = "/etc/samba/smb.conf";
 const SMB_MASKS_MARK = "# Homeio: what one share login creates, the others can change";
 const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks for the Homeio login";
+const SMB_USERSHARE_MARK = "# Homeio: folders are shared as user shares";
+const SMB_USERSHARE_GUEST_MARK = "# Homeio: shared folders can be read without a login";
 
 /**
  * The [global] settings Homeio owns in smb.conf, added to the file as it is.
@@ -426,6 +429,12 @@ const SMB_GUEST_MARK = "# Homeio: a wrong user name is refused, so Windows asks 
  *   guest. Windows tries its own account first, Samba accepts it as a guest,
  *   Windows 11 then blocks the insecure guest logon and never asks for the
  *   Homeio login. Refused, it asks. Anonymous guests still get read access.
+ * - User shares: every share is a `net usershare`. Debian turns them on by
+ *   default; other Samba builds (seen on Ubuntu) ship them off, and every
+ *   share failed with "usershares are currently disabled".
+ * - Guests on user shares: Homeio's are added with guest_ok=y. Debian's file
+ *   allows it, Samba's own default does not: on a server that came from CasaOS,
+ *   which replaces smb.conf, every share was refused.
  */
 export function withHomeioSambaGlobals(conf: string) {
   let next = conf;
@@ -441,15 +450,30 @@ export function withHomeioSambaGlobals(conf: string) {
       .replace(/^[ \t]*map[ \t]*to[ \t]*guest[ \t]*=.*(\r?\n)?/gim, "")
       .replace(/^\[global\][ \t]*$/m, (line) => `${line}\n   ${SMB_GUEST_MARK}\n   map to guest = Never`);
   }
+  if (!next.includes(SMB_USERSHARE_MARK) && /^\[global\][ \t]*$/m.test(next)) {
+    next = next
+      .replace(/^[ \t]*usershare[ \t]+(path|max[ \t]+shares)[ \t]*=.*(\r?\n)?/gim, "")
+      .replace(
+        /^\[global\][ \t]*$/m,
+        (line) => `${line}\n   ${SMB_USERSHARE_MARK}\n   usershare path = ${USERSHARES}\n   usershare max shares = 100`,
+      );
+  }
+  if (!next.includes(SMB_USERSHARE_GUEST_MARK) && /^\[global\][ \t]*$/m.test(next)) {
+    next = next
+      .replace(/^[ \t]*usershare[ \t]+allow[ \t]+guests[ \t]*=.*(\r?\n)?/gim, "")
+      .replace(/^\[global\][ \t]*$/m, (line) => `${line}\n   ${SMB_USERSHARE_GUEST_MARK}\n   usershare allow guests = yes`);
+  }
   return next;
 }
 
 async function ensureSambaGlobals() {
   const conf = await readFile(SMB_CONF, "utf8").catch(() => null);
   if (conf === null) return false;
+  // Samba refuses user shares when their folder is missing; Debian's package makes it, others may not.
+  await mkdir(USERSHARES, { recursive: true, mode: 0o1770 });
   const next = withHomeioSambaGlobals(conf);
   if (next === conf) return false;
-  await writeFile(SMB_CONF, next);
+  await writeFileAtomic(SMB_CONF, next);
   return true;
 }
 
@@ -752,6 +776,22 @@ export async function restoreLocalFolderShares() {
     } catch (error) {
       console.error(`[files] Could not restore the share ${record.shareName}:`, error);
     }
+  }
+}
+
+/**
+ * Takes down the network shares mounted at these paths, before their drive is
+ * unmounted: a share is a second mount, and keeps the drive in use. They stay
+ * saved; restoreLocalFolderShares puts them back.
+ */
+export async function pauseLocalFolderShares(mountPoints: string[]) {
+  for (const record of await listLocalSharesFromDb()) {
+    const exportTarget = await resolveExportPath(record.sharedPath).catch(() => null);
+    if (!exportTarget || !mountPoints.includes(exportTarget.absolutePath)) continue;
+    // Samba first: left on, it would write into the empty folder underneath.
+    if (await isUsersharePresent(record.shareName)) await sharing.netUsershare(["delete", record.shareName]);
+    // Never lazily: that hides a file still being written on a drive about to be unplugged.
+    await sharing.unmount(exportTarget.absolutePath);
   }
 }
 

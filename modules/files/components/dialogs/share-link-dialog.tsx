@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/client/copy-text";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { FileShareLink, SaveFileShareLinkRequest } from "@/lib/shared/contracts/files";
@@ -129,7 +130,7 @@ export function ShareLinkDialog({ entry, onClose }: { entry: FileEntry | null; o
             type="button"
             disabled={!url}
             onClick={() => {
-              void navigator.clipboard?.writeText(url).then(() => setCopied(true));
+              void copyText(url).then(setCopied);
             }}
             className="h-[38px] rounded-full bg-accent-fill px-4 text-sm font-extrabold text-white hover:brightness-110 disabled:opacity-50"
           >

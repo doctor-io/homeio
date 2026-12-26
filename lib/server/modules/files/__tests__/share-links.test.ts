@@ -24,6 +24,8 @@ describe("share links", () => {
     expect(sharedFileKind("dunes.JPG")).toEqual({ mime: "image/jpeg", inline: "image" });
     expect(sharedFileKind("trip.mp4").inline).toBe("video");
     expect(sharedFileKind("drawing.svg")).toEqual({ mime: "application/octet-stream", inline: null });
+    // Most browsers cannot show it.
+    expect(sharedFileKind("photo.HEIC").inline).toBeNull();
     expect(sharedFileKind("page.html").inline).toBeNull();
     expect(sharedFileKind("report.pdf").inline).toBeNull();
   });

@@ -7,6 +7,8 @@ export type RemoteAccessApp = {
   /** <app>.<name>.homeio.me */
   host: string;
   enabled: boolean;
+  /** "signed-in" asks for the Homeio sign-in before the app; "anyone" leaves it to the app's own. */
+  access: "anyone" | "signed-in";
 };
 
 export type RemoteAccessStatus = {
@@ -21,12 +23,12 @@ export type RemoteAccessStatus = {
   apps: RemoteAccessApp[];
   /** The homeio.me account this server is signed in to, null when it is not. */
   account: RemoteAccessAccount | null;
-  /** "1.99 € a month or 19 € a year", from the relay (Stripe), so a price change needs no release. */
+  /** "0.99 € a month for life" while founder seats are left, then "1.99 € a month or 19 € a year"; from the relay (Stripe), so a price change needs no release. */
   price: string;
 };
 
-/** Shown when the relay cannot be asked. */
-export const REMOTE_ACCESS_PRICE_FALLBACK = "1.99 € a month or 19 € a year";
+/** Shown when the relay cannot be asked: no figure, because a wrong price is worse than none. */
+export const REMOTE_ACCESS_PRICE_FALLBACK = "a paid plan";
 
 /** A homeio.me account, as the relay describes it. Dates are unix ms. */
 export type RemoteAccessAccount = {

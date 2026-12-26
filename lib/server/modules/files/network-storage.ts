@@ -269,6 +269,9 @@ async function mountShareRecord(record: NetworkShareRecord) {
       `uid=${identity.uid}`,
       `gid=${identity.gid}`,
       "iocharset=utf8",
+      // A NAS that is switched off gives an error after about 15 s, not 3 minutes.
+      "soft",
+      "echo_interval=5",
     ].join(",");
 
     // The credentials file path is fine to log; the options string names it

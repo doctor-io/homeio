@@ -1,5 +1,6 @@
 "use client";
 
+import { copyAndTell } from "@/lib/client/copy-text";
 import type { InstalledApp, StoreAppSummary } from "@/lib/shared/contracts/apps";
 import { appStatusView, type AppStatusView } from "@/modules/apps/lib/app-status";
 import { appWebUrl, imageTag } from "@/modules/apps/components/store/store-model";
@@ -120,7 +121,7 @@ export function useAppWindowData(appId: string, fallbackName: string, onUninstal
       update: () => run(() => updateApp({ appId }), "The update didn’t start."),
       checkUpdates: () => run(() => checkAppUpdates(appId), "Couldn’t check for updates."),
       copyLink: () => {
-        if (openUrl) void navigator.clipboard?.writeText(openUrl);
+        if (openUrl) void copyAndTell(openUrl);
       },
       uninstall: onUninstall,
     },

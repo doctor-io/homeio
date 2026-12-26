@@ -1,5 +1,6 @@
 "use client";
 
+import { copyAndTell } from "@/lib/client/copy-text";
 import { AppTile } from "@/components/icons/homeio-icon";
 import { Copy, ExternalLink, Link2, Monitor, Pencil, Trash2 } from "@/components/icons/platform-icons";
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
@@ -190,12 +191,7 @@ export function DesktopLinkMenuContent({
         <ExternalLink /> Open
       </ContextMenuItem>
       <ContextMenuItem
-        onSelect={() =>
-          void navigator.clipboard.writeText(link.url).then(
-            () => toast.success("Address copied"),
-            () => toast.error("Couldn’t copy the address"),
-          )
-        }
+        onSelect={() => void copyAndTell(link.url)}
       >
         <Copy /> Copy address
       </ContextMenuItem>

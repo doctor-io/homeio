@@ -33,13 +33,10 @@ const nextConfig = {
         // install), so the dashboard must never be embedded in another site:
         // without this a hidden iframe could clickjack an admin into acting.
         // Set at the app so the tunnel, a bare nginx and the Docker image all
-        // carry it. `frame-ancestors 'none'` is the only CSP directive here —
-        // a full script/style policy would need per-response nonces and risks
-        // breaking the app, while framing protection costs nothing.
+        // carry it. The CSP is the rule below.
         source: "/:path*",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           // The dashboard uses no camera or microphone; deny them so a future
@@ -58,14 +55,20 @@ const nextConfig = {
         ],
       },
       {
+        // `frame-ancestors 'none'` is the only CSP directive here — a full
+        // script/style policy would need per-response nonces and risks breaking
+        // the app, while framing protection costs nothing.
+        // Next keeps this value over one a route sets, so the routes that write
+        // their own policy are left out: they must send a whole one.
+        source: "/((?!api/v1/files/asset|api/v1/store/assets/|api/public/share/).*)",
+        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
+      },
+      {
         // The PDF viewer frames a file from this same server; DENY above made
         // that frame empty. Same origin only: another site still cannot frame
         // anything here. Later rules override earlier ones for the same key.
         source: "/api/v1/files/asset",
-        headers: [
-          { key: "X-Frame-Options", value: "SAMEORIGIN" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
-        ],
+        headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
       },
       {
         // Wallpapers ship with the release and never change under a given

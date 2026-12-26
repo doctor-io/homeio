@@ -6,9 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
-import { appStacks, scheduledTasks, settings, users } from "@/lib/server/db/schema";
+import { appStacks, customStoreApps, scheduledTasks, settings, users } from "@/lib/server/db/schema";
+import * as totp from "@/lib/server/modules/auth/totp-crypto";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { decryptSecret, encryptSecret } from "@/lib/server/modules/files/secrets";
+import { openSecret, sealSecret } from "@/lib/server/modules/system/settings-store";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import type { SystemBackupSettings } from "@/lib/shared/contracts/system";
 
 /**
  * "Export settings": one file to keep, or to set up another server the same way.
@@ -19,7 +23,7 @@ import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
  *
  * Import adds what is missing and never overwrites: an existing user, app or
  * task of the same name stays as it is; settings and integrations are replaced.
- * Imported apps are not started.
+ * Imported apps are not started: they have no container yet, Start creates it.
  *
  * File: "HOMEIO1" · salt (16) · iv (12) · AES-256-GCM(JSON) · tag (16).
  */
@@ -33,9 +37,64 @@ type Row = Record<string, unknown>;
 type Payload = { format: "homeio-settings"; version: 1; exportedAt: string; hostname: string; parts: Partial<Record<ExportPart, unknown>> };
 
 const MAGIC = Buffer.from("HOMEIO1");
-const INTEGRATION = /^(tailscale|cloudflare|google|push|smtp|webhooks|offsite)/;
+const INTEGRATION = /^(tailscale|cloudflare|google|push|smtp|webhooks|offsite|vpn)/;
 const SECRET_PART = /(Ciphertext|Iv|Tag|Secret)$/;
-const SKIP = new Set(["id", "updatedAt", "onboardingState", "onboardingStep", "onboardingCompletedAt", "telemetryInstanceId"]);
+const SKIP = new Set(["id", "updatedAt", "onboardingState", "onboardingStep", "onboardingCompletedAt", "telemetryInstanceId", "cloudCopyJson", "cloudCopyPasswordSecret"]);
+
+// Keys sealed with this server's secret inside a JSON column or a user's row
+// travel in clear inside the encrypted file, marked, and are sealed again by
+// the server that reads it.
+const CLEAR = "homeio-clear:";
+
+function mapKeys(value: unknown, change: (sealed: string) => string | null): unknown {
+  if (Array.isArray(value)) return value.map((v) => mapKeys(v, change));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k.endsWith("Secret") && typeof v === "string" ? change(v) : mapKeys(v, change)]));
+}
+
+export const keysInClear = (json: unknown) =>
+  mapKeys(json, (sealed) => {
+    const plain = openSecret(sealed);
+    return plain ? CLEAR + plain : null;
+  });
+export const sealKeysAgain = (json: unknown) => mapKeys(json, (v) => (v.startsWith(CLEAR) ? sealSecret(v.slice(CLEAR.length)) : v));
+
+const TWO_FACTOR = ["totpSecret", "totpBackupCodes"] as const;
+
+export function userForExport(user: Row): Row {
+  const row = { ...user };
+  for (const key of TWO_FACTOR) {
+    if (typeof row[key] !== "string") continue;
+    try {
+      row[key] = CLEAR + totp.decryptSecret(row[key]);
+    } catch {
+      // Left as it is: only a server with the same secret could read it.
+    }
+  }
+  return row;
+}
+
+/** Two-factor that this server cannot read is turned off: kept on, no code would ever open the account. */
+export function userFromExport(user: Row): Row {
+  const row = { ...user };
+  try {
+    for (const key of TWO_FACTOR) {
+      const value = row[key];
+      if (typeof value !== "string") continue;
+      if (value.startsWith(CLEAR)) row[key] = totp.encryptSecret(value.slice(CLEAR.length));
+      else totp.decryptSecret(value);
+    }
+    return row;
+  } catch {
+    return { ...row, totpSecret: null, totpBackupCodes: null, totpEnabled: false, totpEnrolledAt: null };
+  }
+}
+
+/** An address works only with its token, which is not in the file. Undefined: leave this server's own alone. */
+export function remoteAccessAfterImport(here: unknown, imported: unknown) {
+  if ((here as { name?: string } | undefined)?.name) return undefined;
+  return { apps: (imported as { apps?: string[] } | undefined)?.apps ?? [] };
+}
 
 export function seal(json: string, password: string) {
   const salt = randomBytes(16);
@@ -95,20 +154,25 @@ export async function buildExport(parts: ExportPart[], password: string): Promis
     payload.parts.settings = {
       row: Object.fromEntries(Object.entries(row).filter(([k]) => !SKIP.has(k) && !INTEGRATION.test(k) && !SECRET_PART.test(k))),
       tasks: await db.select().from(scheduledTasks),
+      // Not in the database: a file and a systemd timer.
+      backup: await (await import("@/lib/server/modules/system/backup-service")).getSystemBackupSettings(),
     };
   }
   if (chosen.includes("integrations")) {
     payload.parts.integrations = {
-      plain: Object.fromEntries(Object.entries(row).filter(([k]) => INTEGRATION.test(k) && !SECRET_PART.test(k))),
+      plain: Object.fromEntries(Object.entries(row).filter(([k]) => INTEGRATION.test(k) && !SECRET_PART.test(k)).map(([k, v]) => [k, keysInClear(v)])),
       secrets: integrationSecrets(row),
     };
   }
-  if (chosen.includes("users")) payload.parts.users = await db.select().from(users);
+  if (chosen.includes("users")) payload.parts.users = (await db.select().from(users)).map(userForExport);
   if (chosen.includes("apps")) {
     const stacks = await db.select().from(appStacks);
+    const custom = new Map((await db.select().from(customStoreApps)).map((app) => [app.appId, app]));
     payload.parts.apps = await Promise.all(
       stacks.map(async (stack) => ({
         row: stack,
+        // An app added by hand is in no catalog: without this it could not be started.
+        custom: custom.get(stack.appId) ?? null,
         compose: await readFile(stack.composePath, "utf8").catch(() => null),
         env: await readFile(path.join(path.dirname(stack.composePath), ".env"), "utf8").catch(() => null),
       })),
@@ -120,10 +184,31 @@ export async function buildExport(parts: ExportPart[], password: string): Promis
 }
 
 export type ImportSummary = { settings: boolean; integrations: boolean; users: number; apps: number; tasks: number };
+export type ImportProgress = { step: "settings" | "users" | "apps"; done: number; total: number };
 
-export async function applyImport(file: Buffer, password: string): Promise<ImportSummary> {
+/** All of it or nothing: a failure half way leaves the server as it was. */
+export async function applyImport(file: Buffer, password: string, onProgress: (progress: ImportProgress) => void = () => undefined): Promise<ImportSummary> {
   const payload = JSON.parse(unseal(file, password)) as Payload;
   if (payload.format !== "homeio-settings" || payload.version !== 1) throw new SettingsExportError("This file comes from a newer Homeio");
+  const summary = await db.transaction((tx) => importParts(tx, payload, onProgress));
+  await startWhatCameIn(payload);
+  return summary;
+}
+
+/** What runs outside the database, and would otherwise wait for a restart or for somebody to notice. */
+async function startWhatCameIn(payload: Payload) {
+  const backup = (payload.parts.settings as { backup?: SystemBackupSettings } | undefined)?.backup;
+  if (backup?.enabled) {
+    const { updateSystemBackupSettings } = await import("@/lib/server/modules/system/backup-service");
+    await updateSystemBackupSettings(backup).catch((error) =>
+      logServerAction({ level: "warn", layer: "service", action: "settings-import.backup", status: "error", message: "The backup schedule could not be set", error }),
+    );
+  }
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function importParts(db: Tx, payload: Payload, onProgress: (progress: ImportProgress) => void): Promise<ImportSummary> {
   const summary: ImportSummary = { settings: false, integrations: false, users: 0, apps: 0, tasks: 0 };
   const columns = new Set(Object.keys(settings));
   const update: Row = {};
@@ -131,6 +216,8 @@ export async function applyImport(file: Buffer, password: string): Promise<Impor
   const s = payload.parts.settings as { row: Row; tasks: Row[] } | undefined;
   if (s) {
     for (const [k, v] of Object.entries(revive(s.row))) if (columns.has(k) && !SKIP.has(k)) update[k] = v;
+    const [here] = await db.select({ remoteAccess: settings.remoteAccessJson }).from(settings).where(eq(settings.id, "singleton")).limit(1);
+    update.remoteAccessJson = remoteAccessAfterImport(here?.remoteAccess, update.remoteAccessJson);
     const existing = new Set((await db.select({ label: scheduledTasks.label }).from(scheduledTasks)).map((t) => t.label));
     for (const task of s.tasks) {
       if (existing.has(String(task.label))) continue;
@@ -142,7 +229,7 @@ export async function applyImport(file: Buffer, password: string): Promise<Impor
 
   const i = payload.parts.integrations as { plain: Row; secrets: Record<string, string> } | undefined;
   if (i) {
-    for (const [k, v] of Object.entries(i.plain)) if (columns.has(k)) update[k] = v;
+    for (const [k, v] of Object.entries(i.plain)) if (columns.has(k)) update[k] = sealKeysAgain(v);
     for (const [base, plain] of Object.entries(i.secrets)) {
       if (base.endsWith("Secret") && columns.has(base)) update[base] = JSON.stringify(encryptSecret(plain));
       else if (columns.has(`${base}Ciphertext`)) {
@@ -160,15 +247,19 @@ export async function applyImport(file: Buffer, password: string): Promise<Impor
       .onConflictDoUpdate({ target: settings.id, set: { ...update, updatedAt: new Date() } });
   }
 
-  for (const user of (payload.parts.users as Row[] | undefined) ?? []) {
+  const people = (payload.parts.users as Row[] | undefined) ?? [];
+  onProgress({ step: "users", done: 0, total: people.length });
+  for (const user of people) {
     const taken = await db.select({ id: users.id }).from(users).where(eq(users.username, String(user.username))).limit(1);
     if (taken.length) continue;
-    await db.insert(users).values({ ...(revive(user) as typeof users.$inferInsert), id: randomUUID() });
+    await db.insert(users).values({ ...(revive(userFromExport(user)) as typeof users.$inferInsert), id: randomUUID() });
     summary.users += 1;
   }
 
   const stacksRoot = resolveStoreStacksRoot();
-  for (const app of (payload.parts.apps as { row: Row; compose: string | null; env: string | null }[] | undefined) ?? []) {
+  const apps = (payload.parts.apps as { row: Row; custom?: Row | null; compose: string | null; env: string | null }[] | undefined) ?? [];
+  for (const [index, app] of apps.entries()) {
+    onProgress({ step: "apps", done: index, total: apps.length });
     const appId = String(app.row.appId);
     if (!app.compose || !/^[a-z0-9][a-z0-9._-]*$/i.test(appId)) continue;
     if ((await db.select({ id: appStacks.appId }).from(appStacks).where(eq(appStacks.appId, appId)).limit(1)).length) continue;
@@ -178,8 +269,10 @@ export async function applyImport(file: Buffer, password: string): Promise<Impor
     const composePath = path.join(dir, path.basename(String(app.row.composePath)) || "docker-compose.yml");
     await writeFile(composePath, app.compose, { mode: 0o600 });
     if (app.env) await writeFile(path.join(dir, ".env"), app.env, { mode: 0o600 });
-    await db.insert(appStacks).values({ ...(revive(app.row) as typeof appStacks.$inferInsert), composePath, status: "stopped", appDataRoot: null });
+    await db.insert(appStacks).values({ ...(revive(app.row) as typeof appStacks.$inferInsert), composePath, status: "installed", appDataRoot: null });
+    if (app.custom) await db.insert(customStoreApps).values(revive(app.custom) as typeof customStoreApps.$inferInsert).onConflictDoNothing();
     summary.apps += 1;
   }
+  onProgress({ step: "apps", done: apps.length, total: apps.length });
   return summary;
 }

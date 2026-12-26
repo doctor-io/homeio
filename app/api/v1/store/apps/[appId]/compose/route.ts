@@ -14,9 +14,13 @@ import {
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import { getTimezoneOrOwn } from "@/lib/server/platform/host";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { parseEnvFileContent } from "@/lib/shared/env-file";
 
 export const runtime = "nodejs";
+
+const TIMEZONE_PATTERN = /(?<!\$)\$(?:TZ\b|\{TZ(?::?-[^{}]*)?\})/g;
 
 type RouteContext = {
   params: Promise<{ appId: string }>;
@@ -28,32 +32,6 @@ const ENV_INTERPOLATION_PATTERN = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A
 function isPathWithinRoot(candidatePath: string, rootPath: string) {
   const relative = nodePath.relative(rootPath, candidatePath);
   return relative === "" || (!relative.startsWith("..") && !nodePath.isAbsolute(relative));
-}
-
-function parseEnvFile(content: string) {
-  const env: Record<string, string> = {};
-
-  for (const line of content.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) {
-      continue;
-    }
-
-    const separatorIndex = trimmed.indexOf("=");
-    if (separatorIndex <= 0) {
-      continue;
-    }
-
-    const key = trimmed.slice(0, separatorIndex).trim();
-    const value = trimmed.slice(separatorIndex + 1).trim();
-    if (!key) {
-      continue;
-    }
-
-    env[key] = value.replace(/^['"]|['"]$/g, "");
-  }
-
-  return env;
 }
 
 function interpolateComposeEnv(content: string, env: Record<string, string>) {
@@ -113,6 +91,8 @@ export async function GET(request: Request, context: RouteContext) {
           } else {
             compose = await readFile(template.composePath, "utf8");
           }
+          // The form shows the zone the app will really get.
+          compose = compose.replace(TIMEZONE_PATTERN, await getTimezoneOrOwn());
           primaryAppId = template.appId;
         } else {
           const installed = await findInstalledStackByAppId(appId);
@@ -155,7 +135,7 @@ export async function GET(request: Request, context: RouteContext) {
           const envPath = nodePath.join(nodePath.dirname(composePath), ".env");
           try {
             const envContent = await readFile(envPath, "utf8");
-            Object.assign(composeEnv, parseEnvFile(envContent));
+            Object.assign(composeEnv, parseEnvFileContent(envContent));
           } catch {
             // Keep installed AppID fallback even when no env file is present.
           }

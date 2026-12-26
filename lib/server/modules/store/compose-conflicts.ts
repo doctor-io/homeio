@@ -1,7 +1,9 @@
 import "server-only";
 
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import yaml from "js-yaml";
+import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 
 export type ComposeConflictCode = "port_in_use" | "container_name_taken";
 
@@ -165,19 +167,26 @@ export function detectComposeConflicts(input: {
  * unreachable returns nothing rather than throwing: the caller then checks
  * against the database alone, which is what it did before, instead of refusing
  * an install because the daemon was slow to answer.
+ *
+ * What an earlier try of the same app left behind is not a conflict: `up` takes
+ * those containers over.
  */
-export async function collectDockerConflictSources(): Promise<{
+export async function collectDockerConflictSources(appId: string): Promise<{
   usedContainerNames: string[];
   usedHostPorts: { port: number; owner: string }[];
 }> {
   const { listContainers } = await import("@/lib/server/modules/docker/stats");
   const containers = await listContainers();
 
+  const own = containers.filter((container) => belongsToApp(container, appId));
+  const ownPorts = new Set(own.flatMap((container) => (container.Ports ?? []).map((binding) => binding.PublicPort)));
+
   const usedContainerNames: string[] = [];
   // Listed first so a container that publishes the port is named instead.
-  const usedHostPorts = [...(await listListeningTcpPorts())].map((port) => ({ port, owner: SERVER_ITSELF }));
+  const usedHostPorts = [...(await listListeningTcpPorts())].filter((port) => !ownPorts.has(port)).map((port) => ({ port, owner: SERVER_ITSELF }));
 
   for (const container of containers) {
+    if (own.includes(container)) continue;
     const raw = container.Names?.[0]?.trim() ?? "";
     const name = (raw.startsWith("/") ? raw.slice(1) : raw) || container.Id.slice(0, 12);
     if (name) usedContainerNames.push(name);
@@ -192,6 +201,14 @@ export async function collectDockerConflictSources(): Promise<{
   }
 
   return { usedContainerNames, usedHostPorts };
+}
+
+/**
+ * Whether Homeio's own compose file for this app made the container. The project
+ * name alone would also match a stack of that name started outside Homeio.
+ */
+export function belongsToApp(container: { Labels?: Record<string, string> }, appId: string) {
+  return container.Labels?.["com.docker.compose.project.config_files"] === path.join(resolveStoreStacksRoot(), appId, "docker-compose.yml");
 }
 
 /** Ports something listens on in this network namespace (the host's, on a script install). */

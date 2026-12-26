@@ -108,6 +108,43 @@ describe("GET /api/v1/files/asset", () => {
     expect(body.byteLength).toBe(4);
   });
 
+  it("keeps an SVG opened on its own address from running script", async () => {
+    vi.mocked(readFileForViewer).mockResolvedValueOnce({
+      root: "/",
+      path: "Media/logo.svg",
+      name: "logo.svg",
+      ext: "svg",
+      mode: "image",
+      mimeType: "image/svg+xml",
+      sizeBytes: 4,
+      modifiedAt: "2026-02-26T12:00:00.000Z",
+      mtimeMs: 5,
+      content: null,
+    });
+    vi.mocked(resolveReadableFileAbsolutePath).mockResolvedValueOnce({ root: "/", path: "Media/logo.svg", absolutePath: assetFile });
+
+    const response = await GET(new NextRequest("http://localhost/api/v1/files/asset?path=Media/logo.svg"));
+    const policy = response.headers.get("Content-Security-Policy");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("sandbox");
+    expect(policy).not.toContain("allow-scripts");
+  });
+
+  it("has no general policy put over the ones these routes write", async () => {
+    // Next keeps the value from next.config.mjs over the route's own.
+    const { default: config } = await import("../../../../../../../next.config.mjs");
+    const rules = await config.headers!();
+    const policies = (path: string) =>
+      rules
+        .filter((rule) => new RegExp(`^${rule.source.replace(":path*", ".*")}$`).test(path))
+        .flatMap((rule) => rule.headers.filter((header) => header.key === "Content-Security-Policy"));
+
+    expect(policies("/api/v1/files/asset")).toEqual([]);
+    expect(policies("/api/v1/store/assets/some-store/Apps/app/icon.svg")).toEqual([]);
+    expect(policies("/api/public/share/token")).toEqual([]);
+    for (const path of ["/", "/files", "/api/v1/files", "/api/v1/store/apps"]) expect(policies(path)).toHaveLength(1);
+  });
+
   it("maps service errors", async () => {
     vi.mocked(readFileForViewer).mockRejectedValueOnce(
       new FileServiceError("blocked", { code: "symlink_blocked", statusCode: 403 }),

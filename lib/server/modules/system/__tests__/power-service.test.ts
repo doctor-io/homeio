@@ -10,6 +10,7 @@ const { execFileMock, statMock } = vi.hoisted(() => ({
 const { serverEnvMock } = vi.hoisted(() => ({
   serverEnvMock: {
     DATABASE_URL: "postgres://postgres:postgres@localhost:5432/homeio",
+    FILES_ROOT: "/DATA",
   },
 }));
 
@@ -31,8 +32,9 @@ vi.mock("@/lib/server/storage/data-root", async (importOriginal) => {
     await importOriginal<typeof DataRootModule>();
   return {
     ...actual,
-    resolveDataRootDirectory: () => "/DATA",
+    resolveDataRootDirectory: () => "/var/lib/home-server",
     resolveStoreStacksRoot: () => "/DATA/Apps",
+    resolveStoreAppDataRoot: () => "/DATA/AppData",
   };
 });
 
@@ -144,11 +146,15 @@ describe("power-service", () => {
     );
 
     expect(envMap.DATABASE_URL).toBe(serverEnvMock.DATABASE_URL);
-    expect(envMap.HOMEIO_RESET_DATA_ROOT).toBe("/DATA");
+    // A script install keeps its state apart from the files: naming only the
+    // first left /DATA whole, though the dialog says it is deleted.
+    expect(envMap.HOMEIO_RESET_DATA_ROOT).toBe("/var/lib/home-server");
+    expect(envMap.HOMEIO_RESET_FILES_ROOT).toBe("/DATA");
+    expect(envMap.HOMEIO_RESET_APP_DATA_ROOT).toBe("/DATA/AppData");
     expect(envMap.HOMEIO_RESET_STACKS_ROOT).toBe("/DATA/Apps");
     // The store registry sits outside the data root on a real install, so a
     // reset that only wiped /DATA left every catalog the user had added.
-    expect(envMap.HOMEIO_RESET_STORE_CONFIG_ROOT).toBe("/DATA/AppStore");
+    expect(envMap.HOMEIO_RESET_STORE_CONFIG_ROOT).toBe("/var/lib/home-server/AppStore");
     expect(envMap.HOMEIO_RESET_WORKDIR).toBeTruthy();
     expect(envMap.HOMEIO_RESET_NPM_BIN).toBeTruthy();
 

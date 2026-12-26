@@ -22,6 +22,11 @@ describe("file-manager presenters", () => {
     ]);
   });
 
+  it("names the drive a deleted folder is on, without its technical prefix", () => {
+    expect(normalizePathForDisplay(["Trash", "drive:Removable:My USB", "Movies"])).toEqual(["Trash", "My USB", "Movies"]);
+    expect(normalizePathForDisplay(["Documents", "drive:x"])).toEqual(["Documents", "drive:x"]);
+  });
+
   it("maps API entries into UI file entries", () => {
     expect(
       toUiFileEntry({

@@ -25,11 +25,16 @@ export async function register() {
     const { finishSystemUpdateIfNeeded } = await import("@/lib/server/modules/system/system-finish");
     void finishSystemUpdateIfNeeded().catch((error) => console.error("[update] System finish failed to start:", error));
 
+    // Drives mounted at startup by an older version could stop the server from booting without them.
+    const { repairStartupMounts } = await import("@/lib/server/modules/system/disk-service");
+    void repairStartupMounts().catch((error) => console.error("[disks] Startup mount repair failed:", error));
+
     // Shared folders lose their bind mount and Samba at each reboot.
     const { restoreLocalFolderShares } = await import("@/lib/server/modules/files/local-sharing");
     void restoreLocalFolderShares().catch((error) => console.error("[files] Share restore failed:", error));
 
-    const { refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
+    const { recoverInterruptedBackup, refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
+    void recoverInterruptedBackup().catch((error) => console.error("[backup] Recovery of a cut-off backup failed:", error));
     void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
 
     const { startScheduledTaskRunner } = await import(

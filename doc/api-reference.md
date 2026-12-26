@@ -122,7 +122,7 @@ Contracts: `lib/shared/contracts/files.ts`, `lib/shared/contracts/usb.ts`, `lib/
 
 `POST /api/v1/files/upload` accepts multipart `FormData` with `path`, optional `includeHidden`, and repeated `file` parts. The route stream-parses multipart content with `busboy`, passes each file stream to the file service, and avoids holding whole uploads in memory. The client upload helper uses `XMLHttpRequest` for progress and supports `AbortSignal` cancellation. Next's route-handler proxy upload limit is configured by `experimental.proxyClientMaxBodySize` in `next.config.mjs`; external reverse proxies may still enforce their own limit.
 
-`POST /api/v1/files/ops` also supports `action: "unzip"` for archive extraction beside create/rename/paste/info/star operations.
+`POST /api/v1/files/ops` also supports `action: "unzip"` for archive extraction beside create/rename/paste/info/star operations. The content goes into a new folder next to the archive and never replaces an existing file.
 
 ## Network
 
@@ -136,7 +136,7 @@ Contracts: `lib/shared/contracts/files.ts`, `lib/shared/contracts/usb.ts`, `lib/
 | `GET` | `/api/v1/settings/remote-access` | Y | Remote access (beta) state: name, connected, apps |
 | `POST` | `/api/v1/settings/remote-access` | Y | Turn on with `{name}` (claims `<name>.homeio.me` on api.homeio.me) |
 | `PUT` | `/api/v1/settings/remote-access` | Y | Recreate the tunnel ("Try now") |
-| `PATCH` | `/api/v1/settings/remote-access` | Y | Apps opened from outside, `{apps: appId[]}` |
+| `PATCH` | `/api/v1/settings/remote-access` | Y | Apps opened from outside, `{apps: appId[]}`, or who may open one, `{appId, access: "anyone" \| "signed-in"}` |
 | `DELETE` | `/api/v1/settings/remote-access` | Y | Turn off and free the name |
 | `GET` | `/api/v1/settings/remote-access/name?name=` | Y | Is the name free |
 | `GET` | `/api/public/remote-access/ask?domain=` | N | Caddy on-demand TLS check: 200 only for this server's name and opened apps |

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareImageTags,
   extractImageTag,
+  isMajorTagUpdate,
   isTagUpdateAvailable,
 } from "@/lib/server/modules/store/update-check";
 
@@ -67,8 +68,41 @@ describe("update-check (tag-based)", () => {
       expect(isTagUpdateAvailable(null, null)).toBe(false);
     });
 
+    it("returns false when the installed tag is a word, not a version", () => {
+      // Updating would replace the tag the user picked with an older pinned image.
+      expect(isTagUpdateAvailable("homeassistant/home-assistant:stable", "homeassistant/home-assistant:2026.11.1")).toBe(false);
+      expect(isTagUpdateAvailable("homeassistant/home-assistant:latest", "homeassistant/home-assistant:2026.11.1")).toBe(false);
+    });
+
+    it("still compares versions that start with a word", () => {
+      expect(isTagUpdateAvailable("app:RELEASE.2025", "app:RELEASE.2026")).toBe(true);
+    });
+
+    it("reads the first number behind a v", () => {
+      expect(isTagUpdateAvailable("app:v4.2.0", "app:v5.0.0")).toBe(true);
+      expect(isTagUpdateAvailable("app:version-6.7.23", "app:version-7.0.0")).toBe(true);
+      expect(isTagUpdateAvailable("app:v5.0.0", "app:v4.9.0")).toBe(false);
+      // The "v" came or went between two versions.
+      expect(isTagUpdateAvailable("app:v4.2.0", "app:3.9.0")).toBe(false);
+      expect(isTagUpdateAvailable("app:1.2.0", "app:v1.3.0")).toBe(true);
+    });
+
     it("returns false when images have no tags", () => {
       expect(isTagUpdateAvailable("nginx", "nginx")).toBe(false);
+    });
+  });
+
+  describe("isMajorTagUpdate", () => {
+    it("is true only when the first number moves up", () => {
+      expect(isMajorTagUpdate("app:v4.2.0", "app:v5.0.0")).toBe(true);
+      expect(isMajorTagUpdate("app:1.9.0", "app:2.0.0")).toBe(true);
+      expect(isMajorTagUpdate("app:v4.2.0", "app:v4.3.0")).toBe(false);
+      expect(isMajorTagUpdate("app:v5.0.0", "app:v4.0.0")).toBe(false);
+    });
+
+    it("does not take a new year or a later date for a major version", () => {
+      expect(isMajorTagUpdate("homeassistant/home-assistant:2026.12.3", "homeassistant/home-assistant:2027.1.0")).toBe(false);
+      expect(isMajorTagUpdate("app:261029", "app:261103")).toBe(false);
     });
   });
 });

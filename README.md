@@ -25,8 +25,6 @@
   &nbsp;·&nbsp;
   <a href="https://homeio.app/stats">Usage stats</a>
   &nbsp;·&nbsp;
-  <a href="./ROADMAP.md">Roadmap</a>
-  &nbsp;·&nbsp;
   <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
@@ -248,12 +246,6 @@ What is sent: a random instance UUID (generated once, stored in your local datab
 To opt out, turn off **Settings → Advanced → Usage Stats**, or set `HOMEIO_TELEMETRY=false` in your environment, which also locks the setting off. Demo mode and development builds never send anything.
 
 </details>
-
-## Roadmap
-
-See [ROADMAP.md](./ROADMAP.md) for planned features and [CHANGELOG.md](./CHANGELOG.md) for recent releases.
-
----
 
 ## Support Homeio
 

@@ -6,6 +6,72 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.4] - 2026-12-26
+
+### Security
+
+- **Update Homeio to protect signed-in sessions.** This fix applies to both script and Docker installs. Thanks to realtasty for reporting the issue privately.
+- If you run your own reverse proxy over plain HTTP, preserve the original `Host` header including the port, or forward it in `X-Forwarded-Host`.
+
+### Fixed
+
+- **Files:** "Unzip here" no longer replaces files that have the same name as one in the ZIP. The content now goes into its own folder, named after the ZIP, and a ZIP that fails halfway leaves nothing behind.
+- **Backups:** restoring a backup no longer empties a drive or network share mounted inside `/DATA`, such as `/DATA/Movies`. Backups no longer copy those drives either, which could fill the system disk. Thanks to CounterFlow, whose question led to this one.
+- **Remote access:** apps that keep a live connection open, such as Home Assistant, now work through homeio.me. On script installs they loaded, then said they could not connect. The same fix covers the other addresses that go through Homeio's sign-in.
+- **Copy buttons** work when Homeio is opened over plain `http://`, and say so when the address is copied.
+- Homeio no longer shows a fixed Premium price when homeio.me does not answer.
+
+#### Updates and stability
+
+- An update that fails or is cut off by a power loss always goes back to the version that worked.
+- Homeio keeps running when Postgres restarts, when a NAS stops answering, and with several tabs open.
+- A full disk no longer empties an app's compose file or the sharing settings.
+
+#### Backup and restore
+
+- Only one backup runs at a time. An app cannot be changed while a backup copies it, and one left stopped by a power cut starts again.
+- A backup cut off while writing leaves nothing behind.
+- Restoring a backup during setup no longer shows an error when the restore has started.
+- A settings file now works on another server: two-factor sign-in, the backup schedule and the apps all come back.
+- **Erase Homeio** now really deletes `/DATA`, backups included, on script installs. It used to leave it there. Mounted drives are kept.
+
+#### Disks and network
+
+- Adding a partition keeps the others, a missing drive no longer blocks the boot, and a drive remounted under a new name keeps it after a reboot.
+- Apps can write to exFAT, FAT and NTFS disks, and a media folder on an exFAT disk no longer blocks an app's changes.
+- Unmount and Eject no longer say a drive is free while it is in use.
+- On Debian, a fixed address stays the only one. Live network events start again.
+
+#### Files and Photos
+
+- Sharing works on Ubuntu, where it was off by default, and on servers that came from CasaOS. An existing CasaOS share with the same name still takes precedence. Thanks to Gunduman for reporting this.
+- iPhone HEIC photos, AVIF and SVG pictures and OGG files are shown.
+- A cut upload no longer stops Homeio or leaves half a file, and Replace can no longer lose both folders.
+- **Trash:** what you delete from another drive now stays on that drive, so deleting is immediate and needs no room on the system disk. The Trash still shows everything together. Deleting from a network share still copies to the system disk, and is refused when it would fill it. Thanks to CounterFlow for reporting this.
+- A folder that has a drive mounted in it can no longer go to the Trash: the drive went with it.
+- A USB drive in the sidebar opens the folder it is mounted on, and renaming that folder says why it is refused.
+- An edited photo no longer shows its old version, and search finds new photos without a restart.
+
+#### Apps and App Store
+
+- Apps run on the server's time zone instead of UTC. An app already installed takes it at its next update or settings change. A zone set for one app still wins.
+- A password with `$`, `#`, quotes or spaces now reaches the app as typed.
+- Big downloads are no longer stopped after 5 minutes. An install that cannot start says why sooner and leaves nothing behind.
+- Apps on `latest` or `stable` are no longer offered an older version, and updates keep these tags ([#124](https://github.com/doctor-io/homeio/issues/124)). A new major version is offered and left to you.
+- Notifications give the app's name instead of its id, and a search shows the apps of that name first.
+- On a phone, every section of the store and its search stay in reach.
+
+#### Other fixes
+
+- A long scheduled task is no longer started again every minute, schedules such as `*/15` and `1-5` run when they say, and scripts run in the Docker image.
+- An app with a stopped container no longer shows "NaN MB".
+- In setup, long steps scroll on a phone.
+
+### Changed
+
+- **Remote access:** each app's Network page has a new choice, "Who can open it through homeio.me". The Homeio sign-in stays the default. "Anyone with the address" is for phone apps that cannot show that sign-in: the app's own password then protects it, so choose a strong one. Home Assistant's Android app works with either.
+- Remote access shows the €0.99 monthly lifetime founder price while places remain.
+
 ## [2.1.3] - 2026-12-23
 
 ### Security

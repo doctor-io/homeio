@@ -75,6 +75,10 @@ vi.mock("node:child_process", () => ({
 
 /** Samba's own files, which only exist on a server. Everything else goes to the real disk. */
 const sambaFiles = new Map<string, string>();
+vi.mock("@/lib/server/storage/write-file-atomic", () => ({
+  writeFileAtomic: vi.fn(async (file: string, text: string) => void sambaFiles.set(file, text)),
+}));
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
@@ -91,6 +95,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return sambaFiles.get(file);
     }),
     writeFile: vi.fn(async (file: string, text: string) => (isSamba(file) ? void sambaFiles.set(file, text) : real.writeFile(file, text))),
+    mkdir: vi.fn(async (dir: string, options?: Parameters<typeof real.mkdir>[1]) => (isSamba(`${dir}/`) ? void sambaFiles.set(dir, "") : real.mkdir(dir, options))),
   };
   return { ...fake, default: fake };
 });
@@ -105,6 +110,7 @@ import {
   listLocalFolderShares,
   removeLocalFolderShare,
   restoreLocalFolderShares,
+  pauseLocalFolderShares,
   type LocalSharingError,
 } from "@/lib/server/modules/files/local-sharing";
 import { letShareLoginsWrite } from "@/lib/server/modules/files/samba-login";
@@ -190,6 +196,8 @@ describe("local sharing service", () => {
 
     const systemctl = vi.mocked(execFile).mock.calls.filter(([command]) => command === "systemctl").map(([, args]) => (args as string[]).join(" "));
     expect(sambaFiles.get("/etc/samba/smb.conf")).toContain("map to guest = Never");
+    expect(sambaFiles.get("/etc/samba/smb.conf")).toContain("usershare max shares = 100");
+    expect(sambaFiles.has("/var/lib/samba/usershares")).toBe(true);
     expect(systemctl).toContain("enable --now smbd");
     expect(systemctl).toContain("reload smbd");
     expect(systemctl).not.toContain("restart smbd");
@@ -250,6 +258,30 @@ describe("local sharing service", () => {
       `mount --bind ${path.join(mockDataRoot, "Media")} ${path.join(mockDataRoot, "Shared/Media")}`,
     );
     expect(calls.some((call) => call.startsWith("net usershare add Media "))).toBe(true);
+  });
+
+  describe("before a drive is unmounted", () => {
+    const calls: string[] = [];
+    beforeEach(async () => {
+      calls.length = 0;
+      sambaFiles.set("/var/lib/samba/usershares/media", "");
+      const share = (name: string) => ({ id: name, shareName: name, sourcePath: name, sharedPath: `Shared/${name}`, createdAt: new Date(), updatedAt: new Date() });
+      vi.mocked(listLocalSharesFromDb).mockResolvedValue([share("Media"), share("Other")]);
+      await mkdir(path.join(mockDataRoot, "Shared/Media"), { recursive: true });
+      vi.mocked(execFile).mockImplementation((command: string, ...restArgs: unknown[]) => {
+        const { args, callback } = getExecInvocation(restArgs);
+        calls.push([command, ...args].join(" "));
+        callback(null, "", "");
+        return {} as never;
+      });
+    });
+
+    it("takes down only the shares of that drive, and never lazily", async () => {
+      const shared = path.join(mockDataRoot, "Shared/Media");
+      await pauseLocalFolderShares([path.join(mockDataRoot, "Media"), shared]);
+      expect(calls).toEqual(["net usershare delete Media", `umount ${shared}`]);
+      expect(deleteLocalShareFromDb).not.toHaveBeenCalled();
+    });
   });
 
   it("rolls back reserved share and deletes db row when mount fails", async () => {

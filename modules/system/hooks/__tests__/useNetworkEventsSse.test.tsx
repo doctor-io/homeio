@@ -9,7 +9,6 @@ import { createTestQueryClient, createWrapper } from "@/test/query-client-wrappe
 class MockEventSource {
   static instances: MockEventSource[] = [];
 
-  onopen: ((event: Event) => void) | null = null;
   private listeners = new Map<string, Set<(event: MessageEvent) => void>>();
   close = vi.fn();
 
@@ -52,17 +51,12 @@ describe("useNetworkEventsSse", () => {
 
     const client = createTestQueryClient();
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
-    const { result, unmount } = renderHook(() => useNetworkEventsSse(true), {
+    const { unmount } = renderHook(() => useNetworkEventsSse(true), {
       wrapper: createWrapper(client),
     });
 
     const source = MockEventSource.instances[0];
-    expect(source.url).toBe("/api/v1/network/events/stream");
-
-    act(() => {
-      source.onopen?.(new Event("open"));
-    });
-    expect(result.current.status).toBe("connected");
+    expect(source.url).toBe("/api/v1/system/stream");
 
     act(() => {
       source.emit("network.connection.changed", {
@@ -125,11 +119,10 @@ describe("useNetworkEventsSse", () => {
 
     const client = createTestQueryClient();
 
-    const { result } = renderHook(() => useNetworkEventsSse(true), {
+    renderHook(() => useNetworkEventsSse(true), {
       wrapper: createWrapper(client),
     });
 
-    expect(result.current.status).toBe("disconnected");
     expect(MockEventSource.instances).toHaveLength(0);
   });
 });

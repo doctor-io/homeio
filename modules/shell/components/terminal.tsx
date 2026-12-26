@@ -2,6 +2,7 @@
 
 import "xterm/css/xterm.css";
 
+import { copyText } from "@/lib/client/copy-text";
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
 import { AlertTriangle, ChevronDownIcon, Container, Eraser } from "@/components/icons/platform-icons";
 import {
@@ -237,7 +238,7 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
         if (event.type !== "keydown" || !event.ctrlKey || !event.shiftKey) return true;
         if (event.code === "KeyC") {
           const selection = term.getSelection();
-          if (selection) void navigator.clipboard?.writeText(selection).catch(() => {});
+          if (selection) void copyText(selection);
           return false;
         }
         // Leave the browser's own paste to fire; xterm reads it from there.

@@ -1,8 +1,10 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
+import { assertNothingMountedIn, behindShare, DRIVE_TRASH_FOLDER, driveOf, listTrashDrives, type TrashDrive } from "@/lib/server/modules/files/drive-trash";
+import { FOLDER_IN_USE, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import {
   FilesPathError,
   resolvePathWithinFilesRoot,
@@ -15,11 +17,12 @@ import type {
   TrashSummaryResponse,
 } from "@/lib/shared/contracts/files";
 import {
-  deleteAllTrashEntriesFromDb,
   deleteTrashEntryFromDb,
   getTrashEntryFromDb,
+  listTrashEntriesFromDb,
   upsertTrashEntryInDb,
 } from "@/lib/server/modules/files/trash-repository";
+import { DRIVE_TRASH_PREFIX, isDriveTrashSegments } from "@/lib/shared/drive-trash";
 
 export class TrashServiceError extends Error {
   readonly code: FileServiceErrorCode;
@@ -41,6 +44,9 @@ export class TrashServiceError extends Error {
     this.statusCode = options?.statusCode ?? 500;
   }
 }
+
+// From a network share, the Trash is a copy onto the system disk: apps and the database need what this leaves.
+const TRASH_KEEPS_FREE_BYTES = 2 * 1024 ** 3;
 
 type CollisionMode = NonNullable<TrashRestoreRequest["collision"]>;
 
@@ -133,26 +139,17 @@ async function uniquePathFromTarget(targetAbsolutePath: string) {
   });
 }
 
-async function movePath(sourceAbsolutePath: string, destinationAbsolutePath: string) {
-  try {
-    await rename(sourceAbsolutePath, destinationAbsolutePath);
-    return;
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError?.code !== "EXDEV") {
-      throw error;
+/** Moves to the first free name there, looking again when another move takes it meanwhile. */
+async function moveToFreeName(source: string, target: string, options?: { keepFreeBytes?: number }) {
+  for (;;) {
+    const free = await uniquePathFromTarget(target);
+    try {
+      await moveEntry(source, free, options);
+      return free;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
   }
-
-  await cp(sourceAbsolutePath, destinationAbsolutePath, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-  });
-  await rm(sourceAbsolutePath, {
-    recursive: true,
-    force: true,
-  });
 }
 
 async function assertMutationTargetSafe(rootPath: string, relativePath: string) {
@@ -187,6 +184,27 @@ function mapFsError(error: unknown, fallbackMessage: string) {
     return new TrashServiceError("Destination already exists", {
       code: "destination_exists",
       statusCode: 409,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "EROFS") {
+    return new TrashServiceError("This drive is read-only", {
+      code: "permission_denied",
+      statusCode: 403,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "EBUSY") {
+    return new TrashServiceError(FOLDER_IN_USE, {
+      code: "operation_conflict",
+      statusCode: 409,
+      cause: error,
+    });
+  }
+  if (nodeError?.code === "ENOSPC") {
+    return new TrashServiceError("Not enough free space on that disk", {
+      code: "no_space",
+      statusCode: 507,
       cause: error,
     });
   }
@@ -236,6 +254,45 @@ async function assertTrashPath(pathInput: string) {
     });
   }
   return resolved;
+}
+
+/** One item in the Trash, not a whole Trash. */
+async function assertTrashItem(pathInput: string) {
+  const resolved = await assertTrashPath(pathInput);
+  if (resolved.segments.length < (isDriveTrashSegments(resolved.segments) ? 3 : 2)) {
+    throw new TrashServiceError("Path is not an item in Trash", {
+      code: "invalid_path",
+      statusCode: 400,
+    });
+  }
+  return resolved;
+}
+
+/** The top of the Trash an item is in: the main one, or its drive's. */
+function trashFolderPath(segments: string[]) {
+  return segments.slice(0, isDriveTrashSegments(segments) ? 2 : 1).join("/");
+}
+
+/** The main Trash, then the one of every drive that is connected and has one. */
+export async function listTrashFolders(): Promise<ResolvedFilesPath[]> {
+  const main = await assertTrashPath("Trash");
+  const drives = await listTrashDrives(main.rootPath);
+  // Nothing deleted there yet, or a link with that name: not a Trash.
+  const onDrives = await Promise.all(drives.map(({ key }) => assertTrashPath(`Trash/${key}`).catch(() => null)));
+  return [main, ...onDrives.filter((folder) => folder !== null)];
+}
+
+/** Makes the drive's trash folder. False when the drive is too full even for that. */
+async function makeDriveTrash(drive: TrashDrive) {
+  const folder = path.join(drive.absolutePath, DRIVE_TRASH_FOLDER);
+  try {
+    await mkdir(folder, { mode: 0o700 });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOSPC") return false;
+    if (code !== "EEXIST") throw error;
+  }
+  return true;
 }
 
 async function pruneEmptyAncestors(basePath: string, absolutePath: string) {
@@ -288,10 +345,12 @@ export async function moveToTrash(pathInput: string) {
       });
     }
 
-    const trashRoot = await resolvePath("Trash");
-    const trashTarget = await uniquePathFromTarget(
-      path.join(trashRoot.absolutePath, path.basename(source.absolutePath)),
-    );
+    const absoluteSource = await behindShare(source.rootPath, source.absolutePath);
+    await assertNothingMountedIn(absoluteSource);
+    const drive = driveOf(await listTrashDrives(source.rootPath), absoluteSource);
+    const onDrive = drive !== undefined && (await makeDriveTrash(drive));
+    const trashRoot = await resolvePath(onDrive ? `Trash/${drive.key}` : "Trash");
+    const wanted = path.join(trashRoot.absolutePath, path.basename(absoluteSource));
     const sourceCheck = await resolvePath(source.relativePath);
     if (sourceCheck.absolutePath !== source.absolutePath) {
       throw new TrashServiceError("Source path changed during operation", {
@@ -299,10 +358,17 @@ export async function moveToTrash(pathInput: string) {
         statusCode: 409,
       });
     }
-    const trashRelativeTarget = toPosixRelative(source.rootPath, trashTarget);
-    await assertMutationTargetSafe(source.rootPath, trashRelativeTarget);
+    await assertMutationTargetSafe(source.rootPath, toPosixRelative(source.rootPath, wanted));
 
-    await movePath(source.absolutePath, trashTarget);
+    const trashTarget = await moveToFreeName(absoluteSource, wanted, { keepFreeBytes: TRASH_KEEPS_FREE_BYTES }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOSPC") throw error;
+      if (onDrive) throw error;
+      throw new TrashServiceError("It is too big for the Trash, which is on the system disk. Nothing was deleted. Free some space there, or delete it in smaller parts.", {
+        code: "no_space",
+        statusCode: 507,
+        cause: error,
+      });
+    });
 
     // Use the public virtual path (e.g. "Trash/name") rather than the
     // filesystem-relative path (e.g. ".Trash/name") so that DB lookups in
@@ -310,16 +376,19 @@ export async function moveToTrash(pathInput: string) {
     // from the path resolver — always match.
     const trashBasename = path.basename(trashTarget);
     const trashPath = `${trashRoot.relativePath}/${trashBasename}`;
+    // Not through the share: it may be gone when the item is put back.
+    const originalPath =
+      absoluteSource === source.absolutePath ? source.relativePath : toPosixRelative(await realpath(source.rootPath), absoluteSource);
     await upsertTrashEntryInDb({
       id: randomUUID(),
       trashPath,
-      originalPath: source.relativePath,
+      originalPath,
       deletedAt: new Date(),
     });
 
     return {
       trashPath,
-      originalPath: source.relativePath,
+      originalPath,
     };
   } catch (error) {
     throw mapFsError(error, "Failed to move item to Trash");
@@ -333,7 +402,7 @@ export async function restoreFromTrash(
   let trashPath: ResolvedFilesPath;
 
   try {
-    trashPath = await assertTrashPath(pathInput);
+    trashPath = await assertTrashItem(pathInput);
     const sourceInfo = await lstat(trashPath.absolutePath);
     if (sourceInfo.isSymbolicLink()) {
       throw new TrashServiceError("Symlinks are not allowed", {
@@ -343,21 +412,28 @@ export async function restoreFromTrash(
     }
 
     const entry = await getTrashEntryFromDb(trashPath.relativePath);
-    if (!entry) {
+    // A drive keeps its Trash through a reinstall, the record is lost with the old database: back to the top of the drive.
+    const originalPath =
+      entry?.originalPath ??
+      (isDriveTrashSegments(trashPath.segments)
+        ? [...trashPath.segments[1]!.slice(DRIVE_TRASH_PREFIX.length).split(":"), ...trashPath.segments.slice(2)].join("/")
+        : null);
+    if (!originalPath) {
       throw new TrashServiceError("Trash metadata missing", {
         code: "trash_meta_missing",
         statusCode: 404,
       });
     }
 
-    const restoreTarget = await resolvePath(entry.originalPath, {
+    const restoreTarget = await resolvePath(originalPath, {
       allowMissingLeaf: true,
     });
     await mkdir(path.dirname(restoreTarget.absolutePath), {
       recursive: true,
     });
 
-    let destinationAbsolutePath = restoreTarget.absolutePath;
+    let replacing = false;
+    const destinationAbsolutePath = restoreTarget.absolutePath;
     const destinationExists = await pathExists(destinationAbsolutePath);
     if (destinationExists) {
       if (collisionMode === "fail") {
@@ -375,13 +451,7 @@ export async function restoreFromTrash(
           trashPath.rootPath,
           destinationRelativePath,
         );
-        await rm(destinationAbsolutePath, {
-          recursive: true,
-          force: true,
-        });
-      }
-      if (collisionMode === "keep-both") {
-        destinationAbsolutePath = await uniquePathFromTarget(destinationAbsolutePath);
+        replacing = true;
       }
     }
 
@@ -414,13 +484,19 @@ export async function restoreFromTrash(
     );
     await assertMutationTargetSafe(trashPath.rootPath, destinationRelativePath);
 
-    await movePath(sourceAbsolutePath, destinationAbsolutePath);
+    let restored = destinationAbsolutePath;
+    if (collisionMode === "keep-both") {
+      restored = await moveToFreeName(sourceAbsolutePath, destinationAbsolutePath);
+    } else {
+      const put = () => moveEntry(sourceAbsolutePath, destinationAbsolutePath);
+      await (replacing ? replaceEntry(destinationAbsolutePath, put) : put());
+    }
     await deleteTrashEntryFromDb(trashPath.relativePath);
-    const trashRoot = await assertTrashPath("Trash");
+    const trashRoot = await assertTrashPath(trashFolderPath(trashPath.segments));
     await pruneEmptyAncestors(trashRoot.absolutePath, trashPath.absolutePath);
 
     return {
-      restoredPath: toPosixRelative(trashPath.rootPath, destinationAbsolutePath),
+      restoredPath: toPosixRelative(trashPath.rootPath, restored),
       sourceTrashPath: trashPath.relativePath,
     };
   } catch (error) {
@@ -432,7 +508,7 @@ export async function deleteFromTrash(pathInput: string) {
   let trashPath: ResolvedFilesPath;
 
   try {
-    trashPath = await assertTrashPath(pathInput);
+    trashPath = await assertTrashItem(pathInput);
     const sourceInfo = await lstat(trashPath.absolutePath);
     if (sourceInfo.isSymbolicLink()) {
       throw new TrashServiceError("Symlinks are not allowed", {
@@ -442,12 +518,13 @@ export async function deleteFromTrash(pathInput: string) {
     }
 
     await assertMutationTargetSafe(trashPath.rootPath, trashPath.relativePath);
+    await assertNothingMountedIn(trashPath.absolutePath);
     await rm(trashPath.absolutePath, {
       recursive: true,
       force: false,
     });
     await deleteTrashEntryFromDb(trashPath.relativePath);
-    const trashRoot = await assertTrashPath("Trash");
+    const trashRoot = await assertTrashPath(trashFolderPath(trashPath.segments));
     await pruneEmptyAncestors(trashRoot.absolutePath, trashPath.absolutePath);
 
     return {
@@ -460,25 +537,35 @@ export async function deleteFromTrash(pathInput: string) {
 }
 
 export async function emptyTrash() {
-  let trashRoot: ResolvedFilesPath;
-
   try {
-    trashRoot = await assertTrashPath("Trash");
-    const entries = await readdir(trashRoot.absolutePath);
-
-    for (const name of entries) {
-      const absolutePath = path.join(trashRoot.absolutePath, name);
-      await rm(absolutePath, {
-        recursive: true,
-        force: true,
-      });
+    const folders = await listTrashFolders();
+    let failure: unknown = null;
+    for (const folder of folders) {
+      for (const name of await readdir(folder.absolutePath)) {
+        const item = path.join(folder.absolutePath, name);
+        // One that fails (read-only drive, unplugged just now) must not keep the rest.
+        try {
+          await assertNothingMountedIn(item);
+          await rm(item, { recursive: true, force: true });
+        } catch (error) {
+          failure ??= error;
+        }
+      }
     }
 
-    const removed = await deleteAllTrashEntriesFromDb();
+    // The record of an unplugged drive stays: its files are still there.
+    const emptied = new Set(folders.map((folder) => folder.relativePath));
+    let deletedCount = 0;
+    for (const { trashPath } of await listTrashEntriesFromDb()) {
+      if (!emptied.has(trashFolderPath(trashPath.split("/")))) continue;
+      // Not deleted, or put there meanwhile.
+      if (await resolvePath(trashPath).then(() => true, () => false)) continue;
+      await deleteTrashEntryFromDb(trashPath);
+      deletedCount += 1;
+    }
+    if (failure) throw failure;
 
-    return {
-      deletedCount: removed.length,
-    };
+    return { deletedCount };
   } catch (error) {
     throw mapFsError(error, "Failed to empty Trash");
   }
@@ -489,17 +576,21 @@ const SUMMARY_MAX_ENTRIES = 20_000;
 
 /** What the sidebar shows for the Trash: full or empty, and how much. */
 export async function getTrashSummary(): Promise<TrashSummaryResponse> {
-  let trashRoot: ResolvedFilesPath;
+  let folders: ResolvedFilesPath[];
   try {
-    trashRoot = await assertTrashPath("Trash");
+    folders = await listTrashFolders();
   } catch (error) {
     throw mapFsError(error, "Failed to read Trash");
   }
 
-  const top = await readdir(trashRoot.absolutePath).catch(() => [] as string[]);
+  const top: string[] = [];
+  for (const folder of folders) {
+    const names = await readdir(folder.absolutePath).catch(() => [] as string[]);
+    top.push(...names.map((name) => path.join(folder.absolutePath, name)));
+  }
   let totalBytes: number | null = 0;
   let visited = 0;
-  const pending = top.map((name) => path.join(trashRoot.absolutePath, name));
+  const pending = [...top];
 
   while (pending.length > 0 && totalBytes !== null) {
     const current = pending.pop()!;

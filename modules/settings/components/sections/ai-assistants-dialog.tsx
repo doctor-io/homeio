@@ -1,5 +1,6 @@
 "use client";
 
+import { copyText } from "@/lib/client/copy-text";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
@@ -112,7 +113,7 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
   return (
     <button
       type="button"
-      onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
+      onClick={() => void copyText(text).then(setCopied)}
       className={className}
     >
       {copied ? "Copied" : "Copy"}

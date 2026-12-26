@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nextCronRun } from "@/lib/shared/cron";
 
 export type ScheduledTaskType = "shell" | "script" | "restart-app" | "backup" | "pull-images";
 
@@ -63,9 +64,8 @@ export const SHELL_COMMAND_ALLOWLIST = [
   "sync && echo 3 > /proc/sys/vm/drop_caches",
 ] as const;
 
-// 5-field cron: basic validation (digits, *, commas, hyphens, slashes)
-const cronField = /^(\*|[0-9,\-*/]+)$/;
-export const CRON_EXPRESSION_REGEX = /^(\*|[0-9,\-*/]+)\s+(\*|[0-9,\-*/]+)\s+(\*|[0-9,\-*/]+)\s+(\*|[0-9,\-*/]+)\s+(\*|[0-9,\-*/]+)$/;
+/** A schedule that parses and comes round at least once. */
+const cronExpressionSchema = z.string().refine((value) => nextCronRun(value, new Date()) !== null, "Invalid cron expression");
 
 const taskConfigSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shell"), command: z.enum(SHELL_COMMAND_ALLOWLIST) }),
@@ -79,7 +79,7 @@ export const createScheduledTaskSchema = z.object({
   label: z.string().min(1).max(200),
   taskType: z.enum(["shell", "script", "restart-app", "backup", "pull-images"]),
   taskConfig: taskConfigSchema,
-  cronExpression: z.string().regex(CRON_EXPRESSION_REGEX, "Invalid cron expression"),
+  cronExpression: cronExpressionSchema,
   enabled: z.boolean().optional(),
 });
 
@@ -87,6 +87,6 @@ export const updateScheduledTaskSchema = z.object({
   label: z.string().min(1).max(200).optional(),
   taskType: z.enum(["shell", "script", "restart-app", "backup", "pull-images"]).optional(),
   taskConfig: taskConfigSchema.optional(),
-  cronExpression: z.string().regex(CRON_EXPRESSION_REGEX, "Invalid cron expression").optional(),
+  cronExpression: cronExpressionSchema.optional(),
   enabled: z.boolean().optional(),
 });

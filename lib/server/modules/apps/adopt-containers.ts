@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { composeFromContainers, type InspectedContainer, type InspectedImage } from "@/lib/server/modules/apps/compose-from-containers";
@@ -13,6 +13,7 @@ import { dockerRequest } from "@/lib/server/modules/docker/stats";
 import { listUnmanagedContainers } from "@/lib/server/modules/docker/unmanaged-containers";
 import { deleteCustomStoreTemplate, findCustomStoreTemplateByAppId, upsertCustomStoreTemplate } from "@/lib/server/modules/store/custom-apps";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 /**
  * Let Homeio manage containers it did not deploy: write a compose file from
@@ -131,8 +132,8 @@ async function saveApp(appId: string, label: string, iconUrl: string | null, com
     if (template.appId !== appId) throw new Error(`Saved as ${template.appId}, expected ${appId}`);
     await mkdir(path.dirname(compose.composePath), { recursive: true });
     // Written as is, not through materializeInlineStackFiles: that would remap its volumes and ports.
-    await writeFile(compose.composePath, composeContent, "utf8");
-    await writeFile(compose.envPath, "", "utf8");
+    await writeFileAtomic(compose.composePath, composeContent);
+    await writeFileAtomic(compose.envPath, "");
     return template;
   } catch (error) {
     await forgetSaved(appId);

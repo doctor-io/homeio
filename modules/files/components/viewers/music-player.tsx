@@ -3,7 +3,8 @@
 import { Music, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from "@/components/icons/platform-icons";
 import { cn } from "@/lib/utils";
 import { formatFileSize } from "@/modules/files/components/file-manager-presenters";
-import { AUDIO_EXTS, IMAGE_EXTS, siblingsOfKind, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
+import { AUDIO_EXTS, IMAGE_EXTS } from "@/lib/shared/media-types";
+import { siblingsOfKind, type FileViewerProps } from "@/modules/files/components/viewers/file-viewer";
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import { current, nowPlaying, useNowPlaying } from "@/lib/client/now-playing";
 import { formatTime, Scrubber } from "@/modules/files/components/viewers/media-controls";

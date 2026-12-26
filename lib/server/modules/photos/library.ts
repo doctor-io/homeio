@@ -11,9 +11,11 @@ import { db } from "@/lib/server/db/drizzle";
 import { photoAlbumItems, photos } from "@/lib/server/db/schema";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
+import { hasHeicTool, withImage } from "@/lib/server/platform/image";
 import { hasVideoTools, probeVideo, videoFrame } from "@/lib/server/platform/media";
 import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import type { PhotoItem, PhotoLibraryStatus } from "@/lib/shared/contracts/photos";
+import { isHeic } from "@/lib/shared/media-types";
 
 /**
  * The Photos app's library: every picture and video under the Files root's
@@ -143,16 +145,18 @@ async function makeVideoThumb(file: string, id: string) {
 
 async function makeThumb(file: string, id: string) {
   await mkdir(thumbsDir(), { recursive: true });
-  await sharp(file, { failOn: "none", limitInputPixels: 200_000_000 })
-    .rotate()
-    .resize(THUMB, THUMB, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 72 })
-    .toFile(path.join(thumbsDir(), `${id}.webp`));
+  await withImage(file, (image) =>
+    image
+      .resize(THUMB, THUMB, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 72 })
+      .toFile(path.join(thumbsDir(), `${id}.webp`)),
+  );
 }
 
-let running: Promise<void> | null = null;
-let lastScanAt: Date | null = null;
-let progress = { done: 0, total: 0 };
+type ScanState = { running: Promise<void> | null; lastScanAt: Date | null; progress: { done: number; total: number }; heicRetried?: boolean };
+// On globalThis: the timer (instrumentation.ts) and the routes each load their own copy of this module.
+const shared = globalThis as { __homeioPhotoScan?: ScanState };
+const scan = (shared.__homeioPhotoScan ??= { running: null, lastScanAt: null, progress: { done: 0, total: 0 } });
 
 async function scanOnce() {
   const root = await resolvePathWithinFilesRoot({ inputPath: LIBRARY, allowMissingLeaf: true });
@@ -160,15 +164,17 @@ async function scanOnce() {
   const found: Found[] = [];
   await walk(root.absolutePath, root.relativePath, root.absolutePath, found);
   const known = new Map(
-    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width }).from(photos)).map((row) => [row.path, row]),
+    (await db.select({ id: photos.id, path: photos.path, sizeBytes: photos.sizeBytes, mtime: photos.mtime, isVideo: photos.isVideo, width: photos.width, hasThumb: photos.hasThumb }).from(photos)).map((row) => [row.path, row]),
   );
   const videoTools = await hasVideoTools();
+  // HEIC photos left without a picture are tried again once per start, as soon as the tool is here.
+  const retryHeic = !scan.heicRetried && (await hasHeicTool());
   const changed = found.filter((f) => {
     const row = known.get(f.relative);
     // A video indexed without ffprobe (no size) is read again once the tools are here.
-    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime() || (videoTools && row.isVideo && row.width == null);
+    return !row || row.sizeBytes !== f.size || row.mtime.getTime() !== f.mtime.getTime() || (videoTools && row.isVideo && row.width == null) || (retryHeic && !row.hasThumb && isHeic(f.relative));
   });
-  progress = { done: 0, total: changed.length };
+  scan.progress = { done: 0, total: changed.length };
 
   for (const file of changed) {
     const id = known.get(file.relative)?.id ?? randomUUID();
@@ -195,7 +201,7 @@ async function scanOnce() {
       indexedAt: new Date(),
     };
     await db.insert(photos).values(row).onConflictDoUpdate({ target: photos.path, set: row });
-    progress.done += 1;
+    scan.progress.done += 1;
   }
 
   // Photos indexed before places existed get theirs (a grid lookup, cheap to retry when none is near).
@@ -213,25 +219,26 @@ async function scanOnce() {
     await rm(path.join(thumbsDir(), `${row.id}.webp`), { force: true });
     await rm(path.join(previewsDir(), `${row.id}.webp`), { force: true });
   }
-  lastScanAt = new Date();
+  scan.lastScanAt = new Date();
+  if (retryHeic) scan.heicRetried = true;
   if (changed.length) logServerAction({ level: "info", layer: "service", action: "photos.scan", status: "success", message: `Indexed ${changed.length} photos` });
 }
 
 /** One scan at a time; a second call waits for the one running. */
 export function scanLibrary() {
-  if (!running) {
-    running = scanOnce()
+  if (!scan.running) {
+    scan.running = scanOnce()
       .catch((error) => logServerAction({ level: "warn", layer: "service", action: "photos.scan", status: "error", message: "Photo scan failed", error }))
       .finally(() => {
-        running = null;
+        scan.running = null;
       });
   }
-  return running;
+  return scan.running;
 }
 
 /** A scan unless one ran in the last minute: opening Photos shows what the phone just sent. */
 export function scanIfStale() {
-  if (!lastScanAt || Date.now() - lastScanAt.getTime() > 60_000) void scanLibrary();
+  if (!scan.lastScanAt || Date.now() - scan.lastScanAt.getTime() > 60_000) void scanLibrary();
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -246,7 +253,7 @@ export async function libraryStatus(): Promise<PhotoLibraryStatus> {
   const [counts] = await db
     .select({ photos: sql<number>`count(*) filter (where not ${photos.isVideo})::int`, videos: sql<number>`count(*) filter (where ${photos.isVideo})::int`, favorites: sql<number>`count(*) filter (where ${photos.favorite})::int` })
     .from(photos);
-  return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: running !== null, done: progress.done, total: progress.total, lastScanAt: lastScanAt?.toISOString() ?? null };
+  return { photos: counts?.photos ?? 0, videos: counts?.videos ?? 0, favorites: counts?.favorites ?? 0, scanning: scan.running !== null, done: scan.progress.done, total: scan.progress.total, lastScanAt: scan.lastScanAt?.toISOString() ?? null };
 }
 
 const toItem = (row: typeof photos.$inferSelect): PhotoItem => ({
@@ -310,17 +317,17 @@ export async function originalPath(id: string) {
   return { photo, absolute: resolved.absolutePath };
 }
 
-/** A large WebP for the viewer (browsers cannot show HEIC or TIFF), made once and kept. */
+/** A large WebP for the viewer (browsers cannot show HEIC or TIFF), kept until a scan finds the photo changed. */
 export async function previewFile(id: string) {
   const file = path.join(previewsDir(), `${id}.webp`);
-  if (await stat(file).then(() => true, () => false)) return file;
+  const madeAt = await stat(file).then((info) => info.mtime, () => null);
+  const [row] = await db.select({ indexedAt: photos.indexedAt }).from(photos).where(eq(photos.id, id)).limit(1);
+  if (madeAt && row && madeAt >= row.indexedAt) return file;
   const original = await originalPath(id);
   if (!original || original.photo.isVideo) return null;
   await mkdir(previewsDir(), { recursive: true });
-  await sharp(original.absolute, { failOn: "none", limitInputPixels: 200_000_000 })
-    .rotate()
-    .resize(PREVIEW, PREVIEW, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 82 })
-    .toFile(file);
+  await withImage(original.absolute, (image) =>
+    image.resize(PREVIEW, PREVIEW, { fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toFile(file),
+  );
   return file;
 }

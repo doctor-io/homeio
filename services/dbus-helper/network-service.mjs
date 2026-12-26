@@ -22,6 +22,7 @@ import {
 } from "./config.mjs";
 import { HelperServiceError } from "./errors.mjs";
 import { withTimeout } from "./async-utils.mjs";
+import { leaveDhcpToNetworkManager, stopDhcpClients } from "./ifupdown.mjs";
 
 const { Variant } = dbus;
 
@@ -111,14 +112,16 @@ function createNetworkService({ log }) {
   async function getBus() {
     if (!bus) {
       bus = dbus.systemBus();
-      bus.connection.on("error", (error) => {
+      bus.on("error", (error) => {
         log({
-          level: "warn",
+          level: "error",
           action: "dbus.network.bus.error",
           status: "error",
-          message: "System DBus connection error",
+          message: "System DBus connection error, restarting the helper",
           error,
         });
+        // A lost bus never comes back, nor do its signals: systemd starts us again.
+        process.exit(1);
       });
     }
 
@@ -543,7 +546,7 @@ function createNetworkService({ log }) {
    * unreachable. Returns the checkpoint to confirm.
    */
   async function setIpv4({ fixed }) {
-    const { nm, devicePath, connectionPath, connection } = await getActiveConnection();
+    const { nm, status, devicePath, connectionPath, connection } = await getActiveConnection();
     const checkpoint = String(await withTimeout(nm.CheckpointCreate([devicePath], ADDRESS_ROLLBACK_SECONDS, 0)));
     try {
       const settings = await withTimeout(connection.GetSettings());
@@ -555,6 +558,9 @@ function createNetworkService({ log }) {
         }
       }
       await withTimeout(connection.Update(withIpv4(settings, fixed)));
+      // Before activating, which clears what the client leaves behind. An undo
+      // is safe without it: NetworkManager asks for DHCP itself.
+      await stopDhcpClients(status.iface);
       await withTimeout(nm.ActivateConnection(connectionPath, devicePath, "/"), 15_000);
     } catch (error) {
       // Undo now rather than in two minutes.
@@ -570,8 +576,19 @@ function createNetworkService({ log }) {
       throw new HelperServiceError("Not a checkpoint", { code: "invalid_request", statusCode: 400 });
     }
     const { nm } = await getNmRoot();
+    // Read first: once the checkpoint is gone, a retry could not confirm again.
+    const config = await getIpv4Config();
     await withTimeout(nm.CheckpointDestroy(checkpoint));
-    return getIpv4Config();
+    await leaveDhcpToNetworkManager(config.iface).catch((error) => {
+      log({
+        level: "warn",
+        action: "dbus.network.ifupdown",
+        status: "error",
+        message: "Could not turn off the system's own DHCP; the router's address may come back",
+        error,
+      });
+    });
+    return config;
   }
 
   async function emitConnectionChangedEvent(broadcastEvent) {

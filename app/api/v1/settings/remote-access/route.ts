@@ -9,6 +9,7 @@ import {
   getRemoteAccessStatus,
   restartRemoteAccess,
   setRemoteAccessApps,
+  setRemoteAppAccess,
 } from "@/lib/server/modules/remote-access/service";
 
 export const runtime = "nodejs";
@@ -43,10 +44,14 @@ export const POST = (request: Request) =>
 /** "Try now": recreate the tunnel. */
 export const PUT = (request: Request) => handle(request, "restart", restartRemoteAccess);
 
-/** The apps opened from outside, as {apps: appId[]}. */
+/** The apps opened from outside, as {apps: appId[]}, or who may open one of them, as {appId, access}. */
 export const PATCH = (request: Request) =>
   handle(request, "apps", async () => {
-    const body = (await request.json().catch(() => ({}))) as { apps?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { apps?: unknown; appId?: unknown; access?: unknown };
+    if (typeof body.appId === "string") {
+      if (body.access !== "anyone" && body.access !== "signed-in") throw new RemoteAccessError("Unknown access rule.");
+      return setRemoteAppAccess(body.appId, body.access);
+    }
     return setRemoteAccessApps(Array.isArray(body.apps) ? body.apps : []);
   });
 

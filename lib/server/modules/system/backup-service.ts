@@ -1,18 +1,18 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { resolveStoreConfigDirectory } from "@/lib/server/modules/store/catalog-config";
-import { resolveDataRootDirectory, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
+import { resolveDataRootDirectory, resolveStoreAppDataRoot, resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import * as systemd from "@/lib/server/platform/systemd";
 import * as backup from "@/lib/server/platform/backup";
 import { MACHINES_DIR } from "@/lib/server/modules/machines/libvirt";
 import { DEFAULT_USER_FOLDERS } from "@/lib/server/modules/files/path-resolver";
 import { stageMachines } from "@/lib/server/modules/machines/backup";
-import { stageApps, stageHost } from "@/lib/server/modules/system/backup-stages";
+import { stageApps, stageHost, startAppLeftStopped } from "@/lib/server/modules/system/backup-stages";
 import {
   isAvailable as isBinaryAvailable,
   type AllowedBinary,
@@ -192,6 +192,29 @@ function resolveUserFileFolders(dataRoot: string) {
   return [...DEFAULT_USER_FOLDERS, "Removable", ".Shared", ".Network", ".Trash"]
     .map((name) => path.join(filesRoot, name))
     .filter((dir) => !isOutsideDataRoot(dir, dataRoot));
+}
+
+/**
+ * What is mounted inside the data root and is not Homeio's own storage: a
+ * drive at /DATA/1TB, a NAS. A backup copied it whole onto the system disk,
+ * and a restore emptied it. A disk that carries AppData itself is Homeio's.
+ */
+export function drivesInside(procMounts: string, dataRoot: string, ownFolders: string[]) {
+  return procMounts
+    .split("\n")
+    // The kernel writes a space in a path as \040.
+    .map((line) => (line.split(" ")[1] ?? "").replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))))
+    .filter((mount) => mount.startsWith(`${dataRoot}/`))
+    .filter((mount) => !ownFolders.some((own) => own === mount || own.startsWith(`${mount}/`)));
+}
+
+async function readDrivesInside(dataRoot: string) {
+  // No /proc/mounts on macOS in local dev. On Linux, not knowing what is mounted must stop a restore.
+  const mounts = await readFile("/proc/mounts", "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  return drivesInside(mounts, dataRoot, [resolveStoreAppDataRoot(), resolveStoreStacksRoot(), resolveStoreConfigDirectory()]);
 }
 
 export function resolveManagedBackupRoot() {
@@ -464,7 +487,81 @@ async function pruneStoredBackups(retentionCount: number) {
   );
 }
 
-export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
+export class BackupRunningError extends Error {
+  constructor() {
+    super("A backup is already running. Wait for it to finish.");
+    this.name = "BackupRunningError";
+  }
+}
+
+// On globalThis: routes and the task runner may each load their own copy of this module.
+const lockState = globalThis as { __homeioBackupRunning?: boolean };
+
+/** Is the process that wrote this lock still at work? A power cut leaves the file behind. */
+async function isLockHeld(lockFile: string) {
+  const [pidText, info] = await Promise.all([readFile(lockFile, "utf8").catch(() => ""), stat(lockFile).catch(() => null)]);
+  const pid = Number(pidText);
+  if (!info || !Number.isInteger(pid) || pid <= 0) return false;
+  // Not this process, whose own flag was read first: a container's previous one had the same number.
+  if (pid === process.pid) return false;
+  // Older than the last boot, or than any backup lasts: that number now belongs to another program.
+  if (info.mtimeMs < Date.now() - Math.min(os.uptime(), 24 * 60 * 60) * 1000) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * One backup at a time, across processes: the nightly one runs in its own. Two
+ * at once start each other's apps again while their data is being copied.
+ */
+async function withBackupLock<T>(work: () => Promise<T>): Promise<T> {
+  const backupRoot = resolveManagedBackupRoot();
+  const lockFile = path.join(backupRoot, ".lock");
+  if (lockState.__homeioBackupRunning) throw new BackupRunningError();
+  lockState.__homeioBackupRunning = true;
+  let ours = false;
+  try {
+    await mkdir(backupRoot, { recursive: true });
+    const take = () => writeFile(lockFile, String(process.pid), { flag: "wx" });
+    await take().catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+      if (await isLockHeld(lockFile)) throw new BackupRunningError();
+      await rm(lockFile, { force: true });
+      await take();
+    });
+    ours = true;
+    return await work();
+  } finally {
+    if (ours) await rm(lockFile, { force: true }).catch(() => undefined);
+    lockState.__homeioBackupRunning = false;
+  }
+}
+
+const stoppedAppFile = () => path.join(resolveManagedBackupRoot(), ".stopped-app.json");
+
+/** After a power cut during a backup: its app starts again, and its half-made copy, often gigabytes, goes. */
+export async function recoverInterruptedBackup() {
+  const backupRoot = resolveManagedBackupRoot();
+  const left = (await readdir(backupRoot).catch(() => [] as string[])).filter((name) => name.startsWith(".tmp-") || name === ".stopped-app.json");
+  if (left.length === 0) return;
+  await withBackupLock(async () => {
+    await startAppLeftStopped(stoppedAppFile());
+    for (const name of left.filter((entry) => entry.startsWith(".tmp-"))) await rm(path.join(backupRoot, name), { recursive: true, force: true });
+  }).catch((error) => {
+    // The nightly backup is at work in its own process: nothing was cut off.
+    if (!(error instanceof BackupRunningError)) throw error;
+  });
+}
+
+export function runSystemBackupNow(): Promise<SystemBackupSummary> {
+  return withBackupLock(createBackup);
+}
+
+async function createBackup(): Promise<SystemBackupSummary> {
   const settings = await getSystemBackupSettings();
   validateBackupSettings(settings);
 
@@ -478,13 +575,15 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
   await mkdir(backupRoot, { recursive: true });
   const workRoot = await mkdtemp(path.join(backupRoot, ".tmp-"));
 
+  // Takes its own name only once whole: cut off, it goes with the work folder.
+  const partialArchivePath = path.join(workRoot, "archive.tar.gz");
   const dumpPath = path.join(workRoot, "database.sql");
   const dataRootBase = path.basename(dataRoot);
   const dataRootParent = path.dirname(dataRoot);
   const backupRootRelative = path.relative(dataRootParent, backupRoot);
   const tarArgs = [
     "-czf",
-    archivePath,
+    partialArchivePath,
     "--exclude",
     normalizeTarPath(backupRootRelative),
     "-C",
@@ -525,7 +624,7 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
     // Apps stopped one at a time, machines copied live, the server's name and
     // clock: staged first, then left out of the data-root member so each is in
     // the archive once, in its consistent form.
-    const appDirs = await stageApps(path.join(workRoot, "apps"));
+    const appDirs = await stageApps(path.join(workRoot, "apps"), stoppedAppFile());
     const machineIds = await stageMachines(path.join(workRoot, "machines"));
     await stageHost(path.join(workRoot, "host"));
     const skipped = [
@@ -533,6 +632,7 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
       ...machineIds.map((id) => path.join(MACHINES_DIR, id)),
       path.join(MACHINES_DIR, ".downloads"),
       ...resolveUserFileFolders(dataRoot),
+      ...(await readDrivesInside(dataRoot)),
     ]
       .filter((dir) => !isOutsideDataRoot(dir, dataRoot))
       .map((dir) => normalizeTarPath(path.relative(dataRootParent, dir)));
@@ -541,7 +641,8 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
       if (await directoryExists(path.join(workRoot, member))) tarArgs.push("-C", workRoot, member);
     }
 
-    await backup.createArchive(tarArgs, { archivePath });
+    await backup.createArchive(tarArgs, { archivePath: partialArchivePath });
+    await rename(partialArchivePath, archivePath);
 
     const archiveStats = await stat(archivePath);
     const summary: SystemBackupSummary = {
@@ -578,6 +679,7 @@ export async function runSystemBackupNow(): Promise<SystemBackupSummary> {
 export function buildRestoreShellCommand(
   backup: SystemBackupSummary,
   restoreId: string = randomUUID(),
+  drives: string[] = [],
 ) {
   const dataRoot = resolveManagedRestoreDataRoot();
   const stacksRoot = resolveStoreStacksRoot();
@@ -623,7 +725,12 @@ export function buildRestoreShellCommand(
     ...(backupDirName ? [backupDirName] : []),
     ...resolveUserFileFolders(dataRoot).map((dir) => path.relative(dataRoot, dir).split(path.sep)[0]),
   ]);
-  const keepBackups = [...kept].map((name) => `! -name ${shellEscape(name)} `).join("");
+  // -xdev alone would miss a folder of the same disk mounted here, hence the names too.
+  const findPattern = (dir: string) => shellEscape(dir.replace(/[\\*?[\]]/g, "\\$&"));
+  const keep = [...[...kept].map((name) => path.join(dataRoot, name)), ...drives]
+    .map((dir) => `-path ${findPattern(dir)} -prune -o `)
+    .join("");
+  const appDataRoot = resolveStoreAppDataRoot();
 
   // Homeio runs every stack as `-p <stack_name>`, and that name is not always
   // the one compose derives from the file: an app whose file says
@@ -650,6 +757,8 @@ export function buildRestoreShellCommand(
     `step=starting`,
     `write_restore_status() { mkdir -p ${shellEscape(path.dirname(RESTORE_STATUS_PATH))} && printf '%s,"status":"%s","step":"%s","exitCode":%s,"at":"%s"}\\n' ${shellEscape(statusFields)} "$1" "$step" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > ${shellEscape(statusTmp)} && mv ${shellEscape(statusTmp)} ${shellEscape(RESTORE_STATUS_PATH)}; }`,
     `compose_stacks() { if [ -d ${shellEscape(stacksRoot)} ]; then known=$(psql \"$DATABASE_URL\" -At -F '|' -c ${shellEscape(stackProjectsSql)} 2>/dev/null || true); find ${shellEscape(stacksRoot)} -name docker-compose.yml -print0 | while IFS= read -r -d '' compose; do project=$(printf '%s\\n' "$known" | awk -F'|' -v f="$compose" '$1 == f { print $2; exit }'); if [ -n "$project" ]; then docker compose -p "$project" -f "$compose" "$@" || true; else docker compose -f "$compose" "$@" || true; fi; done; fi; }`,
+    // Empties a folder without ever entering another disk mounted inside it.
+    `clear_tree() { find "$1" -mindepth 1 -xdev ${keep}! -type d -exec rm -f {} +; find "$1" -mindepth 1 -xdev ${keep}-type d -print0 | LC_ALL=C sort -rz | xargs -0 rmdir 2>/dev/null || true; }`,
     `restart_existing_stacks() { compose_stacks up -d; }`,
     `restore_failed() { status=$?; trap - ERR; write_restore_status failed "$status" || true; echo "[$(date -Is)] Restore failed with exit $status during $step; attempting service recovery"; systemctl unmask home-server.service || true; systemctl start home-server.service || true; restart_existing_stacks; exit $status; }`,
     `trap restore_failed ERR`,
@@ -685,8 +794,12 @@ export function buildRestoreShellCommand(
     `{ printf '%s\n' 'BEGIN;'; cat ${shellEscape(combinedSqlFile)}; printf '\n%s\n' 'ROLLBACK;'; } > ${shellEscape(rehearsalSqlFile)}`,
     `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f ${shellEscape(rehearsalSqlFile)}`,
     `step=replacing-files`,
-    `if [ -d ${shellEscape(dataRoot)} ]; then find ${shellEscape(dataRoot)} -mindepth 1 -maxdepth 1 ${keepBackups}-exec rm -rf {} +; else mkdir -p ${shellEscape(dataRoot)}; fi`,
+    `if [ -d ${shellEscape(dataRoot)} ]; then clear_tree ${shellEscape(dataRoot)}; else mkdir -p ${shellEscape(dataRoot)}; fi`,
+    // AppData on a disk of its own is Homeio's: cleared too, where -xdev stopped.
+    ...(isOutsideDataRoot(appDataRoot, dataRoot) ? [] : [`if [ -d ${shellEscape(appDataRoot)} ]; then clear_tree ${shellEscape(appDataRoot)}; fi`]),
     `mkdir -p ${shellEscape(dataRoot)}`,
+    // Older archives hold a copy of the drives: it must not overwrite what is on them today.
+    ...drives.map((dir) => `rm -rf ${shellEscape(path.join(restoreRoot, "data-root", path.relative(dataRoot, dir)))}`),
     `cp -a ${shellEscape(restoredDataRootContents)} ${shellEscape(`${dataRoot}/`)}`,
     `if [ -d ${shellEscape(restoredExternalStacksRoot)} ]; then rm -rf ${shellEscape(stacksRoot)}; mkdir -p ${shellEscape(path.dirname(stacksRoot))}; cp -a ${shellEscape(restoredExternalStacksRoot)} ${shellEscape(stacksRoot)}; fi`,
     // Archives predating the store registry carry no store-config member; the
@@ -695,7 +808,7 @@ export function buildRestoreShellCommand(
     // Apps archived while stopped, machines copied live: back into their folders.
     // A machine is defined again by Homeio at its next start (adoptRestoredMachines),
     // on this server's network card.
-    "for t in " + shellEscape(path.join(restoreRoot, "apps")) + "/*.tar; do [ -e \"$t\" ] || continue; d=$(cat \"$(dirname \"$t\")/$(basename \"$t\" .tar).path\"); rm -rf \"$d\"; mkdir -p \"$(dirname \"$d\")\"; tar -xf \"$t\" -C \"$(dirname \"$d\")\"; done",
+    "for t in " + shellEscape(path.join(restoreRoot, "apps")) + "/*.tar; do [ -e \"$t\" ] || continue; d=$(cat \"$(dirname \"$t\")/$(basename \"$t\" .tar).path\"); if [ -d \"$d\" ]; then clear_tree \"$d\"; fi; mkdir -p \"$(dirname \"$d\")\"; tar -xf \"$t\" -C \"$(dirname \"$d\")\"; done",
     "if [ -d " + shellEscape(path.join(restoreRoot, "machines")) + " ]; then mkdir -p " + shellEscape(MACHINES_DIR) + "; for m in " + shellEscape(path.join(restoreRoot, "machines")) + "/*/; do id=$(basename \"$m\"); rm -rf " + shellEscape(MACHINES_DIR) + "/\"$id\"; cp -a \"$m\" " + shellEscape(MACHINES_DIR) + "/\"$id\"; done; fi",
     // The server's name and clock; a name the network already uses elsewhere is the owner's call, as on the old server.
     "if [ -s " + shellEscape(path.join(restoreRoot, "host", "hostname")) + " ]; then hostnamectl set-hostname \"$(cat " + shellEscape(path.join(restoreRoot, "host", "hostname")) + ")\" || true; fi",
@@ -855,7 +968,8 @@ export async function scheduleRestoreOf(backup: SystemBackupSummary) {
   await stat(backup.backupPath);
   await mkdir(path.dirname(RESTORE_LOG_PATH), { recursive: true });
   const restoreId = randomUUID();
-  await scheduleDetachedShellCommand(buildRestoreShellCommand(backup, restoreId), "restore");
+  const drives = await readDrivesInside(resolveManagedRestoreDataRoot());
+  await scheduleDetachedShellCommand(buildRestoreShellCommand(backup, restoreId, drives), "restore");
 
   return {
     action: "restore" as const,

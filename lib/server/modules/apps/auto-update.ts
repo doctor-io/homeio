@@ -14,7 +14,8 @@ import { getSystemBackupSettings } from "@/lib/server/modules/system/backup-serv
 
 const CHECK_EVERY_MS = 10 * 60_000;
 const OPERATION_POLL_MS = 5_000;
-const OPERATION_TIMEOUT_MS = 20 * 60_000;
+// Outlasts the longest image download (2 h), or an update still running is reported as failed.
+const OPERATION_TIMEOUT_MS = 130 * 60_000;
 const DEFAULT_HOUR = 4;
 
 let started = false;
@@ -53,10 +54,10 @@ async function waitForOperation(operationId: string) {
   return "error" as const;
 }
 
-/** Updates every app that has an update, one after the other. */
+/** Updates every app that has an update, one after the other; a new major version waits for the person. */
 export async function runAppAutoUpdate() {
   const results = await checkAllAppsForUpdates();
-  const due = results.filter((result) => result.updateAvailable).map((result) => result.appId);
+  const due = results.filter((result) => result.updateAvailable && !result.majorUpdate).map((result) => result.appId);
   if (due.length === 0) return { updated: [] as string[], failed: [] as string[] };
 
   const updated: string[] = [];

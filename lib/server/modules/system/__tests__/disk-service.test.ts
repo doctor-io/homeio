@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
-const { execFileMock, readFileMock, readdirMock } = vi.hoisted(() => ({
+const { execFileMock, readFileMock, readdirMock, openMock, shares } = vi.hoisted(() => ({
+  openMock: vi.fn(),
+  shares: { pause: vi.fn(async () => undefined), restore: vi.fn(async () => undefined) },
   execFileMock: vi.fn(),
   readFileMock: vi.fn(),
   readdirMock: vi.fn(),
@@ -10,19 +12,26 @@ vi.mock("node:child_process", () => ({
   execFile: execFileMock,
 }));
 
+vi.mock("@/lib/server/modules/files/local-sharing", () => ({ pauseLocalFolderShares: shares.pause, restoreLocalFolderShares: shares.restore }));
+vi.mock("@/lib/server/storage/write-file-atomic", () => ({ writeFileAtomic: vi.fn() }));
+
 vi.mock("node:fs/promises", () => ({
   readFile: readFileMock,
   readdir: readdirMock,
+  open: openMock,
   writeFile: vi.fn(),
   mkdir: vi.fn(),
   stat: vi.fn(),
 }));
 
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 import {
+  createPartition,
   formatPartition,
   getDiskInventory,
   invalidateDiskList,
   mountPartition,
+  repairStartupMounts,
   unmountPartition,
   wipeDisk,
 } from "@/lib/server/modules/system/disk-service";
@@ -129,10 +138,211 @@ describe("disk-service safety validations", () => {
     });
   });
 
+  describe("mount at startup", () => {
+    const ROOT = "/dev/mapper/ubuntu--vg-ubuntu--lv / ext4 defaults 0 1\n";
+    const OLD = "/dev/sdc1\t/DATA/sdc1\tauto\tdefaults\t0\t2\n";
+    const line = (device: string, folder: string) => `${device}\t${folder}\tauto\tdefaults,nofail\t0\t2\n`;
+    const written = () => vi.mocked(writeFileAtomic).mock.calls.map(([file, text]) => [file, text]);
+    let fstab = "";
+    let mounts = "";
+    let uuid = "";
+
+    beforeEach(() => {
+      fstab = ROOT + OLD;
+      mounts = "";
+      uuid = "1234-ABCD\n";
+      execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) =>
+        (rest.at(-1) as (...a: unknown[]) => void)(null, {
+          stdout: command !== "blkid" ? "" : args.includes("TYPE") ? "ext4\n" : uuid,
+          stderr: "",
+        }),
+      );
+      readFileMock.mockImplementation(async (file: string) => (file === "/etc/fstab" ? fstab : file === "/proc/mounts" ? mounts : ""));
+      vi.mocked(writeFileAtomic).mockClear();
+    });
+
+    it("moves a drive's startup mount to its new folder, by UUID and without blocking the boot", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/1TB", true);
+      expect(written()).toEqual([["/etc/fstab", ROOT + line("UUID=1234-ABCD", "/DATA/1TB")]]);
+    });
+
+    it("finds its own line again when the drive has another letter", async () => {
+      fstab = ROOT + line("UUID=1234-ABCD", "/DATA/old");
+      await mountPartition("/dev/sdb1", "/DATA/1TB", true);
+      expect(written()).toEqual([["/etc/fstab", ROOT + line("UUID=1234-ABCD", "/DATA/1TB")]]);
+    });
+
+    it("keeps the device name when the drive has no UUID", async () => {
+      uuid = "";
+      await mountPartition("/dev/sdc1", "/DATA/1TB", true);
+      expect(written()).toEqual([["/etc/fstab", ROOT + line("/dev/sdc1", "/DATA/1TB")]]);
+    });
+
+    it("drops the old startup mount when the drive should no longer mount at startup", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/1TB", false);
+      expect(written()).toEqual([["/etc/fstab", ROOT]]);
+    });
+
+    it("leaves fstab alone when the line is already right", async () => {
+      fstab = ROOT + line("UUID=1234-ABCD", "/DATA/sdc1");
+      await mountPartition("/dev/sdc1", "/DATA/sdc1", true);
+      expect(written()).toEqual([]);
+    });
+
+    it("never replaces an fstab it could not read", async () => {
+      readFileMock.mockImplementation(async (file: string) => {
+        if (file === "/etc/fstab") throw Object.assign(new Error("I/O error"), { code: "EIO" });
+        return "";
+      });
+      await expect(mountPartition("/dev/sdc1", "/DATA/1TB", true)).rejects.toThrow("I/O error");
+      expect(written()).toEqual([]);
+    });
+
+    it("repairs the lines older versions wrote, and only those", async () => {
+      const theirs = "/dev/sdd1 /mnt/theirs ext4 defaults 0 2\n/dev/mapper/vg-lv\t/mnt/lvm\tauto\tdefaults\t0\t2\n";
+      fstab = ROOT + theirs + OLD + "/dev/sde1\t/DATA/away\tauto\tdefaults\t0\t2\n";
+      mounts = "/dev/sdc1 /DATA/sdc1 ext4 rw 0 0\n";
+      await repairStartupMounts();
+      // sde1 is not mounted there now, so its letter is not trusted to name the drive.
+      expect(written()).toEqual([["/etc/fstab", ROOT + theirs + line("UUID=1234-ABCD", "/DATA/sdc1") + line("/dev/sde1", "/DATA/away")]]);
+    });
+  });
+
+  describe("mount at startup, exFAT", () => {
+    const OPTIONS = "defaults,nofail,uid=1000,gid=1000,dmask=000,fmask=111";
+    const plain = "UUID=1234-ABCD\t/DATA/usb\tauto\tdefaults,nofail\t0\t2\n";
+    const writable = `UUID=1234-ABCD\t/DATA/usb\tauto\t${OPTIONS}\t0\t2\n`;
+    let fstab = "";
+    let mounts = "";
+    let type = "";
+
+    beforeEach(() => {
+      fstab = "";
+      mounts = "";
+      type = "exfat\n";
+      execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) =>
+        (rest.at(-1) as (...a: unknown[]) => void)(null, {
+          stdout: command !== "blkid" ? "" : args.includes("TYPE") ? type : "1234-ABCD\n",
+          stderr: "",
+        }),
+      );
+      readFileMock.mockImplementation(async (file: string) => (file === "/etc/fstab" ? fstab : file === "/proc/mounts" ? mounts : ""));
+      vi.mocked(writeFileAtomic).mockClear();
+    });
+    const written = () => vi.mocked(writeFileAtomic).mock.calls.map(([, text]) => text);
+
+    it("stays writable by apps after a reboot", async () => {
+      await mountPartition("/dev/sdc1", "/DATA/usb", true);
+      expect(written()).toEqual([writable]);
+    });
+
+    it("upgrades the line an earlier version wrote, once", async () => {
+      fstab = plain;
+      mounts = "/dev/sdc1 /DATA/usb exfat rw 0 0\n";
+      await repairStartupMounts();
+      expect(written()).toEqual([writable]);
+
+      fstab = writable;
+      await repairStartupMounts();
+      expect(written()).toHaveLength(1);
+    });
+
+    it("leaves the line when the drive is away, another one is there, or it is ext4", async () => {
+      fstab = plain;
+      await repairStartupMounts();
+
+      fstab = plain.replace("1234-ABCD", "9999-FFFF");
+      mounts = "/dev/sdc1 /DATA/usb exfat rw 0 0\n";
+      await repairStartupMounts();
+
+      fstab = plain;
+      type = "ext4\n";
+      await repairStartupMounts();
+      expect(written()).toEqual([]);
+    });
+  });
+
+  describe("createPartition", () => {
+    const parted = () => execFileMock.mock.calls.filter(([command]) => command === "parted").map(([, args]) => (args as string[]).join(" "));
+    const disk = (signatures: string) =>
+      execFileMock.mockImplementation((command: string, ...rest: unknown[]) =>
+        (rest.at(-1) as (...a: unknown[]) => void)(null, { stdout: command === "wipefs" ? signatures : "", stderr: "" }),
+      );
+
+    it("keeps the partitions already on the disk", async () => {
+      disk("gpt\ngpt\nPMBR\n");
+      await createPartition("/dev/sdb", "100MiB", "100%");
+      expect(parted()).toEqual(["--script --align optimal /dev/sdb mkpart primary 100MiB 100%"]);
+    });
+
+    it("gives a blank disk a table first", async () => {
+      disk("");
+      await createPartition("/dev/sdb", "1MiB", "100%");
+      expect(parted()[0]).toBe("--script /dev/sdb mklabel gpt");
+      expect(parted()).toHaveLength(2);
+    });
+
+    it("refuses a disk formatted whole, without a table", async () => {
+      disk("ext4\n");
+      await expect(createPartition("/dev/sdb", "1MiB", "100%")).rejects.toThrow("Wipe the disk first");
+      expect(parted()).toEqual([]);
+    });
+  });
+
   describe("unmountPartition", () => {
     it("rejects unmounting root or system directories", async () => {
       await expect(unmountPartition("/")).rejects.toThrow("Cannot unmount critical system directory: /");
       await expect(unmountPartition("/boot")).rejects.toThrow("Cannot unmount critical system directory: /boot");
+    });
+
+    describe("a drive with a network share", () => {
+      let mounts: string[] = [];
+      let busy = "";
+      const ran = (command: string) => execFileMock.mock.calls.filter(([name]) => name === command).map(([, args]) => (args as string[]).at(-1));
+
+      beforeEach(() => {
+        mounts = ["/dev/sda2 /", "/dev/sdb1 /DATA/My\\040Media", "/dev/sdc1 /DATA/other", "/dev/sdb1 /mnt/copy"];
+        busy = "";
+        readFileMock.mockImplementation(async (file: string) => (file === "/proc/mounts" ? mounts.map((line) => `${line} exfat rw 0 0`).join("\n") : ""));
+        openMock.mockReset().mockResolvedValue({ close: async () => undefined });
+        shares.pause.mockReset().mockResolvedValue(undefined);
+        shares.restore.mockClear();
+        execFileMock.mockImplementation((command: string, args: string[], ...rest: unknown[]) => {
+          const done = rest.at(-1) as (...a: unknown[]) => void;
+          const target = args.at(-1)!;
+          if (command === "umount" && target === busy) return done(Object.assign(new Error("failed"), { code: 32, stderr: `umount: ${target}: target is busy.` }));
+          if (command === "umount") mounts = mounts.filter((line) => line.split(" ")[1]!.replace("\\040", " ") !== target);
+          done(null, { stdout: "", stderr: "" });
+        });
+      });
+
+      it("takes its shares down, then every mount of it, and nothing else", async () => {
+        await unmountPartition("/dev/sdb1");
+        expect(shares.pause).toHaveBeenCalledWith(["/DATA/My Media", "/mnt/copy"]);
+        expect(ran("umount")).toEqual(["/mnt/copy", "/DATA/My Media"]);
+        expect(shares.restore).not.toHaveBeenCalled();
+      });
+
+      it("says it is in use, and puts the shares back, when a file is open", async () => {
+        busy = "/DATA/My Media";
+        await expect(unmountPartition("/dev/sdb1")).rejects.toThrow("still in use");
+        expect(shares.restore).toHaveBeenCalled();
+        expect(ran("mount")).toEqual([]);
+      });
+
+      it("mounts it back when an app still has it in its container", async () => {
+        openMock.mockRejectedValue(Object.assign(new Error("busy"), { code: "EBUSY" }));
+        await expect(unmountPartition("/dev/sdb1")).rejects.toThrow("still in use");
+        expect(ran("mount")).toEqual(["/DATA/My Media"]);
+        expect(shares.restore).toHaveBeenCalled();
+      });
+
+      it("touches nothing on the disk the system runs from", async () => {
+        mounts.push("/dev/sda2 /DATA/Shared/Docs");
+        await expect(unmountPartition("/dev/sda2")).rejects.toThrow("critical system directory");
+        expect(shares.pause).not.toHaveBeenCalled();
+        expect(ran("umount")).toEqual([]);
+      });
     });
   });
 });

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { queryKeys } from "@/lib/shared/query-keys"
 import {
@@ -12,6 +12,7 @@ import {
   resolveTheme,
   sanitizeAppearanceSettings,
   WALLPAPER_OPTIONS,
+  wallpaperThumbSrc,
 } from "@/lib/desktop/appearance"
 import { extractWallpaperColor } from "@/lib/desktop/wallpaper-color"
 import { useAppearanceSettings } from "@/modules/shell/hooks/useAppearanceSettings"
@@ -27,6 +28,12 @@ export const THEME_STORAGE_KEY = "homeio.theme"
 
 function prefersDark() {
   return window.matchMedia("(prefers-color-scheme: dark)").matches
+}
+
+function subscribeToSystemTheme(onChange: () => void) {
+  const media = window.matchMedia("(prefers-color-scheme: dark)")
+  media.addEventListener("change", onChange)
+  return () => media.removeEventListener("change", onChange)
 }
 
 function applyAppearanceToDom(settings: AppearanceSettings) {
@@ -78,18 +85,20 @@ export function useDesktopAppearance() {
     const key = appearance.wallpaper
     if (extractingRef.current === key) return
     extractingRef.current = key
-    extractWallpaperColor(appearance.wallpaper).then(setWallpaperAccentColor)
+    extractWallpaperColor(wallpaperThumbSrc(appearance.wallpaper)).then(setWallpaperAccentColor)
   }, [appearance.wallpaper])
 
-  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light")
+  const systemDark = useSyncExternalStore(subscribeToSystemTheme, prefersDark, () => false)
+  // Known on the render that shows the wallpaper: a render late, a dark desktop
+  // downloaded the light one first.
+  const resolvedTheme = resolveTheme(appearance.theme, systemDark)
 
   useEffect(() => {
     const resolved = appearance.accentColor === AUTO_ACCENT_VALUE
       ? (wallpaperAccentColor ?? DEFAULT_APPEARANCE_SETTINGS.accentColor)
       : appearance.accentColor
     applyAppearanceToDom({ ...appearance, accentColor: resolved })
-    setResolvedTheme(resolveTheme(appearance.theme, prefersDark()))
-  }, [appearance, wallpaperAccentColor])
+  }, [appearance, resolvedTheme, wallpaperAccentColor])
 
   useEffect(() => {
     if (!loaded) return
@@ -101,20 +110,6 @@ export function useDesktopAppearance() {
     queryClient.setQueryData(queryKeys.weatherLocation, appearance.weatherLocation)
     saveAppearance(appearance);
   }, [appearance, loaded, queryClient])
-
-  useEffect(() => {
-    if (appearance.theme !== "system") return
-    const media = window.matchMedia("(prefers-color-scheme: dark)")
-    const handleThemeChange = () => {
-      const accentColor = appearance.accentColor === AUTO_ACCENT_VALUE
-        ? (wallpaperAccentColor ?? DEFAULT_APPEARANCE_SETTINGS.accentColor)
-        : appearance.accentColor
-      applyAppearanceToDom({ ...appearance, accentColor })
-      setResolvedTheme(resolveTheme(appearance.theme, prefersDark()))
-    }
-    media.addEventListener("change", handleThemeChange)
-    return () => media.removeEventListener("change", handleThemeChange)
-  }, [appearance, wallpaperAccentColor])
 
   const updateAppearance = useCallback((patch: Partial<AppearanceSettings>) => {
     setAppearance((prev) => sanitizeAppearanceSettings({ ...prev, ...patch }))

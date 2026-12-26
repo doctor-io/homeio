@@ -86,6 +86,7 @@ describe("USB drive card", () => {
       partitions: [{ name: "sdb1", fstype: "exfat", label: "SANDISK", uuid: null, size: "64G", mountpoint: "/DATA/Removable/SANDISK" }],
       isMounted: true,
       mountpoint: "/DATA/Removable/SANDISK",
+      path: "Removable/SANDISK",
       label: "SANDISK",
     };
     expect(describeUsbDrive(drive)).toBe("64G · EXFAT · SanDisk Ultra");

@@ -1,6 +1,7 @@
 import { sseResponse } from "@/lib/server/realtime/sse";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
+import { listTrashFolders } from "@/lib/server/modules/files/trash-service";
 import { watchDirectory } from "@/lib/server/modules/files/directory-watcher";
 import { subscribeToUsbEvents } from "@/lib/server/modules/files/usb-emitter";
 
@@ -26,6 +27,10 @@ export async function GET(request: Request) {
   const targets: { path: string; absolutePath: string }[] = [];
   for (const path of requested) {
     try {
+      if (path === "Trash") {
+        for (const folder of await listTrashFolders()) targets.push({ path, absolutePath: folder.absolutePath });
+        continue;
+      }
       const resolved = await resolvePathWithinFilesRoot({
         inputPath: path,
         allowEmpty: true,

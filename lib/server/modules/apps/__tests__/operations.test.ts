@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "js-yaml";
 
+vi.mock("@/lib/server/modules/notifications/service", () => ({ createNotification: vi.fn(async () => undefined) }));
+vi.mock("@/lib/server/modules/remote-access/service", () => ({ forgetRemoteAppAccess: async () => undefined }));
 vi.mock("@/lib/server/modules/store/catalog", () => ({
   findStoreCatalogTemplateByAppId: vi.fn(),
 }));
@@ -70,6 +72,8 @@ vi.mock("@/lib/server/modules/apps/stacks-repository", () => ({
   upsertInstalledStack: vi.fn(),
 }));
 
+import { createNotification } from "@/lib/server/modules/notifications/service";
+import { resolveStoreStacksRoot } from "@/lib/server/storage/data-root";
 import { findStoreCatalogTemplateByAppId } from "@/lib/server/modules/store/catalog";
 import {
   extractPrimaryServiceWithName,
@@ -82,6 +86,7 @@ import {
   runComposeDown,
   runComposePull,
   runComposeRestart,
+  runComposeStart,
   runComposeUp,
 } from "@/lib/server/modules/docker/compose-runner";
 import { findCustomStoreTemplateByAppId } from "@/lib/server/modules/store/custom-apps";
@@ -100,6 +105,7 @@ import {
   _resetActiveOperationsForTesting,
   getLatestStoreOperationEvent,
   startStoreOperation,
+  withAppHeld,
 } from "@/lib/server/modules/apps/operations";
 import type { StoreOperationError } from "@/lib/server/modules/apps/operations";
 
@@ -162,6 +168,23 @@ describe("store operations", () => {
     containerLogs.lines = [];
   });
 
+  it("refuses to touch an app while a backup copies it, and frees it after", async () => {
+    vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+    let finishCopy = () => {};
+    const backup = withAppHeld("example", () => new Promise<void>((resolve) => { finishCopy = resolve; }));
+
+    await expect(startStoreOperation({ appId: "example", action: "start" })).rejects.toMatchObject({ code: "operation_conflict" });
+    // A backup that finds the app busy waits its turn, and gives up in the end.
+    await expect(withAppHeld("example", async () => undefined, 0)).rejects.toThrow("still busy");
+    const next = withAppHeld("example", async () => "copied");
+    finishCopy();
+    await backup;
+    await expect(next).resolves.toBe("copied");
+
+    await expect(withAppHeld("example", async () => { throw new Error("disk full"); })).rejects.toThrow("disk full");
+    await expect(startStoreOperation({ appId: "example", action: "start" })).resolves.toHaveProperty("operationId");
+  });
+
   it("rejects a second active operation for the same app", async () => {
     vi.mocked(createStoreOperation).mockResolvedValue(undefined);
 
@@ -222,7 +245,7 @@ describe("store operations", () => {
       repositoryUrl: "https://github.com/bigbeartechworld/big-bear-portainer",
       stackFile: "Apps/adguard-home/docker-compose.yml",
       composePath,
-      env: [{ name: "TZ", default: "UTC" }],
+      env: [{ name: "TZ", default: "UTC" }, { name: "PUID", default: "$PUID" }],
       screenshots: [],
       image: "ghcr.io/example/app:latest",
       volumes: [],
@@ -282,6 +305,8 @@ describe("store operations", () => {
       expect.objectContaining({
         appId: "adguard-home",
         storageMappingStrategy: "app_target_path",
+        // `PUID: $PUID` in a CasaOS compose is a question, not an answer: written down, the app would get "$PUID".
+        env: { AppID: "adguard-home", TZ: "Africa/Tunis" },
       }),
     );
     expect(invalidateInstalledAppsCache).toHaveBeenCalledTimes(1);
@@ -358,6 +383,49 @@ describe("store operations", () => {
     const latest = await waitForLatestEventType(operationId, "operation.failed");
     expect(latest?.status).toBe("error");
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  describe("a fresh install that fails", () => {
+    const ours = path.join(resolveStoreStacksRoot(), "adguard-home", "docker-compose.yml");
+    const container = (State: string, Status: string, file = ours) => ({
+      Names: ["/adguard-home"],
+      State,
+      Status,
+      Labels: { "com.docker.compose.project": "adguard-home", "com.docker.compose.project.config_files": file },
+    });
+
+    async function failToStart(containers: ReturnType<typeof container>[]) {
+      const { tempDir, composePath } = await writeCatalogComposeFile("store-install-cleanup-", "services:\n  adguard-home:\n    image: adguard/adguardhome:v1\n");
+      vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({ appId: "adguard-home", templateName: "adguard-home", name: "AdGuard Home", port: null, composePath, env: [] } as never);
+      vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
+      vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+      vi.mocked(materializeInlineStackFiles).mockResolvedValue({ stackDir: path.dirname(ours), composePath: ours, envPath: path.join(path.dirname(ours), ".env"), stackName: "adguard-home", webUiPort: null });
+      vi.mocked(createStoreOperation).mockResolvedValue(undefined);
+      vi.mocked(updateStoreOperation).mockResolvedValue(undefined);
+      vi.mocked(runComposePull).mockResolvedValue(undefined);
+      vi.mocked(runComposeUp).mockRejectedValueOnce(new Error("failed to bind host port 0.0.0.0:53/tcp: address already in use"));
+      vi.mocked(runComposeDown).mockClear();
+      vi.mocked(listContainers).mockResolvedValue(containers as never);
+      const { operationId } = await startStoreOperation({ appId: "adguard-home", action: "install" });
+      await waitForLatestEventType(operationId, "operation.failed");
+      vi.mocked(listContainers).mockResolvedValue([]);
+      await rm(tempDir, { recursive: true, force: true });
+    }
+
+    it("leaves no container behind when it never started", async () => {
+      await failToStart([container("created", "Created"), container("exited", "Exited (0) 2 seconds ago")]);
+      expect(runComposeDown).toHaveBeenCalledWith({ composePath: ours, envPath: path.join(path.dirname(ours), ".env"), stackName: "adguard-home" });
+    });
+
+    it("keeps the containers, and their logs, when one started and failed", async () => {
+      await failToStart([container("created", "Created"), container("exited", "Exited (1) 2 seconds ago")]);
+      expect(runComposeDown).not.toHaveBeenCalled();
+    });
+
+    it("never touches a stack of the same name made outside Homeio", async () => {
+      await failToStart([container("created", "Created", "/home/me/adguard/docker-compose.yml")]);
+      expect(runComposeDown).not.toHaveBeenCalled();
+    });
   });
 
   it("fails install when compose runtime never reaches running", async () => {
@@ -817,6 +885,46 @@ describe("store operations", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("starts an app brought back from an export, which has no container yet, by creating it", async () => {
+    const { tempDir, composePath } = await writeCatalogComposeFile("store-start-", "services:\n  vaultwarden:\n    image: vaultwarden/server\n");
+    vi.mocked(runComposeStart).mockReset();
+    vi.mocked(findStoreCatalogTemplateByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", name: "Vaultwarden", description: "", platform: "Docker",
+      note: "", categories: [], logoUrl: null, port: 8085, repositoryUrl: "", stackFile: "", composePath,
+      env: [], screenshots: [], image: "vaultwarden/server", volumes: [], scheme: "http", index: "/",
+      mainServiceName: "vaultwarden",
+    });
+    vi.mocked(extractPrimaryServiceWithName).mockReturnValue({ serviceName: "vaultwarden", service: { image: "vaultwarden/server" } } as never);
+    vi.mocked(parseComposeFile).mockReturnValue({} as never);
+    vi.mocked(findInstalledStackByAppId).mockResolvedValue({
+      appId: "vaultwarden", templateName: "vaultwarden", stackName: "vaultwarden", composePath, status: "installed",
+      webUiPort: 8085, env: {}, displayName: "Passwords",
+    } as never);
+    vi.mocked(materializeInlineStackFiles).mockResolvedValue({ stackDir: tempDir, composePath, envPath: path.join(tempDir, ".env"), stackName: "vaultwarden", webUiPort: 8085 });
+    const run = () =>
+      new Promise<string>((resolve, reject) => {
+        vi.mocked(updateStoreOperation).mockImplementation(async (_id, patch) => {
+          if (patch.status === "success" || patch.status === "error") resolve(patch.errorMessage ?? "ok");
+        });
+        startStoreOperation({ appId: "vaultwarden", action: "start" }).catch(reject);
+      });
+
+    vi.mocked(listContainers).mockResolvedValue([]);
+    expect(await run()).toBe("ok");
+    expect(runComposePull).toHaveBeenCalledTimes(1);
+    expect(runComposeUp).toHaveBeenCalledTimes(1);
+    expect(runComposeStart).not.toHaveBeenCalled();
+    // Its name stays the one the person gave it.
+    expect(upsertInstalledStack).toHaveBeenCalledWith(expect.objectContaining({ displayName: "Passwords" }));
+
+    _resetActiveOperationsForTesting();
+    vi.mocked(listContainers).mockResolvedValue([{ Labels: { "com.docker.compose.project": "vaultwarden" } }] as never);
+    expect(await run()).toBe("ok");
+    expect(runComposeStart).toHaveBeenCalledTimes(1);
+    expect(runComposeUp).toHaveBeenCalledTimes(1);
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
   it("puts the previous compose back when a redeployed app keeps restarting", async () => {
     const stackDir = await mkdtemp(path.join(os.tmpdir(), "store-rollback-"));
     const composePath = path.join(stackDir, "docker-compose.yml");
@@ -928,6 +1036,9 @@ describe("store operations", () => {
         environment: {
           DB_HOSTNAME: "immich-postgres",
           CUSTOM_ENV: "yes",
+          // Reads an answer back: it must not take its place.
+          PASSWORD: "${PASSWORD:-}",
+          TZ: "${OTHER:-UTC}",
         },
       },
     });
@@ -959,6 +1070,7 @@ describe("store operations", () => {
       appId: "immich",
       action: "install",
       composeSource,
+      env: { PASSWORD: "typed", USERNAME: "${USERNAME:-}" },
     });
 
     await done;
@@ -976,9 +1088,12 @@ describe("store operations", () => {
           AppID: "immich",
           DB_HOSTNAME: "immich-postgres",
           CUSTOM_ENV: "yes",
+          PASSWORD: "typed",
+          TZ: "${OTHER:-UTC}",
         }),
       }),
     );
+    expect(vi.mocked(upsertInstalledStack).mock.lastCall![0].env).not.toHaveProperty("USERNAME");
   });
 
   it("injects AppID into compose interpolation env during install", async () => {
@@ -1006,7 +1121,10 @@ describe("store operations", () => {
       mainServiceName: "home-assistant",
     });
     vi.mocked(findCustomStoreTemplateByAppId).mockResolvedValue(null);
-    vi.mocked(findInstalledStackByAppId).mockResolvedValue(null);
+    vi.mocked(upsertInstalledStack).mockClear();
+    vi.mocked(findInstalledStackByAppId).mockImplementation(async () =>
+      vi.mocked(upsertInstalledStack).mock.calls.length ? ({ displayName: "Home Assistant" } as never) : null,
+    );
     vi.mocked(findStackByWebUiPort).mockResolvedValue(null);
     vi.mocked(parseComposeFile).mockReturnValue({
       services: {
@@ -1063,9 +1181,11 @@ describe("store operations", () => {
         }),
       }),
     );
+    // Told by its name, not by its id, though the request gave none.
+    await vi.waitFor(() => expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ body: "Home Assistant is installed and running" })));
   });
 
-  it("updates only the app's images, keeps its database and other compose fields", async () => {
+  it("updates only the app's images, keeps its database, word tags and other compose fields", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "store-update-"));
     const composePath = path.join(tempDir, "docker-compose.yml");
     const storeComposePath = path.join(tempDir, "store-compose.yml");
@@ -1079,6 +1199,12 @@ describe("store operations", () => {
       - "3100:3100"
   redis:
     image: redis:6
+  worker:
+    image: ghcr.io/example/worker:stable
+  proxy:
+    image: ghcr.io/example/proxy:lts-alpine
+  docs:
+    image: ghcr.io/example/docs
 `;
     await writeFile(composePath, initialCompose, "utf8");
     await writeFile(
@@ -1088,6 +1214,12 @@ describe("store operations", () => {
     image: ghcr.io/example/app:v2
   redis:
     image: redis:7
+  worker:
+    image: ghcr.io/example/worker:1.4.0
+  proxy:
+    image: ghcr.io/example/proxy:2.1.0
+  docs:
+    image: ghcr.io/example/docs:3.0.0
 `,
       "utf8",
     );
@@ -1159,6 +1291,10 @@ describe("store operations", () => {
     expect(parsed.services.app.image).toBe("ghcr.io/example/app:v2");
     // Redis 7 and Postgres 17 cannot be undone: their data files change for good.
     expect(parsed.services.redis.image).toBe("redis:6");
+    // The user picked these tags; a pinned store version could be older.
+    expect(parsed.services.worker.image).toBe("ghcr.io/example/worker:stable");
+    expect(parsed.services.proxy.image).toBe("ghcr.io/example/proxy:lts-alpine");
+    expect(parsed.services.docs.image).toBe("ghcr.io/example/docs");
     expect(parsed.services.app.environment).toEqual({
       TZ: "UTC",
       APP_URL: "http://localhost:3100",

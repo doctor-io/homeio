@@ -1,6 +1,7 @@
 import "server-only";
 
-import { mkdir, readFile, readdir, writeFile, access } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import * as storage from "@/lib/server/platform/storage";
@@ -11,7 +12,9 @@ import type {
   DiskMediaType,
   DiskPartition,
 } from "@/lib/shared/contracts/disks";
+import { pauseLocalFolderShares, restoreLocalFolderShares } from "@/lib/server/modules/files/local-sharing";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 import { isCommandMissing, ProcessError } from "@/lib/server/platform/process";
 
 /**
@@ -386,44 +389,141 @@ export async function mountPartition(
   const target = resolveMountTarget(mountPoint);
   await mkdir(target, { recursive: true });
   await changeDisks(() => storage.mount(device, target));
+  resumeShares();
 
-  if (addToFstab) {
-    await appendFstabEntry(device, target);
-  }
+  await setFstabEntry(device, target, addToFstab);
 }
 
-async function appendFstabEntry(device: string, mountPoint: string): Promise<void> {
+const FSTAB = "/etc/fstab";
+
+/** The file as it is; empty only when there is none, so an unreadable one is never replaced. */
+async function readFstab() {
+  return readFile(FSTAB, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+}
+
+/**
+ * By UUID, since sdc becomes sdb when another drive is plugged in first.
+ * nofail: without it, a server started without the drive stops at a rescue prompt.
+ */
+async function startupMountLine(device: string, mountPoint: string) {
+  const uuid = await storage.readUuid(device).catch(() => null);
+  const options = ["defaults,nofail", await storage.ownerOptions(device)].filter(Boolean).join(",");
+  return { uuid, line: `${uuid ? `UUID=${uuid}` : device}\t${mountPoint}\tauto\t${options}\t0\t2` };
+}
+
+/**
+ * Makes /etc/fstab say where this partition mounts at startup, or that it
+ * doesn't. Its old line goes: kept, a drive remounted under a new name went
+ * back to its old folder at the next boot, and the new folder was left empty.
+ */
+async function setFstabEntry(device: string, mountPoint: string, atStartup: boolean): Promise<void> {
   if (/[\r\n\t\s]/.test(device) || /[\r\n\t\s]/.test(mountPoint)) {
     throw new DiskRequestError("Invalid characters in fstab entry");
   }
 
-  let existing = "";
-  try {
-    existing = await readFile("/etc/fstab", "utf8");
-  } catch {
-    // /etc/fstab might not exist on some systems — create it
-  }
-
-  // Check line-by-line for existing entry to avoid accidental substring matches
-  const lines = existing.split("\n");
-  for (const line of lines) {
+  const existing = await readFstab();
+  const { uuid, line: wanted } = await startupMountLine(device, mountPoint);
+  let present = false;
+  const kept = existing.split("\n").filter((line) => {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (!trimmed || trimmed.startsWith("#")) return true;
+    if (atStartup && !present && trimmed === wanted) return (present = true);
     const [entryDev, entryPoint] = trimmed.split(/\s+/);
-    if (entryDev === device || entryPoint === mountPoint) {
-      return; // Already present
-    }
+    // Another drive's startup mount on this folder would cover this one at boot.
+    return entryDev !== device && !(uuid && entryDev === `UUID=${uuid}`) && !(atStartup && entryPoint === mountPoint);
+  });
+
+  let next = kept.join("\n");
+  if (atStartup && !present) {
+    if (next.length > 0 && !next.endsWith("\n")) next += "\n";
+    next += `${wanted}\n`;
   }
+  if (next !== existing) await writeFileAtomic(FSTAB, next, { mode: 0o644 });
+}
 
-  const entry = `${device}\t${mountPoint}\tauto\tdefaults\t0\t2\n`;
-  const contentToSave = existing.length > 0 && !existing.endsWith("\n")
-    ? `${existing}\n${entry}`
-    : `${existing}${entry}`;
-
-  await writeFile("/etc/fstab", contentToSave, "utf8");
+/**
+ * Older versions wrote startup mounts with neither nofail nor a UUID, then
+ * without the options that let apps write to exFAT. Once per start, the lines
+ * in exactly Homeio's old forms get them, from the next mount on; anyone
+ * else's are left as they are.
+ */
+export async function repairStartupMounts() {
+  const existing = await readFstab();
+  const mounts = (await readFile("/proc/mounts", "utf8").catch(() => "")).split("\n").map((mount) => mount.split(" "));
+  const lines = await Promise.all(
+    existing.split("\n").map(async (line) => {
+      const [, drive, mountPoint, nofail] = /^(UUID=\S+|\/dev\/\S+)\t(\S+)\tauto\tdefaults(,nofail)?\t0\t2$/.exec(line) ?? [];
+      if (!drive || !mountPoint || !(drive.startsWith("UUID=") || VALID_PARTITION_RE.test(drive))) return line;
+      // Rewritten from the drive itself only while it is mounted there: a letter may be another drive's by now.
+      const device = mounts.find((mount) => mount[1] === mountPoint)?.[0];
+      if (device && VALID_PARTITION_RE.test(device)) {
+        const { uuid, line: wanted } = await startupMountLine(device, mountPoint);
+        if (drive === device || (uuid && drive === `UUID=${uuid}`)) return wanted;
+      }
+      return nofail ? line : `${drive}\t${mountPoint}\tauto\tdefaults,nofail\t0\t2`;
+    }),
+  );
+  const next = lines.join("\n");
+  if (next !== existing) await writeFileAtomic(FSTAB, next, { mode: 0o644 });
 }
 
 // ─── unmount ──────────────────────────────────────────────────────────────────
+
+/** Puts back the network shares of a drive that was just mounted. In the background: Samba can take 20 s to answer. */
+export function resumeShares() {
+  void restoreLocalFolderShares().catch((error) => console.error("[disks] Shares not restored:", error));
+}
+
+/** Everywhere a partition is mounted, oldest first: its own folder, then the network shares made of it. */
+async function mountsOf(device: string): Promise<string[]> {
+  const mounts = await readFile("/proc/mounts", "utf8").catch(() => "");
+  return mounts
+    .split("\n")
+    .map((line) => line.split(" "))
+    .filter(([source, mountPoint]) => source === device && mountPoint)
+    .map(([, mountPoint]) => mountPoint!.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))));
+}
+
+/**
+ * Whether something still has the partition mounted. A running app has its own
+ * mount of the drive, in its container: `umount` succeeds here and the app goes
+ * on writing. Linux refuses an exclusive open for as long as anyone does.
+ */
+async function isStillHeld(device: string): Promise<boolean> {
+  try {
+    await (await open(device, constants.O_RDONLY | constants.O_EXCL)).close();
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EBUSY";
+  }
+}
+
+const DRIVE_IN_USE = "This drive is still in use. Stop the apps and close the files that use it, then try again.";
+
+/** Unmounts a partition everywhere, or leaves it as it was and says why: "unmounted" must mean it can be unplugged. */
+async function releasePartition(device: string): Promise<void> {
+  const mounts = await mountsOf(device);
+  const critical = mounts.find((mountPoint) => SYSTEM_CRITICAL_MOUNTPOINTS.has(mountPoint));
+  if (critical) throw new DiskRequestError(`Cannot unmount critical system directory: ${critical}`);
+  const own = mounts[0];
+  if (!own) return storage.unmount(device); // umount says it better: "not mounted"
+
+  try {
+    await pauseLocalFolderShares(mounts);
+    for (const mountPoint of (await mountsOf(device)).reverse()) await storage.unmount(mountPoint);
+    if (await isStillHeld(device)) throw new DiskRequestError(DRIVE_IN_USE);
+  } catch (error) {
+    if (!(await mountsOf(device)).includes(own)) {
+      await storage.mount(device, own).catch((failure) => console.error("[disks] Could not mount the drive back:", failure));
+    }
+    resumeShares();
+    if (error instanceof ProcessError && /busy/i.test(error.stderr)) throw new DiskRequestError(DRIVE_IN_USE);
+    throw error;
+  }
+}
 
 export async function unmountPartition(device: string): Promise<void> {
   if (SYSTEM_CRITICAL_MOUNTPOINTS.has(device)) {
@@ -432,7 +532,7 @@ export async function unmountPartition(device: string): Promise<void> {
   if (!VALID_PARTITION_RE.test(device) && !VALID_MOUNTPOINT_RE.test(device)) {
     throw new DiskRequestError("Invalid device or mount path");
   }
-  await changeDisks(() => storage.unmount(device));
+  await changeDisks(() => (device.startsWith("/dev/") ? releasePartition(device) : storage.unmount(device)));
 }
 
 // ─── create partition ─────────────────────────────────────────────────────────
@@ -448,11 +548,14 @@ export async function createPartition(
     throw new DiskRequestError("Invalid partition boundaries");
   }
 
-  // Ensure GPT table exists (safe — no-op if already present)
-  try {
+  // A new table erases the one that is there, and every partition with it:
+  // only a disk that carries nothing at all gets one.
+  const signatures = await storage.readSignatures(disk);
+  if (signatures.length === 0) {
+    await checkDeviceNotInUse(disk, true);
     await changeDisks(() => storage.createPartitionTable(disk));
-  } catch {
-    // Disk may already have a partition table
+  } else if (!signatures.some((type) => type === "gpt" || type === "dos")) {
+    throw new DiskRequestError(`${disk} holds data without a partition table (${signatures.join(", ")}). Wipe the disk first to use it.`);
   }
 
   await changeDisks(() => storage.createPartition(disk, start.trim(), end.trim()));

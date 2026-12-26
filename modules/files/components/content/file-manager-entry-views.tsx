@@ -3,6 +3,7 @@
 import { Check, Loader2, MoreHorizontal, Star } from "@/components/icons/platform-icons";
 import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
+import { IMAGE_EXTS } from "@/lib/shared/media-types";
 import { cn } from "@/lib/utils";
 import { buildAssetUrl } from "@/modules/files/hooks/files-api";
 import {
@@ -69,7 +70,6 @@ function EntryActionsButton({
   );
 }
 
-const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp"]);
 const VIRTUAL_BATCH = 100;
 
 function useVirtualLimit(total: number): [number, React.RefObject<HTMLDivElement | null>] {

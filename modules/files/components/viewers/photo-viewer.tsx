@@ -1,10 +1,10 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, Download, Star, Trash2 } from "@/components/icons/platform-icons";
+import { IMAGE_EXTS } from "@/lib/shared/media-types";
 import { cn } from "@/lib/utils";
 import { formatFileSize, formatShortDate } from "@/modules/files/components/file-manager-presenters";
 import {
-  IMAGE_EXTS,
   siblingsOfKind,
   ViewerButton,
   type FileViewerProps,

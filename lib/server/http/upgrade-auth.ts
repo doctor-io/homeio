@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "http";
 import type { Duplex } from "stream";
+import { originMatchesHost } from "@/lib/server/http/same-origin";
 
 /**
  * Browsers send cookies on a WebSocket handshake from any page on the same
@@ -12,23 +13,10 @@ export function isSameOriginUpgrade(request: IncomingMessage): boolean {
   const origin = request.headers.origin;
   if (!origin) return true;
 
-  let originHost: string;
-  try {
-    originHost = new URL(origin).host.toLowerCase();
-  } catch {
-    return false;
-  }
-
-  const forwardedHost = request.headers["x-forwarded-host"];
-  const hosts = [
-    request.headers.host,
-    ...(Array.isArray(forwardedHost) ? forwardedHost : [forwardedHost]),
-  ]
-    .flatMap((value) => (value ?? "").split(","))
-    .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.length > 0);
-
-  return hosts.includes(originHost);
+  return originMatchesHost(origin, (name) => {
+    const value = request.headers[name];
+    return Array.isArray(value) ? value.join(",") : value;
+  });
 }
 
 export function parseCookies(headerValue: string | undefined) {

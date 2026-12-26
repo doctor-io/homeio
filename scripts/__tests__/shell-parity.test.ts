@@ -30,6 +30,7 @@ const SHARED_FUNCTIONS = [
   "require_root",
   "install_go",
   "build_upload_server",
+  "ensure_heic_tool",
   "ensure_security_dependencies",
   "install_update_resume_unit",
 ] as const;

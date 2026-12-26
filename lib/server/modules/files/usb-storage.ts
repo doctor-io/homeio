@@ -6,6 +6,7 @@ import { serverEnv } from "@/lib/server/env";
 import type { UsbDrive, UsbPartition } from "@/lib/shared/contracts/usb";
 import { emitUsbEvent } from "./usb-emitter";
 import * as storage from "@/lib/server/platform/storage";
+import { resumeShares, unmountPartition } from "@/lib/server/modules/system/disk-service";
 
 
 const USB_MOUNT_ROOT = path.join(serverEnv.FILES_ROOT, "Removable");
@@ -22,6 +23,7 @@ type LsblkPartition = {
   uuid?: string | null;
   size?: string;
   mountpoint?: string | null;
+  mountpoints?: (string | null)[];
   type?: string;
 };
 
@@ -54,13 +56,34 @@ function driveId(device: LsblkDevice): string {
   return firstUuid ?? device.name;
 }
 
+/** Where Files shows this mount point, if it can. */
+function pathInFiles(mountpoint: string | null): string | null {
+  if (!mountpoint) return null;
+  const relative = path.relative(serverEnv.FILES_ROOT, mountpoint);
+  return relative.split(path.sep)[0] === ".." ? null : relative;
+}
+
+/** A shared drive is also mounted in .Shared, and lsblk names the newest mount: the drive's own folder comes first. */
+function primaryMountpoint(part: LsblkPartition): string | null {
+  const all = [part.mountpoint, ...(part.mountpoints ?? [])].filter((mount): mount is string => Boolean(mount));
+  const own = all.find((mount) => {
+    const relative = pathInFiles(mount);
+    return relative !== null && !/^\.?Shared$/.test(relative.split(path.sep)[0]!);
+  });
+  return own ?? all[0] ?? null;
+}
+
 async function detectUsbDrives(): Promise<UsbDrive[]> {
   let stdout: string;
   try {
-    stdout = await storage.listBlockDevices([
+    const columns = [
       "NAME", "VENDOR", "MODEL", "SIZE", "TYPE", "MOUNTPOINT",
       "FSTYPE", "RM", "HOTPLUG", "LABEL", "UUID", "TRAN",
-    ]);
+    ];
+    // util-linux before 2.37 (Raspberry Pi OS bullseye) has no MOUNTPOINTS column.
+    stdout = await storage
+      .listBlockDevices([...columns, "MOUNTPOINTS"])
+      .catch(() => storage.listBlockDevices(columns));
   } catch {
     return [];
   }
@@ -87,7 +110,7 @@ async function detectUsbDrives(): Promise<UsbDrive[]> {
         label: p.label ?? null,
         uuid: p.uuid ?? null,
         size: p.size ?? device.size ?? "",
-        mountpoint: p.mountpoint ?? null,
+        mountpoint: primaryMountpoint(p),
       }));
 
     const mountedPart = partitions.find((p) => p.mountpoint);
@@ -103,6 +126,7 @@ async function detectUsbDrives(): Promise<UsbDrive[]> {
       partitions,
       isMounted,
       mountpoint: mountedPart?.mountpoint ?? null,
+      path: pathInFiles(mountedPart?.mountpoint ?? null),
       label: driveLabel(device),
     });
   }
@@ -114,9 +138,14 @@ export async function listUsbDrives(): Promise<UsbDrive[]> {
   return detectUsbDrives();
 }
 
-function mountpointForDrive(drive: UsbDrive): string {
-  const safe = drive.label.replace(/[^a-zA-Z0-9\-_]/g, "_").replace(/_+/g, "_").slice(0, 32);
-  return path.join(USB_MOUNT_ROOT, safe || drive.id.slice(0, 8));
+const folderName = (drive: UsbDrive) => drive.label.replace(/[^a-zA-Z0-9\-_]/g, "_").replace(/_+/g, "_").slice(0, 32);
+
+/** Two drives of the same model get their id in the name: on one folder, the second would hide the first. */
+function mountpointForDrive(drive: UsbDrive, drives: UsbDrive[]): string {
+  const name = folderName(drive);
+  const id = drive.id.replace(/-/g, "").slice(0, 8);
+  const shared = drives.some((other) => other.id !== drive.id && folderName(other) === name);
+  return path.join(USB_MOUNT_ROOT, shared ? `${name}_${id}` : name || id);
 }
 
 export async function mountUsbDrive(driveId: string): Promise<UsbDrive> {
@@ -128,43 +157,39 @@ export async function mountUsbDrive(driveId: string): Promise<UsbDrive> {
   const partition = drive.partitions[0];
   if (!partition) throw new Error("No partition found on drive");
 
-  const mountPath = mountpointForDrive(drive);
+  const mountPath = mountpointForDrive(drive, drives);
   await mkdir(mountPath, { recursive: true });
 
   const fstype = partition.fstype && partition.fstype !== "auto" ? partition.fstype : "auto";
   await storage.mount(`/dev/${partition.name}`, mountPath, { fsType: fstype });
+  resumeShares();
 
   const updated = await detectUsbDrives();
   const updatedDrive = updated.find((d) => d.id === driveId);
-  const result: UsbDrive = updatedDrive ?? { ...drive, isMounted: true, mountpoint: mountPath };
+  const result: UsbDrive = updatedDrive ?? { ...drive, isMounted: true, mountpoint: mountPath, path: pathInFiles(mountPath) };
   emitUsbEvent({ type: "usb.mounted", drive: result });
   return result;
 }
 
+/** Every partition of the drive; throws, with the reason, when one is still in use. */
+async function releaseDrive(drive: UsbDrive) {
+  for (const partition of drive.partitions) {
+    if (partition.mountpoint) await unmountPartition(`/dev/${partition.name}`);
+  }
+}
+
 export async function unmountUsbDrive(driveId: string): Promise<void> {
-  const drives = await detectUsbDrives();
-  const drive = drives.find((d) => d.id === driveId);
+  const drive = (await detectUsbDrives()).find((d) => d.id === driveId);
   if (!drive) throw new Error("Drive not found");
-
-  // Use our own mount path or the detected mountpoint
-  const mountpoint = drive.mountpoint ?? mountpointForDrive(drive);
-  await storage.unmount(mountpoint).catch(async () => {
-    // Try the partition mountpoint as fallback
-    const partition = drive.partitions.find((p) => p.mountpoint);
-    if (partition?.mountpoint) {
-      await storage.unmount(partition.mountpoint);
-    }
-  });
-
+  await releaseDrive(drive);
   emitUsbEvent({ type: "usb.unmounted", driveId });
 }
 
 export async function ejectUsbDrive(driveId: string): Promise<void> {
-  await unmountUsbDrive(driveId).catch(() => undefined);
-
-  const drives = await detectUsbDrives();
-  const drive = drives.find((d) => d.id === driveId);
+  const drive = (await detectUsbDrives()).find((d) => d.id === driveId);
   if (!drive) return;
+  await releaseDrive(drive);
+  emitUsbEvent({ type: "usb.unmounted", driveId });
 
   try {
     await storage.powerOff(drive.device);

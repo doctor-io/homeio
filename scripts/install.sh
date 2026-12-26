@@ -380,6 +380,22 @@ ensure_disk_health_tool() {
 	fi
 }
 
+# Photos and Files show an iPhone's HEIC pictures through heif-convert. Ubuntu
+# and Debian 13 ship the decoder itself in a package of its own.
+ensure_heic_tool() {
+	local plugin="libheif-plugin-libde265"
+	if command_exists heif-convert; then
+		dpkg-query -W -f='${Status}' "${plugin}" 2>/dev/null | grep -q "install ok installed" && return 0
+		apt-cache show "${plugin}" >/dev/null 2>&1 || return 0
+	fi
+	print_status "Installing the HEIC photo decoder..."
+	apt-get update -qq >/dev/null 2>&1 || true
+	local packages=(libheif-examples)
+	apt-cache show "${plugin}" >/dev/null 2>&1 && packages+=("${plugin}")
+	apt-get install -y -qq --no-install-recommends "${packages[@]}" >/dev/null 2>&1 ||
+		print_warn "Could not install the HEIC decoder; iPhone photos in HEIC will have no preview."
+}
+
 # Machines (virtual machines) run on libvirt + QEMU. Only where the server can
 # actually run them: hardware virtualization present, not inside a container.
 # Without recommends: those pull in a desktop's worth of packages.
@@ -997,6 +1013,7 @@ Type=simple
 User=root
 WorkingDirectory=${INSTALL_DIR}
 EnvironmentFile=${ENV_FILE}
+Environment=UV_THREADPOOL_SIZE=64
 ExecStart=/usr/bin/env node --import tsx ${INSTALL_DIR}/server.ts
 Restart=always
 RestartSec=10
@@ -1107,6 +1124,14 @@ map "\$remote_addr:\$http_x_forwarded_proto" \$homeio_forwarded_proto {
     "127.0.0.1:https" https;
 }
 
+# Apps opened from outside go through location / and may use WebSockets. Only
+# those requests carry the upgrade; for the rest the header stays empty, which
+# keeps the connections to Homeio reusable.
+map \$http_upgrade \$homeio_connection {
+    default "";
+    "~*^websocket\$" upgrade;
+}
+
 upstream homeio_backend {
     server 127.0.0.1:${APP_PORT};
     # Idle connections kept per nginx worker for reuse. With too few, every
@@ -1173,7 +1198,7 @@ server {
         proxy_set_header Content-Length "";
         proxy_set_header Content-Type "";
         proxy_set_header Connection "";
-        proxy_set_header Host \$host;
+        proxy_set_header Host \$http_host;
     }
 
     location @homeio_upload_unauthorized {
@@ -1183,7 +1208,7 @@ server {
 
     location @homeio_upload_forbidden {
         default_type application/json;
-        return 403 '{"error":"This action is not available in demo mode."}';
+        return 403 '{"error":"Upload refused: demo mode, or a page from another address than Homeio."}';
     }
 
     # The Terminal window's shell and the machine consoles run over WebSockets. Everything else
@@ -1209,11 +1234,13 @@ server {
         proxy_request_buffering off;
         proxy_buffering off;
 
-        proxy_set_header Host \$host;
+        # With the port: Homeio compares it with the page's Origin.
+        proxy_set_header Host \$http_host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$homeio_forwarded_proto;
-        proxy_set_header Connection "";
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$homeio_connection;
 
         gzip off;
     }
@@ -1419,6 +1446,7 @@ main() {
 	run_step "Installing extras packages..." install_extras
 	run_step "Ensuring security dependencies..." ensure_security_dependencies
 	run_step "Ensuring disk health tool..." ensure_disk_health_tool
+	run_step "Ensuring HEIC photo decoder..." ensure_heic_tool
 	run_step "Ensuring virtual machine tools..." ensure_machines_tools
 	run_step "Installing Docker..." install_docker
 	run_step "Installing Node.js..." install_node

@@ -2,6 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
 import { fileStream } from "@/lib/server/http/file-stream";
 import { serverEnv } from "@/lib/server/env";
+import { isHeic } from "@/lib/shared/media-types";
+import { imageThumb } from "@/lib/server/modules/files/image-thumb";
 import {
   FileServiceError,
   readFileForViewer,
@@ -11,7 +13,7 @@ import {
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  return handleApiAction(
+  const response = await handleApiAction(
     request,
     {
       action: "files.asset.get",
@@ -93,10 +95,23 @@ export async function GET(request: NextRequest) {
         });
       }
 
+      if (isHeic(resolved.absolutePath)) {
+        const picture = await imageThumb(resolved.absolutePath, request.signal, 2048);
+        if (picture) {
+          return new NextResponse(picture, {
+            headers: { "Cache-Control": "no-store", "Content-Type": "image/webp", "X-Content-Type-Options": "nosniff" },
+          });
+        }
+      }
+
       return new NextResponse(fileStream(resolved.absolutePath), {
         status: 200,
         headers: {
           "Cache-Control": "no-store",
+          // An SVG opened on its own address could run script as Homeio.
+          ...(details.mimeType === "image/svg+xml"
+            ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'; sandbox" }
+            : {}),
           "Content-Type": details.mimeType ?? "application/octet-stream",
           "Content-Length": String(details.sizeBytes),
           "X-Content-Type-Options": "nosniff",
@@ -104,4 +119,9 @@ export async function GET(request: NextRequest) {
       });
     },
   );
+  // next.config.mjs sends no policy here, so every answer needs one.
+  if (!response.headers.has("Content-Security-Policy")) {
+    response.headers.set("Content-Security-Policy", "frame-ancestors 'self'");
+  }
+  return response;
 }

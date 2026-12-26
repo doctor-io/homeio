@@ -5,7 +5,7 @@ import { HomeioIcon } from "@/components/icons/homeio-icon";
 import type { HomeioIconName } from "@/components/icons/icon-assets";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { copyText } from "@/modules/shell/components/connection-lost-screen";
+import { copyText } from "@/lib/client/copy-text";
 
 type Props = {
   title: string;

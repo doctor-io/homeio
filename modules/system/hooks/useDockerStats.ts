@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePageVisible } from "@/hooks/usePageVisible";
 import type { ContainerStats, DockerStatsPayload } from "@/lib/shared/contracts/docker";
 
 /**
@@ -7,12 +8,14 @@ import type { ContainerStats, DockerStatsPayload } from "@/lib/shared/contracts/
  * "Docker daemon is unreachable".
  */
 export function useDockerStats() {
+  const visible = usePageVisible();
   const [stats, setStats] = useState<ContainerStats[]>([]);
   const [daemonAvailable, setDaemonAvailable] = useState<boolean | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!visible) return;
     let eventSource: EventSource | null = null;
     let reconnectTimeout: NodeJS.Timeout | null = null;
 
@@ -66,7 +69,7 @@ export function useDockerStats() {
         clearTimeout(reconnectTimeout);
       }
     };
-  }, []);
+  }, [visible]);
 
   return {
     stats,

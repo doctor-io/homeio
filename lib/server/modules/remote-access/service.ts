@@ -9,7 +9,7 @@ import { resolveHomeioOriginPort, resolveOriginHost } from "@/lib/server/modules
 import { REMOTE_ACCESS_ZONE, toSubdomain } from "@/lib/shared/app-address";
 import { isContainerRuntime } from "@/lib/server/modules/system/update-service";
 import { openSecret, readSetting, sealSecret, writeSetting } from "@/lib/server/modules/system/settings-store";
-import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAccessApp, type RemoteAccessNameCheck, type RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 
 /**
  * Remote access (beta): <name>.homeio.me through the Homeio relay.
@@ -19,7 +19,8 @@ import { REMOTE_ACCESS_PRICE_FALLBACK, type RemoteAccessAccount, type RemoteAcce
  * Caddy holds the Let's Encrypt certificate (HTTP-01 through the tunnel),
  * reads the visitor's real address from the PROXY header frpc adds, and hands
  * every request to Homeio. Apps are reached as <app>.<name>.homeio.me through
- * the app gate, so they always ask for the Homeio sign-in first.
+ * the app gate, which asks for the Homeio sign-in first unless the owner opened
+ * that app to anyone (phone apps can't pass our sign-in page).
  *
  * Claiming a name needs a homeio.me account (30-day trial, then Premium). The
  * server signs in with a code sent by email and keeps the account token sealed;
@@ -36,7 +37,12 @@ const HTTP_PORT = 12480;
 const HTTPS_PORT = 12443;
 const NAME = /^[a-z0-9][a-z0-9-]{1,18}[a-z0-9]$/;
 
-type Stored = { name?: string; apps?: string[] };
+type Stored = {
+  name?: string;
+  apps?: string[];
+  /** Of those, the ones opened without the Homeio sign-in. */
+  open?: string[];
+};
 type Relay = { addr: string; port: number; token: string };
 
 export class RemoteAccessError extends Error {
@@ -45,9 +51,9 @@ export class RemoteAccessError extends Error {
   }
 }
 
-export async function readRemoteAccess(): Promise<{ name: string | null; apps: string[] }> {
+export async function readRemoteAccess(): Promise<{ name: string | null; apps: string[]; open: string[] }> {
   const stored = ((await readSetting("remoteAccessJson")) ?? {}) as Stored;
-  return { name: stored.name ?? null, apps: stored.apps ?? [] };
+  return { name: stored.name ?? null, apps: stored.apps ?? [], open: stored.open ?? [] };
 }
 
 const domainOf = (name: string) => `${name}.${ZONE}`;
@@ -267,19 +273,23 @@ let priceCache = { at: 0, ok: false, price: REMOTE_ACCESS_PRICE_FALLBACK };
 async function readPrice(): Promise<string> {
   if (Date.now() - priceCache.at < (priceCache.ok ? 3_600_000 : 60_000)) return priceCache.price;
   const { status, body } = await relayCall("/relay/prices").catch(() => ({ status: 0, body: {} as Record<string, unknown> }));
-  const p = body as { currency?: string; monthly?: { amount?: number }; yearly?: { amount?: number } };
+  const p = body as { currency?: string; monthly?: { amount?: number }; yearly?: { amount?: number }; founder?: { amount?: number } | null };
   const ok = status === 200 && typeof p.currency === "string" && typeof p.monthly?.amount === "number" && typeof p.yearly?.amount === "number";
   const money = (n: number) => `${n % 1 ? n.toFixed(2) : n} ${p.currency === "eur" ? "€" : p.currency!.toUpperCase()}`;
   priceCache = {
     at: Date.now(),
     ok,
-    price: ok ? `${money(p.monthly!.amount!)} a month or ${money(p.yearly!.amount!)} a year` : priceCache.ok ? priceCache.price : REMOTE_ACCESS_PRICE_FALLBACK,
+    price: ok
+      ? typeof p.founder?.amount === "number"
+        ? `${money(p.founder.amount)} a month for life`
+        : `${money(p.monthly!.amount!)} a month or ${money(p.yearly!.amount!)} a year`
+      : priceCache.ok ? priceCache.price : REMOTE_ACCESS_PRICE_FALLBACK,
   };
   return priceCache.price;
 }
 
 export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
-  const { name, apps } = await readRemoteAccess();
+  const { name, apps, open } = await readRemoteAccess();
   if (name && Date.now() - reportedAt > 3_600_000) void reportToRelay(); // picks up a new version after an update
   const stacks = (await listInstalledStacksFromDb().catch(() => [])).filter((s) => s.status === "installed" && s.webUiPort);
   const appList = name
@@ -289,6 +299,7 @@ export async function getRemoteAccessStatus(): Promise<RemoteAccessStatus> {
         iconUrl: s.iconUrl,
         host: appHost(s.appId, name),
         enabled: apps.includes(s.appId),
+        access: open.includes(s.appId) ? ("anyone" as const) : ("signed-in" as const),
       }))
     : [];
   const [account, price] = await Promise.all([readAccount(), readPrice()]);
@@ -361,12 +372,34 @@ export async function restartRemoteAccess(): Promise<RemoteAccessStatus> {
 }
 
 export async function setRemoteAccessApps(appIds: string[]): Promise<RemoteAccessStatus> {
-  const { name } = await readRemoteAccess();
-  if (!name) throw new RemoteAccessError("Remote access is off.", 409);
-  await writeSetting("remoteAccessJson", { name, apps: [...new Set(appIds.filter((id) => typeof id === "string"))] });
+  const stored = await readRemoteAccess();
+  if (!stored.name) throw new RemoteAccessError("Remote access is off.", 409);
+  const apps = [...new Set(appIds.filter((id) => typeof id === "string"))];
+  // An app that is closed goes back behind the sign-in, for the next time it opens.
+  await writeSetting("remoteAccessJson", { ...stored, apps, open: stored.open.filter((id) => apps.includes(id)) });
   clearAppGateCache();
   void reportToRelay();
   return getRemoteAccessStatus();
+}
+
+/** Who may open an app from outside: people signed in to Homeio, or anyone with the address. */
+export async function setRemoteAppAccess(appId: string, access: RemoteAccessApp["access"]): Promise<RemoteAccessStatus> {
+  const stored = await readRemoteAccess();
+  if (!stored.name) throw new RemoteAccessError("Remote access is off.", 409);
+  if (!stored.apps.includes(appId)) throw new RemoteAccessError("Open this app from outside first.", 409);
+  const open = stored.open.filter((id) => id !== appId);
+  await writeSetting("remoteAccessJson", { ...stored, open: access === "anyone" ? [...open, appId] : open });
+  clearAppGateCache();
+  logServerAction({ level: "info", layer: "service", action: "remote-access.app-access", status: "success", message: `${appId} opens from outside for ${access === "anyone" ? "anyone" : "signed-in people"}` });
+  return getRemoteAccessStatus();
+}
+
+/** On uninstall: installed again, an app has no account yet, so it must not come back open to anyone. */
+export async function forgetRemoteAppAccess(appId: string) {
+  const stored = await readRemoteAccess();
+  if (!stored.open.includes(appId)) return;
+  await writeSetting("remoteAccessJson", { ...stored, open: stored.open.filter((id) => id !== appId) });
+  clearAppGateCache();
 }
 
 export async function disableRemoteAccess(): Promise<RemoteAccessStatus> {
@@ -391,8 +424,9 @@ export async function isRemoteHost(host: string) {
   return h === domainOf(name) || apps.some((appId) => appHost(appId, name) === h);
 }
 
-/** The app gate's remote entries: <app>.<name>.homeio.me → app, always behind the sign-in. */
-export async function remoteGateHosts(): Promise<Map<string, string>> {
-  const { name, apps } = await readRemoteAccess();
-  return new Map(name ? apps.map((appId) => [appHost(appId, name), appId]) : []);
+/** The app gate's remote entries with this access rule: <app>.<name>.homeio.me → app. */
+export async function remoteGateHosts(access: RemoteAccessApp["access"]): Promise<Map<string, string>> {
+  const { name, apps, open } = await readRemoteAccess();
+  if (!name) return new Map();
+  return new Map(apps.filter((appId) => open.includes(appId) === (access === "anyone")).map((appId) => [appHost(appId, name), appId]));
 }

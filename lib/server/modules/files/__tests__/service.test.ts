@@ -1,4 +1,5 @@
-import { lstat, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { lstat, mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,9 @@ vi.mock("@/lib/server/modules/files/stars-repository", () => ({
   listStarredPathsFromDb: vi.fn(async () => []),
   setPathStarredInDb: vi.fn(async () => undefined),
 }));
+
+const heicTool = vi.hoisted(() => ({ here: false }));
+vi.mock("@/lib/server/platform/image", () => ({ hasHeicTool: async () => heicTool.here }));
 
 vi.mock("@/lib/server/modules/files/trash-repository", () => ({
   listTrashEntriesFromDb: vi.fn(async () => []),
@@ -159,14 +163,18 @@ import {
   createDirectoryEntry,
   createFileEntry,
   FileServiceError,
+  mapFsError,
   MAX_TEXT_READ_BYTES,
   listDirectory,
   pasteEntry,
   readFileForViewer,
   searchFiles,
+  unzipEntry,
   uploadFiles,
   writeTextFile,
 } from "@/lib/server/modules/files/service";
+
+import { copyEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 
 describe("files service", () => {
   beforeEach(async () => {
@@ -252,6 +260,24 @@ describe("files service", () => {
     expect(imageResult.content).toBeNull();
     expect(pdfResult.mode).toBe("pdf");
     expect(pdfResult.content).toBeNull();
+  });
+
+  it.each([
+    ["photo.avif", "image", "image/avif"],
+    ["song.ogg", "audio", "audio/ogg"],
+    ["clip.ogv", "video", "video/ogg"],
+    ["logo.svg", "image", "image/svg+xml"],
+    ["photo.HEIC", "image", "image/heic"],
+  ])("opens %s as %s", async (name, mode, mimeType) => {
+    heicTool.here = true;
+    await writeFile(path.join(mockDataRoot, name), "x");
+    expect(await readFileForViewer({ path: name })).toMatchObject({ mode, mimeType });
+  });
+
+  it("offers a HEIC as a download on a server that cannot decode it", async () => {
+    heicTool.here = false;
+    await writeFile(path.join(mockDataRoot, "photo.heic"), "x");
+    expect((await readFileForViewer({ path: "photo.heic" })).mode).toBe("binary_unsupported");
   });
 
   it("returns too_large mode for oversized text files", async () => {
@@ -470,6 +496,18 @@ describe("uploading to a destination that is refused (D-15)", () => {
   });
 });
 
+describe("a folder a drive is mounted on", () => {
+  it("says why it can't be renamed", () => {
+    // What Linux answers when the folder is a mount point.
+    const busy = Object.assign(new Error("resource busy or locked"), { code: "EBUSY" });
+    expect(mapFsError(busy, "Failed to rename item")).toMatchObject({
+      message: "This folder is in use. If a drive is mounted on it, unmount it in Disks first.",
+      code: "operation_conflict",
+      statusCode: 409,
+    });
+  });
+});
+
 describe("uploading a folder", () => {
   beforeEach(async () => {
     mockDataRoot = await mkdtemp(path.join(os.tmpdir(), "home-server-upload-folder-"));
@@ -536,5 +574,143 @@ describe("uploading a folder", () => {
     await writeFile(path.join(mockDataRoot, "photos"), "not a folder", "utf8");
     const result = await uploadFiles({ destinationPath: "", files: [file("photos/a.jpg")] });
     expect(result.skipped).toEqual(["photos/a.jpg"]);
+  });
+
+  it("leaves nothing behind when the upload is cut, so sending it again works", async () => {
+    let sent = false;
+    const cut = {
+      ...file("a.jpg", "whole photo"),
+      stream: () =>
+        new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            if (sent) return controller.error(new Error("connection lost"));
+            sent = true;
+            controller.enqueue(new TextEncoder().encode("whole"));
+          },
+        }),
+    };
+    await expect(uploadFiles({ destinationPath: "", files: [cut] })).rejects.toThrow("connection lost");
+    expect(await readdir(mockDataRoot)).toEqual([]);
+
+    const again = await uploadFiles({ destinationPath: "", files: [file("a.jpg", "whole photo")] });
+    expect(again.skipped).toEqual([]);
+    expect(await readFile(path.join(mockDataRoot, "a.jpg"), "utf8")).toBe("whole photo");
+    expect(await readdir(mockDataRoot)).toEqual(["a.jpg"]);
+  });
+});
+
+describe("replacing an entry", () => {
+  beforeEach(async () => {
+    mockDataRoot = await mkdtemp(path.join(os.tmpdir(), "home-server-replace-"));
+  });
+
+  afterEach(async () => {
+    if (mockDataRoot) await rm(mockDataRoot, { recursive: true, force: true });
+  });
+
+  const put = async (name: string, text = name) => {
+    await mkdir(path.dirname(path.join(mockDataRoot, name)), { recursive: true });
+    await writeFile(path.join(mockDataRoot, name), text);
+  };
+  const tree = async () => (await readdir(mockDataRoot, { recursive: true })).sort();
+
+  it("refuses to replace a folder with the one inside it, and touches neither", async () => {
+    await put("photos/photos/a.jpg");
+    await put("photos/b.jpg");
+    const before = await tree();
+    for (const operation of ["move", "copy"] as const) {
+      await expect(pasteEntry({ sourcePath: "photos/photos", destinationPath: "", operation, collision: "replace" })).rejects.toMatchObject({ code: "invalid_path" });
+    }
+    expect(await tree()).toEqual(before);
+  });
+
+  it("refuses to put a folder into itself before removing what it would replace", async () => {
+    await put("photos/photos/a.jpg");
+    const before = await tree();
+    for (const operation of ["move", "copy"] as const) {
+      await expect(pasteEntry({ sourcePath: "photos", destinationPath: "photos", operation, collision: "replace" })).rejects.toMatchObject({ code: "invalid_path" });
+    }
+    expect(await tree()).toEqual(before);
+  });
+
+  it("replaces, and leaves no trace of the old one", async () => {
+    await put("new/a.txt", "new");
+    await put("a.txt", "old");
+    await pasteEntry({ sourcePath: "new/a.txt", destinationPath: "", operation: "copy", collision: "replace" });
+    expect(await readFile(path.join(mockDataRoot, "a.txt"), "utf8")).toBe("new");
+    expect(await tree()).toEqual(["a.txt", "new", "new/a.txt"]);
+  });
+
+  it("puts the old one back when the new one can't be written", async () => {
+    await put("a.txt", "old");
+    await expect(
+      replaceEntry(path.join(mockDataRoot, "a.txt"), () => copyEntry(path.join(mockDataRoot, "missing"), path.join(mockDataRoot, "a.txt"))),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(path.join(mockDataRoot, "a.txt"), "utf8")).toBe("old");
+    expect(await tree()).toEqual(["a.txt"]);
+  });
+});
+
+describe("unzipping", () => {
+  let source = "";
+  const at = (...names: string[]) => path.join(mockDataRoot, ...names);
+
+  beforeEach(async () => {
+    mockDataRoot = await mkdtemp(path.join(os.tmpdir(), "home-server-unzip-"));
+    source = await mkdtemp(path.join(os.tmpdir(), "home-server-unzip-source-"));
+  });
+
+  afterEach(async () => {
+    await rm(mockDataRoot, { recursive: true, force: true });
+    await rm(source, { recursive: true, force: true });
+  });
+
+  /** Zips `files` (path → text) as `name` in the data folder. */
+  async function zip(name: string, files: Record<string, string>) {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(source, file)), { recursive: true });
+      await writeFile(path.join(source, file), text, "utf8");
+    }
+    execFileSync("zip", ["-qr", at(name), "."], { cwd: source });
+  }
+
+  it("never replaces a file that has the same name as one in the ZIP", async () => {
+    await writeFile(at("notes.txt"), "my own work", "utf8");
+    await zip("Lisbon.zip", { "notes.txt": "from the zip", "plan.txt": "plan" });
+
+    await expect(unzipEntry({ path: "Lisbon.zip" })).resolves.toEqual({ destinationPath: "" });
+
+    expect(await readFile(at("notes.txt"), "utf8")).toBe("my own work");
+    expect(await readFile(at("Lisbon", "notes.txt"), "utf8")).toBe("from the zip");
+    expect((await readdir(mockDataRoot)).sort()).toEqual(["Lisbon", "Lisbon.zip", "notes.txt"]);
+  });
+
+  it("puts a ZIP holding one folder down as that folder, next to one of the same name", async () => {
+    await mkdir(at("Day 1"));
+    await writeFile(at("Day 1", "a.txt"), "my own work", "utf8");
+    await zip("Lisbon.zip", { "Day 1/a.txt": "from the zip" });
+
+    await unzipEntry({ path: "Lisbon.zip" });
+    await unzipEntry({ path: "Lisbon.zip" });
+
+    expect(await readFile(at("Day 1", "a.txt"), "utf8")).toBe("my own work");
+    expect(await readFile(at("Day 1 (1)", "a.txt"), "utf8")).toBe("from the zip");
+    expect((await readdir(mockDataRoot)).sort()).toEqual(["Day 1", "Day 1 (1)", "Day 1 (2)", "Lisbon.zip"]);
+  });
+
+  it("keeps a lone hidden folder inside a visible one", async () => {
+    await zip("repo.zip", { ".git/config": "x" });
+    await unzipEntry({ path: "repo.zip" });
+    expect(await readFile(at("repo", ".git", "config"), "utf8")).toBe("x");
+  });
+
+  it("leaves nothing behind when the ZIP is damaged", async () => {
+    await zip("Lisbon.zip", { "a.txt": "a text long enough to be damaged".repeat(20) });
+    const bytes = await readFile(at("Lisbon.zip"));
+    bytes.fill(0xff, 66, 80);
+    await writeFile(at("Lisbon.zip"), bytes);
+
+    await expect(unzipEntry({ path: "Lisbon.zip" })).rejects.toMatchObject({ name: "FileServiceError" });
+    expect(await readdir(mockDataRoot)).toEqual(["Lisbon.zip"]);
   });
 });

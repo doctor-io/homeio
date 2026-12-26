@@ -1,6 +1,6 @@
 import "server-only";
 
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import {
@@ -24,10 +24,11 @@ import {
   resolveStoreAppDataRoot,
   resolveStoreStacksRoot,
 } from "@/lib/server/storage/data-root";
-import { parseEnvFileContent } from "@/lib/shared/env-file";
+import { formatEnvFile, parseEnvFileContent } from "@/lib/shared/env-file";
 import * as dockerPlatform from "@/lib/server/platform/docker";
 import { ProcessError } from "@/lib/server/platform/process";
 import { portConflictMessage } from "@/lib/server/modules/docker/port-conflict";
+import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 
 type ComposeCommandInput = {
@@ -35,7 +36,14 @@ type ComposeCommandInput = {
   envPath: string;
   stackName: string;
   args: string[];
+  timeoutMs?: number;
 };
+
+/**
+ * A download takes as long as the image and the connection make it take. This
+ * only frees the app when one never ends, so it is far above any normal install.
+ */
+const PULL_TIMEOUT_MS = 2 * 60 * 60_000;
 
 export type MaterializedStack = {
   stackDir: string;
@@ -64,14 +72,6 @@ export function sanitizeStackName(appId: string, displayName?: string) {
 
   return sanitized.slice(0, 63);
 }
-
-function serializeEnvFile(env: Record<string, string>) {
-  return Object.keys(env)
-    .sort((a, b) => a.localeCompare(b))
-    .map((key) => `${key}=${env[key] ?? ""}`)
-    .join("\n");
-}
-
 
 export function applyWebUiPortOverride(composeContent: string, webUiPort: number) {
   const lines = composeContent.split("\n");
@@ -147,8 +147,8 @@ export async function materializeInlineStackFiles(input: {
     ),
   );
   await applyBindMountOwnershipOverrides(ownershipOverrides);
-  await writeFile(composePath, normalized.composeContent, "utf8");
-  await writeFile(envPath, serializeEnvFile(input.env), "utf8");
+  await writeFileAtomic(composePath, normalized.composeContent);
+  await writeFileAtomic(envPath, formatEnvFile(input.env));
 
   return {
     stackDir,
@@ -187,7 +187,7 @@ async function runComposeCommand(input: ComposeCommandInput) {
         );
       }
 
-      const timeoutMs = serverEnv.DOCKER_COMPOSE_TIMEOUT_MS;
+      const timeoutMs = input.timeoutMs ?? serverEnv.DOCKER_COMPOSE_TIMEOUT_MS;
       const { stdout } = await dockerPlatform
         .compose(
           {
@@ -280,7 +280,9 @@ export async function runComposePull(input: {
 }) {
   await runComposeCommand({
     ...input,
-    args: ["pull"],
+    // Quiet: hours of progress lines would go over maxBuffer, which kills the pull.
+    args: ["pull", "--quiet"],
+    timeoutMs: Math.max(PULL_TIMEOUT_MS, serverEnv.DOCKER_COMPOSE_TIMEOUT_MS),
   });
 }
 

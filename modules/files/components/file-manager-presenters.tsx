@@ -1,4 +1,6 @@
+import { isDriveTrashSegments } from "@/lib/shared/drive-trash";
 import type { FileListEntry } from "@/lib/shared/contracts/files";
+import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS } from "@/lib/shared/media-types";
 import {
   ArchiveFileIcon,
   AudioFileIcon,
@@ -101,9 +103,11 @@ export function normalizePathForBackend(pathSegments: string[]) {
 }
 
 export function normalizePathForDisplay(pathSegments: string[]) {
-  return pathSegments.map(
+  const names = pathSegments.map(
     (segment) => DISPLAY_PATH_ALIAS_MAP[segment] ?? segment,
   );
+  if (isDriveTrashSegments(pathSegments)) names[1] = names[1]!.split(":").at(-1)!;
+  return names;
 }
 
 export function toUiFileEntry(entry: FileListEntry): FileEntry {
@@ -130,13 +134,13 @@ function getFileIconForSize(entry: FileEntry, sizeClass: string) {
     return <FolderIcon className={sizeClass} name={entry.name} />;
   }
   const ext = (entry.ext ?? entry.name.split(".").pop() ?? "").toLowerCase();
-  if (["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp"].includes(ext)) {
+  if (IMAGE_EXTS.has(ext)) {
     return <ImageFileIcon className={sizeClass} />;
   }
-  if (["mp3", "wav", "ogg", "m4a", "flac", "aac", "opus"].includes(ext)) {
+  if (AUDIO_EXTS.has(ext)) {
     return <AudioFileIcon className={sizeClass} />;
   }
-  if (["mp4", "mkv", "avi", "mov", "webm"].includes(ext)) {
+  if (VIDEO_EXTS.has(ext)) {
     return <VideoFileIcon className={sizeClass} />;
   }
   const iconKey = EXTENSION_ICON_MAP[ext];
