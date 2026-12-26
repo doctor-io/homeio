@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import {
   cp,
   copyFile,
@@ -1372,18 +1373,33 @@ export async function unzipEntry(params: UnzipEntryParams): Promise<FileUnzipRes
 
       await assertSafeZipEntries(resolved.absolutePath, parentAbsolutePath);
 
+      // Unzipped out of sight, then put down whole under a name that is free: nothing
+      // in the folder is ever replaced, and a ZIP that fails halfway leaves nothing.
+      const staging = path.join(parentAbsolutePath, `.homeio-unzip-${randomUUID()}`);
       try {
-        await archive.extract(resolved.absolutePath, parentAbsolutePath, {
+        await mkdir(staging);
+        await archive.extract(resolved.absolutePath, staging, {
           // unzip answers 1 for "extracted, with warnings".
           allowedExitCodes: [1],
           verbose: true,
         });
+
+        // A ZIP that holds one folder gives that folder, not a folder in a folder.
+        const [only, ...others] = await readdir(staging, { withFileTypes: true });
+        const single = only?.isDirectory() && others.length === 0 && !only.name.startsWith(".") ? only.name : null;
+        const wanted = single ?? path.basename(fileName, path.extname(fileName));
+        const name = (await pathExists(path.join(parentAbsolutePath, wanted)))
+          ? await findFreeName(parentAbsolutePath, wanted, true)
+          : wanted;
+        await rename(single ? path.join(staging, single) : staging, path.join(parentAbsolutePath, name));
       } catch (err) {
         throw new FileServiceError("Failed to run unzip", {
           code: "internal_error",
           statusCode: 500,
           cause: err,
         });
+      } finally {
+        await rm(staging, { recursive: true, force: true });
       }
 
       return { destinationPath };

@@ -1,4 +1,5 @@
-import { lstat, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { lstat, mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -164,6 +165,7 @@ import {
   pasteEntry,
   readFileForViewer,
   searchFiles,
+  unzipEntry,
   uploadFiles,
   writeTextFile,
 } from "@/lib/server/modules/files/service";
@@ -536,5 +538,69 @@ describe("uploading a folder", () => {
     await writeFile(path.join(mockDataRoot, "photos"), "not a folder", "utf8");
     const result = await uploadFiles({ destinationPath: "", files: [file("photos/a.jpg")] });
     expect(result.skipped).toEqual(["photos/a.jpg"]);
+  });
+});
+
+describe("unzipping", () => {
+  let source = "";
+  const at = (...names: string[]) => path.join(mockDataRoot, ...names);
+
+  beforeEach(async () => {
+    mockDataRoot = await mkdtemp(path.join(os.tmpdir(), "home-server-unzip-"));
+    source = await mkdtemp(path.join(os.tmpdir(), "home-server-unzip-source-"));
+  });
+
+  afterEach(async () => {
+    await rm(mockDataRoot, { recursive: true, force: true });
+    await rm(source, { recursive: true, force: true });
+  });
+
+  /** Zips `files` (path → text) as `name` in the data folder. */
+  async function zip(name: string, files: Record<string, string>) {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(source, file)), { recursive: true });
+      await writeFile(path.join(source, file), text, "utf8");
+    }
+    execFileSync("zip", ["-qr", at(name), "."], { cwd: source });
+  }
+
+  it("never replaces a file that has the same name as one in the ZIP", async () => {
+    await writeFile(at("notes.txt"), "my own work", "utf8");
+    await zip("Lisbon.zip", { "notes.txt": "from the zip", "plan.txt": "plan" });
+
+    await expect(unzipEntry({ path: "Lisbon.zip" })).resolves.toEqual({ destinationPath: "" });
+
+    expect(await readFile(at("notes.txt"), "utf8")).toBe("my own work");
+    expect(await readFile(at("Lisbon", "notes.txt"), "utf8")).toBe("from the zip");
+    expect((await readdir(mockDataRoot)).sort()).toEqual(["Lisbon", "Lisbon.zip", "notes.txt"]);
+  });
+
+  it("puts a ZIP holding one folder down as that folder, next to one of the same name", async () => {
+    await mkdir(at("Day 1"));
+    await writeFile(at("Day 1", "a.txt"), "my own work", "utf8");
+    await zip("Lisbon.zip", { "Day 1/a.txt": "from the zip" });
+
+    await unzipEntry({ path: "Lisbon.zip" });
+    await unzipEntry({ path: "Lisbon.zip" });
+
+    expect(await readFile(at("Day 1", "a.txt"), "utf8")).toBe("my own work");
+    expect(await readFile(at("Day 1 (1)", "a.txt"), "utf8")).toBe("from the zip");
+    expect((await readdir(mockDataRoot)).sort()).toEqual(["Day 1", "Day 1 (1)", "Day 1 (2)", "Lisbon.zip"]);
+  });
+
+  it("keeps a lone hidden folder inside a visible one", async () => {
+    await zip("repo.zip", { ".git/config": "x" });
+    await unzipEntry({ path: "repo.zip" });
+    expect(await readFile(at("repo", ".git", "config"), "utf8")).toBe("x");
+  });
+
+  it("leaves nothing behind when the ZIP is damaged", async () => {
+    await zip("Lisbon.zip", { "a.txt": "a text long enough to be damaged".repeat(20) });
+    const bytes = await readFile(at("Lisbon.zip"));
+    bytes.fill(0xff, 66, 80);
+    await writeFile(at("Lisbon.zip"), bytes);
+
+    await expect(unzipEntry({ path: "Lisbon.zip" })).rejects.toMatchObject({ name: "FileServiceError" });
+    expect(await readdir(mockDataRoot)).toEqual(["Lisbon.zip"]);
   });
 });

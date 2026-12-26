@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Update Homeio to protect signed-in sessions.** This fix applies to both script and Docker installs. Thanks to realtasty for reporting the issue privately.
 - If you run your own reverse proxy over plain HTTP, preserve the original `Host` header including the port, or forward it in `X-Forwarded-Host`.
 
+### Fixed
+
+- **Files:** "Unzip here" no longer replaces files that have the same name as one in the ZIP. The content now goes into its own folder, named after the ZIP, and a ZIP that fails halfway leaves nothing behind.
+
 ## [2.1.3] - 2026-12-23
 
 ### Security
