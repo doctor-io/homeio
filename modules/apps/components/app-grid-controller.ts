@@ -11,6 +11,7 @@ import {
   type AppItem,
 } from "@/modules/apps/components/app-grid-presenters";
 import { copyText } from "@/lib/client/copy-text";
+import { isAppDown } from "@/modules/apps/lib/app-status";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
@@ -36,12 +37,15 @@ type UseAppGridControllerOptions = {
   onCopyUrl?: (target: AppActionTarget) => void;
   onOpenDashboard?: (target: AppActionTarget) => void;
   onOpenTerminal?: (target: AppActionTarget) => void;
+  /** Opening an app that is not running: there is no page to go to. */
+  onOpenStopped?: (app: AppItem) => void;
 };
 
 export function useAppGridController({
   onCopyUrl,
   onOpenDashboard,
   onOpenTerminal,
+  onOpenStopped,
 }: UseAppGridControllerOptions) {
   const installedAppsQuery = useInstalledApps();
   const unmanagedContainersQuery = useUnmanagedContainers();
@@ -178,6 +182,10 @@ export function useAppGridController({
 
   async function openDashboardForApp(app: AppItem) {
     setActionError(null);
+    if (onOpenStopped && isAppDown(app)) {
+      onOpenStopped(app);
+      return;
+    }
 
     try {
       const resolvedTarget = requireAppActionTarget(app, {

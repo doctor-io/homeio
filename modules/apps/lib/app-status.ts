@@ -69,3 +69,11 @@ export function appStatusView(
       return { tone: "neutral", label: "Unknown", running: false, attention: false };
   }
 }
+
+const DOWN = ["stopped", "paused", "crashed", "created"];
+
+/** Nothing answers at the app's address: opening it would only show the browser's error page. */
+export function isAppDown(app: { status: string; condition?: InstalledApp["condition"] }) {
+  // An installed app carries one status for all its containers; a container of its own, only its condition.
+  return DOWN.includes(app.status === "unmanaged" ? (app.condition?.condition ?? "") : app.status);
+}

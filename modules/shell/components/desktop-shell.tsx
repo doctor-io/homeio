@@ -14,6 +14,7 @@ import { DesktopLinkDialog } from "@/modules/shell/components/desktop-link";
 import { HomeEditBar } from "@/modules/shell/components/home-edit-bar";
 import { StoreActionsProvider } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
+import { isAppDown } from "@/modules/apps/lib/app-status";
 import { SETTINGS_SECTIONS } from "@/modules/settings/components/settings-model";
 import {
   DESKTOP_WINDOWS,
@@ -702,7 +703,7 @@ function DesktopShellInner() {
           if (!app) return;
           // Same link as the launcher's Open: the operator's own, else this host on the app's port.
           const url = appOpenUrl(app);
-          if (url) {
+          if (url && !isAppDown(app)) {
             window.open(url, "_blank", "noopener,noreferrer");
             return;
           }

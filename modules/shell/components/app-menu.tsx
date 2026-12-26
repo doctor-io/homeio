@@ -60,12 +60,30 @@ export function useAppMenu({
       beforeOpen?.();
       onOpenTerminal(target);
     },
+    onOpenStopped: (app) => {
+      if (app.status !== "unmanaged") {
+        beforeOpen?.();
+        onOpenApp(resolveAppActionTarget(app), "overview");
+        return;
+      }
+      toast(`${app.name} isn’t running`, {
+        action: app.containerName ? { label: "Start", onClick: () => runOnContainer(app, "start") } : undefined,
+      });
+    },
   });
   const {
     preferences: { pinnedApps },
     togglePinnedApp,
   } = useDesktopPreferences();
   const queryClient = useQueryClient();
+
+  function runOnContainer(app: AppItem, action: "start" | "stop" | "restart") {
+    if (!app.containerName) return;
+    containerAction.mutate(
+      { containerName: app.containerName, action },
+      { onError: (error) => toast.error(`${app.name}: ${error.message}`) },
+    );
+  }
 
   function run(app: AppItem, action: AppMenuAction) {
     if (action === "pin") {
@@ -105,10 +123,7 @@ export function useAppMenu({
       return;
     }
     if (app.status === "unmanaged" && app.containerName && (action === "start" || action === "stop" || action === "restart")) {
-      containerAction.mutate(
-        { containerName: app.containerName, action },
-        { onError: (error) => toast.error(`${app.name}: ${error.message}`) },
-      );
+      runOnContainer(app, action);
       return;
     }
     void controller.handleMenuAction(action as AppGridMenuAction, app);
