@@ -116,6 +116,16 @@ describe("Premium price", () => {
     expect((await fresh.getRemoteAccessStatus()).price).toBe("0.99 € a month for life");
     vi.unstubAllGlobals();
   });
+
+  it("shows no figure when the relay does not answer", async () => {
+    vi.resetModules();
+    stored.remoteAccessJson = {};
+    stored.remoteAccessAccountSecret = null;
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 503 }));
+    const fresh = await import("@/lib/server/modules/remote-access/service");
+    expect((await fresh.getRemoteAccessStatus()).price).toBe("a paid plan");
+    vi.unstubAllGlobals();
+  });
 });
 
 // Last: these calls fill the price cache the tests above start without.
