@@ -99,15 +99,18 @@ describe("a file sent in pieces", () => {
 
   it("does not fail in the second tab when the first one finishes the same file", async () => {
     await receiveUploadPiece(film, 0, bytes("0123"));
+    let finish = () => {};
+    const firstTabDone = new Promise<void>((resolve) => (finish = resolve));
     const slow = receiveUploadPiece(film, 4, new ReadableStream({
       async start(controller) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await firstTabDone;
         controller.enqueue(new TextEncoder().encode("456789"));
         controller.close();
       },
     }));
     await new Promise((resolve) => setTimeout(resolve, 15));
     await receiveUploadPiece(film, 4, bytes("456789"));
+    finish();
     expect(await slow).toEqual({ received: 10, result: "skipped" });
     expect(await readFile(path.join(root, "films/a.mkv"), "utf8")).toBe("0123456789");
   });
