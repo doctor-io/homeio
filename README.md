@@ -70,6 +70,13 @@ Open `http://your-server-ip:12026` and create your local administrator account.
 
 See the [full installation guide](https://homeio.app/install) for requirements, updates, configuration and security notes.
 
+## Independent reviews and projects
+
+- [Homeio: A Friendly Starting Point for Your First Home Server](https://www.digikey.com/en/maker/blogs/2026/homeio-a-friendly-starting-point-for-your-first-home-server) — Nate Larson, DigiKey Maker (October 2026). A hands-on installation and overview of an earlier Homeio release.
+- [Build a local NVR with Frigate, Homeio and LattePanda Mu Ultra](https://www.digikey.com/en/maker/projects/build-an-ai-powered-nvr-with-the-lattepanda-mu-ultra-and-frigate/31288093d7d1496bb9c34fc059f8cab0) — a real-world self-hosted camera recording project from DigiKey Maker.
+
+These articles cover earlier Homeio releases. For current setup instructions, see the [installation guide](https://homeio.app/install) and [release notes](./CHANGELOG.md).
+
 ## Features
 
 **Desktop**
@@ -99,7 +106,7 @@ See the [full installation guide](https://homeio.app/install) for requirements, 
 - USB drives: auto-detect, mount, browse, eject, import new photos, back up or format
 - Google Drive: browse, quota, Shared with me, and copy to this server
 - Local folder sharing over Samba, and SMB network mounts
-- Backup and restore: scheduled archives of the database, your files and your compose stacks, with an encrypted copy on a network share
+- Backup and restore: scheduled archives of the database, app data, app definitions and settings, with an optional encrypted copy on a network share. Personal files (Documents, Downloads, Media, Pictures), USB drives, network shares and Trash need separate backups
 
 **Remote access**
 - Your server at `name.homeio.me` from anywhere, with HTTPS and nothing to set up on your router; each app gets its own address
