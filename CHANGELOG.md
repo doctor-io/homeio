@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.5] - 2026-12-26
+
+### Fixed
+
+- **Sign-in behind an HTTPS address** (a tunnel or a reverse proxy): a browser whose session had ended kept going back and forth between the desktop and the sign-in page. It now gets the sign-in page. Thanks to ALBINPRAVEEN for the fix ([#134](https://github.com/doctor-io/homeio/pull/134)).
+- `.env.example` and the docs give the right default folder for app data. Thanks to ytbjpnu-spec ([#126](https://github.com/doctor-io/homeio/pull/126)).
+
 ## [2.1.4] - 2026-12-26
 
 ### Security
