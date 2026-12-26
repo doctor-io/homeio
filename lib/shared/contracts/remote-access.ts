@@ -29,8 +29,8 @@ export type RemoteAccessStatus = {
   price: string;
 };
 
-/** Shown when the relay cannot be asked. */
-export const REMOTE_ACCESS_PRICE_FALLBACK = "1.99 € a month or 19 € a year";
+/** Shown when the relay cannot be asked: no figure, because a wrong price is worse than none. */
+export const REMOTE_ACCESS_PRICE_FALLBACK = "a paid plan";
 
 /** A homeio.me account, as the relay describes it. Dates are unix ms. */
 export type RemoteAccessAccount = {
