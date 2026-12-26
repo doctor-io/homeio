@@ -24,7 +24,7 @@ import {
   resolveStoreAppDataRoot,
   resolveStoreStacksRoot,
 } from "@/lib/server/storage/data-root";
-import { parseEnvFileContent } from "@/lib/shared/env-file";
+import { formatEnvFile, parseEnvFileContent } from "@/lib/shared/env-file";
 import * as dockerPlatform from "@/lib/server/platform/docker";
 import { ProcessError } from "@/lib/server/platform/process";
 import { portConflictMessage } from "@/lib/server/modules/docker/port-conflict";
@@ -72,14 +72,6 @@ export function sanitizeStackName(appId: string, displayName?: string) {
 
   return sanitized.slice(0, 63);
 }
-
-function serializeEnvFile(env: Record<string, string>) {
-  return Object.keys(env)
-    .sort((a, b) => a.localeCompare(b))
-    .map((key) => `${key}=${env[key] ?? ""}`)
-    .join("\n");
-}
-
 
 export function applyWebUiPortOverride(composeContent: string, webUiPort: number) {
   const lines = composeContent.split("\n");
@@ -156,7 +148,7 @@ export async function materializeInlineStackFiles(input: {
   );
   await applyBindMountOwnershipOverrides(ownershipOverrides);
   await writeFileAtomic(composePath, normalized.composeContent);
-  await writeFileAtomic(envPath, serializeEnvFile(input.env));
+  await writeFileAtomic(envPath, formatEnvFile(input.env));
 
   return {
     stackDir,

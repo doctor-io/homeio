@@ -1032,6 +1032,9 @@ describe("store operations", () => {
         environment: {
           DB_HOSTNAME: "immich-postgres",
           CUSTOM_ENV: "yes",
+          // Reads an answer back: it must not take its place.
+          PASSWORD: "${PASSWORD:-}",
+          TZ: "${OTHER:-UTC}",
         },
       },
     });
@@ -1063,6 +1066,7 @@ describe("store operations", () => {
       appId: "immich",
       action: "install",
       composeSource,
+      env: { PASSWORD: "typed", USERNAME: "${USERNAME:-}" },
     });
 
     await done;
@@ -1080,9 +1084,12 @@ describe("store operations", () => {
           AppID: "immich",
           DB_HOSTNAME: "immich-postgres",
           CUSTOM_ENV: "yes",
+          PASSWORD: "typed",
+          TZ: "${OTHER:-UTC}",
         }),
       }),
     );
+    expect(vi.mocked(upsertInstalledStack).mock.lastCall![0].env).not.toHaveProperty("USERNAME");
   });
 
   it("injects AppID into compose interpolation env during install", async () => {

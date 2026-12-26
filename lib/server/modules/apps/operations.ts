@@ -254,6 +254,16 @@ function mergeEnv(
   return merged;
 }
 
+/**
+ * A compose's own variables, without those that only read an answer back
+ * (`PASSWORD: ${PASSWORD:-}`): written to the .env, they would erase that answer.
+ */
+function withoutAnswerSlots(env: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key, value]) => value !== `$${key}` && /^\$\{(\w+)(?:[:?+-][^}]*)?\}$/.exec(value)?.[1] !== key),
+  );
+}
+
 function withComposeInterpolationEnv(env: Record<string, string>, appId: string) {
   return {
     AppID: appId,
@@ -735,7 +745,11 @@ async function resolveDeploySource(
     composeContent: customCompose as string,
     primary,
     env: withComposeInterpolationEnv(
-      { ...(existingStack?.env ?? {}), ...(primary.service.environment ?? {}), ...requestedEnv },
+      {
+        ...(existingStack?.env ?? {}),
+        ...withoutAnswerSlots(primary.service.environment ?? {}),
+        ...withoutAnswerSlots(requestedEnv),
+      },
       params.appId,
     ),
   };
