@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CloudflareTunnelAppExposure, CloudflareTunnelExposureSaveRequest } from "@/lib/shared/contracts/cloudflare-tunnel";
 import { queryKeys } from "@/lib/shared/query-keys";
-import type { RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
+import type { RemoteAccessApp, RemoteAccessStatus } from "@/lib/shared/contracts/remote-access";
 import { useTailscaleStatus, useTunnelState } from "@/modules/system/hooks/useQuickStatus";
 import { isRemoteAccessPaused } from "@/lib/shared/contracts/remote-access";
 import { REMOTE_ACCESS_KEY, useRemoteAccess } from "@/modules/settings/hooks/useRemoteAccess";
@@ -79,6 +79,11 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
     },
     onSuccess: (data) => queryClient.setQueryData(REMOTE_ACCESS_KEY, data),
   });
+  const remoteAccessSave = useMutation({
+    mutationFn: (access: RemoteAccessApp["access"]) =>
+      apiJson<RemoteAccessStatus>("/api/v1/settings/remote-access", { method: "PATCH", body: { appId: app.appId, access } }),
+    onSuccess: (data) => queryClient.setQueryData(REMOTE_ACCESS_KEY, data),
+  });
 
   const tailnetHost = tailscale.data?.dnsName?.replace(/\.$/, "") ?? null;
   const tailscaleOn = Boolean(tailscale.data?.connected && tailnetHost);
@@ -100,7 +105,9 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
             : !remote.connected
               ? "Remote access isn’t connected"
               : remoteApp.enabled
-                ? "Behind your Homeio sign-in"
+                ? remoteApp.access === "anyone"
+                  ? "Anyone with the address"
+                  : "Behind your Homeio sign-in"
                 : "Off",
       noteTone: !remote?.enabled || !remoteApp || !remote.connected || isRemoteAccessPaused(remote) ? "warn" : remoteApp.enabled ? "ok" : "muted",
     },
@@ -148,8 +155,11 @@ export function useAppAccess(app: { appId: string; port: number | null; localUrl
     domain: tunnel.domain,
     tunnelReady,
     saving: save.isPending,
-    remoteSaving: remoteSave.isPending,
-    saveError: [save.error, remoteSave.error].find((error) => error instanceof Error)?.message ?? null,
+    remoteSaving: remoteSave.isPending || remoteAccessSave.isPending,
+    /** Who can open it through homeio.me; null while it is not open there. */
+    remoteRule: remote?.enabled && remoteApp?.enabled ? remoteApp.access : null,
+    setRemoteRule: (access: RemoteAccessApp["access"]) => remoteAccessSave.mutate(access),
+    saveError: [save.error, remoteSave.error, remoteAccessSave.error].find((error) => error instanceof Error)?.message ?? null,
     setRemote: (on: boolean) => remoteSave.mutate(on),
     setPublic: (exposed: boolean, subdomain?: string) =>
       save.mutate({ appId: app.appId, exposed, subdomain: subdomain ?? exposure?.subdomain }),

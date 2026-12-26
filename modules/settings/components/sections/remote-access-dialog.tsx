@@ -194,7 +194,7 @@ export function RemoteAccessDialog({
               {(
                 [
                   ["router", "Your router stays closed", "homeio calls out to the relay; nothing comes in uninvited"],
-                  ["category-security", "Always behind your sign-in", "homeio and every app you open from outside ask for your password"],
+                  ["category-security", "Behind your sign-in", "homeio asks for your password, and so does every app unless you decide otherwise"],
                 ] as const
               ).map(([icon, title, hint]) => (
                 <li key={title} className={ITEM}>
@@ -321,7 +321,7 @@ export function RemoteAccessDialog({
                 : ([
                   ["router", "Your router stays closed", "homeio calls out to the relay; nothing comes in uninvited"],
                   ["secret-key", "Only this server can read the pages", "The certificate stays here. The relay sees the address, not what you open"],
-                  ["category-security", "Always behind your sign-in", "homeio and every app you open from outside ask for your password"],
+                  ["category-security", "Behind your sign-in", "homeio asks for your password, and so does every app unless you decide otherwise"],
                 ] as const)
               ).map(([icon, title, hint]) => (
                 <li key={title} className={ITEM}>
@@ -449,7 +449,7 @@ export function RemoteAccessDialog({
                     </li>
                   ))}
                 </ul>
-                <span className="text-[13px] font-semibold text-fg-2">Each app asks for your Homeio sign-in first, then opens as usual.</span>
+                <span className="text-[13px] font-semibold text-fg-2">Each app asks for your Homeio sign-in first. To use its phone app, change that in the app’s Network page.</span>
               </div>
             ) : null}
             <div className="flex items-center gap-2.5">

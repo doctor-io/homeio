@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import yaml from "js-yaml";
 
+vi.mock("@/lib/server/modules/remote-access/service", () => ({ forgetRemoteAppAccess: async () => undefined }));
 vi.mock("@/lib/server/modules/store/catalog", () => ({
   findStoreCatalogTemplateByAppId: vi.fn(),
 }));

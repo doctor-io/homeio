@@ -80,8 +80,8 @@ async function loadGates() {
       }
       // VPN: <app>.home.arpa, reached only through the tunnel, which already checked the device.
       addHostGates(gates, stacks, await vpnGateHosts(), { access: "anyone", localOnly: true });
-      // Remote access (beta): every app opened from outside asks for the sign-in.
-      addHostGates(gates, stacks, await remoteGateHosts(), { access: "signed-in" });
+      // Remote access (beta): behind the sign-in, unless the owner opened that app to anyone.
+      for (const access of ["signed-in", "anyone"] as const) addHostGates(gates, stacks, await remoteGateHosts(access), { access });
     } catch {
       // No database yet (first run): nothing is gated.
     }
@@ -342,17 +342,20 @@ export function rawRequestHead(req: IncomingMessage) {
  * see the claim and stay away from it.
  */
 export function handleAppGateUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, target: string) {
-  void loadGates();
-  const gate = gateFor(req, cache.gates);
-  if (!gate) return;
+  const loaded = loadGates();
+  const claimed = gateFor(req, cache.gates);
+  if (!claimed) return;
   gatedRequests.add(req);
 
   const refuse = (status: string) => {
     socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   };
-  if (overLimit(gate, clientIp(req))) return refuse("429 Too Many Requests");
+  if (overLimit(claimed, clientIp(req))) return refuse("429 Too Many Requests");
 
   void (async () => {
+    // The rule as it is now: it may have just changed.
+    const gate = gateFor(req, await loaded);
+    if (!gate) return refuse("404 Not Found");
     if (gate.access === "signed-in" && !(await isSignedIn(req))) return refuse("401 Unauthorized");
     const upstream = connect(gate.port, target, () => {
       upstream.write(rawRequestHead(req));

@@ -157,27 +157,39 @@ function PublicAddress({
 }
 
 /** "Who can open it from the internet" on the board. Signing in goes through Homeio. */
-function WhoCanOpen({ access, appName }: { access: ReturnType<typeof useAppAccess>; appName: string }) {
-  const exposure = access.exposure;
-  if (!exposure) return null;
+function WhoCanOpen({
+  title,
+  appName,
+  value,
+  disabled,
+  onChange,
+  anyoneNote = "",
+}: {
+  title: string;
+  appName: string;
+  value: "anyone" | "signed-in";
+  disabled: boolean;
+  onChange: (next: "anyone" | "signed-in") => void;
+  anyoneNote?: string;
+}) {
   const options = [
     { id: "signed-in" as const, k: "People signed in to Homeio", hint: `Homeio asks for a sign-in before ${appName} opens` },
-    { id: "anyone" as const, k: "Anyone with the address", hint: `${appName} still asks for its own password, if it has one` },
+    { id: "anyone" as const, k: "Anyone with the address", hint: `${anyoneNote}${appName} still asks for its own password, if it has one` },
   ];
   return (
-    <section aria-label="Who can open it from the internet" className={cn(CARD, "flex flex-col gap-2.5 px-[18px] py-4")}>
-      <h2 className="text-base font-extrabold">Who can open it from the internet</h2>
-      <div role="radiogroup" aria-label="Who can open it from the internet" className="flex flex-col gap-2">
+    <section aria-label={title} className={cn(CARD, "flex flex-col gap-2.5 px-[18px] py-4")}>
+      <h2 className="text-base font-extrabold">{title}</h2>
+      <div role="radiogroup" aria-label={title} className="flex flex-col gap-2">
         {options.map((option) => {
-          const checked = exposure.access === option.id;
+          const checked = value === option.id;
           return (
             <button
               key={option.id}
               type="button"
               role="radio"
               aria-checked={checked}
-              disabled={access.saving}
-              onClick={() => !checked && access.setProtection({ access: option.id })}
+              disabled={disabled}
+              onClick={() => !checked && onChange(option.id)}
               className={cn(
                 "flex items-center gap-3 rounded-[16px] border-2 px-3.5 py-3 text-left transition-colors disabled:opacity-60",
                 checked ? "border-accent-fill bg-accent-soft" : "border-transparent bg-bg hover:bg-hover",
@@ -224,10 +236,28 @@ export function AppNetworkTab({ data }: { data: AppWindowData }) {
           {access.saveError}
         </p>
       ) : null}
+      {access.remoteRule ? (
+        <WhoCanOpen
+          title="Who can open it through homeio.me"
+          appName={data.name}
+          value={access.remoteRule}
+          disabled={access.remoteSaving}
+          onChange={access.setRemoteRule}
+          anyoneNote="Needed by phone apps. "
+        />
+      ) : null}
       {access.tunnelReady ? (
         <div className="grid grid-cols-1 items-start gap-3 @3xl/app:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
           <PublicAddress key={access.exposure?.subdomain ?? "none"} access={access} />
-          <WhoCanOpen access={access} appName={data.name} />
+          {access.exposure ? (
+            <WhoCanOpen
+              title="Who can open it from the internet"
+              appName={data.name}
+              value={access.exposure.access}
+              disabled={access.saving}
+              onChange={(next) => access.setProtection({ access: next })}
+            />
+          ) : null}
         </div>
       ) : null}
     </div>

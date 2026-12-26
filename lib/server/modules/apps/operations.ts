@@ -6,6 +6,7 @@ import path from "node:path";
 import { dockerCall, dockerFailed } from "@/lib/server/modules/docker/engine";
 import { readDockerContainerLogs } from "@/lib/server/modules/docker/logs";
 import { portConflictMessage } from "@/lib/server/modules/docker/port-conflict";
+import { forgetRemoteAppAccess } from "@/lib/server/modules/remote-access/service";
 import {
   cleanupComposeDataOnUninstall,
   getComposeRuntimeInfo,
@@ -1078,6 +1079,8 @@ async function runUninstallOperation(operationId: string, params: OperationParam
         `Containers Homeio did not deploy have to be removed with Docker directly.`,
     );
   }
+
+  await forgetRemoteAppAccess(params.appId);
 
   if (stack.status === "not_installed") {
     await emitStep(operationId, params, 90, "noop", "Application already uninstalled");

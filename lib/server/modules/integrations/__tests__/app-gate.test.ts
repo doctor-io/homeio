@@ -26,10 +26,12 @@ vi.mock("@/lib/server/modules/auth/service", () => ({
   logoutSession: async () => undefined,
 }));
 
-vi.mock("@/lib/server/modules/remote-access/service", () => ({ remoteGateHosts: async () => new Map() }));
+vi.mock("@/lib/server/modules/remote-access/service", () => ({
+  remoteGateHosts: async (access: string) => new Map([access === "anyone" ? ["ha.me.homeio.me", "open"] : ["vault.me.homeio.me", "vault"]]),
+}));
 vi.mock("@/lib/server/modules/vpn/service", () => ({ vpnGateHosts: async () => new Map([["open.home.arpa", "open"]]) }));
 
-import { clearAppGateCache, handleAppGateRequest, rawRequestHead } from "@/lib/server/modules/integrations/app-gate";
+import { clearAppGateCache, handleAppGateRequest, handleAppGateUpgrade, rawRequestHead } from "@/lib/server/modules/integrations/app-gate";
 
 let upstream: Server;
 let homeio: Server;
@@ -56,11 +58,13 @@ beforeAll(async () => {
     seen.push(req.headers);
     res.end(`app saw ${req.url}`);
   });
+  upstream.on("upgrade", (_req, socket) => socket.end("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"));
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   homeio = createServer(async (req, res) => {
     if (await handleAppGateRequest(req, res, "127.0.0.1")) return;
     res.end("homeio");
   });
+  homeio.on("upgrade", (req, socket, head) => handleAppGateUpgrade(req, socket, head, "127.0.0.1"));
   await new Promise<void>((resolve) => homeio.listen(0, "127.0.0.1", resolve));
   homeioPort = (homeio.address() as AddressInfo).port;
 });
@@ -84,6 +88,27 @@ beforeEach(() => {
 });
 
 describe("app gate", () => {
+  it("lets a phone app reach a remote app opened to anyone, and only that one", async () => {
+    const open = await call("/api/", { host: "ha.me.homeio.me" });
+    expect([open.status, open.body]).toEqual([200, "app saw /api/"]);
+    expect((await call("/api/", { host: "vault.me.homeio.me" })).status).toBe(401);
+  });
+
+  it("passes WebSockets on under the same rule", async () => {
+    const upgrade = (host: string, cookie = "") =>
+      new Promise<number>((resolve, reject) => {
+        const req = request({ port: homeioPort, path: "/api/websocket", headers: { host, cookie, connection: "Upgrade", upgrade: "websocket" } });
+        req.on("upgrade", (res, socket) => (socket.destroy(), resolve(res.statusCode ?? 0)));
+        req.on("response", (res) => (res.resume(), resolve(res.statusCode ?? 0)));
+        req.on("error", reject);
+        req.end();
+      });
+    await call("/", { host: "ha.me.homeio.me" }); // the page that opens the socket loads the gates
+    expect(await upgrade("ha.me.homeio.me")).toBe(101);
+    expect(await upgrade("vault.me.homeio.me")).toBe(401);
+    expect(await upgrade("vault.me.homeio.me", "homeio_gate=good")).toBe(101);
+  });
+
   it("leaves Homeio's own host and ungated apps alone", async () => {
     expect((await call("/", { host: "homeio.example.com" })).body).toBe("homeio");
     expect((await call("/", { host: "open.example.com" })).body).toBe("homeio");
