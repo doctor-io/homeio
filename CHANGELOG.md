@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- **Remote access:** each app's Network page has a new choice, "Who can open it through homeio.me". The Homeio sign-in stays the default. "Anyone with the address" lets phone apps such as Home Assistant's connect: the app's own password then protects it, so choose a strong one.
+- **Remote access:** each app's Network page has a new choice, "Who can open it through homeio.me". The Homeio sign-in stays the default. "Anyone with the address" is for phone apps that cannot show that sign-in: the app's own password then protects it, so choose a strong one. Home Assistant's Android app works with either.
 - Remote access shows the €0.99 monthly lifetime founder price while places remain.
 
 ## [2.1.3] - 2026-12-23

@@ -244,7 +244,7 @@ export function AppNetworkTab({ data }: { data: AppWindowData }) {
           value={access.remoteRule}
           disabled={access.remoteSaving}
           onChange={access.setRemoteRule}
-          anyoneNote="Needed by phone apps. "
+          anyoneNote="For phone apps that can’t show the Homeio sign-in. "
         />
       ) : null}
       {access.tunnelReady ? (

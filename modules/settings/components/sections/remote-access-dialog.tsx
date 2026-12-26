@@ -450,7 +450,7 @@ export function RemoteAccessDialog({
                     </li>
                   ))}
                 </ul>
-                <span className="text-[13px] font-semibold text-fg-2">Each app asks for your Homeio sign-in first. To use its phone app, change that in the app’s Network page.</span>
+                <span className="text-[13px] font-semibold text-fg-2">Each app asks for your Homeio sign-in first. If its phone app can’t connect, change that in the app’s Network page.</span>
               </div>
             ) : null}
             <div className="flex items-center gap-2.5">
