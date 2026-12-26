@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - iPhone HEIC photos, AVIF and SVG pictures and OGG files are shown.
 - A cut upload no longer stops Homeio or leaves half a file, and Replace can no longer lose both folders.
 - **Trash:** what you delete from another drive now stays on that drive, so deleting is immediate and needs no room on the system disk. The Trash still shows everything together. Deleting from a network share still copies to the system disk, and is refused when it would fill it. Thanks to CounterFlow for reporting this.
+- A folder that has a drive mounted in it can no longer go to the Trash: the drive went with it.
 - A USB drive in the sidebar opens the folder it is mounted on, and renaming that folder says why it is refused.
 - An edited photo no longer shows its old version, and search finds new photos without a restart.
 
