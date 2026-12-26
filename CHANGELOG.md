@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Servers previously running CasaOS can share folders again. An existing CasaOS share with the same name still takes precedence. Thanks to Gunduman for reporting this.
 - Apps using `latest` or `stable` no longer get offered an older pinned store version. Updates also preserve these tags on companion containers ([#124](https://github.com/doctor-io/homeio/issues/124)).
+- **Files:** "Unzip here" no longer replaces files that have the same name as one in the ZIP. The content now goes into its own folder, named after the ZIP, and a ZIP that fails halfway leaves nothing behind.
 
 ### Changed
 
