@@ -447,6 +447,20 @@ ensure_security_dependencies() {
 	systemctl restart fail2ban >/dev/null 2>&1 || true
 }
 
+# The network runs on NetworkManager, so systemd-networkd usually has nothing to
+# bring up. Its wait-online unit then sat out its two minutes at every start,
+# with Docker and Homeio behind it. It still waits when networkd has a network.
+skip_unused_network_wait() {
+	local drop_in="/etc/systemd/system/systemd-networkd-wait-online.service.d/10-homeio.conf"
+	mkdir -p "$(dirname "${drop_in}")"
+	cat >"${drop_in}" <<'EOF'
+[Unit]
+ConditionPathExistsGlob=|/etc/systemd/network/*.network
+ConditionPathExistsGlob=|/run/systemd/network/*.network
+EOF
+	systemctl daemon-reload
+}
+
 deploy_os_configs() {
 	print_status "Deploying OS configuration overlays..."
 
@@ -467,6 +481,7 @@ deploy_os_configs() {
 		# Apply netplan configuration
 		netplan apply >/dev/null 2>&1 || true
 		sleep 2
+		skip_unused_network_wait
 	fi
 
 	# Deploy NetworkManager config

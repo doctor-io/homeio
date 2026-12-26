@@ -271,6 +271,20 @@ ensure_security_dependencies() {
 	systemctl restart fail2ban >/dev/null 2>&1 || true
 }
 
+# The network runs on NetworkManager, so systemd-networkd usually has nothing to
+# bring up. Its wait-online unit then sat out its two minutes at every start,
+# with Docker and Homeio behind it. It still waits when networkd has a network.
+skip_unused_network_wait() {
+	local drop_in="/etc/systemd/system/systemd-networkd-wait-online.service.d/10-homeio.conf"
+	mkdir -p "$(dirname "${drop_in}")"
+	cat >"${drop_in}" <<'EOF'
+[Unit]
+ConditionPathExistsGlob=|/etc/systemd/network/*.network
+ConditionPathExistsGlob=|/run/systemd/network/*.network
+EOF
+	systemctl daemon-reload
+}
+
 capture_current_state() {
 	PREVIOUS_LOCK_HASH="$(hash_file "${INSTALL_DIR}/package-lock.json" || true)"
 	if [[ -d "${INSTALL_DIR}/.git" ]]; then
@@ -1009,6 +1023,7 @@ system_only() {
 	ensure_acl_tool
 	ensure_heic_tool
 	ensure_machines_tools
+	skip_unused_network_wait
 	restart_dbus_helper_service
 	restart_upload_server_service
 	mark_system_version
@@ -1079,6 +1094,7 @@ main() {
 	ensure_acl_tool
 	ensure_heic_tool
 	ensure_machines_tools
+	skip_unused_network_wait
 	install_go
 	install_dependencies_if_needed
 	run_database_migrations

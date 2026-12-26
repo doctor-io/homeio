@@ -33,6 +33,7 @@ const SHARED_FUNCTIONS = [
   "ensure_heic_tool",
   "ensure_security_dependencies",
   "install_update_resume_unit",
+  "skip_unused_network_wait",
 ] as const;
 
 /** The body of a top-level `name() { … }`, from the declaration to its closing brace. */
@@ -137,6 +138,39 @@ describe("install.sh and update.sh shared helpers", () => {
 
     // Byte for byte. "Nearly the same" is how they got here.
     expect(fromUpdate).toBe(fromInstall);
+  });
+});
+
+describe("the start of the server", () => {
+  it("only waits for systemd-networkd when it has an interface to bring up", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "homeio-boot-"));
+    try {
+      const body = extractFunction(await readFile(path.join(SCRIPTS, "update.sh"), "utf8"), "skip_unused_network_wait");
+      expect(body).not.toBeNull();
+      await promisify(execFile)("bash", [
+        "-c",
+        `set -euo pipefail; systemctl() { :; }\n${body!.replaceAll("/etc/systemd/system/", `${root}/`)}\nskip_unused_network_wait`,
+      ]);
+      const dropIn = await readFile(path.join(root, "systemd-networkd-wait-online.service.d/10-homeio.conf"), "utf8");
+      // "|" makes them alternatives: one of the two is enough to wait.
+      expect(dropIn.trim().split("\n")).toEqual([
+        "[Unit]",
+        "ConditionPathExistsGlob=|/etc/systemd/network/*.network",
+        "ConditionPathExistsGlob=|/run/systemd/network/*.network",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // An update started from Homeio runs the old update.sh, then the new one with --system-only.
+  it.each([
+    ["install.sh", "deploy_os_configs"],
+    ["update.sh", "system_only"],
+    ["update.sh", "main"],
+  ])("%s puts it in place in %s", async (name, caller) => {
+    const body = extractFunction(await readFile(path.join(SCRIPTS, name), "utf8"), caller);
+    expect(body).toMatch(/^\t+skip_unused_network_wait$/m);
   });
 });
 
