@@ -131,6 +131,21 @@ describe("GET /api/v1/files/asset", () => {
     expect(policy).not.toContain("allow-scripts");
   });
 
+  it("has no general policy put over the ones these routes write", async () => {
+    // Next keeps the value from next.config.mjs over the route's own.
+    const { default: config } = await import("../../../../../../../next.config.mjs");
+    const rules = await config.headers!();
+    const policies = (path: string) =>
+      rules
+        .filter((rule) => new RegExp(`^${rule.source.replace(":path*", ".*")}$`).test(path))
+        .flatMap((rule) => rule.headers.filter((header) => header.key === "Content-Security-Policy"));
+
+    expect(policies("/api/v1/files/asset")).toEqual([]);
+    expect(policies("/api/v1/store/assets/some-store/Apps/app/icon.svg")).toEqual([]);
+    expect(policies("/api/public/share/token")).toEqual([]);
+    for (const path of ["/", "/files", "/api/v1/files", "/api/v1/store/apps"]) expect(policies(path)).toHaveLength(1);
+  });
+
   describe("with thumb", () => {
     async function getThumb(bytes: Buffer) {
       await writeFile(assetFile, bytes);
