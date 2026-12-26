@@ -208,7 +208,7 @@ export function NotificationCenter({ className, feed, onOpenSettings, onLock, on
       aria-label="Notifications and quick settings"
       data-state={state}
       className={cn(
-        "homeio-anim-pop glass-panel flex w-[420px] flex-col gap-[18px] overflow-hidden rounded-[30px] p-[22px] text-fg",
+        "homeio-anim-pop glass-panel flex w-[420px] max-w-[calc(100vw-24px)] flex-col gap-[18px] overflow-hidden rounded-[30px] p-[22px] text-fg",
         className,
       )}
     >
