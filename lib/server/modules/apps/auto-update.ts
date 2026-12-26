@@ -54,10 +54,10 @@ async function waitForOperation(operationId: string) {
   return "error" as const;
 }
 
-/** Updates every app that has an update, one after the other. */
+/** Updates every app that has an update, one after the other; a new major version waits for the person. */
 export async function runAppAutoUpdate() {
   const results = await checkAllAppsForUpdates();
-  const due = results.filter((result) => result.updateAvailable).map((result) => result.appId);
+  const due = results.filter((result) => result.updateAvailable && !result.majorUpdate).map((result) => result.appId);
   if (due.length === 0) return { updated: [] as string[], failed: [] as string[] };
 
   const updated: string[] = [];

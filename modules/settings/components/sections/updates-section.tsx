@@ -159,7 +159,7 @@ export function UpdatesSection({ backend, preferences }: { backend: SettingsBack
           {appError ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{appError}</p> : null}
         </Card>
         <Card title="How updates happen" wide>
-          <Row icon="containers" label="Install app updates by themselves" hint="At night, after the backup, one app at a time">
+          <Row icon="containers" label="Install app updates by themselves" hint="At night, after the backup, one app at a time. A new major version waits for you.">
             <RowSwitch
               label="Install app updates by themselves"
               checked={autoUpdate.data ?? false}

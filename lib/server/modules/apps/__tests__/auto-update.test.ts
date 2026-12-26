@@ -42,6 +42,12 @@ describe("app auto-update", () => {
     expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "Some app updates failed", kind: "error" }));
   });
 
+  it("leaves a new major version to the person", async () => {
+    vi.mocked(checkAllAppsForUpdates).mockResolvedValue([{ appId: "traefik", updateAvailable: true, majorUpdate: true }] as never);
+    await runAppAutoUpdate();
+    expect(startAppLifecycleAction).not.toHaveBeenCalled();
+  });
+
   it("stays quiet when nothing needs updating", async () => {
     vi.mocked(checkAllAppsForUpdates).mockResolvedValue([{ appId: "immich", updateAvailable: false }] as never);
     await runAppAutoUpdate();

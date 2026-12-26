@@ -195,7 +195,7 @@ describe("store service", () => {
         id: "adguard-home",
         status: "installed",
         webUiPort: 3001,
-        updateAvailable: false,
+        updateAvailable: true,
         installedImage: "adguard/adguardhome:v0.107.0",
         description: `${"A".repeat(219)}…`,
       }),

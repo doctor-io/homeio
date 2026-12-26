@@ -21,7 +21,7 @@ import {
   extractPrimaryServiceWithName,
   parseComposeFile,
 } from "@/lib/server/modules/docker/compose-parser";
-import { isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
+import { isMajorTagUpdate, isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import {
   collectDockerConflictSources,
   detectComposeConflicts,
@@ -441,7 +441,7 @@ export async function checkAllAppsForUpdates() {
         [...catalogSnapshot.apps, ...customTemplates].map((t) => [t.appId, t]),
       );
 
-      const results: Array<{ appId: string; updateAvailable: boolean }> = [];
+      const results: Array<{ appId: string; updateAvailable: boolean; majorUpdate: boolean }> = [];
 
       for (const app of installed) {
         if (app.status === "not_installed") {
@@ -459,7 +459,7 @@ export async function checkAllAppsForUpdates() {
             isUpToDate: !updateAvailable,
           });
 
-          results.push({ appId: app.appId, updateAvailable });
+          results.push({ appId: app.appId, updateAvailable, majorUpdate: isMajorTagUpdate(installedImage, template?.image) });
         } catch (error) {
           logServerAction({
             level: "warn",
