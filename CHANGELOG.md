@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.2.0-beta.5]
+
+### Security
+
+- A picture or a store icon opened on its own address can no longer run a script: the stricter rules meant for it were not sent.
+- Updated `axios`, used to get certificates for your own domains.
+
+### Fixed
+
+- **Start-up:** after a script install, each restart of the server could wait two minutes for the network before Docker, Homeio and the apps. Updating Homeio fixes it on servers already installed.
+- **Stopped apps:** the store offers "Start" instead of "Open", and a click on the app's tile shows its window instead of a dead page. Thanks to K0-RR ([#138](https://github.com/doctor-io/homeio/issues/138)).
+- **Apps widget:** app names no longer touch each other, and names of several words use two lines. Thanks to K0-RR ([#137](https://github.com/doctor-io/homeio/issues/137)).
+- **Installing an app:** two services that share a folder now get the same one. The button no longer goes back to "Install" for a moment once the app is installed.
+- **On a phone:** notifications and quick settings stay in reach, and their panel fits the screen.
+- **Small screens:** the welcome tour stays on screen.
+- **Sizes:** Files counts sizes like Settings and like the box of your disk, so the same disk no longer shows two different free spaces. A file can look slightly bigger than before; nothing changed on the disk.
+- Homeio waits for an install or an update to finish before its own system step.
+
 ## [2.2.0-beta.4]
 
 This beta has everything in 2.1.4 and 2.1.5, listed below.
