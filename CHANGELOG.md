@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [2.1.4]
+## [2.1.4] - 2026-12-26
 
 ### Security
 
@@ -47,7 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Sharing works on Ubuntu, where it was off by default, and on servers that came from CasaOS. An existing CasaOS share with the same name still takes precedence. Thanks to Gunduman for reporting this.
 - iPhone HEIC photos, AVIF and SVG pictures and OGG files are shown.
 - A cut upload no longer stops Homeio or leaves half a file, and Replace can no longer lose both folders.
-- The Trash refuses what would fill the system disk.
+- **Trash:** what you delete from another drive now stays on that drive, so deleting is immediate and needs no room on the system disk. The Trash still shows everything together. Deleting from a network share still copies to the system disk, and is refused when it would fill it. Thanks to CounterFlow for reporting this.
 - A USB drive in the sidebar opens the folder it is mounted on, and renaming that folder says why it is refused.
 - An edited photo no longer shows its old version, and search finds new photos without a restart.
 
@@ -64,7 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - A long scheduled task is no longer started again every minute, schedules such as `*/15` and `1-5` run when they say, and scripts run in the Docker image.
 - An app with a stopped container no longer shows "NaN MB".
-- In setup, Enter goes to the next step and long steps scroll on a phone.
+- In setup, long steps scroll on a phone.
 
 ### Changed
 
