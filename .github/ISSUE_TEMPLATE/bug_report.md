@@ -25,6 +25,8 @@ What you expected to happen.
 - Homeio version: (check Settings → About or the install log)
 - Deployment: (Docker / install script / dev mode)
 
+You can also attach the diagnostic report from Settings → About. Review it before sharing; it contains environment and tool availability information, not logs or settings.
+
 ## Logs or screenshots
 
 Paste any relevant logs or screenshots here. With the install script, get the server logs with `sudo journalctl -u home-server --since "1 hour ago"`. With Docker, use `docker logs homeio`.

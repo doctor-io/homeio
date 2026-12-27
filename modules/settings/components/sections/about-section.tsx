@@ -95,6 +95,9 @@ export function AboutSection({ backend }: { backend: SettingsBackend }) {
           <Row icon="heart" label="Buy me a coffee" hint="A one-off thank you">
             <RowButton href={COFFEE_URL}>Open</RowButton>
           </Row>
+          <Row icon="bug" label="Diagnostic report" hint="Download version, platform and tool availability only. Review before sharing.">
+            <RowButton href="/api/v1/system/diagnostics">Download</RowButton>
+          </Row>
           <Row icon="bug" label="Report a problem" hint="Opens an issue on GitHub">
             <RowButton href={`${REPO_URL}/issues/new`}>Report</RowButton>
           </Row>
