@@ -115,12 +115,45 @@ latest_release_tag() {
 	fi
 }
 
+# The newest version on the Beta channel, stable versions included, or nothing.
+latest_beta_tag() {
+	local repo_path="${REPO_URL#https://github.com/}"
+	repo_path="${repo_path%.git}"
+	local json
+	json="$(curl -fsSL --max-time 20 -H "Accept: application/vnd.github+json" \
+		"https://api.github.com/repos/${repo_path}/releases?per_page=100" 2>/dev/null)" || return 0
+	# sort -V puts 2.2.0~beta.4 before 2.2.0, but 2.2.0-beta.4 after it.
+	printf '%s\n' "${json}" \
+		| sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\(v\{0,1\}[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-[0-9A-Za-z.-]*\)\{0,1\}\)".*/\1/p' \
+		| sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/'
+}
+
+# The channel chosen in Settings. A beta build follows Beta whatever is saved, as in the app.
+follows_beta() {
+	grep -qE '^  "version": "[^"]*-' "${INSTALL_DIR}/package.json" 2>/dev/null && return 0
+	[[ -f "${ENV_FILE}" ]] || return 1
+	local channel
+	channel="$(set -a && source "${ENV_FILE}" && psql "${DATABASE_URL}" -Atqc "SELECT update_channel FROM settings WHERE id = 'singleton'" 2>/dev/null)" || return 1
+	[[ "${channel}" == "beta" ]]
+}
+
 # Without HOMEIO_REPO_BRANCH, install the latest published release rather than
 # whatever main holds between a merge and its release. git fetches a tag the
 # same way as a branch.
 resolve_repo_ref() {
 	[[ -n "${HOMEIO_REPO_BRANCH:-}" ]] && return 0
 	local tag
+	if follows_beta; then
+		tag="$(latest_beta_tag)"
+		if [[ -z "${tag}" ]]; then
+			# main is older than a beta: its code does not know this database.
+			print_error "Could not read the latest beta from GitHub. Nothing was changed; try again later."
+			exit 1
+		fi
+		REPO_BRANCH="${tag}"
+		print_status "Latest version on the Beta channel: ${tag}"
+		return 0
+	fi
 	tag="$(latest_release_tag)"
 	if [[ -n "${tag}" ]]; then
 		REPO_BRANCH="${tag}"
@@ -547,7 +580,8 @@ build_app() {
 	print_status "Building Next.js application..."
 	local build_log
 	build_log="$(mktemp)"
-	if ! (cd "${INSTALL_DIR}" && npm run build >"${build_log}" 2>&1); then
+	# The tag lets it take the build published with the release (scripts/prebuilt.mjs).
+	if ! (cd "${INSTALL_DIR}" && HOMEIO_REPO_BRANCH="${REPO_BRANCH}" npm run build >"${build_log}" 2>&1); then
 		print_error "Build failed."
 		print_error "Last output:"
 		tail -20 "${build_log}" >&2
@@ -846,6 +880,7 @@ Environment=HOME=/root
 Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
 TimeoutStartSec=infinity
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
@@ -1015,6 +1050,12 @@ prepare_resume() {
 	REPO_BRANCH="${ref}"
 }
 
+# On a server short of memory, systemd-oomd kills the busiest unit whole. In the
+# middle of npm ci that leaves Homeio without its packages and nothing to undo it.
+keep_from_memory_killer() {
+	systemctl set-property --runtime "$(sed -n 's#^0::.*/##p' /proc/self/cgroup)" ManagedOOMPreference=omit >/dev/null 2>&1 || true
+}
+
 main() {
 	if [[ "${1:-}" == "--system-only" ]]; then
 		system_only
@@ -1028,6 +1069,7 @@ main() {
 		print_error "Another Homeio update is already running. Wait for it to finish."
 		exit 1
 	fi
+	keep_from_memory_killer
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
 	resolve_repo_ref

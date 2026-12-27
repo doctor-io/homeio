@@ -291,6 +291,8 @@ describe("update-service", () => {
         "--property=KillMode=control-group",
         "--property=TimeoutStopSec=30s",
         "--property=SendSIGKILL=yes",
+        "--property=OOMPolicy=continue",
+        "--property=OnFailure=homeio-update-resume.service",
         "HOMEIO_REPO_BRANCH=v9.9.9",
         "HOMEIO_REPO_URL=https://github.com/doctor-io/homeio.git",
         "bash",
