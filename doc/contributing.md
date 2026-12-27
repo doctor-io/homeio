@@ -15,7 +15,7 @@ Not sure about something? Ask in the issue, we're happy to help.
 
 ## Working With An AI Coding Agent
 
-Contributions made with an AI agent (Codex, Claude Code, Cursor, Copilot and others) are welcome, and reviewed like any other. Agents don't always open this page by themselves, so ask yours to read it before it starts.
+Contributions made with an AI agent (Codex, Claude Code, Cursor, Copilot and others) are welcome, and reviewed like any other. Many agents read [AGENTS.md](../AGENTS.md) by themselves, which has the short version. If yours doesn't, ask it to read this page before it starts.
 
 If you are the agent, follow these rules:
 
