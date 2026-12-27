@@ -87,3 +87,21 @@ To add a system setting:
 5. Add its state to the matching hook in `modules/settings/hooks/backend/`.
 6. Add UI in the relevant section under `modules/settings/components/sections/`.
 7. Add tests for service, route, and save-policy helpers.
+
+### Individual app cold backups
+
+Settings → Backup and restore → Individual app backups supports native Linux
+installations with an explicitly stopped, managed app whose declared and
+actual containers use only isolated local bind mounts within its own AppData
+folder. The archive contains its docker-compose.yml, .env and managed AppData
+folder. This does not stop or start containers and refuses unsupported or
+shared running-container mounts, missing containers, and nested mounts. Keep
+other processes from writing the app's files during the backup. Symlinks
+are not followed. External databases, user files, image layers and host
+configuration are not covered; no guarantee of database restoreability.
+
+Archives are separately stored under Backups/homeio/app-backups/<appId>/,
+with private permissions. Gzip integrity is checked before publication. These
+are manual backups; full backup scheduling, retention, off-site copy and
+restore remain unchanged. Manage old app archives yourself. Downloaded
+archives can contain secrets. Automated individual restore is not provided.

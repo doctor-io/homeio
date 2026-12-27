@@ -518,7 +518,7 @@ async function isLockHeld(lockFile: string) {
  * One backup at a time, across processes: the nightly one runs in its own. Two
  * at once start each other's apps again while their data is being copied.
  */
-async function withBackupLock<T>(work: () => Promise<T>): Promise<T> {
+export async function withBackupLock<T>(work: () => Promise<T>): Promise<T> {
   const backupRoot = resolveManagedBackupRoot();
   const lockFile = path.join(backupRoot, ".lock");
   if (lockState.__homeioBackupRunning) throw new BackupRunningError();

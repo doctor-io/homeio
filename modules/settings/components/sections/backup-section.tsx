@@ -45,6 +45,7 @@ import {
   type DayOfWeek,
   type SettingsBackend,
 } from "@/modules/settings/components/settings-model";
+import { AppBackupCard } from "@/modules/settings/components/sections/app-backup-card";
 import { useState } from "react";
 
 const NIGHTS = 14;
@@ -232,6 +233,7 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
             </div>
           </div>
         </Card>
+        <AppBackupCard />
         <Card title="Where backups go" wide>
           <Gallery cols={2}>
             <GalleryItem

@@ -7,6 +7,7 @@ export const queryKeys = {
   systemUpdates: ["system", "updates"] as const,
   systemUpdateChannel: ["system", "update-channel"] as const,
   systemSecurity: ["system", "security"] as const,
+  appBackups: (appId: string) => ["apps", appId, "backups"] as const,
   systemBackups: ["system", "backups"] as const,
   networkStatus: ["network", "status"] as const,
   networkOverview: ["network", "overview"] as const,
