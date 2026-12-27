@@ -17,6 +17,7 @@ export const queryKeys = {
   storeCatalog: ["store", "catalog"] as const,
   storeSources: ["store", "sources"] as const,
   storeApp: (appId: string) => ["store", "app", appId] as const,
+  appDependencies: (appId: string) => ["apps", appId, "dependencies"] as const,
   appCompose: (appId: string, source: "catalog" | "installed" = "catalog") =>
     ["store", "app-compose", appId, source] as const,
   storeOperation: (operationId: string) =>

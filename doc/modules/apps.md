@@ -84,3 +84,12 @@ To add a new operation:
 6. Add a client action in `modules/apps/hooks/useStoreActions.ts`.
 7. Add UI in `modules/apps/components/`.
 8. Add tests beside the route and in `lib/server/modules/apps/__tests__/`.
+
+### Service dependency overview
+
+Installed app settings shows the declared services, `depends_on` entries,
+network names and mount counts from the installed Compose file. Docker status
+is read once per refresh, restricted to containers with matching project and
+Compose-file labels. The panel is read-only; it does not infer external service
+dependencies or modify running containers. Environment values and host mount
+paths are not returned.
