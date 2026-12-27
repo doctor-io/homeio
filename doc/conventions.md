@@ -1,6 +1,6 @@
 # Conventions
 
-This file is the working rulebook for AI agents. Prefer current code patterns over invention, but do not copy known landmines.
+The coding rules of this repository. Follow the patterns already in the code, except the ones listed under [Anti-Patterns To Avoid](#anti-patterns-to-avoid).
 
 ## File Naming
 
@@ -217,7 +217,7 @@ const root = process.env.FILES_ROOT ?? "/DATA";
 
 ## Barrel Files
 
-The repo uses few barrel files. `modules/settings/components/panel/sections/index.ts` is a local section export. Do not add wide `index.ts` barrels unless a folder already uses that pattern; direct imports are easier for agents to trace.
+The repo uses few barrel files. Do not add wide `index.ts` barrels unless a folder already uses that pattern; direct imports are easier to trace.
 
 ## Anti-Patterns To Avoid
 

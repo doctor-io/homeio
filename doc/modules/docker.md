@@ -49,7 +49,7 @@ Docker itself is not persisted directly. Docker-backed app state is in:
 
 ## Known Issues
 
-- `lib/server/modules/docker/compose-runner.ts` is over 1,400 lines.
+- `lib/server/modules/docker/compose-runner.ts` is over 600 lines.
 - Compose YAML manipulation is text-based and fragile.
 - Docker access depends on the host Docker socket, which is a high-privilege boundary.
 - Docker read and mutation routes are protected by `requireApiSession()`.

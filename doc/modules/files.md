@@ -77,7 +77,6 @@ The file manager browses `FILES_ROOT`, reads and writes text files, streams uplo
 
 - `lib/server/modules/files/service.ts` is very large.
 - `modules/files/components/manager/file-manager-state.ts` has a large state shape.
-- The audit found `getCurrentEntries()` in `file-manager-derived.ts` using `unknown[]` parameters.
 - File routes are protected by `requireApiSession()`; path jailing remains the main filesystem safety control.
 - Large uploads are stream-parsed by the Next route with `busboy`; bare-metal installs also build the Go upload sidecar at `services/upload-server/main.go`.
 - `uploadFilesToPath()` sends files under 4 MB together, in requests of up to 1 GB. From 4 MB a file goes alone, in 8 MB pieces, through `/api/v1/files/upload/resume` (`lib/server/modules/files/resumable-upload.ts`), on Docker and bare metal alike: after a cut it goes on from the last byte that arrived. The unfinished file is `.homeio-upload-<id>` beside its destination; `<stacks>/.uploads/<id>` notes where, and the next big upload removes those untouched for a week.

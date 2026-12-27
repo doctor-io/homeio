@@ -8,7 +8,7 @@ Network management reads network status, scans WiFi networks, connects/disconnec
 
 - Server-side: `lib/server/modules/network/`
 - Sidecar: `services/dbus-helper/`
-- Client-side: `modules/system/components/status-bar/wifi-popover.tsx`, `modules/system/hooks/useNetwork*.ts`
+- Client-side: `modules/settings/components/sections/network-section.tsx`, `modules/system/hooks/useNetwork*.ts`
 - Routes: `app/api/v1/network/`
 
 ## Key Files
@@ -20,7 +20,7 @@ Network management reads network status, scans WiFi networks, connects/disconnec
 | `lib/server/modules/network/events.ts` | In-memory network event pub/sub |
 | `services/dbus-helper/index.mjs` | Sidecar entry point |
 | `services/dbus-helper/network-service.mjs` | NetworkManager D-Bus calls |
-| `modules/system/components/status-bar/wifi-popover.tsx` | WiFi UI |
+| `modules/settings/components/sections/network-section.tsx` | Network settings, WiFi included |
 
 ## Public API
 

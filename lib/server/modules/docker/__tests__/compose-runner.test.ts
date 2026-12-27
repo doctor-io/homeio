@@ -72,8 +72,8 @@ volumes:
   big-bear-2fauth_data:
 `;
 
-    const stacksRoot = "/Users/ahmedtabib/Code/home-server/stacks";
-    const appDataRoot = "/Users/ahmedtabib/Code/home-server/DATA/AppData";
+    const stacksRoot = "/srv/home-server/stacks";
+    const appDataRoot = "/srv/home-server/DATA/AppData";
     const normalized = normalizeComposeStorageBindings(
       compose,
       stacksRoot,
@@ -85,14 +85,14 @@ volumes:
     );
 
     expect(normalized.composeContent).toContain(
-      '- "/Users/ahmedtabib/Code/home-server/DATA/AppData/big-bear-2fauth_data:/2fauth"',
+      '- "/srv/home-server/DATA/AppData/big-bear-2fauth_data:/2fauth"',
     );
     expect(normalized.composeContent).toContain('- "./config:/config"');
     expect(normalized.composeContent).not.toContain(
       "\nvolumes:\n  big-bear-2fauth_data:",
     );
     expect(Array.from(normalized.bindMountDirectories)).toContain(
-      "/Users/ahmedtabib/Code/home-server/DATA/AppData/big-bear-2fauth_data",
+      "/srv/home-server/DATA/AppData/big-bear-2fauth_data",
     );
   });
 

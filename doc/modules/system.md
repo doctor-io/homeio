@@ -27,7 +27,7 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 | `modules/system/hooks/useSystemSse.ts` | Metrics SSE client |
 | `modules/system/components/monitor.tsx` | System monitor UI |
 | `modules/system/components/disk-manager.tsx` | Disk manager UI |
-| `modules/settings/components/panel/sections/server-info-section.tsx` | Server info settings view |
+| `modules/settings/components/sections/general-section.tsx` | Server info settings view |
 
 ## Public API
 
@@ -84,6 +84,6 @@ To add a system setting:
 2. Add persistence/default logic in `lib/server/modules/system/preferences-service.ts` or the relevant service.
 3. Add or update a route under `app/api/v1/system/`.
 4. Add request helpers in `modules/settings/hooks/backend/api.ts`.
-5. Add controller state in `modules/settings/components/panel/controllers.ts`.
-6. Add UI in the relevant settings section.
+5. Add its state to the matching hook in `modules/settings/hooks/backend/`.
+6. Add UI in the relevant section under `modules/settings/components/sections/`.
 7. Add tests for service, route, and save-policy helpers.

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The shell renders Homeio as a desktop-style UI with a dock, windows, command palette, lock screen, status bar, reboot/update overlays, and terminal window.
+The shell renders Homeio as a desktop-style UI with a taskbar, a launcher with search, windows, a lock screen, reboot/update overlays, and terminal window.
 
 ## Locations
 
@@ -16,9 +16,11 @@ The shell renders Homeio as a desktop-style UI with a dock, windows, command pal
 | File | Role |
 |---|---|
 | `modules/shell/components/desktop-shell.tsx` | Main shell and window wiring |
-| `modules/shell/components/dock.tsx` | Dock item definitions and rendering |
+| `modules/shell/app-catalog.ts` | Built-in app definitions |
+| `modules/shell/components/taskbar.tsx` | Taskbar |
 | `modules/shell/components/window.tsx` | Window component |
-| `modules/shell/components/command-palette.tsx` | Command palette |
+| `modules/shell/components/launcher.tsx` | Launcher and its search |
+| `modules/shell/components/sign-in-screen.tsx` | Sign-in, registration and lock screen |
 | `modules/shell/components/terminal.tsx` | Terminal window: xterm.js on the `/api/terminal` PTY, falls back to the command terminal |
 | `modules/shell/components/command-terminal.tsx` | Command terminal (allowlisted one-off commands) |
 | `lib/server/modules/terminal/websocket-server.ts` | `/api/terminal` WebSocket PTY |
@@ -27,7 +29,7 @@ The shell renders Homeio as a desktop-style UI with a dock, windows, command pal
 
 ## Public API
 
-- Components: `DesktopShell`, `Dock`, `Window`, `CommandPalette`, `Terminal`, `CommandTerminal`, `LockScreen`
+- Components: `DesktopShell`, `Taskbar`, `Launcher`, `Window`, `Terminal`, `CommandTerminal`, `SignInScreen`
 - Hooks: `useDesktopAppearance()`, `useRebootRecovery()`, `useResolvedWallpaper()`, `useTerminalCommand()`, `useTerminalStatus()`
 - Server: `initializeWebSocketServer()`, `executeTerminalCommand()`
 
@@ -47,18 +49,18 @@ Shell state is mostly localStorage-backed through `lib/desktop/`. Terminal has n
 
 ## Known Issues
 
-- `modules/shell/components/desktop-shell.tsx` is over 900 lines and owns too many concerns.
+- `modules/shell/components/desktop-shell.tsx` is over 700 lines and owns too many concerns.
 - Window state is spread across multiple `useState` arrays.
 - The WebSocket terminal is a full PTY shell (a login shell as the server's user, root on a direct install); the command allowlist applies only to `POST /api/v1/terminal/execute`, which the window uses only where node-pty cannot load (the Alpine Docker image) or in demo mode.
 - The WebSocket handshake is refused unless its `Origin` matches `Host` / `X-Forwarded-Host`.
-- `WEBSOCKET_ENABLED` exists in env schema but is not used by the audited terminal WebSocket path.
+- `WEBSOCKET_ENABLED` exists in the env schema but the terminal WebSocket does not read it.
 
 ## How To Extend
 
 To add a new desktop window:
 
 1. Add the feature component under `modules/<feature>/`.
-2. Add dock metadata in `modules/shell/components/dock.tsx` if it belongs in the dock.
+2. Add the app to `modules/shell/app-catalog.ts`.
 3. Wire window state/rendering in `modules/shell/components/desktop-shell.tsx`.
-4. Add command palette entries in `modules/shell/components/command-palette.tsx` if needed.
+4. Add launcher actions in `modules/shell/components/launcher.tsx` if needed.
 5. Keep shell changes minimal; flag refactor risk if extending `desktop-shell.tsx` substantially.

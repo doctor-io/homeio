@@ -7,7 +7,7 @@ Scheduled tasks run recurring jobs such as shell commands, app restarts, backups
 ## Locations
 
 - Server-side: `lib/server/modules/scheduled-tasks/`
-- Client-side: `modules/settings/components/panel/sections/scheduled-tasks-section.tsx`, `modules/settings/hooks/useScheduledTasks.ts`
+- Client-side: `modules/settings/components/sections/tasks-section.tsx`, `modules/settings/hooks/useScheduledTasks.ts`
 - Routes: `app/api/v1/scheduled-tasks/`
 
 ## Key Files
@@ -15,10 +15,10 @@ Scheduled tasks run recurring jobs such as shell commands, app restarts, backups
 | File | Role |
 |---|---|
 | `lib/server/modules/scheduled-tasks/service.ts` | CRUD and manual run functions |
-| `lib/server/modules/scheduled-tasks/cron.ts` | Cron expression next-run calculation |
+| `lib/shared/cron.ts` | Cron expression next-run calculation |
 | `lib/server/modules/scheduled-tasks/runner.ts` | Runner loop entry |
 | `modules/settings/hooks/useScheduledTasks.ts` | Client hook |
-| `modules/settings/components/panel/sections/scheduled-tasks-section.tsx` | Settings UI |
+| `modules/settings/components/sections/tasks-section.tsx` | Settings UI |
 
 ## Public API
 
@@ -52,9 +52,8 @@ Scheduled tasks run recurring jobs such as shell commands, app restarts, backups
 
 ## Known Issues
 
-- The audit originally inferred this module rather than reading it; current code now contains the module and route tests.
 - Task execution is in-process, not a separate worker service.
-- Routes in this module call `requireApiSession()`. Some handlers also retain older `authenticateRequest()` checks, so avoid copying that duplicate pattern into new routes.
+- Routes in this module call `requireApiSession()`.
 
 ## How To Extend
 
@@ -62,5 +61,5 @@ To add a new task type:
 
 1. Add the type and Zod schema in `lib/shared/contracts/scheduled-tasks.ts`.
 2. Add execution behavior in `lib/server/modules/scheduled-tasks/service.ts`.
-3. Update validation and labels in `modules/settings/components/panel/sections/scheduled-tasks-section.tsx`.
+3. Update validation and labels in `modules/settings/components/sections/tasks-section.tsx`.
 4. Add tests for cron calculation, service execution, and route validation.

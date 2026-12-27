@@ -2,7 +2,9 @@
 
 Homeio uses PostgreSQL with Drizzle ORM. The schema lives in `lib/server/db/schema.ts`; migrations live in `drizzle/`.
 
-## Tables
+## Main Tables
+
+The core tables. The full list, with photos, share links, AI assistant keys and app health, is in `schema.ts`.
 
 | Table | Columns | Indexes / relationships |
 |---|---|---|
@@ -84,7 +86,7 @@ npm run db:init
 
 `npm run db:migrate` runs `drizzle-kit migrate` and applies pending migrations.
 
-`npm run db:init` runs `scripts/db-migrate.ts`. Per the audit, it drops `drizzle.__drizzle_migrations` before rerunning migrations. Use it for local initialization, not as a casual migration-history-preserving command.
+`npm run db:init` runs `scripts/db-migrate.ts`. It drops `drizzle.__drizzle_migrations` and reruns every migration, so each SQL file must be safe to run twice.
 
 `npm run db:reset` runs `scripts/db-reset.ts` and is destructive.
 
@@ -114,4 +116,4 @@ detected` means the migrations no longer reproduce the schema.
 - Repository functions live under owning server modules, for example `lib/server/modules/apps/stacks-repository.ts` and `lib/server/modules/files/network-shares-repository.ts`.
 - JSON settings use `jsonb` fields such as `settings.appearance_json`, `app_stacks.env_json`, and `scheduled_tasks.task_config`.
 - Google Drive OAuth app credentials are stored on the singleton `settings` row. The client secret uses the same ciphertext/IV/tag pattern as other encrypted file credentials; connected account tokens live separately in `files_google_drive_tokens`.
-- The current codebase uses standard Drizzle query builders; no prepared-statement convention was found in the audited files.
+- Use the standard Drizzle query builders.

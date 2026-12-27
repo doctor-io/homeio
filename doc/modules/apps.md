@@ -21,7 +21,7 @@ The App Store groups catalog results by source. The **Source** filter works alon
 | `lib/server/modules/apps/stacks-repository.ts` | `app_stacks` and `app_operations` persistence |
 | `lib/server/modules/store/catalog.ts` | Catalog loading |
 | `lib/server/modules/store/custom-apps.ts` | Custom app persistence and parsing |
-| `modules/apps/components/app-grid.tsx` | Installed apps window |
+| `modules/apps/components/app-window/app-window.tsx` | Window of an installed app: overview, logs, network, settings |
 | `modules/apps/components/app-store.tsx` | App Store window |
 | `modules/apps/hooks/useStoreOperation.ts` | Operation snapshot and SSE subscription |
 
@@ -29,7 +29,7 @@ The App Store groups catalog results by source. The **Source** filter works alon
 
 - Server functions: `listInstalledApps()`, `startStoreOperation()`, `getStoreOperation()`, `subscribeToStoreOperation()`
 - Client hooks: `useInstalledApps()`, `useStoreCatalog()`, `useStoreApp()`, `useStoreOperation()`, `useStoreActions()`, `useStoreSources()`
-- Components: `AppGrid`, `AppStore`, `AppLogsDialog`, `CustomAppInstallDialog`, `UninstallAppDialog`
+- Components: `AppStore`, `AppWindow`, `CustomAppPage`, `UninstallAppDialog`
 
 ## Contracts
 
