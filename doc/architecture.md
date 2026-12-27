@@ -135,7 +135,7 @@ Operations run in-process via `queueMicrotask()` in `lib/server/modules/apps/ope
 | `tsconfig.json` | Next.js TypeScript config, strict mode, `noEmit: true`, `@/*` alias |
 | `tsconfig.server.json` | Compiles `server.ts`, `lib/server/**/*.ts`, and `lib/shared/**/*.ts` to CommonJS in `dist-server/` |
 | `next.config.mjs` | Next build options; `NEXT_OUTPUT=standalone` enables standalone output for Docker |
-| `package.json` | `npm run build` runs `next build` then `npm run build:server` |
+| `package.json` | `npm run build` runs `next build`, `npm run typecheck`, then `npm run build:server` |
 
 `dist-server/` is the compiled custom Node server used by `npm run start` and the Docker runner. `tsc-alias` rewrites `@/*` aliases after the server build.
 
@@ -149,8 +149,7 @@ Operations run in-process via `queueMicrotask()` in `lib/server/modules/apps/ope
 
 ## Current Architecture Risks
 
-- No central `middleware.ts`; API auth depends on each route calling the shared route helper.
-- `/api/v1/**` routes use `requireApiSession()` except documented OAuth bootstrap/callback routes.
+- `proxy.ts` checks the session cookie's signature and expiry before any non-public route, but it does not read the database. Whether the session still exists is checked by `requireApiSession()`, which each `/api/v1/**` route must call.
 - `lib/server/modules/docker/compose-runner.ts` is large and manipulates YAML textually.
 - `lib/server/modules/apps/operations.ts` runs long operations in-process with in-memory concurrency guards, not a durable external queue.
-- Production builds fail on TypeScript errors; do not reintroduce `typescript.ignoreBuildErrors`.
+- `next build` skips its own type check (`typescript.ignoreBuildErrors`); `npm run typecheck`, which `npm run build` runs right after, is what fails the build on TypeScript errors.

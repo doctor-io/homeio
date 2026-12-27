@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/server/modules/auth/repository", () => ({
   createSession: vi.fn(),
-  createUser: vi.fn(),
+  createFirstUser: vi.fn(async () => true),
   deleteSessionById: vi.fn(),
   findSessionWithUser: vi.fn(),
   findUserByUsername: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("@/lib/server/env", () => ({
 
 import {
   createSession,
-  createUser,
+  createFirstUser,
   deleteSessionById,
   findSessionWithUser,
   setSessionLocked,
@@ -75,7 +75,16 @@ describe("auth service", () => {
     });
 
     expect(result.username).toBe("admin");
-    expect(createUser).toHaveBeenCalledTimes(1);
+    expect(createFirstUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to register when another account was created in the meantime", async () => {
+    vi.mocked(findUserByUsername).mockResolvedValueOnce(null);
+    vi.mocked(createFirstUser).mockResolvedValueOnce(false);
+
+    await expect(
+      registerUser({ username: "second", password: "StrongPass123", confirmPassword: "StrongPass123" }),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it("fails registration when passwords mismatch", async () => {

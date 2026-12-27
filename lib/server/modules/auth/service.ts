@@ -3,8 +3,8 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { serverEnv } from "@/lib/server/env";
 import {
+  createFirstUser,
   createSession,
-  createUser,
   deleteSessionById,
   findSessionWithUser,
   findUserByUsername,
@@ -93,11 +93,14 @@ export async function registerUser(params: {
   const userId = randomUUID();
   const passwordHash = await hashPassword(params.password);
 
-  await createUser({
+  const created = await createFirstUser({
     id: userId,
     username,
     passwordHash,
   });
+  if (!created) {
+    throw new AuthError("Registration is closed: this server already has an account", 403);
+  }
   syncSambaLoginInBackground(username, params.password);
 
   return {

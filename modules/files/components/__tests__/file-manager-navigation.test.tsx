@@ -30,10 +30,10 @@ describe("FileManager navigation", () => {
       data: [
         {
           id: "share-1",
-          host: "nastabib.local",
+          host: "nas.local",
           share: "Media",
           username: "user",
-          mountPath: "Network/nastabib.local/Media",
+          mountPath: "Network/nas.local/Media",
           isMounted: true,
         },
       ],
@@ -43,7 +43,7 @@ describe("FileManager navigation", () => {
     });
 
     return renderFileManager().then(() => {
-      expect(screen.getByRole("button", { name: "nastabib.local" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "nas.local" })).toBeTruthy();
     });
   });
 
@@ -62,10 +62,10 @@ describe("FileManager navigation", () => {
       data: [
         {
           id: "share-1",
-          host: "nastabib.local",
+          host: "nas.local",
           share: "Media",
           username: "user",
-          mountPath: "Network/nastabib.local/Media",
+          mountPath: "Network/nas.local/Media",
           isMounted: true,
         },
       ],
@@ -75,7 +75,7 @@ describe("FileManager navigation", () => {
     });
 
     return renderFileManager().then(() => {
-      expect(screen.queryByRole("button", { name: "nastabib.local" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "nas.local" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Add location" })).toBeNull();
     });
   });

@@ -8,15 +8,17 @@ Defended:
 
 - Session cookie tampering through HMAC-SHA256 signatures.
 - Password disclosure through scrypt password hashing.
+- Password guessing through login rate limits and optional two-factor codes (TOTP).
+- Requests sent by another website through an origin check in `proxy.ts` and on the terminal WebSocket.
+- A stolen or forgotten session wiping the machine: destructive actions ask for the password again.
 - File traversal outside `FILES_ROOT` through `resolvePathWithinFilesRoot()`.
 - Large upload traversal in the Go upload sidecar through its own `FILES_ROOT` path jail and session-cookie HMAC validation.
 - PTY environment leakage through a terminal env allowlist.
 
 Not fully defended:
 
-- Brute force attempts across multiple app processes; the current limiter is in-memory.
-- Middleware-level authorization for all `/api/v1/**` routes.
 - Exposure of Docker socket capabilities.
+- A second app process: rate limits and password confirmations live in memory. Homeio runs one.
 
 ## Auth Mechanism
 
@@ -24,9 +26,19 @@ Not fully defended:
 
 Passwords are hashed in `lib/server/modules/auth/password.ts` using Node `crypto.scrypt` with a random salt. scrypt is a valid KDF, but argon2 is more common for new web password storage. The custom session format is simpler than JWT/PASETO and avoids token claims, but it is non-standard and relies on a strong `AUTH_SESSION_SECRET`.
 
-`app/api/auth/login/route.ts` uses the in-memory limiter in `lib/server/modules/auth/rate-limit.ts`. Failed attempts are keyed by normalized username plus client IP from `x-forwarded-for` or `x-real-ip`; the current limit is 5 failures per 15 minutes. A successful login clears the key. Limited requests return `429` with `{ "error": "Too many login attempts" }`.
+`app/api/auth/login/route.ts` uses the in-memory limiter in `lib/server/modules/auth/rate-limit.ts`. Sign-in is refused for 15 minutes after 5 failures for the same username and client address, or 10 for the same username from any address. The address is resolved once per request by `server.ts` (`lib/server/modules/auth/client-ip.ts`), which overwrites whatever the client sent. A successful login clears the counters. Limited requests return `429` with `{ "error": "Too many login attempts" }`. With two-factor sign-in, an account also gets 10 code attempts per 15 minutes; signing in clears the count.
 
 `lib/server/env.ts` rejects unsafe production `AUTH_SESSION_SECRET` values at runtime. In production, known defaults (`dev-session-secret-change-me`, `change-me-to-a-random-32-char-secret`) and secrets shorter than 32 characters fail startup, except during the Next production build phase where runtime secrets may not be present.
+
+## Route Protection
+
+Three layers, each with its own job:
+
+1. `proxy.ts` runs before every page and route. It refuses changes requested from another site, and requests without a session cookie whose signature and expiry are valid, except on a short list of public routes.
+2. `requireApiSession()` in `lib/server/modules/auth/api.ts` checks in the database that the session still exists and is not locked. Every `/api/v1/**` route must call it; `app/api/v1/__tests__/auth-architecture.test.ts` fails when one does not.
+3. `requireElevatedSession()` also asks for the password again, for 5 minutes. It guards wiping or formatting a disk, deleting a partition, factory reset, restoring a backup, uninstalling an app, changing the server's address and making an AI assistant key.
+
+Routes for people without a session check their own permission: share links under `/api/public/` hold a token, and `/api/mcp` takes an AI assistant key.
 
 ## Path Jailing
 
@@ -48,23 +60,13 @@ Bare-metal installs build `services/upload-server/main.go` and run it through sy
 
 Settings → Integrations stores Google OAuth client credentials in the singleton `settings` row. The client secret is encrypted with the existing file-secret encryption helper; the public settings API returns only client ID, redirect URI, and `hasSecret`. Connected Google Drive account access and refresh tokens are stored encrypted in `files_google_drive_tokens`.
 
-## Known Gaps
+## Accepted Risks
 
-| Gap | Severity | Exploit scenario | Status |
-|---|---:|---|---|
-| Missing middleware-level auth | Medium | A future route could bypass auth if it is outside the architecture test scope | Mitigated by `requireApiSession()` and architecture test |
-| Login rate limiting is in-memory | Medium | Distributed deployments would not share brute-force counters across processes | Mitigated for single-process installs |
-| Unsafe production `AUTH_SESSION_SECRET` | High | Users who do not change it risk forged session tokens | Mitigated at runtime by `lib/server/env.ts`; development/test defaults still work |
-| Docker socket mounted | High | App compromise can become host compromise through Docker | Accepted deployment trade-off |
-| WebSocket terminal is full shell | High | Authenticated terminal access is host shell access, not command allowlist | Open documentation gap |
-| Upload sidecar socket is broad-permission | Medium | Local host users could try authenticated upload requests through the socket | Mitigated by session validation and path jail; keep socket local |
-| Disk manager destructive routes | High | Authenticated user can format, partition, or wipe host disks | Mitigated by single-user trust model and explicit UI confirmations |
-| `passwordHash` returned from session lookup | Low | Hash circulates in memory unnecessarily | Open |
-| `services/dbus-helper/` plain JS | Medium | Lower type safety for privileged sidecar protocol | Open |
+| Risk | Why it is there |
+|---|---|
+| The Docker socket is mounted | Homeio manages containers. Taking over the app can mean taking over the host |
+| The terminal is a full shell | It is the product. Only a signed-in owner reaches it, unless `TERMINAL_WS_REQUIRE_AUTH` is turned off: leave it on |
+| Disk, power and factory reset routes are destructive | One trusted owner; the irreversible ones ask for the password again |
+| Local users of the host can reach the upload sidecar's socket | It still checks the session cookie and stays inside `FILES_ROOT` |
 
-## Mitigation Priorities
-
-1. Move from per-route helper auth to middleware or generated route wrappers if feasible.
-2. Consider persistent/distributed login rate limiting if Homeio ever runs multiple app processes.
-3. Separate terminal UX/docs for allowlisted command execution vs full PTY.
-4. Reduce Docker socket exposure where deployment topology allows it.
+Found something else? Report it privately, as [SECURITY.md](../SECURITY.md) explains.

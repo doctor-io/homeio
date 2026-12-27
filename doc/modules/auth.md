@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Homeio is currently single-user. Authentication uses a username/password account, scrypt password hashing, and an HMAC-SHA256 signed session token stored in the `homeio_session` HTTP-only cookie.
+Homeio is currently single-user. Authentication uses a username/password account, scrypt password hashing, optional two-factor codes (TOTP), and an HMAC-SHA256 signed session token stored in the `homeio_session` HTTP-only cookie.
 
 ## Locations
 
 - Server-side: `lib/server/modules/auth/`
-- Client-side: `components/auth/`, `hooks/useCurrentUser.ts`, login/register pages under `app/`
+- Client-side: `modules/shell/components/sign-in-screen.tsx`, `hooks/useCurrentUser.ts`, login/register pages under `app/`
 - Routes: `app/api/auth/`
 
 ## Key Files
@@ -19,7 +19,11 @@ Homeio is currently single-user. Authentication uses a username/password account
 | `lib/server/modules/auth/password.ts` | scrypt hashing and verification |
 | `lib/server/modules/auth/cookies.ts` | Cookie name and cookie options |
 | `lib/server/modules/auth/repository.ts` | `users` and `sessions` queries |
-| `lib/server/modules/auth/api.ts` | Shared `requireApiSession()` helper for protected API routes |
+| `lib/server/modules/auth/api.ts` | `requireApiSession()` for protected routes, `requireElevatedSession()` for destructive ones |
+| `lib/server/modules/auth/elevation.ts` | Password asked again before a destructive action, good for 5 minutes |
+| `lib/server/modules/auth/totp-service.ts` | Two-factor setup, codes and backup codes |
+| `lib/server/modules/auth/client-ip.ts` | The visitor's address, resolved by `server.ts` |
+| `proxy.ts` | Signature check and redirects before any page or route |
 | `lib/server/modules/auth/rate-limit.ts` | In-memory failed-login limiter |
 | `app/api/auth/login/route.ts` | Login endpoint |
 | `app/api/auth/me/route.ts` | Current session endpoint |
@@ -55,9 +59,8 @@ Homeio is currently single-user. Authentication uses a username/password account
 
 ## Known Issues
 
-- Login rate limiting is in-memory only: 5 failures per 15 minutes per normalized username/client IP.
-- No central auth middleware; protected `/api/v1/**` routes must call `requireApiSession()` and are checked by `app/api/v1/__tests__/auth-architecture.test.ts`.
-- The audit notes `passwordHash` circulates in authenticated session lookup results.
+- Login rate limiting is in-memory only: 5 failures in 15 minutes per username and client address, 10 per username from any address, and 10 two-factor attempts per account.
+- `proxy.ts` checks only the cookie's signature and expiry. Protected `/api/v1/**` routes must still call `requireApiSession()`, which `app/api/v1/__tests__/auth-architecture.test.ts` checks.
 - Development/test session secret defaults are allowed, but production startup rejects known defaults and secrets shorter than 32 characters.
 
 ## How To Extend
