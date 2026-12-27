@@ -2,6 +2,7 @@ import "server-only";
 
 import { logServerAction } from "@/lib/server/logging/logger";
 import { getSystemMetricsSnapshot } from "@/lib/server/modules/system/service";
+import { createBatteryAlerts } from "@/lib/server/modules/system/battery-alerts";
 import type {
   MetricsHistory,
   MetricsHistoryPoint,
@@ -111,11 +112,13 @@ declare global {
 // globalThis, in production too, or the route would read an empty history.
 const history = (globalThis.__homeioMetricsHistory ??= createMetricsHistory());
 let lastErrorLoggedAt = 0;
+const checkBattery = createBatteryAlerts();
 
 async function sample() {
   try {
     const snapshot = await getSystemMetricsSnapshot();
     history.record(toHistoryPoint(snapshot, Date.now()));
+    await checkBattery(snapshot.battery);
   } catch (error) {
     const now = Date.now();
     if (now - lastErrorLoggedAt < ERROR_LOG_COOLDOWN_MS) return;
