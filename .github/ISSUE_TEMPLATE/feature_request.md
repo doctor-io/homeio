@@ -10,7 +10,7 @@ A clear description of the problem or limitation you're hitting.
 
 ## Proposed solution
 
-Describe what you'd like to happen. If you have a UI idea, a rough sketch or description is helpful.
+Describe what you'd like to happen. If it changes what people see, add a mockup or a rough sketch, for a computer and a phone. It doesn't need to be polished.
 
 ## Alternatives considered
 
