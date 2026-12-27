@@ -163,6 +163,10 @@ export async function findUserWithTotpById(
   } satisfies AuthUserWithTotp;
 }
 
+export async function listUsersWithTwoFactor() {
+  return db.select({ id: users.id, totpSecret: users.totpSecret }).from(users).where(eq(users.totpEnabled, true));
+}
+
 /**
  * Persists a freshly-generated (but not yet confirmed) TOTP secret on the
  * user row. Refuses to overwrite if `totp_enabled` is already true — the

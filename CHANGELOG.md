@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **Two-factor after moving to another server:** after restoring a backup made on another server, neither the authenticator nor the backup codes worked, and nobody could sign in. Homeio now turns two-factor off in that case, and a notification asks you to turn it on again. Thanks to ALBINPRAVEEN for reporting it.
 - **Updates on a server short of memory:** an update stopped halfway could leave Homeio unable to start. It now goes back to the version that worked, or resumes on its own. Script installs only. Thanks to K0-RR ([#106](https://github.com/doctor-io/homeio/issues/106)).
 - `update.sh` run by hand follows the Beta channel chosen in Settings. It used to install the latest stable version over a beta.
 
