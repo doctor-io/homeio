@@ -84,3 +84,12 @@ To add a new operation:
 6. Add a client action in `modules/apps/hooks/useStoreActions.ts`.
 7. Add UI in `modules/apps/components/`.
 8. Add tests beside the route and in `lib/server/modules/apps/__tests__/`.
+
+### Previous Compose revision
+
+After successful updates and redeployments that replace a managed Compose YAML
+file, Homeio retains its previous YAML (up to 1 MiB, one revision per file).
+In installed app settings → Docker Compose, download the previous revision to
+review or manually reuse it. The file can contain secrets; keep it private.
+This does not save the separate .env file, images, volumes or application data
+and is not an automatic rollback or backup. Uninstall removes the stack files.

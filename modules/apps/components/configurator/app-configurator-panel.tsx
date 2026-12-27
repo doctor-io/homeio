@@ -431,6 +431,7 @@ export function AppConfiguratorPanel({
               composeDraft={composeDraft}
               onChange={handleComposeChange}
               parseError={composeParseError}
+              installedAppId={context === "installed_edit" ? queryAppId ?? undefined : undefined}
             />
           ) : null}
 

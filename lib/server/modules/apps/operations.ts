@@ -58,6 +58,7 @@ import { belongsToApp } from "@/lib/server/modules/store/compose-conflicts";
 import { hasUnversionedTag, isTagUpdateAvailable } from "@/lib/server/modules/store/update-check";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import yaml from "js-yaml";
+import { rememberPreviousCompose } from "@/lib/server/modules/apps/compose-history";
 import { writeFileAtomic } from "@/lib/server/storage/write-file-atomic";
 
 type OperationParams = {
@@ -854,6 +855,9 @@ async function runInstallOrRedeployOperation(
       displayName: params.displayName ?? template.name,
       iconUrl: template.logoUrl,
     });
+    if (previous && previous.composePath === materialized.composePath) {
+      await rememberPreviousCompose(materialized.composePath, previous.compose);
+    }
   } catch (error) {
     if (previous) await restoreStackFiles(previous, operationId, params.appId);
     if (isFreshInstall) await removeUnstartedStack(operationId, params.appId, stackName);
@@ -1084,6 +1088,7 @@ async function runUpdateOperation(
     webUiPort: existingStack.webUiPort,
     env: existingStack.env,
   });
+  await rememberPreviousCompose(resolvedComposePath, installedComposeSource);
 }
 
 /**
