@@ -1,6 +1,6 @@
 # API Reference
 
-This reference is generated from the current `app/api/**/route.ts` tree and verified against route exports. Auth means the route is protected by the shared `requireApiSession()` helper or an auth-specific session check. There is no central middleware.
+This reference covers the main routes, not all of them: the full list is the `app/api/**/route.ts` tree. Auth means the route is protected by the shared `requireApiSession()` helper or an auth-specific session check, on top of the signature check in `proxy.ts`.
 
 ## Response Conventions
 
@@ -9,11 +9,11 @@ This reference is generated from the current `app/api/**/route.ts` tree and veri
 - Current code is inconsistent. Examples: `app/api/v1/files/route.ts` returns `{ data, meta }`; `app/api/v1/scheduled-tasks/route.ts` returns `{ tasks }`; auth routes use auth-specific shapes.
 - Routes that parse JSON generally return `400` for invalid JSON or validation failure.
 - Protected routes return `401` when session authentication fails.
-- `POST /api/auth/login` returns `429` with `{ "error": "Too many login attempts" }` after 5 failed attempts per 15 minutes for the same normalized username/client IP.
+- `POST /api/auth/login` returns `429` with `{ "error": "Too many login attempts" }` after 5 failed attempts in 15 minutes for the same username and client address, or 10 for the same username from any address.
 
 ## Authentication
 
-The session cookie is the only credential. `POST /api/auth/login` sets an httpOnly cookie; every protected route checks it with `requireApiSession()`. There are no API tokens: they were removed before v2.0 shipped and may come back if an integration (Home Assistant, for one) needs them.
+`POST /api/auth/login` sets an httpOnly session cookie; every protected route checks it with `requireApiSession()`. It is the only credential `/api/v1/**` accepts: there are no API tokens. When two-factor authentication is on, login answers `requiresTotp` and `POST /api/v1/auth/login/totp` finishes the sign-in. AI assistants use `POST /api/mcp` with their own key, made in Settings → Integrations.
 
 ## Auth Routes
 
@@ -115,7 +115,6 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `GET` | `/api/v1/files/google-drive/[id]/download` | Y | Download Drive file |
 | `POST` | `/api/v1/files/google-drive/[id]/upload` | Y | Upload Drive file |
 | `POST` | `/api/v1/files/google-drive/[id]/folders` | Y | Create Drive folder |
-| `PATCH` | `/api/v1/files/google-drive/[id]/files/[fileId]` | Y | Move/rename Drive file |
 | `DELETE` | `/api/v1/files/google-drive/[id]/files/[fileId]` | Y | Delete Drive file |
 
 Contracts: `lib/shared/contracts/files.ts`, `lib/shared/contracts/usb.ts`, `lib/shared/contracts/google-drive.ts`. File service errors use `FileServiceErrorCode`.
@@ -229,4 +228,4 @@ Server-to-client terminal output is mostly raw PTY bytes as WebSocket text. Erro
 
 ## Known Auth Gaps
 
-Current `/api/v1/**` routes are protected by the shared `requireApiSession()` helper except the Google Drive OAuth bootstrap/callback routes listed above. See [security.md](./security.md) for remaining risks.
+Current `/api/v1/**` routes are protected by the shared `requireApiSession()` helper except the Google Drive OAuth routes listed above, the second step of two-factor login, and the phone pairing claim. `app/api/v1/__tests__/auth-architecture.test.ts` holds that list. See [security.md](./security.md) for remaining risks.

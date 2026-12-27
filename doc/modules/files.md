@@ -76,7 +76,6 @@ The file manager browses `FILES_ROOT`, reads and writes text files, streams uplo
 
 - `lib/server/modules/files/service.ts` is very large.
 - `modules/files/components/manager/file-manager-state.ts` has a large state shape.
-- The audit found `getCurrentEntries()` in `file-manager-derived.ts` using `unknown[]` parameters.
 - File routes are protected by `requireApiSession()`; path jailing remains the main filesystem safety control.
 - Large uploads are stream-parsed by the Next route with `busboy`; bare-metal installs also build the Go upload sidecar at `services/upload-server/main.go`.
 - `uploadFilesToPath()` sends a selection as requests of about 1 GB, one after the other. A single file is never split: nginx installs set no limit on the upload route, Docker is still held to `next.config.mjs` `experimental.proxyClientMaxBodySize: "10gb"`, and any external reverse proxy keeps its own limit.
