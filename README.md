@@ -1,11 +1,9 @@
-<p align="center">
-  <img src="public/icon.png" alt="Homeio" width="96" height="96" />
-</p>
-
-<h1 align="center">Homeio</h1>
+<h1 align="center">
+  <a href="https://demo.homeio.app"><img src=".github/dockerhub/banner.webp" alt="Homeio: your home server, as a desktop in your browser" width="100%" /></a>
+</h1>
 
 <p align="center">
-  Turn a Linux PC, mini PC or Raspberry Pi into your own private cloud.<br />
+  <strong>Turn a Linux PC, mini PC or Raspberry Pi into your own private cloud.</strong><br />
   Install Docker apps, manage files, back up your data and monitor your server from a familiar desktop in your browser. An open-source alternative to CasaOS, Umbrel and Portainer.
 </p>
 
@@ -29,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="public/screenshots/demo.gif" alt="Homeio demo — desktop, launcher, file manager, App Store and terminal" width="100%" />
+  <img src=".github/dockerhub/facts.webp" alt="70+ apps in the Store, free on your own hardware, open source under AGPL-3.0, for AMD64 and ARM64" width="100%" />
 </p>
 
 <p align="center">
@@ -69,6 +67,59 @@ Open `http://your-server-ip:12026` and create your local administrator account.
 See the [full installation guide](https://homeio.app/install) for requirements, updates, configuration and security notes.
 
 **Real-world VM smoke tests (v2.1.3):** Debian 12 and Ubuntu 24.04 ARM64 (native), and DietPi 10.10.2 ARM64 (Docker). Registration, app deployment and reboot recovery passed, with a known native cloud-image boot-delay caveat. See the [compatibility report](./doc/qa/compatibility-2.1.3.md) for the exact results and untested configurations.
+
+## See it
+
+**Your server gets a desktop.** Windows, a dock, widgets, and one search for your apps, settings and actions.
+
+<p align="center">
+  <img src=".github/dockerhub/launcher.webp" alt="The Homeio launcher with built-in and installed apps" width="100%" />
+</p>
+
+**70+ apps, installed in a click.** Jellyfin, Immich, Home Assistant, Nextcloud, Vaultwarden, Pi-hole and many more, from a Store where every app is reviewed.
+
+<p align="center">
+  <img src=".github/dockerhub/apps.webp" alt="Icons of apps in the Homeio Store" width="100%" />
+</p>
+
+<p align="center">
+  <img src=".github/dockerhub/store.webp" alt="The Media category of the Homeio Store" width="100%" />
+</p>
+
+**Your photos stay at home.** Places, faces and search by content, worked out on your own server.
+
+<p align="center">
+  <img src=".github/dockerhub/photos.webp" alt="Homeio Photos, sorted by day" width="100%" />
+</p>
+
+<p align="center">
+  <img src=".github/dockerhub/map.webp" alt="Photos on a map, drawn by your own server" width="100%" />
+</p>
+
+**Files, without the terminal.** Upload, move, share a link, preview or edit in the browser.
+
+<p align="center">
+  <img src=".github/dockerhub/files.webp" alt="The Files app showing the Pictures folder" width="100%" />
+</p>
+
+**Know that everything is fine.** Processor, memory, network and disks, for the server and for each app.
+
+<p align="center">
+  <img src=".github/dockerhub/monitor.webp" alt="Monitor: Everything's fine, 10 apps running" width="100%" />
+</p>
+
+**Backups that run while you sleep.** Apps, their data and settings every night, with an optional encrypted copy on another machine.
+
+<p align="center">
+  <img src=".github/dockerhub/backup.webp" alt="Backup and restore, with the last 14 nights" width="100%" />
+</p>
+
+**Light or dark.**
+
+<p align="center">
+  <img src=".github/dockerhub/dark-store.webp" alt="Homeio Store in dark mode" width="49%" />
+  <img src=".github/dockerhub/dark-photos.webp" alt="Homeio Photos in dark mode" width="49%" />
+</p>
 
 ## Independent reviews and projects
 
@@ -123,16 +174,6 @@ These articles cover earlier Homeio releases. For current setup instructions, se
 
 **Phone**
 - The Homeio app for Android, on each [GitHub release](https://github.com/doctor-io/homeio/releases) as `homeio.apk`: reach your server at home or through Remote access
-
-## Screenshots
-
-| Desktop | App Store |
-|---------|-----------|
-| ![Desktop](public/screenshots/home.png) | ![App Store](public/screenshots/app-store.png) |
-
-| Settings | Terminal |
-|----------|----------|
-| ![Settings](public/screenshots/settings.png) | ![Terminal](public/screenshots/terminal.png) |
 
 ---
 
