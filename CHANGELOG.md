@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.6] - 2026-12-30
+
+### Security
+
+- **Update Homeio to better protect sign-in.** Two-factor sign-in and the creation of the first account have stricter limits. This applies to both script and Docker installs. Thanks to ALBINPRAVEEN for reporting this privately.
+
+### Fixed
+
+- **Updates on a server short of memory:** an update stopped halfway could leave Homeio unable to start. It now goes back to the version that worked, or resumes on its own. Script installs only. Thanks to K0-RR ([#106](https://github.com/doctor-io/homeio/issues/106)).
+- `update.sh` run by hand follows the Beta channel chosen in Settings. It used to install the latest stable version over a beta.
+
 ## [2.1.5] - 2026-12-26
 
 ### Fixed
