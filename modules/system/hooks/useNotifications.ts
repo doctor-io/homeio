@@ -35,10 +35,13 @@ export function useNotifications() {
   useEffect(() => {
     if (isPowerActionActive) return;
 
+    const refreshHistory = () => void queryClient.invalidateQueries({ queryKey: queryKeys.notificationHistory });
+
     const handleCreated = (event: MessageEvent) => {
       try {
         const payload = JSON.parse(event.data) as NotificationSseEvent;
         if (payload.type !== "notification.created") return;
+        refreshHistory();
         queryClient.setQueryData<NotificationRecord[]>(queryKeys.notifications, (prev = []) => {
           const next = [payload.notification, ...prev.filter((n) => n.id !== payload.notification.id)];
           // Sort rather than assume the event that just arrived is the newest:
@@ -52,12 +55,15 @@ export function useNotifications() {
     };
 
     const handleReadAll = () => {
+      refreshHistory();
       queryClient.setQueryData<NotificationRecord[]>(queryKeys.notifications, (prev = []) =>
         prev.map((n) => ({ ...n, read: true })),
       );
     };
 
     const handleCleared = () => {
+      queryClient.setQueryData(queryKeys.notificationHistory, []);
+      refreshHistory();
       queryClient.setQueryData<NotificationRecord[]>(queryKeys.notifications, []);
     };
 
@@ -79,6 +85,7 @@ export function useNotifications() {
       },
       () => {
         void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+        refreshHistory();
         void queryClient.invalidateQueries({ queryKey: MCP_APPROVALS_QUERY_KEY });
       },
     );
@@ -90,6 +97,7 @@ export function useNotifications() {
       if (!res.ok) throw new Error("Failed to mark notifications read");
     },
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationHistory });
       queryClient.setQueryData<NotificationRecord[]>(queryKeys.notifications, (prev = []) =>
         prev.map((n) => ({ ...n, read: true })),
       );
@@ -102,6 +110,8 @@ export function useNotifications() {
       if (!res.ok) throw new Error("Failed to clear notifications");
     },
     onSuccess: () => {
+      queryClient.setQueryData(queryKeys.notificationHistory, []);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationHistory });
       queryClient.setQueryData<NotificationRecord[]>(queryKeys.notifications, []);
     },
   });
@@ -141,4 +151,19 @@ export function useDoNotDisturb() {
     onError: (_error, next) => queryClient.setQueryData(queryKeys.doNotDisturb, !next),
   });
   return { enabled, setEnabled: mutation.mutate };
+}
+
+/** The full retained history is fetched only when the user opens it. */
+export function useNotificationHistory(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.notificationHistory,
+    enabled,
+    queryFn: async (): Promise<NotificationRecord[]> => {
+      const response = await fetch("/api/v1/notifications/history", { cache: "no-store" });
+      if (!response.ok) throw new Error("Failed to fetch notification history");
+      return ((await response.json()) as { notifications: NotificationRecord[] }).notifications;
+    },
+    staleTime: 30_000,
+    refetchInterval: enabled ? 30_000 : false,
+  });
 }

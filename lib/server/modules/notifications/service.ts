@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { db } from "@/lib/server/db/drizzle";
 import { notifications } from "@/lib/server/db/schema";
 import type { NotificationCategory, NotificationKind, NotificationRecord } from "@/lib/shared/contracts/notifications";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { emitNotification, emitNotificationCleared, emitNotificationReadAll } from "./emitter";
 import { dispatchWebhooks } from "./webhooks";
 import { dispatchEmail } from "./email";
 
 const MAX_NOTIFICATIONS = 50;
+const MAX_HISTORY = 500;
 
 function toRecord(row: typeof notifications.$inferSelect): NotificationRecord {
   return {
@@ -24,11 +25,19 @@ function toRecord(row: typeof notifications.$inferSelect): NotificationRecord {
 }
 
 export async function listNotifications(): Promise<NotificationRecord[]> {
+  return listRecent(MAX_NOTIFICATIONS);
+}
+
+export async function listNotificationHistory(): Promise<NotificationRecord[]> {
+  return listRecent(MAX_HISTORY);
+}
+
+async function listRecent(limit: number): Promise<NotificationRecord[]> {
   const rows = await db
     .select()
     .from(notifications)
-    .orderBy(desc(notifications.createdAt))
-    .limit(MAX_NOTIFICATIONS);
+    .orderBy(desc(notifications.createdAt), desc(notifications.id))
+    .limit(limit);
   return rows.map(toRecord);
 }
 
@@ -78,13 +87,10 @@ export async function clearAllNotifications(): Promise<void> {
 }
 
 async function pruneOldNotifications() {
-  const rows = await db
+  const older = db
     .select({ id: notifications.id })
     .from(notifications)
-    .orderBy(desc(notifications.createdAt))
-    .offset(MAX_NOTIFICATIONS);
-  if (rows.length === 0) return;
-  for (const row of rows) {
-    await db.delete(notifications).where(eq(notifications.id, row.id));
-  }
+    .orderBy(desc(notifications.createdAt), desc(notifications.id))
+    .offset(MAX_HISTORY);
+  await db.delete(notifications).where(inArray(notifications.id, older));
 }
