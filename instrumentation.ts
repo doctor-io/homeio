@@ -82,5 +82,8 @@ export async function register() {
       "@/lib/server/modules/system/metrics-history"
     );
     startMetricsHistory();
+
+    const { startAppAvailabilityHistory } = await import("@/lib/server/modules/apps/availability-history");
+    startAppAvailabilityHistory();
   }
 }
