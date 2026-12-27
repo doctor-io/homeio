@@ -2,6 +2,17 @@
 
 This file is the canonical contributor guide. The root `CONTRIBUTING.md` points here to avoid divergent instructions.
 
+## Before You Start
+
+Thank you for helping Homeio! Every contribution is welcome: code, ideas, bug reports, docs. These few steps are here so your time goes to the right place:
+
+- **A bug fix?** Go ahead and open a pull request.
+- **A new feature?** Open an issue first, even a short one. Someone may already be working on it, and we can shape it together before you write any code.
+- **Something people will see** (a screen, a dialog, a button)? Add a mockup or a quick sketch to the issue, for a computer and a phone. It doesn't need to be polished. Once we agree on it, you can start coding.
+- **Several ideas?** Start with the one that matters most to you. Small pull requests that do one thing are reviewed faster.
+
+Not sure about something? Ask in the issue, we're happy to help.
+
 ## Local Development Setup
 
 Requirements:
@@ -55,7 +66,8 @@ Network and USB host features depend on `services/dbus-helper/`. It is plain ESM
 
 Branches:
 
-- `main`: stable
+- `develop`: where new work goes. Start your branch from it, and open your pull request against it
+- `main`: stable. A merge here publishes a release, so please don't target it
 - `feature/<name>`: new features
 - `fix/<name>`: bug fixes
 
@@ -112,6 +124,8 @@ Use `cn()` from `@/lib/utils`.
 
 ## PR Checklist
 
+- The pull request targets `develop`.
+- UI changes follow the mockup agreed in the issue, and include screenshots on a computer and a phone, in light and dark.
 - Code follows [conventions.md](./conventions.md).
 - Protected `/api/v1/**` routes call `requireApiSession()`.
 - New APIs have contracts in `lib/shared/contracts/`.
