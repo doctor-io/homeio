@@ -12,6 +12,7 @@ import * as backup from "@/lib/server/platform/backup";
 import { MACHINES_DIR } from "@/lib/server/modules/machines/libvirt";
 import { DEFAULT_USER_FOLDERS } from "@/lib/server/modules/files/path-resolver";
 import { stageMachines } from "@/lib/server/modules/machines/backup";
+import { ACCOUNTS_RESTORED_PATH } from "@/lib/server/modules/auth/restored-two-factor";
 import { stageApps, stageHost, startAppLeftStopped } from "@/lib/server/modules/system/backup-stages";
 import {
   isAvailable as isBinaryAvailable,
@@ -822,6 +823,8 @@ export function buildRestoreShellCommand(
     // the existing database survives. Previously the wipe was committed before
     // the dump ran, so a failure left nothing behind.
     `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 --single-transaction -f ${shellEscape(combinedSqlFile)}`,
+    // The next start checks that this server can read the restored two-factor codes.
+    `touch ${shellEscape(ACCOUNTS_RESTORED_PATH)} || true`,
     `rm -rf ${shellEscape(restoreRoot)}`,
     // `docker compose down` above removed the containers, so nothing is left
     // for a restart policy to bring back at boot: without this the restore

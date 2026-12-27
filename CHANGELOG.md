@@ -25,7 +25,7 @@ This beta has everything in 2.1.6, listed below.
 - **Sizes:** Files counts sizes like Settings and like the box of your disk, so the same disk no longer shows two different free spaces. A file can look slightly bigger than before; nothing changed on the disk.
 - Homeio waits for an install or an update to finish before its own system step.
 
-## [2.1.6] - 2026-12-30
+## [2.1.6] - 2026-12-28
 
 ### Security
 
@@ -33,6 +33,7 @@ This beta has everything in 2.1.6, listed below.
 
 ### Fixed
 
+- **Two-factor after moving to another server:** after restoring a backup made on another server, neither the authenticator nor the backup codes worked, and nobody could sign in. Homeio now turns two-factor off in that case, and a notification asks you to turn it on again. Thanks to ALBINPRAVEEN for reporting it.
 - **Updates on a server short of memory:** an update stopped halfway could leave Homeio unable to start. It now goes back to the version that worked, or resumes on its own. Script installs only. Thanks to K0-RR ([#106](https://github.com/doctor-io/homeio/issues/106)).
 - `update.sh` run by hand follows the Beta channel chosen in Settings. It used to install the latest stable version over a beta.
 

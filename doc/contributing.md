@@ -2,6 +2,48 @@
 
 This file is the canonical contributor guide. The root `CONTRIBUTING.md` points here to avoid divergent instructions.
 
+## Before You Start
+
+Thank you for helping Homeio! Every contribution is welcome: code, ideas, bug reports, docs. These few steps are here so your time goes to the right place:
+
+- **A bug fix?** Go ahead and open a pull request.
+- **A new feature?** Open an issue first, even a short one. Someone may already be working on it, and we can shape it together before you write any code.
+- **Something people will see** (a screen, a dialog, a button)? Add a mockup or a quick sketch to the issue, for a computer and a phone. It doesn't need to be polished. Once we agree on it, you can start coding.
+- **Several ideas?** Start with the one that matters most to you. Small pull requests that do one thing are reviewed faster.
+
+Not sure about something? Ask in the issue, we're happy to help.
+
+## Working With An AI Coding Agent
+
+Contributions made with an AI agent (Codex, Claude Code, Cursor, Copilot and others) are welcome, and reviewed like any other. Many agents read [AGENTS.md](../AGENTS.md) by themselves, which has the short version. If yours doesn't, ask it to read this page before it starts.
+
+If you are the agent, follow these rules:
+
+**Before writing code**
+
+1. Work from the latest `develop`, never from `main`. `develop` already has changes and migrations that `main` doesn't.
+2. Search the open and closed issues and pull requests for the same subject. If someone is on it, stop and tell the person you work for.
+3. A new feature needs an issue where a maintainer agreed to it. No issue yet? Draft one for the person to post, and stop there.
+4. Anything people will see (a screen, a tab, a row, a button) needs a mockup agreed in that issue. Don't invent the interface: ask for the mockup, then follow it.
+5. Ask what problem the person really has, and write it in the issue and in the pull request. The problem helps us more than the solution.
+
+**While writing it**
+
+6. Do one thing per pull request, with the smallest change that solves it. No unrelated refactoring, no new dependency without asking.
+7. Read the code you change and everything that calls it. Reuse what exists, and follow [conventions.md](./conventions.md).
+8. A bug fix comes with a test that fails without the fix.
+9. Create migrations with `npm run db:generate`, never by hand, and run it again if `develop` gained a migration meanwhile. Each file must be safe to run twice.
+10. Never put a password, key, token, `.env` file or personal data in code, logs, tests or screenshots.
+
+**Before opening the pull request**
+
+11. Run `npm run lint`, `npm run test` and `npm run build`. Don't skip the commit hooks with `--no-verify`.
+12. Open one feature pull request at a time, against `develop`, and wait for its review before opening the next.
+13. Say what you tested and how, and what you did **not** test: a real server, a phone, Docker, another processor. Never report a check you didn't run.
+14. Found a security problem? Don't open an issue or a pull request. Follow [SECURITY.md](../SECURITY.md).
+
+The person you work for reads the change before it is sent, and answers the review.
+
 ## Local Development Setup
 
 Requirements:
@@ -55,7 +97,8 @@ Network and USB host features depend on `services/dbus-helper/`. It is plain ESM
 
 Branches:
 
-- `main`: stable
+- `develop`: where new work goes. Start your branch from it, and open your pull request against it
+- `main`: stable. A merge here publishes a release, so please don't target it
 - `feature/<name>`: new features
 - `fix/<name>`: bug fixes
 
@@ -112,6 +155,8 @@ Use `cn()` from `@/lib/utils`.
 
 ## PR Checklist
 
+- The pull request targets `develop`.
+- UI changes follow the mockup agreed in the issue, and include screenshots on a computer and a phone, in light and dark.
 - Code follows [conventions.md](./conventions.md).
 - Protected `/api/v1/**` routes call `requireApiSession()`.
 - New APIs have contracts in `lib/shared/contracts/`.
