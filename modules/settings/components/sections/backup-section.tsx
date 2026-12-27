@@ -1,5 +1,6 @@
 "use client";
 
+import { MigrationReadinessCard } from "@/modules/settings/components/sections/migration-readiness-card";
 import { OffsiteDialog, useCopyNow, useOffsite } from "@/modules/settings/components/sections/offsite-dialog";
 
 import {
@@ -267,6 +268,7 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
           {copyNow.error ?? offsite?.lastError ? <p role="alert" className="pb-2 text-[13px] font-semibold text-danger-ink">{copyNow.error ? (copyNow.error as Error).message : offsite?.lastError}</p> : null}
           {copyNow.data ? <p className="pb-2 text-[13px] font-semibold text-ok-ink">Copied to {copyNow.data.copiedTo}.</p> : null}
         </Card>
+        <MigrationReadinessCard />
       </CardGrid>
       {offsiteOpen && offsite ? <OffsiteDialog saved={offsite} onOpenChange={setOffsiteOpen} /> : null}
       {scheduling ? <ScheduleDialog backend={backend} onOpenChange={setScheduling} /> : null}
