@@ -220,7 +220,7 @@ async function handleGatePage(req: IncomingMessage, res: ServerResponse, gate: G
         error instanceof TotpServiceError && error.code === "partial_auth_expired"
           ? "That took too long. Sign in again."
           : error instanceof TotpServiceError && error.statusCode === 429
-            ? "Too many wrong codes. Sign in again."
+            ? "Too many wrong codes. Wait a few minutes, then sign in again."
             : "That code didn’t work.";
       const restart = error instanceof TotpServiceError && (error.code === "partial_auth_expired" || error.statusCode === 429);
       send(res, 401, renderGatePage({ app: gate.name, step: restart ? "password" : "code", next: formNext, partial, error: message }));

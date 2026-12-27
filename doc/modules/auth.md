@@ -59,7 +59,7 @@ Homeio is currently single-user. Authentication uses a username/password account
 
 ## Known Issues
 
-- Login rate limiting is in-memory only: 5 failures in 15 minutes per username and client address, 10 per username from any address.
+- Login rate limiting is in-memory only: 5 failures in 15 minutes per username and client address, 10 per username from any address, and 10 two-factor attempts per account.
 - `proxy.ts` checks only the cookie's signature and expiry. Protected `/api/v1/**` routes must still call `requireApiSession()`, which `app/api/v1/__tests__/auth-architecture.test.ts` checks.
 - Development/test session secret defaults are allowed, but production startup rejects known defaults and secrets shorter than 32 characters.
 
