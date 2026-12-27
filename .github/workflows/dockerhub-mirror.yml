@@ -1,0 +1,120 @@
+name: Docker Hub mirror
+
+on:
+  # Wait for the existing CI workflow (including the GHCR manifest job).
+  # A release event alone happens too early, and releases created with
+  # GITHUB_TOKEN don't trigger another release workflow.
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate the current stable GHCR image without publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-stable-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    # Never run with credentials from a pull request, fork, beta, or other branch.
+    # Manual dry runs work before the opt-in flag and token are configured.
+    if: >-
+      ${{ github.repository == 'doctor-io/homeio' &&
+          github.ref == 'refs/heads/main' &&
+          (vars.DOCKERHUB_MIRROR_ENABLED == 'true' ||
+            (github.event_name == 'workflow_dispatch' && inputs.dry_run)) &&
+          (github.event_name == 'workflow_dispatch' ||
+            (github.event.workflow_run.conclusion == 'success' &&
+             github.event.workflow_run.event == 'push' &&
+             github.event.workflow_run.head_branch == 'main' &&
+             github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOURCE_IMAGE: ghcr.io/doctor-io/homeio
+      DEST_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Resolve the current published stable release at execution time, not
+      # the event's commit. An old CI rerun must not roll :latest backwards.
+      - name: Validate stable source
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable vMAJOR.MINOR.PATCH release"
+            exit 1
+          fi
+          version="${tag#v}"
+
+          if [[ "$DRY_RUN" == "true" && -z "$DEST_REPOSITORY" ]]; then
+            echo "Destination not configured; validating the source only."
+          elif [[ ! "$DEST_REPOSITORY" =~ ^[a-z0-9][a-z0-9_-]*/homeio$ ]]; then
+            echo "::error::Configure DOCKERHUB_REPOSITORY as your Docker Hub namespace/homeio"
+            exit 1
+          fi
+
+          stable="$(docker buildx imagetools inspect "$SOURCE_IMAGE:$version" --format '{{json .Manifest}}')"
+          digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$stable")"
+          latest="$(docker buildx imagetools inspect "$SOURCE_IMAGE:latest" --format '{{json .Manifest}}' | jq -er .digest)"
+          if [[ "$digest" != "$latest" ]]; then
+            echo "::error::Stable release and GHCR latest differ; wait for CI to finish and retry"
+            exit 1
+          fi
+          jq -e '[.manifests[]? | select(.platform.os == "linux") | .platform.architecture] | contains(["amd64","arm64"])' <<< "$stable" >/dev/null
+          printf 'version=%s\ndigest=%s\n' "$version" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Validated %s:%s (%s), linux/amd64 and linux/arm64\n' "$SOURCE_IMAGE" "$version" "$digest"
+
+      - name: Log in to Docker Hub
+        if: env.DRY_RUN != 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Mirror stable multi-platform index
+        if: env.DRY_RUN != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          DIGEST: ${{ steps.source.outputs.digest }}
+        run: |
+          set -euo pipefail
+          destination="docker.io/$DEST_REPOSITORY"
+          digest_for() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+          # Copy the published index by digest, including all referenced
+          # manifests. No rebuild and no mutation of the GHCR source.
+          docker buildx imagetools create --tag "$destination:$VERSION" "$SOURCE_IMAGE@$DIGEST"
+          [[ "$(digest_for "$destination:$VERSION")" == "$DIGEST" ]] || {
+            echo "::error::Docker Hub version manifest digest did not match GHCR"
+            exit 1
+          }
+
+          # Do not advance latest if a newer GHCR index appeared in the meantime.
+          [[ "$(digest_for "$SOURCE_IMAGE:latest")" == "$DIGEST" ]] || {
+            echo "::error::GHCR latest changed during copy; retry after CI finishes"
+            exit 1
+          }
+          docker buildx imagetools create --tag "$destination:latest" "$destination@$DIGEST"
+          [[ "$(digest_for "$destination:latest")" == "$DIGEST" ]] || {
+            echo "::error::Docker Hub latest manifest digest did not match GHCR"
+            exit 1
+          }
+          printf 'Mirrored %s:%s and :latest (%s)\n' "$destination" "$VERSION" "$DIGEST"
