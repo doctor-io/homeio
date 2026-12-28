@@ -98,7 +98,11 @@ export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: Monito
           type="button"
           role="tab"
           aria-selected={tab === item.id}
-          onClick={() => setTab(item.id)}
+          onClick={(event) => {
+            setTab(item.id);
+            // On a phone the bar scrolls: bring the chosen tab fully into view.
+            event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "center" });
+          }}
           className={cn(
             "h-8 shrink-0 rounded-2xl px-3 text-sm whitespace-nowrap sm:px-4",
             tab === item.id ? "bg-surface font-extrabold shadow-[0_1px_3px_rgba(17,19,24,0.12)]" : "font-semibold hover:bg-hover",

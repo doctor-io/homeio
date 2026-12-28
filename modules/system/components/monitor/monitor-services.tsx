@@ -1,7 +1,7 @@
 "use client";
 
 import { Search } from "@/components/icons/platform-icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
 import type { HostServiceActionRequest, HostServicesSnapshot } from "@/lib/shared/contracts/system-services";
@@ -44,6 +44,11 @@ export function MonitorServices() {
   // Nothing picked yet: the first service that failed, else the first one.
   const unit = (rows.find((row) => row.unit === selected) ?? rows.find((row) => row.activeState === "failed") ?? rows[0])?.unit ?? "";
   const detail = useHostServiceDetail(unit);
+  // On a phone the details sit under the list: show them once a service is picked.
+  const detailBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected) detailBox.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected, detail.data?.unit]);
   const logsOpen = Boolean(unit && logsUnit === unit);
   const logs = useHostServiceLogs(unit, logsOpen);
   const available = Boolean(inventory.data) && inventory.data?.status !== "unavailable";
@@ -132,17 +137,19 @@ export function MonitorServices() {
             )}
           </article>
           {unit ? (
-            <ServiceDetail
-              key={unit}
-              service={detail.data}
-              error={detail.isError}
-              disabled={mutation.isPending || detail.isError || inventory.isError}
-              onAction={(action) => setConfirm({ unit, action, confirmed: true })}
-              logsOpen={logsOpen}
-              onLogs={() => setLogsUnit(logsOpen ? "" : unit)}
-              logs={logs.data}
-              logsError={logs.isError}
-            />
+            <div ref={detailBox} className="flex shrink-0">
+              <ServiceDetail
+                key={unit}
+                service={detail.data}
+                error={detail.isError}
+                disabled={mutation.isPending || detail.isError || inventory.isError}
+                onAction={(action) => setConfirm({ unit, action, confirmed: true })}
+                logsOpen={logsOpen}
+                onLogs={() => setLogsUnit(logsOpen ? "" : unit)}
+                logs={logs.data}
+                logsError={logs.isError}
+              />
+            </div>
           ) : null}
         </div>
       ) : null}

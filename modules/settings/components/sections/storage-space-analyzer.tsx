@@ -9,7 +9,9 @@ import type { StorageAnalysisResult } from "@/lib/shared/contracts/storage-analy
 import { cn } from "@/lib/utils";
 
 const COLORS = ["#1A66E0", "#8B5CF6", "#F59E0B", "#16A34A", "#0891B2", "#EC4899"];
-const LINE = "grid min-h-12 w-full grid-cols-[10px_34px_minmax(0,1fr)_auto_44px_16px] items-center gap-3 border-t border-line text-left text-[14.5px]";
+// Folders that Files shows under another name.
+const NAMES: Record<string, string> = { ".Trash": "Trash", Download: "Downloads" };
+const LINE = "grid min-h-12 w-full grid-cols-[10px_34px_minmax(0,1fr)_auto_16px] items-center gap-3 sm:grid-cols-[10px_34px_minmax(0,1fr)_auto_44px_16px] border-t border-line text-left text-[14.5px]";
 
 function Folders({ result, onOpen, disabled }: { result: StorageAnalysisResult; onOpen: (name: string) => void; disabled: boolean }) {
   const rows = [
@@ -30,9 +32,9 @@ function Folders({ result, onOpen, disabled }: { result: StorageAnalysisResult; 
             <>
               <span aria-hidden className="size-2.5 rounded-full" style={{ background: row.color }} />
               <HomeioIcon name={row.open ? "folder-data" : "files"} size={34} />
-              <span className="truncate font-bold" title={row.name}>{row.name === ".Trash" ? "Trash" : row.name}</span>
+              <span className="truncate font-bold" title={row.name}>{(result.path.length === 0 && NAMES[row.name]) || row.name}</span>
               <span className="font-bold tabular-nums">{formatSize(row.bytes)}</span>
-              <span className="text-right font-semibold text-fg-2 tabular-nums">{Math.round(percent(row.bytes))}%</span>
+              <span className="hidden text-right font-semibold text-fg-2 tabular-nums sm:block">{Math.round(percent(row.bytes))}%</span>
             </>
           );
           return row.open ? (
