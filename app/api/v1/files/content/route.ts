@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
 import { z } from "zod";
+import { FileHistoryError } from "@/lib/server/modules/files/file-history-policy";
 import { serverEnv } from "@/lib/server/env";
 import {
   FileServiceError,
@@ -63,9 +64,9 @@ export async function PUT(request: Request) {
       action: "files.content.put",
       failure: "Unable to save file",
       failureCode: "internal_error",
-      knownErrors: [FileServiceError],
+      knownErrors: [FileServiceError, FileHistoryError],
     },
-    async () => {
+    async ({ session }) => {
       const payload = await request.json();
       const parsed = writeSchema.safeParse(payload);
       if (!parsed.success) {
@@ -80,6 +81,7 @@ export async function PUT(request: Request) {
 
       const data = await writeTextFile({
         ...parsed.data,
+        historyUserId: session.userId,
         includeHidden: serverEnv.FILES_ALLOW_HIDDEN,
       });
       return NextResponse.json(

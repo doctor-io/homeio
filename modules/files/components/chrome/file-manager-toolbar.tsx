@@ -33,6 +33,7 @@ type SortBy = "name" | "modified" | "size";
 type ToolbarProps = {
   /** Narrow panels hide the places list, so the header carries the way to it. */
   onOpenSidebar?: () => void;
+  onOpenHistorySettings?: () => void;
   /** Path segments as shown, and the name of the root. */
   currentPathForDisplay: string[];
   currentPath: string[];
@@ -82,6 +83,7 @@ function SortViewIcon() {
 
 export function FileManagerToolbar({
   onOpenSidebar,
+  onOpenHistorySettings,
   currentPath,
   currentPathForDisplay,
   rootLabel,
@@ -251,7 +253,8 @@ export function FileManagerToolbar({
           <DropdownMenuCheckboxItem checked={includeHidden} onCheckedChange={onToggleIncludeHidden}>
             Show hidden files
           </DropdownMenuCheckboxItem>
-        </DropdownMenuContent>
+        {onOpenHistorySettings ? <><DropdownMenuSeparator/><DropdownMenuItem onSelect={onOpenHistorySettings}>Version history settings</DropdownMenuItem></> : null}
+          </DropdownMenuContent>
       </DropdownMenu>
 
       {canUpload ? (

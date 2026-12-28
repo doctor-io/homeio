@@ -21,6 +21,9 @@ export const queryKeys = {
     ["store", "app-compose", appId, source] as const,
   storeOperation: (operationId: string) =>
     ["store", "operation", operationId] as const,
+  fileHistoryPreferences: ["files", "history", "preferences"] as const,
+  fileHistory: (path: string) => ["files", "history", "file", path] as const,
+  fileVersion: (path: string, id: string) => ["files", "history", "version", path, id] as const,
   filesRoot: ["files", "root"] as const,
   filesFavorites: ["files", "favorites"] as const,
   filesList: (filePath: string, includeHidden = false) =>

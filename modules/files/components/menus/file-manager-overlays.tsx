@@ -2,6 +2,8 @@
 
 import type { FileEntry } from "@/modules/files/components/file-manager-presenters";
 import { cn } from "@/lib/utils";
+import { historyFolder } from "@/lib/shared/contracts/file-history";
+import { History } from "lucide-react";
 import { canBeFavorite } from "@/modules/files/lib/favorite-drag";
 import { useFavoriteFolders } from "@/modules/files/hooks/useFiles";
 import {
@@ -65,6 +67,7 @@ export function FileManagerContextMenu({
   onOpen,
   onPaste,
   onRename,
+  onVersionHistory,
   onRestore,
   onShareLink,
   onToggleShare,
@@ -91,6 +94,7 @@ export function FileManagerContextMenu({
   onOpen: () => void;
   onPaste: () => void;
   onRename: () => void;
+  onVersionHistory?: (entry: FileEntry) => void;
   onRestore: () => void;
   onShareLink: () => void;
   onToggleShare: () => void;
@@ -124,6 +128,7 @@ export function FileManagerContextMenu({
         <>
           <MenuItem icon={<FolderOpen />} label="Open" shortcut="Enter" onClick={run(onOpen)} />
           <MenuItem icon={<Info />} label="Get info" onClick={run(onGetInfo)} />
+          {onVersionHistory && single.type === "file" && historyFolder(single.path) ? <MenuItem icon={<History />} label="Version history" onClick={run(() => onVersionHistory(single))} /> : null}
           <MenuItem icon={<Link2 />} label="Copy path" onClick={run(onCopyPath)} />
           <MenuItem icon={<FileText />} label="Rename" shortcut="F2" onClick={run(onRename)} />
         </>

@@ -71,6 +71,7 @@ export function useSaveFileContent() {
       void queryClient.invalidateQueries({
         queryKey: ["files", "list", getParentPath(variables.path)],
       });
+      void queryClient.invalidateQueries({ queryKey: ["files", "history"] });
       queryClient.setQueryData(queryKeys.fileContent(variables.path), (
         prev: { data: FileReadResponse } | FileReadResponse | undefined,
       ) => {
