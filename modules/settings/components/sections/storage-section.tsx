@@ -23,6 +23,8 @@ import {
 } from "@/modules/settings/components/settings-parts";
 import { formatSize, type SettingsBackend } from "@/modules/settings/components/settings-model";
 
+import { StorageSpaceAnalyzer } from "./storage-space-analyzer";
+
 const BAR_COLORS = ["#1A66E0", "#8B5CF6", "#F59E0B", "#16A34A"];
 
 function isUsb(disk: DiskMonitorEntry) {
@@ -100,6 +102,7 @@ export function StorageSection({
           { label: "Shared folders", value: String(localShares.length) },
         ]}
       />
+      <StorageSpaceAnalyzer demoMode={backend.general?.isDemoMode} />
       <CardGrid>
         <Card title="Disks" wide>
           {monitor.isLoading ? (

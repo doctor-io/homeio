@@ -8,6 +8,12 @@ For native installations, **Settings → Updates → Update channel** saves a se
 
 To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL` to a disposable empty PostgreSQL database and run `npm run test:integration:updates`. The test applies the migrations, signs in, saves the channel, and exercises the update routes with fixture releases and a simulated systemd launcher.
 
+### Storage space analyzer
+
+In **Settings → Storage → Analyze space**, a signed-in administrator can start a read-only scan of the configured managed data root (Linux local filesystems only). Select a folder to analyze its immediate children, or use the breadcrumb to go back. The totals measure allocated blocks, not apparent file lengths or overall disk utilization. Hard-linked blocks are counted once within each scan, attributed to the first encountered entry; folder metadata is included in its parent. The 100 largest child folders are shown; remaining folders and files in the selected directory are aggregated separately.
+
+No file contents are opened, and no files are deleted or relocated. Symlinks, nested mounts (including bind mounts), shared/network views and unsupported filesystems are excluded. Unreadable or changed entries are skipped. Results are a best-effort snapshot: scans stop at 200,000 entries, 32 levels of depth or 30 seconds, checked between filesystem operations (an OS call may take longer). Explicit cancellation also takes effect between calls. Partial results are labelled accordingly. Only one scan runs per Homeio process, the result is limited to the initiating authenticated session and expires after five minutes. Demo mode does not permit scans.
+
 ## Locations
 
 - Server-side: `lib/server/modules/system/`, plus Docker/network modules for some data
@@ -65,6 +71,7 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 - `GET/POST/PUT /api/v1/system/backups*`
 - `GET/POST /api/v1/system/power/*`
 - `GET/POST /api/v1/system/disks*`
+- `GET/POST/DELETE /api/v1/system/storage-analysis` (session-scoped status, start and cancel)
 - `GET /api/v1/logs`
 
 ## Known Issues
