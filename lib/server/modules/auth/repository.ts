@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, count, eq, gt } from "drizzle-orm";
+import { and, count, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { sessions, users } from "@/lib/server/db/schema";
 
@@ -103,15 +103,24 @@ export async function findSoleUsername(): Promise<string | null> {
   return rows.length === 1 ? rows[0].username : null;
 }
 
-export async function createUser(params: {
+/**
+ * Creates the server's account, only if it has none. Returns false otherwise.
+ * The lock lets one writer at a time look and insert; reads are not blocked.
+ */
+export async function createFirstUser(params: {
   id: string;
   username: string;
   passwordHash: string;
-}) {
-  await db.insert(users).values({
-    id: params.id,
-    username: params.username,
-    passwordHash: params.passwordHash,
+}): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`lock table ${users} in share row exclusive mode`);
+    if ((await tx.select({ id: users.id }).from(users).limit(1)).length) return false;
+    await tx.insert(users).values({
+      id: params.id,
+      username: params.username,
+      passwordHash: params.passwordHash,
+    });
+    return true;
   });
 }
 
@@ -152,6 +161,10 @@ export async function findUserWithTotpById(
         ? row.tourSeenAt
         : new Date(row.tourSeenAt),
   } satisfies AuthUserWithTotp;
+}
+
+export async function listUsersWithTwoFactor() {
+  return db.select({ id: users.id, totpSecret: users.totpSecret }).from(users).where(eq(users.totpEnabled, true));
 }
 
 /**

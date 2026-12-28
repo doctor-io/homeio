@@ -1275,6 +1275,7 @@ Environment=HOME=/root
 Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
 TimeoutStartSec=infinity
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

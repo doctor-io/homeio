@@ -122,6 +122,46 @@ describe("the ports an update uses", () => {
   });
 });
 
+describe("the version update.sh picks on its own", () => {
+  const RELEASES = ["v2.2.0-beta.4", "v2.1.5", "v2.2.0-beta.10", "v2.1.4"];
+
+  /** resolve_repo_ref run for real, with GitHub and the database faked. */
+  async function pick({ installed, saved = "stable", releases = RELEASES }: { installed: string; saved?: string; releases?: string[] }) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "homeio-channel-"));
+    try {
+      const json = (tags: string[]) => tags.map((tag) => `    "tag_name": "${tag}",`).join("\n");
+      await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "homeio", version: installed }, null, 2));
+      await writeFile(path.join(root, ".env"), "DATABASE_URL=postgresql://fake\n");
+      await writeFile(path.join(root, "all"), json(releases));
+      await writeFile(path.join(root, "latest"), json(["v2.1.5"]));
+      const script = await readFile(path.join(SCRIPTS, "update.sh"), "utf8");
+      const { stdout } = await promisify(execFile)("bash", ["-c", `${script.slice(0, script.lastIndexOf('main "$@"'))}
+        curl() { case "$*" in *releases/latest*) cat "${root}/latest" ;; *) cat "${root}/all" ;; esac; }
+        psql() { echo "${saved}"; }
+        resolve_repo_ref >/dev/null; echo "$REPO_BRANCH"`], {
+        env: { PATH: process.env.PATH!, NODE_ENV: "test", HOMEIO_INSTALL_DIR: root },
+      });
+      return stdout.trim();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("is the latest stable on the Stable channel", async () => {
+    expect(await pick({ installed: "2.1.4" })).toBe("v2.1.5");
+  });
+  it("is the newest beta when Beta is chosen in Settings, or a beta is installed", async () => {
+    expect(await pick({ installed: "2.1.5", saved: "beta" })).toBe("v2.2.0-beta.10");
+    expect(await pick({ installed: "2.2.0-beta.4" })).toBe("v2.2.0-beta.10");
+  });
+  it("is the stable version once it is out, not its betas", async () => {
+    expect(await pick({ installed: "2.2.0-beta.4", releases: [...RELEASES, "v2.2.0"] })).toBe("v2.2.0");
+  });
+  it("stops rather than put an older version over a beta", async () => {
+    await expect(pick({ installed: "2.2.0-beta.4", releases: [] })).rejects.toThrow("Nothing was changed");
+  });
+});
+
 describe("install.sh and update.sh shared helpers", () => {
   it.each(SHARED_FUNCTIONS)("%s is identical in both scripts", async (name) => {
     const [install, update] = await Promise.all([

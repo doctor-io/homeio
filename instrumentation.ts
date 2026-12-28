@@ -16,6 +16,10 @@ export async function register() {
     );
     await markStaleOperationsAsError().catch(() => undefined);
 
+    // Before the first sign-in after a restore, or it would ask for a code no one can give.
+    const { turnOffUnreadableTwoFactor } = await import("@/lib/server/modules/auth/restored-two-factor");
+    await turnOffUnreadableTwoFactor();
+
     // Not awaited: Docker may answer slowly, and the server should still start.
     const { repairMissingComposeFiles } = await import("@/lib/server/modules/apps/compose-repair");
     void repairMissingComposeFiles().catch((error) => console.error("[apps] Compose repair failed:", error));
