@@ -185,6 +185,10 @@ Contract: `lib/shared/contracts/scheduled-tasks.ts`.
 | `GET` | `/api/v1/system/info` | Y | Server info |
 | `GET` | `/api/v1/system/metrics` | Y | Metrics snapshot |
 | `GET` | `/api/v1/system/boot-history` | Y | Read up to 30 retained native Linux boot sessions |
+| `GET` | `/api/v1/system/services` | Y | Native systemd service inventory |
+| `GET` | `/api/v1/system/services/detail?unit=...` | Y | Canonical service details |
+| `GET` | `/api/v1/system/services/logs?unit=...` | Y | Up to 50 journal entries |
+| `POST` | `/api/v1/system/services/action` | Elevated | Confirmed start/stop/restart of opted-in non-protected unit |
 | `GET` | `/api/v1/system/stream` | Y | SSE metrics stream |
 | `GET` | `/api/v1/system/preferences` | Y | System preferences |
 | `PUT` | `/api/v1/system/preferences` | Y | Save system preferences |

@@ -4,13 +4,14 @@ import type { InstalledApp, StoreAppSummary } from "@/lib/shared/contracts/apps"
 import type { ContainerStats } from "@/lib/shared/contracts/docker";
 import { appStatusView, type AppStatusView } from "@/modules/apps/lib/app-status";
 
-export type MonitorTab = "overview" | "apps" | "network" | "disks" | "boot-history";
+export type MonitorTab = "overview" | "apps" | "network" | "disks" | "services" | "boot-history";
 
 export const MONITOR_TABS: { id: MonitorTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "apps", label: "Apps" },
   { id: "network", label: "Network" },
   { id: "disks", label: "Disks" },
+  { id: "services", label: "Services" },
   { id: "boot-history", label: "Boot history" },
 ];
 

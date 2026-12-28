@@ -148,7 +148,7 @@ describe("Monitor", () => {
 
   it("opens on the overview from the canvas", () => {
     render(<Monitor />);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Apps", "Network", "Disks", "Boot history"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Apps", "Network", "Disks", "Services", "Boot history"]);
     expect(screen.getByRole("heading", { level: 1, name: "Vaultwarden needs attention" })).toBeTruthy();
     expect(screen.getByText(/1 app running · up 3 days 9 h · last backup today at 03:04/)).toBeTruthy();
 

@@ -37,6 +37,12 @@ No file contents are opened, and no files are deleted or relocated. Symlinks, ne
 | `modules/system/components/disk-manager.tsx` | Disk manager UI |
 | `modules/settings/components/sections/general-section.tsx` | Server info settings view |
 
+## Monitor: system services
+
+Monitor → Services inspects loaded local systemd service units (up to 2,000 literal names), with state and startup policy, detail and up to 50 retained journal entries on demand. Counts cover the returned records; missing startup state, journal history or unsupported hosts are labelled rather than inferred. Demo, containers and non-Linux hosts do not run service commands.
+
+Inspection is read-only by default. A native host operator can set `HOMEIO_MANAGED_SYSTEM_SERVICES=cups.service,example-sync.service` in the Homeio server environment and restart Homeio to opt in exact units. Only start, stop and restart for canonical, loaded units in a permitted current state are supported; common infrastructure services and protected aliases remain read-only. Review unit dependencies and impact before opting in: systemd may propagate jobs, and the denylist is not a complete dependency safety analysis. No enable/disable, unit editing, privilege escalation helper or sudoers change is added. The server uses its existing OS permissions; mutations require an elevated Homeio session and confirmation. Do not expose or share journal entries containing sensitive information.
+
 ## Public API
 
 - `getSystemMetricsSnapshot()`

@@ -11,6 +11,7 @@ import { METRICS_HISTORY_RANGE_MS, METRICS_HISTORY_SAMPLE_MS, toHistoryPoint } f
 import { cn } from "@/lib/utils";
 import { MonitorApps } from "@/modules/system/components/monitor/monitor-apps";
 import { MonitorBootHistory } from "@/modules/system/components/monitor/monitor-boot-history";
+import { MonitorServices } from "@/modules/system/components/monitor/monitor-services";
 import { MonitorDisks } from "@/modules/system/components/monitor/monitor-disks";
 import { buildMonitorRows, MONITOR_TABS, type MonitorTab } from "@/modules/system/components/monitor/monitor-model";
 import { MonitorNetwork } from "@/modules/system/components/monitor/monitor-network";
@@ -56,7 +57,7 @@ export type MonitorProps = {
   onOpenTerminal?: (containerName: string) => void;
 };
 
-/** The Monitor window from the canvas: Overview, Apps, Network, Disks and Boot history. */
+/** The Monitor window: Overview, Apps, Network and Disks from the canvas, then Services and Boot history. */
 export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: MonitorProps = {}) {
   const [tab, setTab] = useState<MonitorTab>("overview");
   const [range, setRange] = useState<MetricsHistoryRange>("15m");
@@ -137,6 +138,7 @@ export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: Monito
           <MonitorNetwork metrics={metrics ?? null} livePoint={livePoint} chart={chart} range={range} rows={rows} />
         ) : null}
         {tab === "boot-history" ? <MonitorBootHistory /> : null}
+        {tab === "services" ? <MonitorServices /> : null}
         {tab === "disks" ? (
           <MonitorDisks metrics={metrics ?? null} chart={chart} range={range} onOpenStorage={onOpenDiskManager} />
         ) : null}
