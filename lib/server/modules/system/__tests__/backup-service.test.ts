@@ -232,6 +232,13 @@ describe("backup-service", () => {
     expect(excluded.some((dir) => dir.endsWith("/.photos/videos"))).toBe(true);
   });
 
+  it("keeps ephemeral file version contents out of database backups", async () => {
+    mockExecFileForBackup();
+    await runSystemBackupNow();
+    const dumpCall = execFileMock.mock.calls.find(([command]) => command === "pg_dump");
+    expect(dumpCall?.[1]).toContain("--exclude-table-data=public.file_versions");
+  });
+
   it("creates an archive manifest and prunes old backups beyond retention", async () => {
     mockExecFileForBackup();
 

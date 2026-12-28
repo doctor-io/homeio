@@ -20,7 +20,8 @@ import { run } from "@/lib/server/platform/process";
  * line, and one of them would leak the credential.
  */
 export async function dumpDatabase(connectionString: string, outputPath: string) {
-  await run("pg_dump", ["--file", outputPath, connectionString], {
+  // Keep the optional history schema/preferences, not copies of personal text.
+  await run("pg_dump", ["--file", outputPath, "--exclude-table-data=public.file_versions", connectionString], {
     // A dump of a large install is minutes, not seconds.
     timeoutMs: 30 * 60_000,
     env: process.env,

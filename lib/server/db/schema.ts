@@ -407,6 +407,23 @@ export const filesFavorites = pgTable("files_favorites", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Private opt-in text-edit history; contents never enter file listings or shares. */
+export const fileHistoryPreferences = pgTable("file_history_preferences", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  settings: jsonb("settings").notNull(),
+});
+
+export const fileVersions = pgTable("file_versions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  capturedAt: timestamp("captured_at", { withTimezone: true }).notNull().defaultNow(),
+  sizeBytes: integer("size_bytes").notNull(),
+  storedBytes: integer("stored_bytes").notNull(),
+  digest: text("digest").notNull(),
+  payload: text("payload").notNull(),
+}, (table) => [index("file_versions_user_path_time_idx").on(table.userId, table.path, table.capturedAt.desc())]);
+
 /**
  * Short-lived codes behind the pairing QR, so a phone can be signed in by
  * scanning rather than by typing a tailnet address and a password on a

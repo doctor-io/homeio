@@ -83,6 +83,7 @@ type FileManagerDialogLayerProps = {
   onGetInfoContextEntry: () => void;
   onMoveContextEntryToTrash: () => void;
   onOpenContextEntry: () => void;
+  onVersionHistory?: (entry: FileEntry) => void;
   onPasteIntoContextEntry: () => void;
   onPasteIntoBackground: () => void;
   onRenameContextEntry: () => void;
@@ -128,6 +129,7 @@ export function FileManagerDialogLayer({
   onGetInfoContextEntry,
   onMoveContextEntryToTrash,
   onOpenContextEntry,
+  onVersionHistory,
   onOpenCreateEntryDialog,
   onPasteIntoBackground,
   onPasteIntoContextEntry,
@@ -173,6 +175,7 @@ export function FileManagerDialogLayer({
           onGetInfo={onGetInfoContextEntry}
           onMoveToTrash={onMoveContextEntryToTrash}
           onOpen={onOpenContextEntry}
+          onVersionHistory={onVersionHistory}
           onPaste={onPasteIntoContextEntry}
           onRename={onRenameContextEntry}
           onRestore={onRestoreContextEntry}

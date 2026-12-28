@@ -49,12 +49,18 @@ The file manager browses `FILES_ROOT`, reads and writes text files, streams uplo
 - `files_local_shares`
 - `files_google_drive_tokens`
 - `files_trash_entries`
+- `file_history_preferences`
+- `file_versions`
 
 ## API Routes Owned
 
 - `GET /api/v1/files`
 - `GET /api/v1/files/root`
 - `GET/PUT /api/v1/files/content`
+- `GET /api/v1/files/history`
+- `GET/PUT /api/v1/files/history/preferences`
+- `GET /api/v1/files/history/version`
+- `POST /api/v1/files/history/restore`
 - `GET /api/v1/files/asset`
 - `GET /api/v1/files/download`
 - `POST /api/v1/files/upload`
@@ -72,6 +78,37 @@ The file manager browses `FILES_ROOT`, reads and writes text files, streams uplo
 - `POST /api/v1/files/usb/[driveId]/mount|unmount|eject`
 - `GET/POST/PATCH/DELETE /api/v1/files/google-drive/*`
 - `GET/PUT/DELETE /api/v1/settings/google-oauth`
+
+## Optional file version history
+
+In Files, right-click a supported text file and choose **Version history**. Open
+**Retention settings** from the history panel or Files toolbar menu. History is
+disabled by default and applies only to future local text-editor saves in selected
+personal folders (Documents, Downloads, Media and Pictures). It supports
+UTF-8 .txt, .md, .csv, .json, .yaml and .yml files up to 128 KiB. Uploads, external
+edits, moves, copies, network/removable shares, hidden paths and binaries are
+not tracked. History belongs to each authenticated account and is keyed by the
+file's path; it does not follow renames.
+
+The default is 2 MiB of charged storage, seven days and three previous versions
+per file. Users can choose 1–8 MiB, 1–30 days and 1–10 versions. The installation
+has a combined 16 MiB logical budget and 512-entry ceiling. Versions store
+compressed text and bounded metadata in PostgreSQL, not separate backup
+archives. Database pages, indexes and WAL add overhead; deleted rows make space
+reusable but do not necessarily shrink the physical database. Expiration and
+quota pruning run when history is accessed, edited or configured, not via a
+background scan. Turning history off or reducing retention requires confirmation
+and removes affected versions. New Homeio database backups omit retained version
+contents while keeping the schema and preferences; external database backups
+are not affected.
+
+Preview or download a retained version, or explicitly confirm restoration.
+The current content is retained first (subject to limits), then the file is
+written through its existing inode with stale-file checks, preserving ownership,
+permissions and extended metadata. If writing fails, Homeio attempts to restore
+the original bytes; the retained version can still be downloaded even if the
+filesystem refuses rollback. A write is not a filesystem transaction. If
+retention fails, the original file is not modified. This is not disaster recovery.
 
 ## Known Issues
 

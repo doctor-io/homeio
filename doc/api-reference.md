@@ -79,6 +79,10 @@ Docker stats SSE events: `stats.updated`, `heartbeat`.
 | `GET` | `/api/v1/files/root` | Y | File root info |
 | `GET` | `/api/v1/files/content` | Y | Read file content |
 | `PUT` | `/api/v1/files/content` | Y | Write text file |
+| `GET` | `/api/v1/files/history` | Y | List retained text versions for a path |
+| `GET/PUT` | `/api/v1/files/history/preferences` | Y | Read/save per-account retention settings; confirm removal of retained versions |
+| `GET` | `/api/v1/files/history/version` | Y | Preview a retained version by path and ID |
+| `POST` | `/api/v1/files/history/restore` | Y | Restore a version with explicit confirmation and expected current modification time |
 | `GET` | `/api/v1/files/asset` | Y | Stream asset content; `&thumb=<mtime>` gives a small, cacheable WebP of a picture |
 | `GET` | `/api/v1/files/download` | Y | Download file |
 | `POST` | `/api/v1/files/upload` | Y | Upload files |

@@ -25,6 +25,8 @@ import {
   resolvePathWithinFilesRoot,
   type ResolvedFilesPath,
 } from "@/lib/server/modules/files/path-resolver";
+import { captureBeforeTextWrite } from "@/lib/server/modules/files/file-history-capture";
+import { FileHistoryError } from "@/lib/server/modules/files/file-history-policy";
 import { readDiskRoom } from "@/lib/server/modules/files/disk-room";
 import { copyEntry, FOLDER_IN_USE, isInside, moveEntry, replaceEntry } from "@/lib/server/modules/files/move-entry";
 import { moveFavorites } from "@/lib/server/modules/files/favorites";
@@ -86,6 +88,8 @@ type WriteTextFileParams = {
   content: string;
   expectedMtimeMs?: number;
   includeHidden?: boolean;
+  historyUserId?: string;
+  requireHistory?: boolean;
 };
 
 type CreateEntryParams = {
@@ -632,7 +636,14 @@ export async function writeTextFile(params: WriteTextFileParams): Promise<FileWr
           });
         }
 
-        await writeFile(resolved.absolutePath, params.content, "utf8");
+        const history = params.historyUserId ? await captureBeforeTextWrite({
+          userId: params.historyUserId, resolved, info: currentInfo, content: params.content,
+          expectedMtimeMs: params.expectedMtimeMs, required: params.requireHistory,
+        }) : "not_tracked";
+        if (history === "not_tracked") {
+          if (params.requireHistory) throw new FileHistoryError("Unable to preserve the current version.");
+          await writeFile(resolved.absolutePath, params.content, "utf8");
+        }
         const savedInfo = await stat(resolved.absolutePath);
         return {
           root: resolved.rootPath,
@@ -642,6 +653,7 @@ export async function writeTextFile(params: WriteTextFileParams): Promise<FileWr
           mtimeMs: savedInfo.mtimeMs,
         };
       } catch (error) {
+        if (error instanceof FileHistoryError) throw error;
         throw mapFsError(
           error,
           "Failed to save file",

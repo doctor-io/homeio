@@ -1,0 +1,40 @@
+import { NextResponse } from "next/server";
+import { vi, expect, it } from "vitest";
+import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { GET as list } from "@/app/api/v1/files/history/route";
+import { GET as preview } from "@/app/api/v1/files/history/version/route";
+import { POST as restore } from "@/app/api/v1/files/history/restore/route";
+import { GET as prefs, PUT } from "@/app/api/v1/files/history/preferences/route";
+import { readFileHistory, previewFileVersion, restoreFileVersion } from "@/lib/server/modules/files/file-history-service";
+import { readHistoryPreferences, updateHistoryPreferences } from "@/lib/server/modules/files/file-history-repository";
+import { DEFAULT_FILE_HISTORY } from "@/lib/shared/contracts/file-history";
+vi.mock("@/lib/server/modules/files/file-history-service",()=>({readFileHistory:vi.fn(),previewFileVersion:vi.fn(),restoreFileVersion:vi.fn()}));
+vi.mock("@/lib/server/modules/files/file-history-repository",()=>({readHistoryPreferences:vi.fn(),updateHistoryPreferences:vi.fn()}));
+const id = "a97c76cf-4c85-4f53-bc3f-9b4c48aeb49b";
+const filePath = "Documents/notes.md";
+const base = "http://localhost/api/v1/files/history";
+const request = (body: unknown, method="POST") => new Request(base,{method, headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+it.each([list,preview,prefs,restore,PUT])("requires authentication before any history access",async handler => {
+  vi.mocked(requireApiSession).mockResolvedValueOnce({session:null,response:NextResponse.json({error:"Unauthorized"},{status:401})});
+  expect((await handler(new Request(base))).status).toBe(401);
+});
+it("scopes version list, preview, prefs and restore to authenticated account",async()=>{
+  vi.mocked(readFileHistory).mockResolvedValueOnce({path:filePath,tracking:true,eligible:true,current:{modifiedAt:"2026-12-28T00:00:00Z",mtimeMs:100,sizeBytes:3},versions:[]});
+  expect((await list(new Request(base+"?path="+encodeURIComponent(filePath)))).headers.get("cache-control")).toBe("no-store");
+  expect(readFileHistory).toHaveBeenCalledWith("test-user",filePath);
+  vi.mocked(previewFileVersion).mockResolvedValueOnce({id,capturedAt:"2026-12-28T00:00:00Z",sizeBytes:3,content:"old"});
+  expect((await preview(new Request(base+"?path="+encodeURIComponent(filePath)+"&id="+id))).status).toBe(200);
+  expect(previewFileVersion).toHaveBeenCalledWith("test-user",filePath,id);
+  vi.mocked(readHistoryPreferences).mockResolvedValueOnce({settings:DEFAULT_FILE_HISTORY,usedBytes:0,entries:0});
+  expect((await prefs(new Request(base))).status).toBe(200);
+  expect(readHistoryPreferences).toHaveBeenCalledWith("test-user");
+  expect((await restore(request({path:filePath,id,confirmed:true,expectedMtimeMs:100}))).status).toBe(200);
+  expect(restoreFileVersion).toHaveBeenCalledWith("test-user",filePath,id,100);
+});
+it("rejects invalid restore, missing confirmation and excessive or injected settings",async()=>{
+  expect((await restore(request({path:filePath,id,expectedMtimeMs:100}))).status).toBe(400);
+  expect((await restore(request({path:filePath,id,expectedMtimeMs:100,confirmed:true,userId:"other"}))).status).toBe(400);
+  expect((await PUT(request({settings:{...DEFAULT_FILE_HISTORY,quotaMb:1000},confirmed:true},"PUT"))).status).toBe(400);
+  expect(restoreFileVersion).not.toHaveBeenCalled();
+  expect(updateHistoryPreferences).not.toHaveBeenCalled();
+});

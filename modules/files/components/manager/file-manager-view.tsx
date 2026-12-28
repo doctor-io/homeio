@@ -7,6 +7,8 @@ import { Upload } from "@/components/icons/platform-icons";
 import { NetworkStoragePage } from "@/modules/files/components/places/network-storage-page";
 import { UsbDriveCard } from "@/modules/files/components/places/usb-drive-card";
 import type { UsbDrive } from "@/lib/shared/contracts/usb";
+import { FileHistoryPanel } from "@/modules/files/components/panels/file-history-panel";
+import { FileHistorySettingsDialog } from "@/modules/files/components/dialogs/file-history-settings";
 import { FileViewer } from "@/modules/files/components/viewers/file-viewer";
 import { normalizePathForDisplay } from "@/modules/files/components/file-manager-presenters";
 import { SelectionBar } from "@/modules/files/components/content/selection-bar";
@@ -246,6 +248,8 @@ export function FileManagerView({
   // measure and no observer to mis-time. This state only remembers whether the
   // user opened the list while it was hidden.
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [historyEntry, setHistoryEntry] = useState<FileEntry | null>(null);
+  const [historySettings, setHistorySettings] = useState(false);
   // Bumped by the sidebar's "Add a share": the Network page opens with the form.
   const isNetworkPage = currentPath.length === 1 && currentPath[0] === "Network";
 
@@ -325,6 +329,7 @@ export function FileManagerView({
         trashItemCount={trashItemCount}
         onNavigateToPath={(path) => {
           navigateToPath(path);
+          setHistoryEntry(null);
           setSidebarOpen(false);
         }}
         onOpenNetworkDialog={() => {
@@ -365,6 +370,7 @@ export function FileManagerView({
         <div className="shrink-0 px-[22px] pt-[22px] pb-1">
           <FileManagerToolbar
             onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenHistorySettings={() => setHistorySettings(true)}
             currentPath={currentPath}
             currentPathForDisplay={currentPathForDisplay}
             rootLabel="Data"
@@ -548,6 +554,8 @@ export function FileManagerView({
         ) : null}
       </div>
       )}
+      {historyEntry && !openFile && !isTrashView && !activeDriveConnection && !isNetworkPage ? <FileHistoryPanel key={historyEntry.path} entry={historyEntry} onClose={() => setHistoryEntry(null)} onSettings={() => setHistorySettings(true)} /> : null}
+      {historySettings ? <FileHistorySettingsDialog onClose={() => setHistorySettings(false)} /> : null}
       {openFile ? (
         <FileViewer
           entry={openFile.entry}
@@ -587,6 +595,7 @@ export function FileManagerView({
         />
       ) : null}
       <FileManagerDialogLayer
+        onVersionHistory={(entry) => setHistoryEntry(entry)}
         clipboardState={clipboardState}
         contextShare={contextShare}
         createEntryDialog={createDialog}
