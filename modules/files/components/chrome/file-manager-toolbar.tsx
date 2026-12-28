@@ -253,8 +253,13 @@ export function FileManagerToolbar({
           <DropdownMenuCheckboxItem checked={includeHidden} onCheckedChange={onToggleIncludeHidden}>
             Show hidden files
           </DropdownMenuCheckboxItem>
-        {onOpenHistorySettings ? <><DropdownMenuSeparator/><DropdownMenuItem onSelect={onOpenHistorySettings}>Version history settings</DropdownMenuItem></> : null}
-          </DropdownMenuContent>
+          {onOpenHistorySettings ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onOpenHistorySettings}>Version history</DropdownMenuItem>
+            </>
+          ) : null}
+        </DropdownMenuContent>
       </DropdownMenu>
 
       {canUpload ? (

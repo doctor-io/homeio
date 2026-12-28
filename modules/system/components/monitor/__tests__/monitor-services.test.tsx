@@ -41,24 +41,24 @@ afterEach(() => vi.unstubAllGlobals());
 it("shows list counts, filters states and searches by description", async () => {
   show();
   await screen.findByRole("button", { name: /cups.service/ });
-  expect(within(screen.getByRole("article", { name: "Listed" })).getByText("3")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Filter services"), { target: { value: "failed" } });
+  expect(screen.getByRole("button", { name: "All · 3" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Failed · 1" }));
   expect(screen.getByRole("button", { name: /example-sync.service/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /cups.service/ })).toBeNull();
-  fireEvent.change(screen.getByLabelText("Filter services"), { target: { value: "all" } });
-  fireEvent.change(screen.getByLabelText("Search services"), { target: { value: "print" } });
+  fireEvent.click(screen.getByRole("button", { name: "All · 3" }));
+  fireEvent.change(screen.getByLabelText("Filter services"), { target: { value: "print" } });
   expect(screen.getByRole("button", { name: /cups.service/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /ssh.service/ })).toBeNull();
 });
 it("only reads logs on request and does not expose controls for protected services", async () => {
   const fetcher = show();
   fireEvent.click(await screen.findByRole("button", { name: /ssh.service/ }));
-  expect(await screen.findByText(/Read-only. This service/)).toBeTruthy();
-  const selected = screen.getByRole("region", { name: "Selected service" });
+  expect(await screen.findByText(/Read-only, so Homeio/)).toBeTruthy();
+  const selected = screen.getByRole("complementary", { name: "Selected service" });
   expect(within(selected).queryByRole("button", { name: "Restart" })).toBeNull();
   expect(fetcher.mock.calls.some(([url]) => url.includes("/logs?"))).toBe(false);
   fireEvent.click(within(selected).getByRole("button", { name: "View logs" }));
-  expect(await screen.findByText("Started print service")).toBeTruthy();
+  expect(await screen.findByText(/Started print service/)).toBeTruthy();
   expect(fetcher.mock.calls.some(([url]) => url.includes("/logs?unit=ssh.service"))).toBe(true);
 });
 it("requires explicit confirmation before sending a service action", async () => {
@@ -70,7 +70,7 @@ it("requires explicit confirmation before sending a service action", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(fetcher.mock.calls.some(([url]) => url.endsWith("/action"))).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Restart" }));
-  fireEvent.click(screen.getByRole("button", { name: "Confirm restart" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Restart" }));
   await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/action"))).toHaveLength(1));
   expect(fetcher.mock.calls.find(([url]) => url.endsWith("/action"))?.[1]?.body).toBe(JSON.stringify({ unit: "cups.service", action: "restart", confirmed: true }));
   expect(await screen.findByLabelText("Password")).toBeTruthy();
@@ -80,11 +80,15 @@ it("requires explicit confirmation before sending a service action", async () =>
   if (passwordForm) fireEvent.submit(passwordForm);
   else fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/action"))).toHaveLength(2));
-  expect(await screen.findByText(/Restart completed for cups.service/)).toBeTruthy();
+  expect(await screen.findByText("cups restarted.")).toBeTruthy();
 });
 it("displays an explicit unavailable state rather than false zero counts", async () => {
   show({ ...snapshot, status: "unavailable", reason: "container", services: [] });
-  expect(await screen.findByText(/unavailable in a container/)).toBeTruthy();
-  expect(within(screen.getByRole("article", { name: "Listed" })).getByText("—")).toBeTruthy();
+  expect(await screen.findByText(/runs in a container/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "All" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Restart|Stop/ })).toBeNull();
+});
+it("opens on the service that failed", async () => {
+  show();
+  expect(await screen.findByRole("heading", { name: "example-sync" })).toBeTruthy();
 });

@@ -82,7 +82,7 @@ The file manager browses `FILES_ROOT`, reads and writes text files, streams uplo
 ## Optional file version history
 
 In Files, right-click a supported text file and choose **Version history**. Open
-**Retention settings** from the history panel or Files toolbar menu. History is
+**Version history settings** from the history panel, or **Version history** in the Files "Sort and view" menu. History is
 disabled by default and applies only to future local text-editor saves in selected
 personal folders (Documents, Downloads, Media and Pictures). It supports
 UTF-8 .txt, .md, .csv, .json, .yaml and .yml files up to 128 KiB. Uploads, external

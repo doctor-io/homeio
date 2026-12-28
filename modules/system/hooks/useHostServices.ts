@@ -7,7 +7,7 @@ import { useElevation } from "@/modules/auth/elevation/elevation-provider";
 import { throwIfElevationRequired } from "@/modules/auth/elevation/elevation-error";
 
 const root = "/api/v1/system/services";
-const options = { staleTime: 15_000, retry: false, refetchOnWindowFocus: false } as const;
+const options = { staleTime: 15_000, refetchInterval: 15_000, retry: false, refetchOnWindowFocus: false } as const;
 
 async function read<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { cache: "no-store", signal });

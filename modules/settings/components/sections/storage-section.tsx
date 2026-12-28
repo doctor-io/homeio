@@ -22,8 +22,7 @@ import {
   type Tone,
 } from "@/modules/settings/components/settings-parts";
 import { formatSize, type SettingsBackend } from "@/modules/settings/components/settings-model";
-
-import { StorageSpaceAnalyzer } from "./storage-space-analyzer";
+import { StorageSpaceAnalyzer } from "@/modules/settings/components/sections/storage-space-analyzer";
 
 const BAR_COLORS = ["#1A66E0", "#8B5CF6", "#F59E0B", "#16A34A"];
 
@@ -102,7 +101,6 @@ export function StorageSection({
           { label: "Shared folders", value: String(localShares.length) },
         ]}
       />
-      <StorageSpaceAnalyzer demoMode={backend.general?.isDemoMode} />
       <CardGrid>
         <Card title="Disks" wide>
           {monitor.isLoading ? (
@@ -134,6 +132,7 @@ export function StorageSection({
             </Gallery>
           )}
         </Card>
+        <StorageSpaceAnalyzer demoMode={backend.general?.isDemoMode} />
         <Card title="Shared folders">
           {localShares.map((share) => (
             <Row key={share.id} icon="shared-folder" label={share.name} hint={share.source}>

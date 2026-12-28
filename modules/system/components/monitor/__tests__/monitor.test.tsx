@@ -169,11 +169,11 @@ describe("Monitor", () => {
   it("opens the read-only boot history tab", () => {
     render(<Monitor />);
     fireEvent.click(screen.getByRole("tab", { name: "Boot history" }));
-    expect(screen.getByRole("heading", { name: "Boot & restart history" })).toBeTruthy();
-    expect(screen.getByText("1d 1h")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Boot history" })).toBeTruthy();
+    expect(screen.getByText("1 d 1 h")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /restart|shutdown/i })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-    expect(screen.queryByRole("heading", { name: "Boot & restart history" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Boot history" })).toBeNull();
   });
 
   it("lists apps and containers, with details for the one needing attention", () => {

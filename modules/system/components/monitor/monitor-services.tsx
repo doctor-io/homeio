@@ -1,130 +1,160 @@
 "use client";
 
-import { RefreshCw, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Search } from "@/components/icons/platform-icons";
+import { useState } from "react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
-import type { HostServiceActionRequest, HostServicesSnapshot, ServiceAction } from "@/lib/shared/contracts/system-services";
+import type { HostServiceActionRequest, HostServicesSnapshot } from "@/lib/shared/contracts/system-services";
 import { cn } from "@/lib/utils";
-import { CARD, PageTitle } from "@/modules/system/components/monitor/monitor-parts";
-import { label, ServiceDetail, ServiceLogs, ServiceState } from "@/modules/system/components/monitor/monitor-service-parts";
+import { CARD } from "@/modules/system/components/monitor/monitor-parts";
+import { label, ServiceDetail, serviceName, ServiceState } from "@/modules/system/components/monitor/monitor-service-parts";
 import { useHostServiceAction, useHostServiceDetail, useHostServiceLogs, useHostServices } from "@/modules/system/hooks/useHostServices";
 
 const notices: Record<NonNullable<HostServicesSnapshot["reason"]>, string> = {
-  demo: "Host service management is unavailable in demo mode.",
-  container: "Host services are unavailable in a container installation.",
-  unsupported: "Host services require a native Linux systemd installation.",
-  systemd_unavailable: "The system service manager could not be read. Check systemd availability and host permissions.",
-  incomplete: "Some services or startup information could not be read. Counts reflect the available records only.",
+  demo: "Services aren’t shown in the demo.",
+  container: "Homeio runs in a container here, so it can’t see the server’s services.",
+  unsupported: "Services need Homeio installed directly on a Linux server that uses systemd.",
+  systemd_unavailable: "Homeio couldn’t read the services. Check that systemd is running.",
+  incomplete: "Some services couldn’t be read, so this list may be incomplete.",
 };
 
-const filters = ["all", "active", "inactive", "failed", "other"] as const;
-const columns = "grid grid-cols-[minmax(0,1.7fr)_minmax(78px,0.85fr)_minmax(0,0.8fr)] items-center gap-2";
+const FILTERS = ["all", "active", "failed", "inactive", "other"] as const;
+type Filter = (typeof FILTERS)[number];
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 @2xl/monitor:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1fr)]";
+
+function matches(state: string, filter: Filter) {
+  return filter === "all" || (filter === "other" ? !["active", "inactive", "failed"].includes(state) : state === filter);
+}
 
 export function MonitorServices() {
   const inventory = useHostServices();
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<(typeof filters)[number]>("all");
+  const [filter, setFilter] = useState<Filter>("all");
   const [selected, setSelected] = useState("");
   const [logsUnit, setLogsUnit] = useState("");
   const [confirm, setConfirm] = useState<HostServiceActionRequest | null>(null);
   const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null);
   const mutation = useHostServiceAction();
-  const services = inventory.data?.services;
-  const rows = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return (services ?? []).filter((row) => {
-      const matches = filter === "all" || (filter === "other" ? !["active", "inactive", "failed"].includes(row.activeState) : row.activeState === filter);
-      return matches && (!query || `${row.unit} ${row.description}`.toLowerCase().includes(query));
-    }).sort((a, b) => a.unit.localeCompare(b.unit));
-  }, [services, search, filter]);
-  const unit = rows.some((row) => row.unit === selected) ? selected : "";
+  const services = inventory.data?.services ?? [];
+  const query = search.trim().toLowerCase();
+  const rows = services
+    .filter((row) => matches(row.activeState, filter) && (!query || `${row.unit} ${row.description}`.toLowerCase().includes(query)))
+    .sort((a, b) => a.unit.localeCompare(b.unit));
+  // Nothing picked yet: the first service that failed, else the first one.
+  const unit = (rows.find((row) => row.unit === selected) ?? rows.find((row) => row.activeState === "failed") ?? rows[0])?.unit ?? "";
   const detail = useHostServiceDetail(unit);
-  const logsOpen = Boolean(unit && logsUnit === unit && detail.data);
+  const logsOpen = Boolean(unit && logsUnit === unit);
   const logs = useHostServiceLogs(unit, logsOpen);
-  const refreshing = inventory.isFetching || detail.isFetching || (logsOpen && logs.isFetching);
-  const available = inventory.data?.status !== "unavailable" && Boolean(inventory.data);
-
-  function refresh() {
-    void inventory.refetch();
-    if (unit) void detail.refetch();
-    if (logsOpen) void logs.refetch();
-  }
+  const available = Boolean(inventory.data) && inventory.data?.status !== "unavailable";
 
   async function perform(input: HostServiceActionRequest) {
     setFeedback(null);
     try {
       await mutation.mutateAsync(input);
-      setFeedback({ error: false, message: `${label(input.action)} completed for ${input.unit}. Systemd reported success.` });
+      const done = { start: "started", stop: "stopped", restart: "restarted" }[input.action];
+      setFeedback({ error: false, message: `${serviceName(input.unit)} ${done}.` });
     } catch (error) {
-      if (!isElevationCancelled(error)) setFeedback({ error: true, message: error instanceof Error ? error.message : "Could not confirm the service action." });
+      if (!isElevationCancelled(error)) setFeedback({ error: true, message: error instanceof Error ? error.message : "That didn’t work." });
     }
   }
 
   return (
     <>
-      <PageTitle title="System services" subtitle="Inspect and manage local systemd services">
-        <button type="button" disabled={refreshing || mutation.isPending} onClick={refresh} className={cn(CARD, "inline-flex h-10 items-center gap-2 px-4 text-sm font-bold hover:bg-hover disabled:opacity-50")}>
-          <RefreshCw size={16} aria-hidden className={refreshing ? "animate-spin" : undefined} />{refreshing ? "Refreshing…" : "Refresh"}
-        </button>
-      </PageTitle>
-      <div className="grid shrink-0 grid-cols-2 gap-3 @3xl/monitor:grid-cols-4">
-        {(["Listed", "Active", "Inactive", "Failed"] as const).map((item) => {
-          const value = item === "Listed" ? services?.length : services?.filter((row) => row.activeState === item.toLowerCase()).length;
-          return <article aria-label={item} key={item} className={cn(CARD, "flex flex-col gap-1 p-4")}><span className="text-sm font-bold text-fg-2">{item}</span><span className="text-[28px] font-extrabold tabular-nums">{available ? value ?? "—" : "—"}</span></article>;
-        })}
-      </div>
-      {inventory.isError ? <p role="alert" className={cn(CARD, "shrink-0 p-4 text-sm font-semibold")}>Could not refresh system services. {services ? "Showing the previous list; refresh before acting." : "Try again."}</p> : null}
-      {inventory.data?.reason ? <p role="status" className={cn(CARD, "shrink-0 p-4 text-sm font-semibold text-fg-2")}>{notices[inventory.data.reason]}</p> : null}
-      {feedback ? <p role={feedback.error ? "alert" : "status"} className={cn(CARD, "shrink-0 p-4 text-sm font-semibold", feedback.error ? "text-danger-ink" : "text-ok-ink")}>{feedback.message}</p> : null}
-      <div className="grid shrink-0 grid-cols-1 gap-3 @5xl/monitor:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <section aria-label="Service list" className={cn(CARD, "min-w-0 overflow-hidden")}>
-          <div className="flex flex-wrap items-center gap-3 p-4">
-            <h2 className="mr-auto text-lg font-extrabold">Services</h2>
-            <label className="flex min-w-[min(100%,150px)] flex-1 items-center gap-2 rounded-xl bg-surface-2 px-3 py-2">
-              <Search size={16} aria-hidden className="shrink-0 text-fg-2" />
-              <input aria-label="Search services" placeholder="Search services…" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
-            </label>
-            <select aria-label="Filter services" value={filter} onChange={(event) => setFilter(event.target.value as (typeof filters)[number])} className="rounded-xl bg-surface-2 px-3 py-2 text-sm font-bold">
-              {filters.map((item) => <option key={item} value={item}>{item === "all" ? "All states" : label(item)}</option>)}
-            </select>
-          </div>
-          <div className={cn(columns, "border-y border-line bg-surface-2 px-4 py-3 text-xs font-bold text-fg-2")}><span>Unit</span><span>State</span><span>Startup</span></div>
-          <ul className="max-h-[440px] overflow-y-auto divide-y divide-line">
-            {rows.map((row) => (
-              <li key={row.unit}>
-                <button type="button" aria-pressed={unit === row.unit} onClick={() => { setSelected(row.unit); setLogsUnit(""); }} className={cn(columns, "w-full px-4 py-3 text-left text-sm font-semibold", unit === row.unit ? "bg-accent-soft text-accent-ink" : "hover:bg-hover")}>
-                  <span className="min-w-0 break-all font-bold">{row.unit}</span>
-                  <span><ServiceState value={row.activeState} /></span>
-                  <span className="min-w-0 break-words text-xs">{label(row.startup)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {rows.length ? null : <p role="status" className="p-4 text-sm font-semibold text-fg-2">{inventory.isPending ? "Reading system services…" : available ? "No matching services." : "No service inventory available."}</p>}
-          <p className="border-t border-line p-4 text-xs font-semibold text-fg-2">Showing {rows.length} of {services?.length ?? 0} listed services</p>
-        </section>
-        <div className="flex min-w-0 flex-col gap-3">
-          {unit && detail.data ? <ServiceDetail service={detail.data} disabled={refreshing || mutation.isPending || detail.isError || inventory.isError} onAction={(action: ServiceAction) => setConfirm({ unit, action, confirmed: true })} onLogs={() => setLogsUnit(logsOpen ? "" : unit)} logsOpen={logsOpen} /> : (
-            <section aria-label="Selected service" className={cn(CARD, "p-5")}>
-              <h2 className="text-lg font-extrabold">Service details</h2>
-              <p className="mt-2 text-sm font-semibold text-fg-2">{detail.isFetching ? "Reading service details…" : unit ? "Service details are unavailable. Refresh to try again." : "Select a service to inspect its status and logs."}</p>
-            </section>
-          )}
-          {detail.isError && detail.data ? <p role="alert" className={cn(CARD, "p-4 text-sm text-fg-2")}>Could not refresh service details. Actions are disabled.</p> : null}
-          {logsOpen ? <ServiceLogs logs={logs.data} loading={logs.isFetching} error={logs.isError} onRefresh={() => void logs.refetch()} /> : null}
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <h1 className="min-w-[min(100%,160px)] flex-1 text-[30px] leading-tight font-extrabold tracking-[-0.02em]">Services</h1>
+        <label className={cn(CARD, "flex h-[42px] w-[260px] items-center gap-2 rounded-full px-3.5 text-fg-2")}>
+          <Search className="size-4 shrink-0" strokeWidth={2.4} />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Filter by name"
+            aria-label="Filter services"
+            className="min-w-0 flex-1 bg-transparent text-sm font-medium text-fg outline-none placeholder:text-fg-3"
+          />
+        </label>
+        <div role="group" aria-label="Show" className={cn(CARD, "flex max-w-full gap-0.5 overflow-x-auto rounded-[20px] p-1")}>
+          {FILTERS.map((id) => {
+            const count = services.filter((row) => matches(row.activeState, id)).length;
+            if (id === "other" && !count) return null;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                onClick={() => setFilter(id)}
+                className={cn("h-8 shrink-0 rounded-2xl px-3.5 text-[13px] whitespace-nowrap", filter === id ? "bg-fg font-extrabold text-bg" : "font-bold hover:bg-hover")}
+              >
+                {label(id)}{available ? ` · ${count}` : ""}
+              </button>
+            );
+          })}
         </div>
       </div>
-      <p className="shrink-0 text-xs leading-relaxed font-semibold text-fg-2">Services are read-only by default. Host administrators can opt in exact units; common critical services stay protected. Actions may affect dependencies.</p>
+
+      {inventory.data?.reason ? <p role="status" className={cn(CARD, "shrink-0 px-[18px] py-4 text-sm font-semibold text-fg-2")}>{notices[inventory.data.reason]}</p> : null}
+      {inventory.isError ? <p role="alert" className={cn(CARD, "shrink-0 px-[18px] py-4 text-sm font-semibold text-danger-ink")}>Homeio couldn’t refresh the services.</p> : null}
+      {feedback ? <p role={feedback.error ? "alert" : "status"} className={cn(CARD, "shrink-0 px-[18px] py-4 text-sm font-semibold", feedback.error ? "text-danger-ink" : "text-ok-ink")}>{feedback.message}</p> : null}
+
+      {available || inventory.isPending ? (
+        <div className="flex flex-col gap-3.5 @4xl/monitor:min-h-0 @4xl/monitor:flex-1 @4xl/monitor:flex-row">
+          <article aria-label="Services" className={cn(CARD, "flex max-h-[420px] min-w-0 flex-1 flex-col px-[18px] py-1 @4xl/monitor:max-h-none")}>
+            <div className={cn(COLUMNS, "h-[42px] shrink-0 border-b border-line text-[13px] font-bold text-fg-2")}>
+              <span>Service</span>
+              <span>Status</span>
+              <span className="hidden @2xl/monitor:block">At startup</span>
+            </div>
+            {rows.length === 0 ? (
+              <p role="status" className="py-8 text-center text-sm font-semibold text-fg-2">
+                {inventory.isPending ? "Reading the services…" : "Nothing matches that filter."}
+              </p>
+            ) : (
+              <div className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto py-1">
+                {rows.map((row) => (
+                  <button
+                    key={row.unit}
+                    type="button"
+                    aria-label={row.unit}
+                    aria-pressed={unit === row.unit}
+                    onClick={() => { setSelected(row.unit); setLogsUnit(""); }}
+                    className={cn(COLUMNS, "h-[54px] shrink-0 rounded-[14px] px-2.5 text-left text-[15px] transition-colors", unit === row.unit ? "bg-accent-soft" : "hover:bg-hover")}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate font-bold">{serviceName(row.unit)}</span>
+                      <span className="truncate text-[12.5px] font-semibold text-fg-2">{row.description}</span>
+                    </span>
+                    <span><ServiceState value={row.activeState} /></span>
+                    <span className="hidden truncate font-semibold text-fg-2 @2xl/monitor:block">{label(row.startup)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </article>
+          {unit ? (
+            <ServiceDetail
+              key={unit}
+              service={detail.data}
+              error={detail.isError}
+              disabled={mutation.isPending || detail.isError || inventory.isError}
+              onAction={(action) => setConfirm({ unit, action, confirmed: true })}
+              logsOpen={logsOpen}
+              onLogs={() => setLogsUnit(logsOpen ? "" : unit)}
+              logs={logs.data}
+              logsError={logs.isError}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
       <AlertDialog open={Boolean(confirm)} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{confirm ? label(confirm.action) : ""} {confirm?.unit}?</AlertDialogTitle>
-            <AlertDialogDescription>This changes a native systemd service and may affect dependent services. You may be asked to confirm your password again.</AlertDialogDescription>
+            <AlertDialogTitle>{confirm ? `${label(confirm.action)} ${serviceName(confirm.unit)}?` : ""}</AlertDialogTitle>
+            <AlertDialogDescription>Other services that depend on it may stop working while it’s down.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (confirm) { const input = confirm; setConfirm(null); void perform(input); } }}>Confirm {confirm?.action}</AlertDialogAction>
+            <AlertDialogAction onClick={() => { if (confirm) { const input = confirm; setConfirm(null); void perform(input); } }}>{confirm ? label(confirm.action) : ""}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

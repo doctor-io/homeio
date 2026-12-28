@@ -1,77 +1,88 @@
 "use client";
 
-import { FileText, RefreshCw, Square, Play, ShieldCheck } from "lucide-react";
 import { StatusChip } from "@/components/ui/status-chip";
 import type { HostServiceDetail, HostServiceLogs, ServiceAction } from "@/lib/shared/contracts/system-services";
 import { cn } from "@/lib/utils";
 import { CARD } from "@/modules/system/components/monitor/monitor-parts";
 
 export const label = (value: string | null) => value ? value[0]!.toUpperCase() + value.slice(1).replaceAll("-", " ") : "Unknown";
-export const actionButton = "inline-flex min-h-9 items-center justify-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-sm font-bold hover:bg-hover disabled:opacity-50";
+export const serviceName = (unit: string) => unit.replace(/\.service$/, "");
 
 export function ServiceState({ value }: { value: string }) {
-  return <StatusChip tone={value === "active" ? "ok" : value === "failed" ? "danger" : value === "inactive" ? "neutral" : "warn"} className="h-7 px-2.5 text-xs">{label(value)}</StatusChip>;
+  return (
+    <StatusChip tone={value === "active" ? "ok" : value === "failed" ? "danger" : value === "inactive" ? "neutral" : "warn"} pulse={value === "active"} className="h-7 px-3">
+      {label(value)}
+    </StatusChip>
+  );
 }
 
-export function ServiceDetail({ service, disabled, onAction, onLogs, logsOpen }: {
-  service: HostServiceDetail;
+function LogLines({ logs, error }: { logs?: HostServiceLogs; error: boolean }) {
+  const text = error || logs?.status === "unavailable"
+    ? "Homeio couldn’t read these logs."
+    : !logs
+      ? "Reading the logs…"
+      : logs.entries.length === 0
+        ? "Nothing in the logs."
+        : logs.entries.map((entry) => `${entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : "—"}  ${entry.message}`).join("\n");
+  return (
+    <pre role={error ? "alert" : undefined} aria-label="Logs" tabIndex={0} className="min-h-32 max-h-80 flex-1 overflow-y-auto rounded-[14px] bg-[#1B1C22] px-3.5 py-3 font-mono text-xs leading-[1.7] break-words whitespace-pre-wrap text-[#D8DBE0] @4xl/monitor:max-h-none">
+      {text}
+    </pre>
+  );
+}
+
+export function ServiceDetail({ service, error, disabled, onAction, onLogs, logsOpen, logs, logsError }: {
+  service?: HostServiceDetail;
+  error: boolean;
   disabled: boolean;
   onAction: (action: ServiceAction) => void;
   onLogs: () => void;
   logsOpen: boolean;
+  logs?: HostServiceLogs;
+  logsError: boolean;
 }) {
-  const actionIcons = { start: Play, restart: RefreshCw, stop: Square };
+  const facts = service ? [
+    ["Status", `${label(service.activeState)}, ${service.subState}`],
+    ["At startup", label(service.startup)],
+    ["Active since", service.activeSince ? new Date(service.activeSince).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null],
+    ["Main process", service.mainPid?.toString() ?? null],
+  ].filter((fact): fact is [string, string] => Boolean(fact[1])) : [];
   return (
-    <section aria-label="Selected service" className={cn(CARD, "flex min-w-0 flex-col gap-3 p-5")}>
-      <div>
-        <h2 className="break-all text-xl font-extrabold">{service.unit}</h2>
-        <p className="break-words text-sm font-semibold text-fg-2">{service.description || "No description"}</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <ServiceState value={service.activeState} />
-        <StatusChip tone={service.startup === "enabled" ? "ok" : "neutral"} className="h-7 px-2.5 text-xs">{label(service.startup)}</StatusChip>
-      </div>
-      <dl className="divide-y divide-line border-y border-line text-sm">
-        {[
-          ["Load state", label(service.loadState)], ["Substate", label(service.subState)],
-          ["Main PID", service.mainPid?.toString() ?? "—"],
-          ["Active since", service.activeSince ? new Date(service.activeSince).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—"],
-        ].map(([key, value]) => (
-          <div key={key} className="flex flex-wrap justify-between gap-2 py-2"><dt className="font-semibold text-fg-2">{key}</dt><dd className="font-bold break-words">{value}</dd></div>
-        ))}
-      </dl>
-      <div className="flex flex-wrap gap-2">
-        {service.allowedActions.map((action) => {
-          const Icon = actionIcons[action];
-          return <button key={action} type="button" disabled={disabled} className={actionButton} onClick={() => onAction(action)}><Icon size={16} aria-hidden />{label(action)}</button>;
-        })}
-        <button type="button" aria-pressed={logsOpen} className={actionButton} onClick={onLogs}><FileText size={16} aria-hidden />{logsOpen ? "Hide logs" : "View logs"}</button>
-      </div>
-      {service.management === "read-only" ? (
-        <p className="flex items-center gap-2 text-xs font-semibold text-fg-2"><ShieldCheck size={16} className="shrink-0" aria-hidden />Read-only. This service is protected or not opted in on the host.</p>
+    <aside aria-label="Selected service" className={cn(CARD, "flex w-full shrink-0 flex-col gap-3 p-5 @4xl/monitor:w-[360px]")}>
+      {service ? (
+        <>
+          <span className="flex min-w-0 flex-col">
+            <h2 className="text-[19px] font-extrabold break-words">{serviceName(service.unit)}</h2>
+            <span className="text-[13px] font-bold break-words text-fg-2">{service.description}</span>
+          </span>
+          {facts.map(([key, value]) => (
+            <div key={key} className="flex justify-between gap-3 border-t border-line pt-2.5 text-sm">
+              <span className="font-semibold text-fg-2">{key}</span>
+              <span className="min-w-0 text-right font-bold">{value}</span>
+            </div>
+          ))}
+          {logsOpen ? <LogLines logs={logs} error={logsError} /> : <span className="flex-1" />}
+          {service.management === "read-only" ? <p className="text-[13px] font-semibold text-fg-2">Read-only, so Homeio can’t start or stop it.</p> : null}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" aria-pressed={logsOpen} onClick={onLogs} className="col-span-2 h-11 rounded-full bg-accent-fill text-sm font-extrabold text-white hover:brightness-110">
+              {logsOpen ? "Hide logs" : "View logs"}
+            </button>
+            {service.allowedActions.map((action) => (
+              <button
+                key={action}
+                type="button"
+                disabled={disabled}
+                onClick={() => onAction(action)}
+                className={cn("h-11 rounded-full bg-surface-2 text-sm font-bold hover:bg-surface-3 disabled:opacity-50", action === "stop" && "text-danger-ink", action === "start" && "text-ok-ink")}
+              >
+                {label(action)}
+              </button>
+            ))}
+          </div>
+        </>
       ) : (
-        <p className="text-xs font-semibold text-fg-2">{service.allowedActions.length ? "Actions require confirmation and may affect dependent services." : "No service actions are available in this state."}</p>
+        <p role={error ? "alert" : "status"} className="text-sm font-semibold text-fg-2">{error ? "Homeio couldn’t read this service." : "Reading this service…"}</p>
       )}
-    </section>
-  );
-}
-
-export function ServiceLogs({ logs, loading, error, onRefresh }: { logs?: HostServiceLogs; loading: boolean; error: boolean; onRefresh: () => void }) {
-  return (
-    <section aria-label="Recent service logs" className={cn(CARD, "flex min-w-0 flex-col gap-3 p-5")}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-extrabold">Recent service logs</h2>
-        <button type="button" className={actionButton} disabled={loading} onClick={onRefresh}><RefreshCw size={14} aria-hidden />Refresh logs</button>
-      </div>
-      {loading && !logs ? <p role="status" className="text-sm text-fg-2">Reading journal…</p> : null}
-      {error || logs?.status === "unavailable" ? <p role="alert" className="text-sm font-semibold text-fg-2">Could not read all service logs. Check journal access and refresh.</p> : null}
-      {logs?.status === "partial" ? <p role="status" className="text-xs font-semibold text-warn-ink">Some journal entries may be missing or shortened.</p> : null}
-      {logs?.entries.length ? (
-        <ul className="max-h-64 overflow-y-auto rounded-xl bg-bg p-3 font-mono text-xs leading-relaxed">
-          {logs.entries.map((entry, index) => <li key={index} className="break-words py-1"><span className="text-fg-2">{entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : "—"}</span>{"  "}{entry.message}</li>)}
-        </ul>
-      ) : logs?.status === "available" ? <p className="text-sm font-semibold text-fg-2">No retained journal entries found.</p> : null}
-      <p className="text-xs font-semibold text-fg-3">Up to {logs?.limit ?? 50} retained entries. Logs may contain sensitive information.</p>
-    </section>
+    </aside>
   );
 }

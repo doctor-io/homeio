@@ -13,6 +13,7 @@ export function useBootHistory() {
       return ((await response.json()) as { data: BootHistorySnapshot }).data;
     },
     staleTime: 30_000,
+    refetchInterval: 60_000,
     refetchOnWindowFocus: false,
     retry: false,
   });

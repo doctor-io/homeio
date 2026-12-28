@@ -1,10 +1,9 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
 import { StatusChip } from "@/components/ui/status-chip";
 import type { BootHistorySnapshot } from "@/lib/shared/contracts/system";
 import { cn } from "@/lib/utils";
-import { CARD, PageTitle } from "@/modules/system/components/monitor/monitor-parts";
+import { CARD } from "@/modules/system/components/monitor/monitor-parts";
 import { useBootHistory } from "@/modules/system/hooks/useBootHistory";
 
 function duration(seconds: number | null | undefined) {
@@ -12,115 +11,72 @@ function duration(seconds: number | null | undefined) {
   const days = Math.floor(seconds / 86_400);
   const hours = Math.floor(seconds / 3_600) % 24;
   const minutes = Math.floor(seconds / 60) % 60;
-  if (days) return `${days}d ${hours}h`;
-  if (hours) return `${hours}h ${minutes}m`;
-  if (minutes) return `${minutes}m ${seconds % 60}s`;
-  return `${seconds}s`;
+  if (days) return `${days} d ${hours} h`;
+  if (hours) return `${hours} h ${minutes} min`;
+  return minutes ? `${minutes} min` : `${Math.round(seconds)} s`;
 }
 
 function dateTime(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleString(undefined, {
-    month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
-  }) : "—";
+  return value ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
 }
 
 const messages: Record<NonNullable<BootHistorySnapshot["reason"]>, string> = {
-  demo: "Boot history is unavailable in demo mode.",
-  container: "Host boot history is unavailable in a container installation.",
-  unsupported: "Boot history is available on native Linux installations with a system journal.",
-  journal_unavailable: "The system journal could not be read. Check journal availability and Homeio’s read permissions.",
-  no_records: "No boot sessions were found in the retained journal. This does not mean the server has never restarted.",
-  partial_records: "Some boot history may be missing or could not be verified. Only readable, retained records are shown.",
+  demo: "Boot history isn’t shown in the demo.",
+  container: "Homeio runs in a container here, so it can’t see when the server started.",
+  unsupported: "Boot history needs Homeio installed directly on a Linux server that uses systemd.",
+  journal_unavailable: "Homeio couldn’t read the system journal.",
+  no_records: "The system journal has no start recorded yet.",
+  partial_records: "Some starts couldn’t be read, so this list may be incomplete.",
 };
 
-const columns = "@4xl/monitor:grid-cols-[minmax(116px,0.8fr)_minmax(0,1.45fr)_minmax(0,1.45fr)_minmax(94px,0.7fr)]";
-
-function Summary({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <div className={cn(CARD, "flex min-w-0 flex-col gap-2 p-5")}>
-      <span className="text-sm font-bold text-fg-2">{label}</span>
-      <span className="break-words text-[22px] font-extrabold tracking-tight tabular-nums">{value}</span>
-      <span className="text-xs font-semibold text-fg-3">{detail}</span>
-    </div>
-  );
-}
+const STATES = { current: "Current", previous: "Previous", unknown: "Unverified" } as const;
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @2xl/monitor:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)]";
 
 export function MonitorBootHistory() {
   const history = useBootHistory();
   const data = history.data;
   const sessions = data?.sessions ?? [];
+  const cards = [
+    ["Up for", duration(data?.uptimeSeconds)],
+    ["Last started", dateTime(data?.estimatedBootAt)],
+    ["Starts recorded", sessions.length ? String(sessions.length) : "—"],
+  ];
   return (
     <>
-      <PageTitle title="Boot & restart history" subtitle="Recorded boot sessions from the local system journal">
-        <button
-          type="button"
-          onClick={() => void history.refetch()}
-          disabled={history.isFetching}
-          className={cn(CARD, "inline-flex h-10 items-center gap-2 px-4 text-sm font-bold hover:bg-hover disabled:opacity-60")}
-        >
-          <RefreshCw size={16} aria-hidden className={history.isFetching ? "animate-spin" : undefined} />
-          {history.isFetching ? "Refreshing…" : "Refresh"}
-        </button>
-      </PageTitle>
+      <h1 className="shrink-0 text-[32px] leading-tight font-extrabold tracking-[-0.02em]">Boot history</h1>
       <div className="grid shrink-0 grid-cols-1 gap-3 @2xl/monitor:grid-cols-3">
-        <Summary label="Current uptime" value={duration(data?.uptimeSeconds)} detail="At last refresh" />
-        <Summary label="Last boot" value={dateTime(data?.estimatedBootAt)} detail="Estimated from uptime" />
-        <Summary label="Recorded boots" value={sessions.length ? String(sessions.length) : "—"} detail={`Up to ${data?.limit ?? 30} retained sessions`} />
+        {cards.map(([label, value]) => (
+          <div key={label} className={cn(CARD, "flex min-w-0 flex-col gap-1 px-[18px] py-4")}>
+            <span className="text-sm font-bold text-fg-2">{label}</span>
+            <span className="text-[26px] leading-tight font-extrabold tracking-[-0.02em] tabular-nums">{value}</span>
+          </div>
+        ))}
       </div>
-      {history.isError ? (
-        <div role="alert" className={cn(CARD, "shrink-0 p-4 text-sm font-semibold text-fg-2")}>
-          {data ? "Could not refresh boot history. Showing the last result." : "Could not load boot history. Try refreshing."}
-        </div>
-      ) : null}
-      {data?.reason ? (
-        <div role="status" className={cn(CARD, "flex shrink-0 flex-wrap items-center gap-3 p-4 text-sm font-semibold text-fg-2")}>
-          <StatusChip tone={data.status === "partial" ? "warn" : "neutral"}>{data.status === "partial" ? "Partial history" : "Unavailable"}</StatusChip>
-          <span className="min-w-[min(100%,220px)] flex-1">{messages[data.reason]}</span>
-        </div>
-      ) : null}
-      <section aria-label="Retained boot sessions" className={cn(CARD, "shrink-0 overflow-hidden")}>
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
-          <h2 className="text-lg font-extrabold">Boot sessions</h2>
-          {data ? <span className="text-xs font-semibold text-fg-3">Checked {dateTime(data.checkedAt)}</span> : null}
-        </div>
-        {sessions.length ? (
-          <>
-            <div aria-hidden className={cn("hidden gap-4 border-t border-line bg-surface-2 px-5 py-3 text-xs font-bold text-fg-2 @4xl/monitor:grid", columns)}>
-              <span>Session</span><span>First recorded activity</span><span>Last recorded activity</span><span>Observed span</span>
+      {history.isError ? <p role="alert" className={cn(CARD, "shrink-0 px-[18px] py-4 text-sm font-semibold text-danger-ink")}>Homeio couldn’t refresh the boot history.</p> : null}
+      {data?.reason ? <p role="status" className={cn(CARD, "shrink-0 px-[18px] py-4 text-sm font-semibold text-fg-2")}>{messages[data.reason]}</p> : null}
+      {history.isPending ? <p role="status" className="text-sm font-semibold text-fg-2">Reading the system journal…</p> : null}
+      {sessions.length ? (
+        <>
+          <section aria-label="Starts" className={cn(CARD, "flex shrink-0 flex-col px-[18px] py-1")}>
+            <div aria-hidden className={cn(COLUMNS, "hidden h-[42px] border-b border-line text-[13px] font-bold text-fg-2 @2xl/monitor:grid")}>
+              <span>Started</span><span>Last activity</span><span>Ran for</span><span>Session</span>
             </div>
-            <ul className="divide-y divide-line border-t border-line">
+            <ul>
               {sessions.map((session, index) => (
-                <li key={`${session.firstRecordedAt}:${index}`} className={cn("grid gap-3 px-5 py-4 text-sm font-semibold @4xl/monitor:items-center @4xl/monitor:gap-4", columns)}>
-                  <div>
-                    <StatusChip tone={session.status === "current" ? "ok" : "neutral"}>
-                      {session.status === "current" ? "Current" : session.status === "previous" ? "Previous" : "Unverified"}
-                    </StatusChip>
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <span className="text-xs text-fg-3 @4xl/monitor:sr-only">First recorded activity</span>
-                    <time dateTime={session.firstRecordedAt}>{dateTime(session.firstRecordedAt)}</time>
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <span className="text-xs text-fg-3 @4xl/monitor:sr-only">Last recorded activity</span>
-                    <time dateTime={session.lastRecordedAt}>{dateTime(session.lastRecordedAt)}</time>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs text-fg-3 @4xl/monitor:sr-only">Observed span</span>
-                    <span className="tabular-nums">{duration(session.observedSeconds)}</span>
-                  </div>
+                <li key={`${session.firstRecordedAt}:${index}`} className={cn(COLUMNS, "min-h-[54px] py-2 text-[15px] font-semibold tabular-nums @2xl/monitor:py-0")}>
+                  <time dateTime={session.firstRecordedAt} className="font-bold">{dateTime(session.firstRecordedAt)}</time>
+                  <span className="hidden @2xl/monitor:block">{session.status === "current" ? "Now" : dateTime(session.lastRecordedAt)}</span>
+                  <span className="row-start-2 text-[13px] text-fg-2 @2xl/monitor:row-start-auto @2xl/monitor:text-[15px] @2xl/monitor:text-fg">{duration(session.observedSeconds)}</span>
+                  <span className="row-span-2 @2xl/monitor:row-span-1">
+                    <StatusChip tone={session.status === "current" ? "ok" : "neutral"} pulse={session.status === "current"} className="h-7 px-3">{STATES[session.status]}</StatusChip>
+                  </span>
                 </li>
               ))}
             </ul>
-          </>
-        ) : (
-          <div className="border-t border-line p-5 text-sm font-semibold text-fg-2" role="status">
-            {history.isPending ? "Reading boot history…" : "No boot sessions to display."}
-          </div>
-        )}
-        <div className="border-t border-line px-5 py-4 text-xs leading-relaxed font-semibold text-fg-2">
-          Journal timestamps describe retained activity, not exact shutdown times or restart causes. History depends on journal retention and permissions.
-        </div>
-      </section>
+          </section>
+          <p className="shrink-0 text-[13px] font-semibold text-fg-2">Read from the system journal. Older starts disappear when the journal is cleaned up.</p>
+        </>
+      ) : null}
     </>
   );
 }

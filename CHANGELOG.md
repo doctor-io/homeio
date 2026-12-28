@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Space by folder:** Settings › Storage shows which folders take the most room in your data. It only reads sizes. Thanks to ALBINPRAVEEN ([#157](https://github.com/doctor-io/homeio/pull/157)).
+- **Boot history:** the Monitor lists when the server started and how long it ran. Script installs only. Thanks to ALBINPRAVEEN ([#158](https://github.com/doctor-io/homeio/pull/158)).
+- **Services:** the Monitor lists the server's system services, with their status and logs. They are read-only unless you allow some of them on the server. Script installs only. Thanks to ALBINPRAVEEN ([#159](https://github.com/doctor-io/homeio/pull/159)).
+- **Version history:** Files can keep the previous text of small text files you edit in Homeio, so you can go back. It is off until you turn it on. Thanks to ALBINPRAVEEN ([#160](https://github.com/doctor-io/homeio/pull/160)).
+
 ## [2.2.0-beta.5]
 
 This beta has everything in 2.1.6, listed below.
