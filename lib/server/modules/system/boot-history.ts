@@ -24,7 +24,7 @@ async function readBootHistory(): Promise<BootHistorySnapshot> {
   }
   const currentId = await readFile("/proc/sys/kernel/random/boot_id", "utf8")
     .then(normalizeBootId).catch(() => null);
-  const args = ["--list-boots", "--system", "--no-pager", "--no-legend", "--utc", "--output=json", `--lines=${BOOT_HISTORY_LIMIT}`];
+  const args = ["--list-boots", "--system", "--no-pager", "--quiet", "--utc", "--output=json", `--lines=${BOOT_HISTORY_LIMIT}`];
   try {
     const { stdout, stderr } = await run("journalctl", args, {
       timeoutMs: 8_000, maxBuffer: 512 * 1024, loggableArgs: args,

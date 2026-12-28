@@ -83,7 +83,7 @@ describe("boot history service", () => {
     const result = await getBootHistory();
     expect(result).toMatchObject({ status: "available", reason: null, uptimeSeconds: 3600 });
     expect(Date.parse(result.checkedAt) - Date.parse(result.estimatedBootAt!)).toBe(3_600_000);
-    expect(f.run).toHaveBeenCalledWith("journalctl", ["--list-boots", "--system", "--no-pager", "--no-legend", "--utc", "--output=json", "--lines=30"], expect.objectContaining({ timeoutMs: 8000, maxBuffer: 524288, env: expect.objectContaining({ LC_ALL: "C", TZ: "UTC" }) }));
+    expect(f.run).toHaveBeenCalledWith("journalctl", ["--list-boots", "--system", "--no-pager", "--quiet", "--utc", "--output=json", "--lines=30"], expect.objectContaining({ timeoutMs: 8000, maxBuffer: 524288, env: expect.objectContaining({ LC_ALL: "C", TZ: "UTC" }) }));
     expect(JSON.stringify(result)).not.toContain(current);
   });
   it.each(["demo", "container", "unsupported"] as const)("does not inspect host data in %s mode", async (mode) => {

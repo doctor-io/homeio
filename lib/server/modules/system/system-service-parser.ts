@@ -27,6 +27,8 @@ export function parseServiceList(text: string, files: string) {
   const rows: Omit<HostService, "management">[] = [];
   for (const line of text.split("\n").map((line) => line.trim()).filter(Boolean)) {
     const match = /^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/.exec(line);
+    // Every server with a disk check has escaped names (systemd-fsck@dev-disk-by\x2d…): left out, nothing is missing.
+    if (match?.[1]?.includes("\\x") && match[1].endsWith(".service")) continue;
     if (!match || !isLiteralService(match[1]) || seen.has(match[1])) {
       partial = true;
       continue;

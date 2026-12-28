@@ -40,6 +40,11 @@ describe("system service output parsing", () => {
     ]);
     expect(parseServiceList(list, "").rows[0]?.startup).toBeNull();
   });
+  it("leaves out escaped names without calling the list incomplete", () => {
+    const result = parseServiceList(`${list}\nsystemd-fsck@dev-disk-by\\x2duuid-1.service loaded active exited Check`, files);
+    expect(result.partial).toBe(false);
+    expect(result.rows).toHaveLength(3);
+  });
   it("bounds rows, recognizes malformed and duplicate rows", () => {
     const result = parseServiceList(`${list}\n${list}\nmalformed\n` + Array.from({ length: 2050 }, (_, i) => `test-${i}.service loaded inactive dead Test`).join("\n"), files);
     expect(result.rows).toHaveLength(2000);
@@ -67,6 +72,7 @@ describe("system service output parsing", () => {
 
 describe("host services", () => {
   beforeEach(() => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     f.demo = false; f.container = false; f.allowed = "";
     f.run.mockReset().mockImplementation(async (binary: string, args: string[]) => {
       if (binary === "journalctl") return output(logEntry);

@@ -20,6 +20,8 @@ logs/
 !app/api/v1/logs/**
 !app/api/v1/apps/**/logs/
 !app/api/v1/apps/**/logs/**
+!app/api/v1/system/services/logs/
+!app/api/v1/system/services/logs/**
 !lib/server/modules/logs/
 !lib/server/modules/logs/**
 
