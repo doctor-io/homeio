@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { StatusChip } from "@/components/ui/status-chip";
 import type { HostServiceDetail, HostServiceLogs, ServiceAction } from "@/lib/shared/contracts/system-services";
 import { cn } from "@/lib/utils";
@@ -24,8 +25,13 @@ function LogLines({ logs, error }: { logs?: HostServiceLogs; error: boolean }) {
       : logs.entries.length === 0
         ? "Nothing in the logs."
         : logs.entries.map((entry) => `${entry.timestamp ? new Date(entry.timestamp).toLocaleTimeString() : "—"}  ${entry.message}`).join("\n");
+  const box = useRef<HTMLPreElement>(null);
+  // The newest lines are at the end.
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text]);
   return (
-    <pre role={error ? "alert" : undefined} aria-label="Logs" tabIndex={0} className="min-h-32 max-h-80 flex-1 overflow-y-auto rounded-[14px] bg-[#1B1C22] px-3.5 py-3 font-mono text-xs leading-[1.7] break-words whitespace-pre-wrap text-[#D8DBE0] @4xl/monitor:max-h-none">
+    <pre ref={box} role={error ? "alert" : undefined} aria-label="Logs" tabIndex={0} className="min-h-32 max-h-80 flex-1 overflow-y-auto rounded-[14px] bg-[#1B1C22] px-3.5 py-3 font-mono text-xs leading-[1.7] break-words whitespace-pre-wrap text-[#D8DBE0] @4xl/monitor:max-h-none">
       {text}
     </pre>
   );

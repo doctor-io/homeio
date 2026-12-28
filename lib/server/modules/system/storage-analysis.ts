@@ -1,7 +1,8 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { resolveDataRootDirectory } from "@/lib/server/storage/data-root";
+import path from "node:path";
+import { serverEnv } from "@/lib/server/env";
 import { scanStorage, StorageAnalysisError, validAnalysisPath } from "./storage-analysis-scan";
 import type { StorageAnalysisJob, StorageAnalysisResult } from "@/lib/shared/contracts/storage-analysis";
 
@@ -66,5 +67,5 @@ const globalJobs = globalThis as typeof globalThis & {
   homeioStorageAnalysisJobs?: ReturnType<typeof createStorageAnalysisJobs>;
 };
 export const storageAnalysisJobs = globalJobs.homeioStorageAnalysisJobs ??= createStorageAnalysisJobs(
-  (parts, signal, onProgress) => scanStorage(resolveDataRootDirectory(), parts, { signal, onProgress }),
+  (parts, signal, onProgress) => scanStorage(path.resolve(serverEnv.FILES_ROOT), parts, { signal, onProgress }),
 );

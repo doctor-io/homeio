@@ -30,7 +30,7 @@ function Folders({ result, onOpen, disabled }: { result: StorageAnalysisResult; 
             <>
               <span aria-hidden className="size-2.5 rounded-full" style={{ background: row.color }} />
               <HomeioIcon name={row.open ? "folder-data" : "files"} size={34} />
-              <span className="truncate font-bold" title={row.name}>{row.name}</span>
+              <span className="truncate font-bold" title={row.name}>{row.name === ".Trash" ? "Trash" : row.name}</span>
               <span className="font-bold tabular-nums">{formatSize(row.bytes)}</span>
               <span className="text-right font-semibold text-fg-2 tabular-nums">{Math.round(percent(row.bytes))}%</span>
             </>

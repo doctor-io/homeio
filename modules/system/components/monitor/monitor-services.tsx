@@ -35,7 +35,8 @@ export function MonitorServices() {
   const [confirm, setConfirm] = useState<HostServiceActionRequest | null>(null);
   const [feedback, setFeedback] = useState<{ error: boolean; message: string } | null>(null);
   const mutation = useHostServiceAction();
-  const services = inventory.data?.services ?? [];
+  // systemd also lists units that others mention but that aren’t installed.
+  const services = (inventory.data?.services ?? []).filter((row) => row.loadState !== "not-found");
   const query = search.trim().toLowerCase();
   const rows = services
     .filter((row) => matches(row.activeState, filter) && (!query || `${row.unit} ${row.description}`.toLowerCase().includes(query)))
