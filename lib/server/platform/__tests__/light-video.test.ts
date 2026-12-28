@@ -22,11 +22,13 @@ const hasZscale = output("ffmpeg", ["-hide_banner", "-filters"]).includes("zscal
 const dir = mkdtempSync(path.join(os.tmpdir(), "light-video-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-async function convert(name: string, size: string, rate: number, extra: string[] = []) {
+async function convert(name: string, size: string, rate: number, extra: string[] = [], sourceTransfer?: string) {
   const source = path.join(dir, `${name}.mp4`);
   const out = path.join(dir, `${name}.part`);
   execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `testsrc2=s=${size}:r=${rate}:d=0.5`, "-c:v", "libx264", "-preset", "ultrafast", ...extra, "-y", source]);
-  await makeLightVideo(source, out, await probeVideo(source));
+  const probe = await probeVideo(source);
+  if (sourceTransfer) expect(probe.streams?.[0]?.color_transfer).toBe(sourceTransfer);
+  await makeLightVideo(source, out, probe);
   return (await probeVideo(out)).streams![0]!;
 }
 
@@ -42,7 +44,8 @@ describe.skipIf(!canConvert)("makeLightVideo", () => {
   });
 
   it.skipIf(!hasZscale)("turns HDR into the usual colours", async () => {
-    const hdr = await convert("hdr", "640x360", 30, ["-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"]);
+    // Set the HLG metadata explicitly: some x264 builds drop the colour tags.
+    const hdr = await convert("hdr", "640x360", 30, ["-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", "-bsf:v", "h264_metadata=colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"], "arib-std-b67");
     expect(hdr.color_transfer).toBe("bt709");
   });
 });
