@@ -10,7 +10,7 @@ let active = 0;
 const waiting: (() => void)[] = [];
 
 /**
- * A WebP of a picture browsers cannot open, such as a HEIC. Null when sharp cannot read it
+ * A small WebP of a picture, for the Files grid, or a large one to look at a HEIC. Null when sharp cannot read it
  * (a BMP, a damaged file) or when the browser has stopped waiting for it.
  *
  * Not kept on disk: the browser caches it, and nothing is left behind of a deleted picture.

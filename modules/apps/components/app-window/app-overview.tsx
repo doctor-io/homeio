@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusChip } from "@/components/ui/status-chip";
 import { cn } from "@/lib/utils";
+import { isAppDown } from "@/modules/apps/lib/app-status";
 import type { AppWindowData, AppWindowTab } from "@/modules/apps/components/app-window/app-window-model";
 import { useAppAccess } from "@/modules/apps/components/app-window/app-access";
 import { useAppLogs, useAppStats } from "@/modules/apps/components/app-window/app-window-hooks";
@@ -41,6 +42,8 @@ export function AppOverview({
   const last = samples[samples.length - 1];
   const statsText = (value: string) => (available === false || !data.status.running ? "—" : last ? value : "…");
 
+  const down = data.installed ? isAppDown(data.installed) : false;
+
   const accessRows = access.routes.filter((route) => route.on && route.url);
   const tint = { remote: "#7C3AED", home: "#1A66E0", tailscale: "#1C1E25", public: "#F38020" } as const;
   const glyph = { remote: GLYPHS.globe, home: GLYPHS.home, tailscale: GLYPHS.globe, public: GLYPHS.cloud } as const;
@@ -61,7 +64,16 @@ export function AppOverview({
           <span className="truncate text-sm font-semibold text-fg-2">{data.subtitle}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {data.openUrl ? (
+          {down ? (
+            <button
+              type="button"
+              disabled={data.busy}
+              onClick={data.actions.start}
+              className="flex h-11 items-center rounded-full bg-accent-fill px-[22px] text-[15px] font-extrabold text-white hover:brightness-110 disabled:opacity-50"
+            >
+              Start
+            </button>
+          ) : data.openUrl ? (
             <a
               href={data.openUrl}
               target="_blank"
@@ -88,7 +100,7 @@ export function AppOverview({
             <button type="button" aria-label="Stop" disabled={data.busy} onClick={data.actions.stop} className={cn(ICON_BUTTON, "text-danger-ink")}>
               <Glyph d={GLYPHS.stop} />
             </button>
-          ) : (
+          ) : down ? null : (
             <button type="button" aria-label="Start" disabled={data.busy} onClick={data.actions.start} className={cn(ICON_BUTTON, "text-ok-ink")}>
               <Glyph d={GLYPHS.play} />
             </button>

@@ -39,7 +39,7 @@ coverage/
 .mcp.json
 .vscode/mcp.json
 CLAUDE.md
-AGENTS.md
+AGENTS.override.md
 doc/
 
 # Internal planning docs

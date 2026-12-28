@@ -21,12 +21,14 @@ import {
 } from "@/lib/server/modules/auth/repository";
 import { verifyPartialAuthToken } from "@/lib/server/modules/auth/partial-auth-token";
 import {
+  clearTotpLoginAttempts,
   isPartialAuthTokenBlocked,
   isPartialAuthTokenConsumed,
   isTotpCodeReplayed,
   markPartialAuthTokenConsumed,
   markTotpCodeUsed,
   recordPartialAuthFailure,
+  takeTotpLoginAttempt,
 } from "@/lib/server/modules/auth/rate-limit";
 import { createSessionToken } from "@/lib/server/modules/auth/session-token";
 import {
@@ -596,6 +598,14 @@ export async function completeTotpLogin(params: {
     );
   }
 
+  // Same answer when the account itself has used up its attempts.
+  if (!takeTotpLoginAttempt(verified.userId)) {
+    throw new TotpServiceError(
+      "Too many two-factor attempts for this account",
+      { code: "too_many_attempts", statusCode: 429 },
+    );
+  }
+
   try {
     const result = await attemptTotpLogin({
       userId: verified.userId,
@@ -605,6 +615,7 @@ export async function completeTotpLogin(params: {
       params.partialAuthToken,
       verified.expiresAtEpochSeconds,
     );
+    clearTotpLoginAttempts(verified.userId);
     return result;
   } catch (error) {
     if (error instanceof TotpServiceError && (error.code === "invalid_totp" || error.code === "invalid_backup_code")) {

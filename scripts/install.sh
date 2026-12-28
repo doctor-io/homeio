@@ -447,6 +447,20 @@ ensure_security_dependencies() {
 	systemctl restart fail2ban >/dev/null 2>&1 || true
 }
 
+# The network runs on NetworkManager, so systemd-networkd usually has nothing to
+# bring up. Its wait-online unit then sat out its two minutes at every start,
+# with Docker and Homeio behind it. It still waits when networkd has a network.
+skip_unused_network_wait() {
+	local drop_in="/etc/systemd/system/systemd-networkd-wait-online.service.d/10-homeio.conf"
+	mkdir -p "$(dirname "${drop_in}")"
+	cat >"${drop_in}" <<'EOF'
+[Unit]
+ConditionPathExistsGlob=|/etc/systemd/network/*.network
+ConditionPathExistsGlob=|/run/systemd/network/*.network
+EOF
+	systemctl daemon-reload
+}
+
 deploy_os_configs() {
 	print_status "Deploying OS configuration overlays..."
 
@@ -467,6 +481,7 @@ deploy_os_configs() {
 		# Apply netplan configuration
 		netplan apply >/dev/null 2>&1 || true
 		sleep 2
+		skip_unused_network_wait
 	fi
 
 	# Deploy NetworkManager config
@@ -1277,6 +1292,7 @@ Environment=HOME=/root
 Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
 TimeoutStartSec=infinity
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
@@ -1286,6 +1302,16 @@ EOF
 }
 
 # Read by Homeio at start: see SYSTEM_VERSION_FILE in update.sh.
+# The same lock as update.sh: Homeio starts before this script is over, and its
+# own `update.sh --system-only` must wait instead of changing the same units.
+take_update_lock() {
+	exec 9>"${HOMEIO_UPDATE_LOCK_FILE:-/run/lock/homeio-update.lock}"
+	if ! flock -n 9; then
+		print_error "Another Homeio install or update is already running. Wait for it to finish."
+		exit 1
+	fi
+}
+
 mark_system_version() {
 	local file="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}" version
 	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
@@ -1441,6 +1467,7 @@ redirect_to_update_if_installed() {
 main() {
 	run_step "Checking root privileges..." require_root
 	redirect_to_update_if_installed
+	run_step "Checking that nothing else is running..." take_update_lock
 	run_step "Checking apt availability..." ensure_apt
 	run_step "Validating installer configuration..." validate_identifiers
 	run_step "Configuring hostname..." configure_hostname

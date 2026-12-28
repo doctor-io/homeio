@@ -140,6 +140,18 @@ describe("app window", () => {
     vi.stubGlobal("fetch", fetchMock);
   });
 
+  it("offers Start in place of Open when the app is stopped", () => {
+    Object.assign(installed, { status: "stopped", condition: { condition: "stopped", exitCode: 0 } });
+    try {
+      setup();
+      expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      expect(actions.startApp).toHaveBeenCalledWith("uptimekuma");
+    } finally {
+      Object.assign(installed, { status: "running", condition: { condition: "running", exitCode: null } });
+    }
+  });
+
   it("shows the overview from the canvas", async () => {
     setup();
     expect(screen.getByRole("heading", { level: 1, name: "Uptime Kuma" })).toBeTruthy();

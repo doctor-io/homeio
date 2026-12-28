@@ -6,12 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockDataRoot = "";
 
+const heicTool = vi.hoisted(() => ({ here: false }));
+vi.mock("@/lib/server/platform/image", () => ({ hasHeicTool: async () => heicTool.here }));
+
 vi.mock("@/lib/server/modules/files/favorites", () => ({
   moveFavorites: vi.fn(async () => undefined),
 }));
-
-const heicTool = vi.hoisted(() => ({ here: false }));
-vi.mock("@/lib/server/platform/image", () => ({ hasHeicTool: async () => heicTool.here }));
 
 vi.mock("@/lib/server/modules/files/trash-repository", () => ({
   listTrashEntriesFromDb: vi.fn(async () => []),

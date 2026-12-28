@@ -33,6 +33,7 @@ const SHARED_FUNCTIONS = [
   "ensure_heic_tool",
   "ensure_security_dependencies",
   "install_update_resume_unit",
+  "skip_unused_network_wait",
 ] as const;
 
 /** The body of a top-level `name() { … }`, from the declaration to its closing brace. */
@@ -122,6 +123,46 @@ describe("the ports an update uses", () => {
   });
 });
 
+describe("the version update.sh picks on its own", () => {
+  const RELEASES = ["v2.2.0-beta.4", "v2.1.5", "v2.2.0-beta.10", "v2.1.4"];
+
+  /** resolve_repo_ref run for real, with GitHub and the database faked. */
+  async function pick({ installed, saved = "stable", releases = RELEASES }: { installed: string; saved?: string; releases?: string[] }) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "homeio-channel-"));
+    try {
+      const json = (tags: string[]) => tags.map((tag) => `    "tag_name": "${tag}",`).join("\n");
+      await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "homeio", version: installed }, null, 2));
+      await writeFile(path.join(root, ".env"), "DATABASE_URL=postgresql://fake\n");
+      await writeFile(path.join(root, "all"), json(releases));
+      await writeFile(path.join(root, "latest"), json(["v2.1.5"]));
+      const script = await readFile(path.join(SCRIPTS, "update.sh"), "utf8");
+      const { stdout } = await promisify(execFile)("bash", ["-c", `${script.slice(0, script.lastIndexOf('main "$@"'))}
+        curl() { case "$*" in *releases/latest*) cat "${root}/latest" ;; *) cat "${root}/all" ;; esac; }
+        psql() { echo "${saved}"; }
+        resolve_repo_ref >/dev/null; echo "$REPO_BRANCH"`], {
+        env: { PATH: process.env.PATH!, NODE_ENV: "test", HOMEIO_INSTALL_DIR: root },
+      });
+      return stdout.trim();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("is the latest stable on the Stable channel", async () => {
+    expect(await pick({ installed: "2.1.4" })).toBe("v2.1.5");
+  });
+  it("is the newest beta when Beta is chosen in Settings, or a beta is installed", async () => {
+    expect(await pick({ installed: "2.1.5", saved: "beta" })).toBe("v2.2.0-beta.10");
+    expect(await pick({ installed: "2.2.0-beta.4" })).toBe("v2.2.0-beta.10");
+  });
+  it("is the stable version once it is out, not its betas", async () => {
+    expect(await pick({ installed: "2.2.0-beta.4", releases: [...RELEASES, "v2.2.0"] })).toBe("v2.2.0");
+  });
+  it("stops rather than put an older version over a beta", async () => {
+    await expect(pick({ installed: "2.2.0-beta.4", releases: [] })).rejects.toThrow("Nothing was changed");
+  });
+});
+
 describe("install.sh and update.sh shared helpers", () => {
   it.each(SHARED_FUNCTIONS)("%s is identical in both scripts", async (name) => {
     const [install, update] = await Promise.all([
@@ -137,6 +178,39 @@ describe("install.sh and update.sh shared helpers", () => {
 
     // Byte for byte. "Nearly the same" is how they got here.
     expect(fromUpdate).toBe(fromInstall);
+  });
+});
+
+describe("the start of the server", () => {
+  it("only waits for systemd-networkd when it has an interface to bring up", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "homeio-boot-"));
+    try {
+      const body = extractFunction(await readFile(path.join(SCRIPTS, "update.sh"), "utf8"), "skip_unused_network_wait");
+      expect(body).not.toBeNull();
+      await promisify(execFile)("bash", [
+        "-c",
+        `set -euo pipefail; systemctl() { :; }\n${body!.replaceAll("/etc/systemd/system/", `${root}/`)}\nskip_unused_network_wait`,
+      ]);
+      const dropIn = await readFile(path.join(root, "systemd-networkd-wait-online.service.d/10-homeio.conf"), "utf8");
+      // "|" makes them alternatives: one of the two is enough to wait.
+      expect(dropIn.trim().split("\n")).toEqual([
+        "[Unit]",
+        "ConditionPathExistsGlob=|/etc/systemd/network/*.network",
+        "ConditionPathExistsGlob=|/run/systemd/network/*.network",
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // An update started from Homeio runs the old update.sh, then the new one with --system-only.
+  it.each([
+    ["install.sh", "deploy_os_configs"],
+    ["update.sh", "system_only"],
+    ["update.sh", "main"],
+  ])("%s puts it in place in %s", async (name, caller) => {
+    const body = extractFunction(await readFile(path.join(SCRIPTS, name), "utf8"), caller);
+    expect(body).toMatch(/^\t+skip_unused_network_wait$/m);
   });
 });
 

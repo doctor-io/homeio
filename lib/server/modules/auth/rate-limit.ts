@@ -190,6 +190,8 @@ export function _resetTotpReplayGuardForTesting() {
 //    same token are rejected even if cryptographically valid.
 
 const PARTIAL_AUTH_MAX_FAILURES = 5;
+// The per-token limit alone is not enough: the password buys a new token.
+const TOTP_LOGIN_MAX_ATTEMPTS = 10;
 const PARTIAL_AUTH_GUARD_BUFFER_MS = 30 * 1000;
 
 type PartialAuthFailureRecord = {
@@ -199,6 +201,34 @@ type PartialAuthFailureRecord = {
 
 const partialAuthFailureGuard = new Map<string, PartialAuthFailureRecord>();
 const partialAuthConsumedGuard = new Map<string, number>();
+
+declare global {
+  var __homeioTotpLoginAttempts: Map<string, LoginAttemptRecord> | undefined;
+}
+
+// The sign-in route and the app gate (server.ts) each get their own copy of
+// this module, so the count for an account lives on globalThis.
+const totpLoginAttempts = (globalThis.__homeioTotpLoginAttempts ??= new Map());
+
+/**
+ * Counts one two-factor sign-in attempt against the account, whatever partial
+ * token it came with. Returns false, without counting, once the window is used
+ * up. Call it before checking the code, so attempts sent together all count.
+ */
+export function takeTotpLoginAttempt(userId: string, now = Date.now()): boolean {
+  const record = totpLoginAttempts.get(userId);
+  if (!record || record.resetAt <= now) {
+    totpLoginAttempts.set(userId, { failures: 1, resetAt: now + LOGIN_RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (record.failures >= TOTP_LOGIN_MAX_ATTEMPTS) return false;
+  record.failures += 1;
+  return true;
+}
+
+export function clearTotpLoginAttempts(userId: string) {
+  totpLoginAttempts.delete(userId);
+}
 
 function fingerprintPartialAuthToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -282,6 +312,7 @@ export function markPartialAuthTokenConsumed(
 }
 
 export function _resetPartialAuthGuardsForTesting() {
+  totpLoginAttempts.clear();
   partialAuthFailureGuard.clear();
   partialAuthConsumedGuard.clear();
 }

@@ -195,6 +195,7 @@ export function StoreAppPage({
   onInstall,
   onConfigure,
   onUpdate,
+  onStart,
   onUninstall,
   onRemoveCustom,
   onRetryOnPort,
@@ -212,6 +213,8 @@ export function StoreAppPage({
   onInstall: () => void;
   onConfigure: () => void;
   onUpdate: () => void;
+  /** Set when the app is stopped: it has no page to open until it is started. */
+  onStart?: () => void;
   onUninstall: () => void;
   onRemoveCustom: () => void;
   onRetryOnPort: (port: number) => void;
@@ -243,7 +246,11 @@ export function StoreAppPage({
 
   // The one big action beside the name, as on the app's page board.
   const mainAction = busy ? null : installed ? (
-    openUrl ? (
+    onStart ? (
+      <button type="button" onClick={onStart} className={BIG}>
+        Start
+      </button>
+    ) : openUrl ? (
       <a href={openUrl} target="_blank" rel="noreferrer" className={BIG}>
         Open
       </a>

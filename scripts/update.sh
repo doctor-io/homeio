@@ -65,6 +65,7 @@ fi
 # updater (1.x runs its own copy) leaves it behind, and Homeio then runs this
 # script with --system-only once to catch up.
 SYSTEM_VERSION_FILE="${HOMEIO_SYSTEM_VERSION_FILE:-/var/lib/home-server/system-version}"
+UPDATE_LOCK_FILE="${HOMEIO_UPDATE_LOCK_FILE:-/run/lock/homeio-update.lock}"
 # Present only while an update runs. See install_update_resume_unit.
 UPDATE_RESUME_FILE="${HOMEIO_UPDATE_RESUME_FILE:-/var/lib/home-server/update-resume}"
 UPDATE_LOG_FILE="${HOMEIO_UPDATE_LOG_PATH:-/var/log/homeio-self-update.log}"
@@ -115,12 +116,45 @@ latest_release_tag() {
 	fi
 }
 
+# The newest version on the Beta channel, stable versions included, or nothing.
+latest_beta_tag() {
+	local repo_path="${REPO_URL#https://github.com/}"
+	repo_path="${repo_path%.git}"
+	local json
+	json="$(curl -fsSL --max-time 20 -H "Accept: application/vnd.github+json" \
+		"https://api.github.com/repos/${repo_path}/releases?per_page=100" 2>/dev/null)" || return 0
+	# sort -V puts 2.2.0~beta.4 before 2.2.0, but 2.2.0-beta.4 after it.
+	printf '%s\n' "${json}" \
+		| sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\(v\{0,1\}[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-[0-9A-Za-z.-]*\)\{0,1\}\)".*/\1/p' \
+		| sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/'
+}
+
+# The channel chosen in Settings. A beta build follows Beta whatever is saved, as in the app.
+follows_beta() {
+	grep -qE '^  "version": "[^"]*-' "${INSTALL_DIR}/package.json" 2>/dev/null && return 0
+	[[ -f "${ENV_FILE}" ]] || return 1
+	local channel
+	channel="$(set -a && source "${ENV_FILE}" && psql "${DATABASE_URL}" -Atqc "SELECT update_channel FROM settings WHERE id = 'singleton'" 2>/dev/null)" || return 1
+	[[ "${channel}" == "beta" ]]
+}
+
 # Without HOMEIO_REPO_BRANCH, install the latest published release rather than
 # whatever main holds between a merge and its release. git fetches a tag the
 # same way as a branch.
 resolve_repo_ref() {
 	[[ -n "${HOMEIO_REPO_BRANCH:-}" ]] && return 0
 	local tag
+	if follows_beta; then
+		tag="$(latest_beta_tag)"
+		if [[ -z "${tag}" ]]; then
+			# main is older than a beta: its code does not know this database.
+			print_error "Could not read the latest beta from GitHub. Nothing was changed; try again later."
+			exit 1
+		fi
+		REPO_BRANCH="${tag}"
+		print_status "Latest version on the Beta channel: ${tag}"
+		return 0
+	fi
 	tag="$(latest_release_tag)"
 	if [[ -n "${tag}" ]]; then
 		REPO_BRANCH="${tag}"
@@ -268,6 +302,20 @@ ensure_security_dependencies() {
 	configure_fail2ban_backend
 	systemctl enable --now fail2ban >/dev/null 2>&1 || true
 	systemctl restart fail2ban >/dev/null 2>&1 || true
+}
+
+# The network runs on NetworkManager, so systemd-networkd usually has nothing to
+# bring up. Its wait-online unit then sat out its two minutes at every start,
+# with Docker and Homeio behind it. It still waits when networkd has a network.
+skip_unused_network_wait() {
+	local drop_in="/etc/systemd/system/systemd-networkd-wait-online.service.d/10-homeio.conf"
+	mkdir -p "$(dirname "${drop_in}")"
+	cat >"${drop_in}" <<'EOF'
+[Unit]
+ConditionPathExistsGlob=|/etc/systemd/network/*.network
+ConditionPathExistsGlob=|/run/systemd/network/*.network
+EOF
+	systemctl daemon-reload
 }
 
 capture_current_state() {
@@ -847,6 +895,7 @@ Environment=HOME=/root
 Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update.sh --resume
 TimeoutStartSec=infinity
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
@@ -969,9 +1018,13 @@ print_summary() {
 	fi
 }
 
+installed_version() {
+	sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1
+}
+
 mark_system_version() {
 	local version
-	version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "${INSTALL_DIR}/package.json" | head -n 1)"
+	version="$(installed_version)"
 	[[ -n "${version}" ]] || return 0
 	mkdir -p "$(dirname "${SYSTEM_VERSION_FILE}")"
 	printf '%s\n' "${version}" >"${SYSTEM_VERSION_FILE}"
@@ -981,6 +1034,18 @@ mark_system_version() {
 # what an older updater did not know to do. The app keeps running.
 system_only() {
 	require_root
+	# Homeio starts this as soon as it runs, which is before the install or the
+	# update that started Homeio is over. Both change the same files and units:
+	# let it finish, then there is usually nothing left to do.
+	exec 9>"${UPDATE_LOCK_FILE}"
+	if ! flock -n 9; then
+		print_status "Waiting for the running install or update to finish..."
+		flock 9
+		if [[ "$(cat "${SYSTEM_VERSION_FILE}" 2>/dev/null)" == "$(installed_version)" ]]; then
+			print_status "The system part is already in place."
+			return
+		fi
+	fi
 	protect_env_files
 	# Early: on a port other than 80, Homeio refuses changes until nginx passes that port on.
 	configure_reverse_proxy
@@ -992,6 +1057,7 @@ system_only() {
 	ensure_acl_tool
 	ensure_heic_tool
 	ensure_machines_tools
+	skip_unused_network_wait
 	restart_dbus_helper_service
 	restart_upload_server_service
 	mark_system_version
@@ -1016,6 +1082,12 @@ prepare_resume() {
 	REPO_BRANCH="${ref}"
 }
 
+# On a server short of memory, systemd-oomd kills the busiest unit whole. In the
+# middle of npm ci that leaves Homeio without its packages and nothing to undo it.
+keep_from_memory_killer() {
+	systemctl set-property --runtime "$(sed -n 's#^0::.*/##p' /proc/self/cgroup)" ManagedOOMPreference=omit >/dev/null 2>&1 || true
+}
+
 main() {
 	if [[ "${1:-}" == "--system-only" ]]; then
 		system_only
@@ -1024,11 +1096,12 @@ main() {
 	[[ "${1:-}" == "--resume" ]] && prepare_resume
 	require_root
 	# Two updates at once would each undo the other's files.
-	exec 9>/run/lock/homeio-update.lock
+	exec 9>"${UPDATE_LOCK_FILE}"
 	if ! flock -n 9; then
 		print_error "Another Homeio update is already running. Wait for it to finish."
 		exit 1
 	fi
+	keep_from_memory_killer
 	check_prerequisites
 	# Before the rollback trap is armed: a GitHub hiccup only means main is used.
 	resolve_repo_ref
@@ -1062,6 +1135,7 @@ main() {
 	ensure_acl_tool
 	ensure_heic_tool
 	ensure_machines_tools
+	skip_unused_network_wait
 	install_go
 	install_dependencies_if_needed
 	run_database_migrations

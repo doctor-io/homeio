@@ -150,6 +150,7 @@ function setup({
   const updateApp = vi.fn().mockResolvedValue(undefined);
   const redeployApp = vi.fn().mockResolvedValue(undefined);
   const uninstallApp = vi.fn().mockResolvedValue(undefined);
+  const startApp = vi.fn().mockResolvedValue(undefined);
 
   useStoreCatalogMock.mockReturnValue({
     data: {
@@ -189,6 +190,7 @@ function setup({
     updateApp,
     redeployApp,
     uninstallApp,
+    startApp,
   });
   useStoreOperationMock.mockReturnValue({
     operation: null,
@@ -246,6 +248,7 @@ function setup({
     updateApp,
     redeployApp,
     uninstallApp,
+    startApp,
   };
 }
 
@@ -540,6 +543,24 @@ describe("AppStore", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use 32401 and retry" }));
 
     expect(installApp).toHaveBeenCalledWith({ appId: "plex", webUiPort: 32401 });
+  });
+
+  it("offers Start, not Open, for an app that is stopped, on its card and on its page", () => {
+    const { startApp } = setup({
+      apps: [installedSummaryApp],
+      detail: appDetail,
+      featuredAppIds: [],
+      installed: [{ id: "plex", name: "Plex", stackName: "plex", webUiPort: 32400, containerName: "plex", status: "stopped", activeOperation: null }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Installed1" }));
+    expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(startApp).toHaveBeenCalledWith("plex");
+
+    fireEvent.click(screen.getByRole("button", { name: /view details for plex/i }));
+    expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(startApp).toHaveBeenCalledTimes(2);
   });
 
   it("uninstalls from the app page after asking", async () => {

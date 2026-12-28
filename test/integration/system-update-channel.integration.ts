@@ -114,8 +114,14 @@ it("persists Beta and schedules exactly the advertised GitHub pre-release", asyn
 
   const { loginUser, registerUser } = await import("@/lib/server/modules/auth/service");
   const { getAuthCookieName } = await import("@/lib/server/modules/auth/cookies");
-  const login = { username: "update-test", password: "integration-fixture-password" };
-  await registerUser({ ...login, confirmPassword: login.password });
+  const password = "integration-fixture-password";
+  // A new server takes one account, even when several are asked for at once.
+  const registrations = await Promise.allSettled(
+    ["update-test", "update-test-2", "update-test-3"].map((username) => registerUser({ username, password, confirmPassword: password })),
+  );
+  const created = registrations.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  expect(created).toHaveLength(1);
+  const login = { username: created[0].username, password };
   const session = await loginUser(login);
   if (session.kind !== "session") throw new Error("Expected an authenticated test session.");
   const sessionToken = session.token;

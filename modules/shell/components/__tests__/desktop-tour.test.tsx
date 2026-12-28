@@ -41,6 +41,16 @@ describe("DesktopTour", () => {
     expect(screen.getByText("The rest lives in Settings")).toBeTruthy();
   });
 
+  it("is centred once, not twice, or it leaves the left edge of a small screen", () => {
+    // Tailwind's translate and the inline transform add up instead of replacing each other.
+    anchors(["apps"]);
+    render(<DesktopTour open onClose={vi.fn()} />);
+
+    const bubble = screen.getByTestId("tour-bubble");
+    expect(bubble.style.transform).toContain("-50%");
+    expect(bubble.className).not.toContain("translate-x");
+  });
+
   it("records it against the account, not the browser", () => {
     // Stored per user so a phone or a second laptop does not replay an
     // introduction someone already sat through.

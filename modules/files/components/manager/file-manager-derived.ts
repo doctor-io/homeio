@@ -13,9 +13,9 @@ import {
 } from "@/modules/files/components/file-manager-presenters";
 import type { SortBy } from "@/modules/files/components/manager/file-manager-state";
 
-const BYTES_PER_TB = 1024 ** 4;
-const BYTES_PER_GB = 1024 ** 3;
-const BYTES_PER_MB = 1024 ** 2;
+const BYTES_PER_TB = 1e12;
+const BYTES_PER_GB = 1e9;
+const BYTES_PER_MB = 1e6;
 
 export const DRIVE_PATH_PREFIX = "Drive" as const;
 

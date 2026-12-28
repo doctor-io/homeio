@@ -25,7 +25,7 @@ export function StoreLogo({ app, size, lift }: { app: Pick<StoreAppSummary, "log
 
 const SMALL_PILL = "flex h-9 shrink-0 items-center gap-1.5 rounded-full px-[18px] text-sm font-extrabold whitespace-nowrap transition-colors disabled:opacity-60";
 
-/** Get, Open, Update or the progress of what is running — the one thing a card offers. */
+/** Get, Open, Start, Update or the progress of what is running — the one thing a card offers. */
 export function StoreAppAction({
   app,
   operation,
@@ -33,10 +33,13 @@ export function StoreAppAction({
   onGet,
   onUpdate,
   onShow,
+  onStart,
 }: {
   app: StoreAppSummary;
   operation?: AppOperationState;
   openUrl: string | null;
+  /** Set when the app is stopped: it has no page to open until it is started. */
+  onStart?: () => void;
   onGet: () => void;
   onUpdate: () => void;
   onShow: () => void;
@@ -61,6 +64,13 @@ export function StoreAppAction({
       return (
         <button type="button" onClick={onUpdate} className={cn(SMALL_PILL, "bg-accent-soft text-accent-ink hover:brightness-95")}>
           Update
+        </button>
+      );
+    }
+    if (onStart) {
+      return (
+        <button type="button" onClick={onStart} className={cn(SMALL_PILL, "bg-surface-2 text-fg hover:bg-surface-3")}>
+          Start
         </button>
       );
     }

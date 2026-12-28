@@ -36,6 +36,8 @@ vi.mock("@/lib/server/modules/auth/rate-limit", () => ({
   isPartialAuthTokenConsumed: vi.fn(() => false),
   markPartialAuthTokenConsumed: vi.fn(),
   recordPartialAuthFailure: vi.fn(),
+  takeTotpLoginAttempt: vi.fn(() => true),
+  clearTotpLoginAttempts: vi.fn(),
 }));
 
 vi.mock("@/lib/server/modules/auth/totp", () => ({
@@ -73,13 +75,16 @@ import {
 } from "@/lib/server/modules/auth/repository";
 import { verifyPartialAuthToken } from "@/lib/server/modules/auth/partial-auth-token";
 import { createSessionToken } from "@/lib/server/modules/auth/session-token";
+import type * as RateLimit from "@/lib/server/modules/auth/rate-limit";
 import {
+  clearTotpLoginAttempts,
   isPartialAuthTokenBlocked,
   isPartialAuthTokenConsumed,
   isTotpCodeReplayed,
   markPartialAuthTokenConsumed,
   markTotpCodeUsed,
   recordPartialAuthFailure,
+  takeTotpLoginAttempt,
 } from "@/lib/server/modules/auth/rate-limit";
 import {
   decryptSecret,
@@ -138,6 +143,8 @@ beforeEach(() => {
   vi.mocked(isPartialAuthTokenConsumed).mockReset().mockReturnValue(false);
   vi.mocked(markPartialAuthTokenConsumed).mockReset();
   vi.mocked(recordPartialAuthFailure).mockReset();
+  vi.mocked(takeTotpLoginAttempt).mockReset().mockReturnValue(true);
+  vi.mocked(clearTotpLoginAttempts).mockReset();
 });
 
 describe("beginTotpEnrollment", () => {
@@ -525,6 +532,30 @@ describe("completeTotpLogin", () => {
     // Successful exchange burns the partial token so it cannot be reused.
     expect(vi.mocked(markPartialAuthTokenConsumed)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(recordPartialAuthFailure)).not.toHaveBeenCalled();
+    expect(vi.mocked(clearTotpLoginAttempts)).toHaveBeenCalledWith("user-1");
+  });
+
+  it("limits wrong codes per account, also when each comes with a new partial token", async () => {
+    const actual = await vi.importActual<typeof RateLimit>("@/lib/server/modules/auth/rate-limit");
+    vi.mocked(takeTotpLoginAttempt).mockImplementation(actual.takeTotpLoginAttempt);
+    vi.mocked(verifyPartialAuthToken).mockReturnValue({
+      userId: "user-many-tokens",
+      expiresAtEpochSeconds: Math.floor(Date.now() / 1000) + 60,
+    });
+    vi.mocked(findUserWithTotpById).mockResolvedValue({ ...ENROLLED_USER, id: "user-many-tokens" });
+    vi.mocked(verifyTotp).mockReturnValue(false);
+    const attempt = (n: number) => completeTotpLogin({ partialAuthToken: `partial.token-${n}`, code: "999999" });
+
+    // At once: an attempt counts when it starts, not when it fails.
+    const results = await Promise.allSettled(Array.from({ length: 12 }, (_, n) => attempt(n)));
+    const codes = results.map((result) => (result.status === "rejected" ? result.reason.code : "signed in"));
+    expect(codes.filter((code) => code === "invalid_totp")).toHaveLength(10);
+    expect(codes.filter((code) => code === "too_many_attempts")).toHaveLength(2);
+
+    vi.mocked(verifyTotp).mockReturnValue(true);
+    await expect(attempt(13)).rejects.toMatchObject({ code: "too_many_attempts", statusCode: 429 });
+    expect(vi.mocked(createSession)).not.toHaveBeenCalled();
+    expect(vi.mocked(clearTotpLoginAttempts)).not.toHaveBeenCalled();
   });
 
   it("rejects with too_many_attempts (429) when the partial token is blocked", async () => {

@@ -32,6 +32,8 @@ import { CatalogOffline, StoreSkeleton, isCatalogOffline } from "@/modules/apps/
 import { UninstallAppDialog } from "@/modules/apps/components/uninstall-app-dialog";
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { useInstalledApps } from "@/modules/apps/hooks/useInstalledApps";
+import { isAppDown } from "@/modules/apps/lib/app-status";
+import { toast } from "sonner";
 import { useStoreApp } from "@/modules/apps/hooks/useStoreApp";
 import { useStoreCatalog } from "@/modules/apps/hooks/useStoreCatalog";
 import { useStoreOperation } from "@/modules/apps/hooks/useStoreOperation";
@@ -108,7 +110,7 @@ export function AppStore({
   }, []);
   const checkedUpdatesRef = useRef(false);
 
-  const { operationsByApp, installApp, updateApp, uninstallApp } = useSharedStoreActions();
+  const { operationsByApp, installApp, updateApp, uninstallApp, startApp } = useSharedStoreActions();
   const catalogQuery = useStoreCatalog();
   const sourcesQuery = useStoreSources();
   const installedQuery = useInstalledApps();
@@ -350,6 +352,14 @@ export function AppStore({
     }
   }
 
+  /** How to start an app that is installed but stopped; undefined for any other. */
+  function starter(app: StoreAppSummary) {
+    const installed = installedById.get(app.id);
+    if (!installed || !isAppDown(installed)) return undefined;
+    return () =>
+      void startApp(app.id).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "The app didn’t start."));
+  }
+
   const actionFor = (app: StoreAppSummary) => (
     <StoreAppAction
       app={app}
@@ -358,6 +368,7 @@ export function AppStore({
       onGet={() => getApp(app)}
       onUpdate={() => update(app)}
       onShow={() => showApp(app.id)}
+      onStart={starter(app)}
     />
   );
 
@@ -395,6 +406,7 @@ export function AppStore({
             onInstall={() => shown && getApp(shown)}
             onConfigure={() => detailQuery.data && setConfigureTemplate(detailQuery.data)}
             onUpdate={() => shown && update(shown)}
+            onStart={shown ? starter(shown) : undefined}
             onUninstall={() => shown && setUninstallTarget(shown)}
             onRemoveCustom={() => shown && void removeCustomApp(shown)}
             onRetryOnPort={(port) => shown && retryOnPort(shown, port)}

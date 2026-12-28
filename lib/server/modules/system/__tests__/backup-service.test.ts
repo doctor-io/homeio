@@ -606,6 +606,8 @@ describe("backup-service", () => {
       calls: string[];
       /** What the script wrote for the server to read back, as the server reads it. */
       outcome: ReturnType<typeof parseSystemRestoreOutcome>;
+      /** Whether the next start is told to check the restored accounts. */
+      accountsRestored: boolean;
       dataRoot: string;
       stacksRoot: string;
       composePath: string;
@@ -716,6 +718,7 @@ describe("backup-service", () => {
         status: result.status,
         calls,
         outcome,
+        accountsRestored: await exists(path.join(root, "state", "accounts-restored")),
         dataRoot: tempRoots.dataRoot,
         stacksRoot: tempRoots.stacksRoot,
         composePath,
@@ -770,6 +773,7 @@ describe("backup-service", () => {
         exitCode: 3,
       });
       expect(run.outcome?.message).toContain("Nothing was changed");
+      expect(run.accountsRestored).toBe(false);
     });
 
     it("records an archive without a dump as failing before any change", async () => {
@@ -811,6 +815,7 @@ describe("backup-service", () => {
       expect(load).toBeGreaterThan(rehearsal);
       expect(run.calls).toContain("systemctl reboot");
       expect(run.outcome).toMatchObject({ status: "completed", step: "restarting-apps", exitCode: 0 });
+      expect(run.accountsRestored).toBe(true);
     });
   });
 

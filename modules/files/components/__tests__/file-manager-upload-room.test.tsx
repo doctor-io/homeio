@@ -11,7 +11,7 @@ import {
   resetFileManagerMocks,
 } from "./file-manager-test-utils";
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 const upload = vi.fn();
 
 function openFolder(disk: { freeBytes: number | null; onDataDisk: boolean }) {

@@ -70,12 +70,12 @@ const EXTENSION_ICON_MAP: Record<string, string> = {
 
 /** "6 bytes", "2 KB", "3.1 MB", "14.2 GB": one decimal at most, none when it is zero. */
 export function formatFileSize(bytes: number) {
-  if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
+  if (bytes < 1000) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
   const units = ["KB", "MB", "GB", "TB", "PB"];
-  let value = bytes / 1024;
+  let value = bytes / 1000;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
     unit += 1;
   }
   const rounded = value >= 100 ? Math.round(value).toString() : value.toFixed(1).replace(/\.0$/, "");

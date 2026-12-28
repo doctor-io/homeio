@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestQueryClient, createWrapper } from "@/test/query-client-wrapper";
 import { FreeUpDialog, uploadThatWontFit } from "@/modules/files/components/dialogs/free-up-space";
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 let posted: unknown = null;
 
 beforeEach(() => {

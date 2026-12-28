@@ -196,9 +196,9 @@ export function resetFileManagerMocks() {
     data: {
       storage: {
         mountPath: "/DATA",
-        totalBytes: 4 * 1024 ** 4,
-        availableBytes: 2.2 * 1024 ** 4,
-        usedBytes: 1.8 * 1024 ** 4,
+        totalBytes: 4 * 1e12,
+        availableBytes: 2.2 * 1e12,
+        usedBytes: 1.8 * 1e12,
         usedPercent: 45,
       },
     },

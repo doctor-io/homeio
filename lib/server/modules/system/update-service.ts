@@ -437,6 +437,12 @@ async function launchSystemUpdate(updateScriptPath: string, targetRef: string): 
       "KillMode=control-group",
       "TimeoutStopSec=30s",
       "SendSIGKILL=yes",
+      // Out of memory, the kernel kills npm or the build. By default systemd
+      // then stops the whole unit, before update.sh can go back (#106).
+      "OOMPolicy=continue",
+      // Killed all the same: finish now, not at the next boot. After a normal
+      // failure the resume file is gone and this does nothing.
+      "OnFailure=homeio-update-resume.service",
     ],
     env: {
       HOME: "/root",

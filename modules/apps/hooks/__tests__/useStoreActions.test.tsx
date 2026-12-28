@@ -1,5 +1,6 @@
 /* @vitest-environment jsdom */
 
+import { useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryKeys } from "@/lib/shared/query-keys";
@@ -136,6 +137,40 @@ describe("useStoreActions", () => {
     },
     10_000,
   );
+
+  it("keeps a finished install on the card until the store has been read again", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ operationId: "op-slow" }) }));
+    fetchStoreOperationSnapshotMock.mockResolvedValue({
+      id: "op-slow", appId: "plex", action: "install", status: "success", progressPercent: 100, currentStep: "Completed",
+      errorMessage: null, startedAt: "2026-02-23T10:00:00.000Z", finishedAt: "2026-02-23T10:00:02.000Z", updatedAt: "2026-02-23T10:00:02.000Z",
+    });
+    let readAgain: ((value: string) => void) | undefined;
+    const readStore = vi.fn()
+      .mockResolvedValueOnce("not installed")
+      .mockImplementation(() => new Promise<string>((resolve) => { readAgain = resolve; }));
+
+    const { result } = renderHook(
+      () => ({ store: useQuery({ queryKey: queryKeys.storeCatalog, queryFn: readStore }), actions: useStoreActions() }),
+      { wrapper: createWrapper(createTestQueryClient()) },
+    );
+    await waitFor(() => expect(result.current.store.data).toBe("not installed"));
+
+    vi.useFakeTimers();
+    await act(async () => {
+      await result.current.actions.installApp({ appId: "plex" });
+    });
+    // Well past the fixed delay, the store still says "not installed".
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(result.current.store.data).toBe("not installed");
+    expect(result.current.actions.operationsByApp.plex?.status).toBe("success");
+
+    await act(async () => {
+      readAgain?.("installed");
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(result.current.store.data).toBe("installed");
+    expect(result.current.actions.operationsByApp.plex).toBeUndefined();
+  });
 
   it("calls update, redeploy and uninstall endpoints", async () => {
     const fetchMock = vi

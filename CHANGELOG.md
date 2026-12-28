@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.2.0-beta.5]
+
+This beta has everything in 2.1.6, listed below.
+
+### Security
+
+- Updated `axios`, used to get certificates for your own domains.
+
+### Fixed
+
+- **Start-up:** after a script install, each restart of the server could wait two minutes for the network before Docker, Homeio and the apps. Updating Homeio fixes it on servers already installed.
+- **Stopped apps:** the store offers "Start" instead of "Open", and a click on the app's tile shows its window instead of a dead page. Thanks to K0-RR ([#138](https://github.com/doctor-io/homeio/issues/138)).
+- **Apps widget:** app names no longer touch each other, and names of several words use two lines. Thanks to K0-RR ([#137](https://github.com/doctor-io/homeio/issues/137)).
+- **Installing an app:** two services that share a folder now get the same one. The button no longer goes back to "Install" for a moment once the app is installed.
+- **On a phone:** notifications and quick settings stay in reach, and their panel fits the screen.
+- **Small screens:** the welcome tour stays on screen.
+- **Sizes:** Files counts sizes like Settings and like the box of your disk, so the same disk no longer shows two different free spaces. A file can look slightly bigger than before; nothing changed on the disk.
+- Homeio waits for an install or an update to finish before its own system step.
+
+## [2.1.6] - 2026-12-28
+
+### Security
+
+- **Update Homeio to better protect sign-in.** Two-factor sign-in and the creation of the first account have stricter limits. This applies to both script and Docker installs. Thanks to ALBINPRAVEEN for reporting this privately.
+
+### Fixed
+
+- **Two-factor after moving to another server:** after restoring a backup made on another server, neither the authenticator nor the backup codes worked, and nobody could sign in. Homeio now turns two-factor off in that case, and a notification asks you to turn it on again. Thanks to ALBINPRAVEEN for reporting it.
+- **Updates on a server short of memory:** an update stopped halfway could leave Homeio unable to start. It now goes back to the version that worked, or resumes on its own. Script installs only. Thanks to K0-RR ([#106](https://github.com/doctor-io/homeio/issues/106)).
+- `update.sh` run by hand follows the Beta channel chosen in Settings. It used to install the latest stable version over a beta.
+
 ## [2.2.0-beta.4]
 
 This beta has everything in 2.1.4 and 2.1.5, listed below.

@@ -4,6 +4,7 @@ import {
   _resetLoginRateLimitForTesting,
   _resetPartialAuthGuardsForTesting,
   _resetTotpReplayGuardForTesting,
+  clearTotpLoginAttempts,
   isPartialAuthTokenBlocked,
   isPartialAuthTokenConsumed,
   isTotpCodeReplayed,
@@ -14,6 +15,7 @@ import {
   getLoginRateLimitKey,
   isLoginRateLimited,
   recordLoginFailure,
+  takeTotpLoginAttempt,
 } from "@/lib/server/modules/auth/rate-limit";
 
 afterEach(() => {
@@ -185,5 +187,29 @@ describe("per-identity lockout (D-6)", () => {
 
     expect(isLoginRateLimited(getLoginRateLimitKey(requestFrom("10.0.1.1"), "ahmed"))).toBe(true);
     expect(isLoginRateLimited(getLoginRateLimitKey(requestFrom("10.0.1.1"), "someone-else"))).toBe(false);
+  });
+});
+
+describe("two-factor sign-in attempts per account", () => {
+  const WINDOW_MS = 15 * 60 * 1000;
+  const useAll = (userId: string, now: number) => {
+    for (let attempt = 0; attempt < 10; attempt += 1) expect(takeTotpLoginAttempt(userId, now)).toBe(true);
+  };
+
+  it("allows ten in a window, then refuses until the window ends", () => {
+    useAll("user-1", 1_000);
+
+    expect(takeTotpLoginAttempt("user-1", 1_000)).toBe(false);
+    expect(takeTotpLoginAttempt("user-1", 999 + WINDOW_MS)).toBe(false);
+    expect(takeTotpLoginAttempt("user-1", 1_000 + WINDOW_MS)).toBe(true);
+  });
+
+  it("counts each account on its own, and starts over after a sign-in", () => {
+    useAll("user-1", 1_000);
+    expect(takeTotpLoginAttempt("user-2", 1_000)).toBe(true);
+
+    clearTotpLoginAttempts("user-1");
+
+    expect(takeTotpLoginAttempt("user-1", 1_000)).toBe(true);
   });
 });

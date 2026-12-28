@@ -7,7 +7,7 @@ export function formatBytes(
 ): { value: string; unit: string } {
   if (bytes === 0) return { value: "0", unit: "Bytes" };
 
-  const k = 1024;
+  const k = 1000;
   const dm = decimals < 0 ? 0 : decimals;
   const sizes = ["Bytes", "KB", "MB", "GB", "TB", "PB"];
 
