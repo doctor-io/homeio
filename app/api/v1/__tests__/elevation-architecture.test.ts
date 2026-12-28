@@ -39,6 +39,12 @@ describe("elevation", () => {
     expect(source).not.toMatch(/\brequireApiSession\b/);
   });
 
+  it("requires an elevated session for host service mutations", async () => {
+    const source = await readRoute("system/services/action");
+    expect(source).toContain("requireElevatedSession");
+    expect(source).not.toMatch(/\brequireApiSession\b/);
+  });
+
   it("asks for it again after the window closes", async () => {
     const { clearAllElevations, grantElevation, isElevated, ELEVATION_TTL_MS } = await import(
       "@/lib/server/modules/auth/elevation"

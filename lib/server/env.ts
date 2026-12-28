@@ -123,6 +123,8 @@ const envSchema = z.object({
   DBUS_HELPER_SOCKET_PATH: z
     .string()
     .default("/run/home-server/dbus-helper.sock"),
+  // Explicit local operator opt-in; empty means all system services are read-only.
+  HOMEIO_MANAGED_SYSTEM_SERVICES: z.string().default(""),
   DEMO_MODE: z
     .string()
     .optional()
