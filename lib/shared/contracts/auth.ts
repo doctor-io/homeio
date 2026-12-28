@@ -71,6 +71,7 @@ export type LoginSuccessData = {
 export type LoginRequiresTotpData = {
   requiresTotp: true;
   partialAuthToken: string;
+  passkeyAvailable?: boolean;
 };
 
 export type LoginResponseData = LoginSuccessData | LoginRequiresTotpData;

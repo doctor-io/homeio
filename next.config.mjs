@@ -5,6 +5,9 @@ const pkg = require("./package.json");
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // WebAuthn certificate verification loads a reflection polyfill at runtime.
+  // Preserve the package's Node loading order instead of bundling its internals.
+  serverExternalPackages: ["@simplewebauthn/server"],
   experimental: {
     proxyClientMaxBodySize: "10gb",
     serverActions: {

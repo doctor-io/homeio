@@ -73,3 +73,5 @@ To add a protected auth-adjacent feature:
 4. Add route code under `app/api/auth/` or protected `/api/v1/**`.
 5. Call `requireApiSession()` in protected `/api/v1/**` route handlers.
 6. Add route and service tests.
+
+See [passkey setup](../passkeys.md) for configuration and migration behavior.

@@ -19,7 +19,10 @@ This reference covers the main routes, not all of them: the full list is the `ap
 
 | Method | Path | Auth | Request | Response |
 |---|---|---:|---|---|
-| `POST` | `/api/auth/login` | N | JSON username/password | session cookie + user/session payload or error |
+| `POST` | `/api/auth/login` | N | JSON username/password | session, or partial-auth token with optional `passkeyAvailable` |
+| `POST` | `/api/v1/auth/login/totp` | N | partial token + code, or passkey options/verify | second-factor options or authenticated session |
+| `GET` | `/api/v1/auth/passkeys` | Y | none | credential labels, origins and creation dates |
+| `POST` | `/api/v1/auth/passkeys` | Y | options, verify or remove; password + authenticator for options/remove | registration options or updated credential list |
 | `POST` | `/api/auth/logout` | N | session cookie | clears cookie |
 | `GET` | `/api/auth/me` | Y | session cookie | current user/session |
 | `POST` | `/api/auth/register` | N | JSON username/password | creates first user/session |

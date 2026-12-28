@@ -820,6 +820,8 @@ describe("backup-service", () => {
       const load = run.calls.findIndex((call) => call.includes("--single-transaction"));
       expect(rehearsal).toBeGreaterThan(-1);
       expect(load).toBeGreaterThan(rehearsal);
+      // The migration is appended to the existing dump transaction for older archives.
+      expect(buildRestoreShellCommand({ id: "backup-old", backupPath: "/tmp/old.tar.gz" } as Parameters<typeof buildRestoreShellCommand>[0])).toContain("ADD COLUMN IF NOT EXISTS passkeys jsonb");
       expect(run.calls).toContain("systemctl reboot");
       expect(run.outcome).toMatchObject({ status: "completed", step: "restarting-apps", exitCode: 0 });
       expect(run.accountsRestored).toBe(true);

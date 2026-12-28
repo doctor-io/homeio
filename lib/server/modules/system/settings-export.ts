@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/server/db/drizzle";
 import { appStacks, customStoreApps, scheduledTasks, settings, users } from "@/lib/server/db/schema";
 import * as totp from "@/lib/server/modules/auth/totp-crypto";
+import { sanitizePasskeys } from "@/lib/server/modules/auth/passkey-input";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { decryptSecret, encryptSecret } from "@/lib/server/modules/files/secrets";
 import { openSecret, sealSecret } from "@/lib/server/modules/system/settings-store";
@@ -84,9 +85,9 @@ export function userFromExport(user: Row): Row {
       if (value.startsWith(CLEAR)) row[key] = totp.encryptSecret(value.slice(CLEAR.length));
       else totp.decryptSecret(value);
     }
-    return row;
+    return { ...row, passkeys: row.totpEnabled === true && typeof row.totpSecret === "string" && row.totpSecret ? sanitizePasskeys(row.passkeys) : [] };
   } catch {
-    return { ...row, totpSecret: null, totpBackupCodes: null, totpEnabled: false, totpEnrolledAt: null };
+    return { ...row, totpSecret: null, totpBackupCodes: null, totpEnabled: false, totpEnrolledAt: null, passkeys: [] };
   }
 }
 

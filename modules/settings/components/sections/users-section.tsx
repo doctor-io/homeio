@@ -2,6 +2,7 @@
 
 import type { AccountOverview, SignedInDevice, TwoFactorStatus } from "@/lib/shared/contracts/auth";
 import { cn } from "@/lib/utils";
+import { PasskeySettings } from "@/modules/settings/components/sections/passkey-settings";
 import { PasswordDialog } from "@/modules/settings/components/sections/password-dialog";
 import { TwoFactorDialog } from "@/modules/settings/components/sections/two-factor-dialog";
 import {
@@ -189,6 +190,7 @@ export function UsersSection({
             </RowButton>
           </Row>
         </Card>
+        <PasskeySettings enabled={twoFactor.enabled} demo={isDemoMode} />
         <Card title="Signed-in devices">
           <Gallery cols={2}>
             {(account.data?.devices ?? []).map((device) => (

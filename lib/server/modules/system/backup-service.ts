@@ -786,7 +786,8 @@ export function buildRestoreShellCommand(
     // the server still intact.
     `test -s ${shellEscape(dumpFile)}`,
     `step=rehearsing`,
-    `{ printf '%s\n' ${shellEscape(resetSchemasSql)}; cat ${shellEscape(dumpFile)}; } > ${shellEscape(combinedSqlFile)}`,
+    // Restore the new column within the transaction for pre-passkey archives.
+    `{ printf '%s\n' ${shellEscape(resetSchemasSql)}; cat ${shellEscape(dumpFile)}; printf '\\n%s\\n' ${shellEscape("ALTER TABLE IF EXISTS public.users ADD COLUMN IF NOT EXISTS passkeys jsonb NOT NULL DEFAULT '[]'::jsonb;")}; } > ${shellEscape(combinedSqlFile)}`,
     `psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -c ${shellEscape(terminateConnectionsSql)} || true`,
     // A dump that is present is not a dump that loads. The load below rolls
     // itself back on failure, but by then the data root, the stacks and the
