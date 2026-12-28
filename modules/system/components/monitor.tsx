@@ -10,6 +10,7 @@ import type { MetricsHistoryRange } from "@/lib/shared/contracts/system";
 import { METRICS_HISTORY_RANGE_MS, METRICS_HISTORY_SAMPLE_MS, toHistoryPoint } from "@/lib/shared/metrics-history";
 import { cn } from "@/lib/utils";
 import { MonitorApps } from "@/modules/system/components/monitor/monitor-apps";
+import { MonitorBootHistory } from "@/modules/system/components/monitor/monitor-boot-history";
 import { MonitorDisks } from "@/modules/system/components/monitor/monitor-disks";
 import { buildMonitorRows, MONITOR_TABS, type MonitorTab } from "@/modules/system/components/monitor/monitor-model";
 import { MonitorNetwork } from "@/modules/system/components/monitor/monitor-network";
@@ -55,7 +56,7 @@ export type MonitorProps = {
   onOpenTerminal?: (containerName: string) => void;
 };
 
-/** The Monitor window from the canvas: Overview, Apps, Network and Disks. */
+/** The Monitor window from the canvas: Overview, Apps, Network, Disks and Boot history. */
 export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: MonitorProps = {}) {
   const [tab, setTab] = useState<MonitorTab>("overview");
   const [range, setRange] = useState<MetricsHistoryRange>("15m");
@@ -89,7 +90,7 @@ export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: Monito
   );
 
   const tabs = (
-    <div role="tablist" aria-label="Section" className="flex gap-0.5 rounded-[20px] bg-window-control p-1">
+    <div role="tablist" aria-label="Section" className="flex max-w-full gap-0.5 overflow-x-auto rounded-[20px] bg-window-control p-1">
       {MONITOR_TABS.map((item) => (
         <button
           key={item.id}
@@ -98,7 +99,7 @@ export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: Monito
           aria-selected={tab === item.id}
           onClick={() => setTab(item.id)}
           className={cn(
-            "h-8 rounded-2xl px-4 text-sm",
+            "h-8 shrink-0 rounded-2xl px-3 text-sm whitespace-nowrap sm:px-4",
             tab === item.id ? "bg-surface font-extrabold shadow-[0_1px_3px_rgba(17,19,24,0.12)]" : "font-semibold hover:bg-hover",
           )}
         >
@@ -110,8 +111,9 @@ export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: Monito
 
   return (
     <div className="@container/monitor flex h-full min-h-0 flex-col font-sans text-fg">
-      {slots.center ? createPortal(tabs, slots.center) : <div className="flex justify-center px-3 pt-3">{tabs}</div>}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-[22px]">
+      {slots.center ? createPortal(<div className="hidden min-w-0 max-w-full md:flex">{tabs}</div>, slots.center) : null}
+      <div className={cn("flex justify-center px-3 pt-3", slots.center && "md:hidden")}>{tabs}</div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-[22px] @md/monitor:px-6">
         {tab === "overview" ? (
           <MonitorOverview
             metrics={metrics ?? null}
@@ -134,6 +136,7 @@ export function Monitor({ onOpenDiskManager, onOpenApp, onOpenTerminal }: Monito
         {tab === "network" ? (
           <MonitorNetwork metrics={metrics ?? null} livePoint={livePoint} chart={chart} range={range} rows={rows} />
         ) : null}
+        {tab === "boot-history" ? <MonitorBootHistory /> : null}
         {tab === "disks" ? (
           <MonitorDisks metrics={metrics ?? null} chart={chart} range={range} onOpenStorage={onOpenDiskManager} />
         ) : null}

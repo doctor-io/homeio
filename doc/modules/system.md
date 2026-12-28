@@ -14,6 +14,8 @@ In **Settings → Storage → Analyze space**, a signed-in administrator can sta
 
 No file contents are opened, and no files are deleted or relocated. Symlinks, nested mounts (including bind mounts), shared/network views and unsupported filesystems are excluded. Unreadable or changed entries are skipped. Results are a best-effort snapshot: scans stop at 200,000 entries, 32 levels of depth or 30 seconds, checked between filesystem operations (an OS call may take longer). Explicit cancellation also takes effect between calls. Partial results are labelled accordingly. Only one scan runs per Homeio process, the result is limited to the initiating authenticated session and expires after five minutes. Demo mode does not permit scans.
 
+**Monitor → Boot history** reads up to 30 retained boot sessions from the local systemd journal using a bounded, read-only command. Current uptime and estimated boot time are separate from the journal records; the current session is matched using the kernel boot ID, which is never returned. First/last recorded activity and observed span are not exact boot/shutdown times or downtime. Missing, inaccessible, or partial records are shown explicitly. Demo, Docker and non-Linux installations report unavailable without querying the host. No journal configuration, elevated privileges, database migration or background polling is added.
+
 ## Locations
 
 - Server-side: `lib/server/modules/system/`, plus Docker/network modules for some data
@@ -60,6 +62,7 @@ No file contents are opened, and no files are deleted or relocated. Symlinks, ne
 ## API Routes Owned
 
 - `GET /api/v1/system/metrics`
+- `GET /api/v1/system/boot-history`
 - `GET /api/v1/system/stream`
 - `GET /api/v1/system/info`
 - `GET/PUT /api/v1/system/preferences`
