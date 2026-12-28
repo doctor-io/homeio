@@ -104,10 +104,11 @@ are not affected.
 
 Preview or download a retained version, or explicitly confirm restoration.
 The current content is retained first (subject to limits), then the file is
-atomically replaced with stale-file checks and ordinary ownership and mode
-preserved. Extended filesystem metadata beyond ordinary ownership and mode is
-not preserved. If retention or safe replacement fails, the save fails rather
-than silently losing the prior version. This is not disaster recovery.
+written through its existing inode with stale-file checks, preserving ownership,
+permissions and extended metadata. If writing fails, Homeio attempts to restore
+the original bytes; the retained version can still be downloaded even if the
+filesystem refuses rollback. A write is not a filesystem transaction. If
+retention fails, the original file is not modified. This is not disaster recovery.
 
 ## Known Issues
 

@@ -9,7 +9,7 @@ import { FileHistoryError, encodeVersion, parseHistorySettings, pruneHistory, SE
 
 // One installation-wide advisory lock keeps quotas and row counts correct even
 // across Next/server processes. For a capture it stays held until after the
-// committed version and the atomic file replacement are both complete; disabling
+// committed version and the file write are both complete; disabling
 // history cannot delete the captured version in between those two steps.
 async function locked<T>(run: (client: PoolClient) => Promise<T>, afterCommit?: (result: T) => Promise<void>): Promise<T> {
   const client = await pgPool.connect();

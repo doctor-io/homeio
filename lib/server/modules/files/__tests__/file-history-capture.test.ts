@@ -30,8 +30,10 @@ it("does not store anything if disabled", async () => {
   expect(retainPreviousVersion).not.toHaveBeenCalled();
   expect(await readFile(resolved.absolutePath,"utf8")).toBe("old");
 });
-it("captures previous bytes before atomically replacing the original; preserves basic mode", async () => {
+it("captures previous bytes before writing; preserves the inode and file mode", async () => {
+  const before = await stat(resolved.absolutePath);
   expect(await save("new")).toBe("captured");
+  expect((await stat(resolved.absolutePath)).ino).toBe(before.ino);
   expect(vi.mocked(retainPreviousVersion).mock.calls[0]?.[2].toString()).toBe("old");
   expect(await readFile(resolved.absolutePath,"utf8")).toBe("new");
   expect((await stat(resolved.absolutePath)).mode & 0o777).toBe(0o640);
@@ -48,7 +50,7 @@ it("does not alter the original if capture fails or is refused for restoration",
   await expect(save("new",true)).rejects.toThrow("disabled");
   expect(await readFile(resolved.absolutePath,"utf8")).toBe("old");
 });
-it("rejects stale or replaced paths and removes temporary file after aborted replace", async () => {
+it("rejects stale or replaced paths without changing the target", async () => {
   const before = await stat(resolved.absolutePath);
   await writeFile(resolved.absolutePath, "external change");
   await expect(replaceTrackedText(resolved,before,"new")).rejects.toThrow("changed");

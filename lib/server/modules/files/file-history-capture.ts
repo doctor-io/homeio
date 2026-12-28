@@ -1,9 +1,7 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, open, rename, rm, stat } from "node:fs/promises";
-import path from "node:path";
+import { lstat, open, stat, type FileHandle } from "node:fs/promises";
 import { HISTORY_MAX_FILE_BYTES, historyFolder } from "@/lib/shared/contracts/file-history";
 import type { ResolvedFilesPath } from "@/lib/server/modules/files/path-resolver";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
@@ -37,7 +35,7 @@ async function readPrior(resolved: ResolvedFilesPath, expected: Stats) {
   } finally { await fd.close(); }
 }
 
-/** Store a tiny, compressed version before replacing a tracked file. The DB
+/** Store a tiny, compressed version before writing a tracked file. The DB
  * transaction commits before the filesystem write, never the other way round. */
 export async function captureBeforeTextWrite(input: {
   userId: string; resolved: ResolvedFilesPath; info: Stats; content: string; expectedMtimeMs?: number; required?: boolean;
@@ -56,31 +54,41 @@ export async function captureBeforeTextWrite(input: {
   if (expectedMtimeMs !== info.mtimeMs) stale();
   const previous = await readPrior(resolved, info);
   if (previous.equals(Buffer.from(content))) return "unchanged";
-  const captured = await retainPreviousVersion(userId, resolved.relativePath, previous, () => replaceTrackedText(resolved, info, content));
+  const captured = await retainPreviousVersion(userId, resolved.relativePath, previous, () => replaceTrackedText(resolved, info, content, previous));
   if (!captured && required) throw new FileHistoryError("Version history was disabled before restoration.");
   return captured ? "captured" : "not_tracked";
 }
 
-/** Same-directory temporary file, fsync and atomic rename. The original stays
- * intact on a failed/aborted write. Only used for eligible regular files. */
-export async function replaceTrackedText(resolved: ResolvedFilesPath, expected: Stats, content: string) {
-  const temporary = path.join(path.dirname(resolved.absolutePath), ".homeio-version-" + randomUUID());
-  let created = false;
-  try {
-    const handle = await open(temporary, "wx", 0o600);
-    created = true;
-    try {
-      await handle.writeFile(content, "utf8");
-      const temporaryInfo = await handle.stat();
-      if (temporaryInfo.uid !== expected.uid || temporaryInfo.gid !== expected.gid) await handle.chown(expected.uid, expected.gid);
-      await handle.chmod(expected.mode & 0o777);
-      await handle.sync();
-    } finally { await handle.close(); }
-    const target = await resolvePathWithinFilesRoot({ inputPath: resolved.relativePath, allowHiddenSegments: false });
-    if (target.absolutePath !== resolved.absolutePath || !sameFile(expected, await lstat(resolved.absolutePath))) stale();
-    await rename(temporary, resolved.absolutePath);
-    created = false;
-  } finally {
-    if (created) await rm(temporary, { force: true }).catch(() => undefined);
+/** Write to the existing inode, so ownership, permissions, ACLs and extended
+ * attributes remain intact. The old bytes are committed to history before
+ * opening for writing; an I/O failure also attempts to restore them in place.
+ * Like the ordinary file editor, this is not a filesystem transaction. */
+async function writeBytes(handle: FileHandle, bytes: Buffer) {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset, offset);
+    if (!bytesWritten) throw new FileHistoryError("Could not finish writing the file.");
+    offset += bytesWritten;
   }
+  await handle.truncate(bytes.length);
+  await handle.sync();
+}
+
+export async function replaceTrackedText(resolved: ResolvedFilesPath, expected: Stats, content: string, previous?: Buffer) {
+  const target = await resolvePathWithinFilesRoot({ inputPath: resolved.relativePath, allowHiddenSegments: false });
+  if (target.absolutePath !== resolved.absolutePath || !sameFile(expected, await lstat(resolved.absolutePath))) stale();
+  const original = previous ?? await readPrior(resolved, expected);
+  const handle = await open(resolved.absolutePath, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    if (!sameFile(expected, await handle.stat()) || !sameFile(expected, await lstat(resolved.absolutePath))) stale();
+    try {
+      await writeBytes(handle, Buffer.from(content));
+    } catch (error) {
+      // History is already committed; even if the filesystem refuses rollback,
+      // its previous version can still be previewed or downloaded.
+      try { await writeBytes(handle, original); }
+      catch { throw new FileHistoryError("Could not finish writing or roll back the file. Download the retained previous version from history.", "history_write_failed", 409); }
+      throw error;
+    }
+  } finally { await handle.close(); }
 }
