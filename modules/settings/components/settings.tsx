@@ -126,6 +126,7 @@ export function SettingsPanel({
   const preferences = useDesktopPreferences();
   const { data: user } = useCurrentUser();
   const isDemoMode = backend.general.isDemoMode;
+  const twoFactorOn = (user?.twoFactor ?? backend.general.twoFactor).enabled;
 
   const [active, setActive] = useState<SettingsSectionId>(isSettingsSectionId(selectedSection) ? selectedSection : "general");
   const [search, setSearch] = useState("");
@@ -168,6 +169,9 @@ export function SettingsPanel({
         preferences={preferences}
         weatherLocation={appearance.weatherLocation}
         onWeatherLocationChange={(weatherLocation) => onAppearanceChange({ weatherLocation })}
+        twoFactorOn={twoFactorOn}
+        onOpenUsers={() => select("users")}
+        onOpenNetwork={() => select("network")}
       />
     ),
     appearance: () => (
@@ -182,7 +186,7 @@ export function SettingsPanel({
     network: () => (
       <NetworkSection
         backend={backend}
-        twoFactorOn={(user?.twoFactor ?? backend.general.twoFactor).enabled}
+        twoFactorOn={twoFactorOn}
         onOpenUsers={() => select("users")}
       />
     ),
@@ -196,7 +200,6 @@ export function SettingsPanel({
         username={user?.username ?? backend.general.username}
         twoFactor={user?.twoFactor ?? backend.general.twoFactor}
         isDemoMode={isDemoMode}
-        onOpenNetwork={() => select("network")}
       />
     ),
     security: () => <SecuritySection backend={backend} isDemoMode={isDemoMode} />,

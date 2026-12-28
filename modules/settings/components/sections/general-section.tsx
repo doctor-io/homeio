@@ -3,6 +3,8 @@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { WeatherLocation } from "@/lib/desktop/appearance";
 import { formatShortTime } from "@/lib/desktop/clock-format";
+import { HomeioMeAccount, HomeioMeOffer } from "@/modules/settings/components/sections/homeio-me-card";
+import { RemoteAccessDialog } from "@/modules/settings/components/sections/remote-access-dialog";
 import { describeWeatherLocation, WeatherLocationDialog } from "@/modules/settings/components/sections/weather-location-dialog";
 import { useDiskMonitor } from "@/modules/system/hooks/useDiskMonitor";
 import { useServerInfo } from "@/modules/system/hooks/useServerInfo";
@@ -176,16 +178,22 @@ export function GeneralSection({
   preferences,
   weatherLocation,
   onWeatherLocationChange,
+  twoFactorOn,
+  onOpenUsers,
+  onOpenNetwork,
 }: {
   backend: SettingsBackend;
   preferences: DesktopPreferencesApi;
   weatherLocation: WeatherLocation | null;
   onWeatherLocationChange: (value: WeatherLocation | null) => void;
+  twoFactorOn: boolean;
+  onOpenUsers: () => void;
+  onOpenNetwork: () => void;
 }) {
   const { data: metrics } = useSystemMetrics();
   const { data: info } = useServerInfo();
   const disks = useDiskMonitor(true);
-  const [dialog, setDialog] = useState<"name" | "timezone" | "weather" | null>(null);
+  const [dialog, setDialog] = useState<"name" | "timezone" | "weather" | "remote" | null>(null);
 
   const hostname = backend.generalPreferences.hostname || backend.general.hostname;
   // macOS hostnames already end in .local; the mDNS name doesn't repeat it.
@@ -235,6 +243,7 @@ export function GeneralSection({
         ]}
       />
       <CardGrid>
+        {backend.general.isDemoMode ? null : <HomeioMeOffer onStart={() => setDialog("remote")} />}
         <Card title="This server">
           <Row icon="network" label="Name on the network" hint={mdnsName === hostname ? hostname : `${hostname} · also ${mdnsName}`}>
             <RowButton onClick={() => setDialog("name")}>Rename</RowButton>
@@ -281,12 +290,16 @@ export function GeneralSection({
             <RowButton onClick={() => setDialog("weather")}>{weatherLocation ? "Change" : "Set"}</RowButton>
           </Row>
         </Card>
+        {backend.general.isDemoMode ? null : <HomeioMeAccount />}
       </CardGrid>
       {dialog === "name" ? (
         <HostnameDialog current={hostname} open onOpenChange={(open) => !open && setDialog(null)} backend={backend} />
       ) : null}
       {dialog === "weather" ? (
         <WeatherLocationDialog value={weatherLocation} open onOpenChange={(open) => !open && setDialog(null)} onSave={onWeatherLocationChange} />
+      ) : null}
+      {dialog === "remote" ? (
+        <RemoteAccessDialog twoFactorOn={twoFactorOn} onOpenChange={(open) => !open && setDialog(null)} onTurnOnTwoFactor={onOpenUsers} onSetUpTailscale={onOpenNetwork} />
       ) : null}
       {dialog === "timezone" ? <TimezoneDialog open onOpenChange={(open) => !open && setDialog(null)} backend={backend} /> : null}
     </>

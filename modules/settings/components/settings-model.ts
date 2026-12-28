@@ -69,7 +69,7 @@ export function isSettingsSectionId(value: string | null | undefined): value is 
 
 /** Words that find a section from the sidebar search besides its name. */
 export const SETTINGS_SEARCH_WORDS: Record<SettingsSectionId, string> = {
-  general: "name hostname time zone timezone language hardware processor memory clock weather",
+  general: "name hostname time zone timezone language hardware processor memory clock weather homeio.me premium plan trial subscription billing",
   appearance: "theme dark light wallpaper accent colour color taskbar widgets motion transparency",
   updates: "update upgrade version release apps channel",
   network: "ip address dns router gateway tailscale cloudflare tunnel domain wifi ethernet remote access homeio.me",
