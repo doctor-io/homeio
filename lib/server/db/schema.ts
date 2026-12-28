@@ -25,6 +25,12 @@ export const apps = pgTable(
   (table) => [index("apps_name_idx").on(table.name)],
 );
 
+export type StoredPasskey = {
+  id: string; label: string; origin: string; publicKey: string;
+  counter: number; userHandle: string; createdAt: string;
+  deviceType: "singleDevice" | "multiDevice"; backedUp: boolean;
+};
+
 export const users = pgTable(
   "users",
   {
@@ -36,6 +42,7 @@ export const users = pgTable(
     totpEnabled: boolean("totp_enabled").notNull().default(false),
     totpBackupCodes: text("totp_backup_codes"),
     totpEnrolledAt: timestamp("totp_enrolled_at", { withTimezone: true }),
+    passkeys: jsonb("passkeys").$type<StoredPasskey[]>().notNull().default([]),
     /** Per user, not per browser: the tour should greet someone once. */
     tourSeenAt: timestamp("tour_seen_at", { withTimezone: true }),
     passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }),

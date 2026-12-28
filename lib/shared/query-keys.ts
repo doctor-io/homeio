@@ -15,6 +15,7 @@ export const queryKeys = {
   networkNetworks: ["network", "networks"] as const,
   installedApps: ["apps", "installed"] as const,
   currentUser: ["auth", "current-user"] as const,
+  passkeys: ["auth", "passkeys"] as const,
   storeCatalog: ["store", "catalog"] as const,
   storeSources: ["store", "sources"] as const,
   storeApp: (appId: string) => ["store", "app", appId] as const,

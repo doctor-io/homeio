@@ -26,8 +26,8 @@ const UNLOCK_EXIT_MS = 420;
 
 type Step =
   | { kind: "password" }
-  | { kind: "code"; partialAuthToken: string }
-  | { kind: "backup"; partialAuthToken: string };
+  | { kind: "code"; partialAuthToken: string; passkeyAvailable?: boolean }
+  | { kind: "backup"; partialAuthToken: string; passkeyAvailable?: boolean };
 
 type SignInScreenProps = {
   /** The stored wallpaper; the Homeio one follows the theme. */
@@ -175,7 +175,7 @@ export function SignInScreen(props: SignInScreenProps) {
 
       const payload = (await response.json().catch(() => ({}))) as { data?: LoginResponseData };
       if (payload.data && "requiresTotp" in payload.data) {
-        setStep({ kind: "code", partialAuthToken: payload.data.partialAuthToken });
+        setStep({ kind: "code", partialAuthToken: payload.data.partialAuthToken, passkeyAvailable: payload.data.passkeyAvailable });
         setCode("");
         return;
       }
@@ -224,6 +224,31 @@ export function SignInScreen(props: SignInScreenProps) {
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  async function submitPasskey() {
+    if (step.kind === "password" || !step.passkeyAvailable || isSubmitting) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      const token = step.partialAuthToken;
+      const post = async (body: object) => {
+        const response = await fetch("/api/v1/auth/login/totp", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, partialAuthToken: token }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? "Passkey sign-in failed");
+        return result.data;
+      };
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const optionsJSON = await post({ action: "passkey-options" });
+      const assertion = await startAuthentication({ optionsJSON });
+      await post({ action: "passkey-verify", response: assertion });
+      leave(() => { router.replace(nextPath); router.refresh(); });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Passkey sign-in failed. Use your authenticator or backup code.");
+    } finally { setIsSubmitting(false); }
   }
 
   function backToPassword() {
@@ -451,24 +476,30 @@ export function SignInScreen(props: SignInScreenProps) {
                 </button>
               </label>
             )}
+            {step.passkeyAvailable && typeof window !== "undefined" && window.isSecureContext && typeof window.PublicKeyCredential !== "undefined" ? (
+              <button type="button" className={LINK} disabled={isSubmitting} onClick={() => void submitPasskey()}>
+                Use a passkey (fingerprint, PIN or security key)
+              </button>
+            ) : null}
             <span className="flex gap-[18px] text-sm">
               <button
                 type="button"
                 className={LINK}
+                disabled={isSubmitting}
                 onClick={() => {
                   setCode("");
                   setError(null);
                   setStep(
                     step.kind === "code"
-                      ? { kind: "backup", partialAuthToken: step.partialAuthToken }
-                      : { kind: "code", partialAuthToken: step.partialAuthToken },
+                      ? { kind: "backup", partialAuthToken: step.partialAuthToken, passkeyAvailable: step.passkeyAvailable }
+                      : { kind: "code", partialAuthToken: step.partialAuthToken, passkeyAvailable: step.passkeyAvailable },
                   );
                 }}
               >
                 {step.kind === "code" ? "Use a backup code" : "Use your authenticator app"}
               </button>
               <span aria-hidden className="opacity-60">·</span>
-              <button type="button" className={LINK} onClick={backToPassword}>
+              <button type="button" className={LINK} disabled={isSubmitting} onClick={backToPassword}>
                 Back
               </button>
             </span>

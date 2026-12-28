@@ -41,6 +41,15 @@ describe("moving to a server with another secret", () => {
     expect(on("old", () => userFromExport(travel(user)))).toMatchObject({ totpEnabled: true });
   });
 
+  it("retains passkeys only for readable, enabled two-factor accounts", () => {
+    const passkeys = [{ id: "credential", publicKey: "public-key", label: "Test key", origin: "https://homeio.example.test", counter: 1, userHandle: "handle", createdAt: "2026-01-01T00:00:00.000Z", deviceType: "singleDevice", backedUp: false }];
+    const user = on("old", () => ({ totpEnabled: true, totpSecret: totp.encryptSecret("original"), passkeys }));
+    const exported = on("old", () => userForExport(user));
+    expect(on("new", () => userFromExport(travel(exported)))).toMatchObject({ totpEnabled: true, passkeys });
+    expect(on("new", () => userFromExport(travel(user)))).toMatchObject({ totpEnabled: false, passkeys: [] });
+    expect(userFromExport({ totpEnabled: false, passkeys })).toMatchObject({ passkeys: [] });
+  });
+
   it("the VPN keeps its keys, so phones connect without a new file", () => {
     const vpn = on("old", () => ({ enabled: true, serverKeySecret: sealSecret("server"), peers: [{ name: "Phone", presharedKeySecret: sealSecret("psk"), privateKeySecret: null }] }));
     const file = on("old", () => travel(keysInClear(vpn)));

@@ -6,6 +6,8 @@ import { SignInScreen } from "@/modules/shell/components/sign-in-screen";
 
 const replaceMock = vi.fn();
 const refreshMock = vi.fn();
+const startAuthentication = vi.hoisted(() => vi.fn());
+vi.mock("@simplewebauthn/browser", () => ({ startAuthentication }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: replaceMock, refresh: refreshMock }),
@@ -90,6 +92,44 @@ describe("SignInScreen", () => {
 
     await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/"));
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ partialAuthToken: "pat", code: "123456" });
+  });
+
+  it("uses the registered passkey instead of typing an authenticator code", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", class {});
+    startAuthentication.mockResolvedValueOnce({ id: "assertion" });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(200, { data: { requiresTotp: true, partialAuthToken: "pat", passkeyAvailable: true } }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { challenge: "challenge" } }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: {} }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SignInScreen mode="login" wallpaper="/images/1.jpg" username="ahmed" />);
+    fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Use a passkey/ }));
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/"));
+    expect(startAuthentication).toHaveBeenCalledWith({ optionsJSON: { challenge: "challenge" } });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ action: "passkey-options", partialAuthToken: "pat" });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ action: "passkey-verify", partialAuthToken: "pat", response: { id: "assertion" } });
+  });
+
+  it("keeps authenticator fallback usable when a passkey ceremony is cancelled", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", class {});
+    startAuthentication.mockRejectedValueOnce(new Error("Passkey prompt cancelled"));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(200, { data: { requiresTotp: true, partialAuthToken: "pat", passkeyAvailable: true } }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: { challenge: "challenge" } }))
+      .mockResolvedValueOnce(jsonResponse(200, { data: {} }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SignInScreen mode="login" wallpaper="/images/1.jpg" username="ahmed" />);
+    fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Use a passkey/ }));
+    expect(await screen.findByText("Passkey prompt cancelled")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Two-factor code", { selector: "input" }), { target: { value: "123456" } });
+    await waitFor(() => expect(replaceMock).toHaveBeenCalledWith("/"));
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ partialAuthToken: "pat", code: "123456" });
   });
 
   it("unlocks with the password, then hands back to the desktop", async () => {

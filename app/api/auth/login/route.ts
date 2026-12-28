@@ -10,6 +10,7 @@ import {
   getAuthCookieName,
   getSessionCookieOptions,
 } from "@/lib/server/modules/auth/cookies";
+import { parsePasskeyOrigin } from "@/lib/shared/contracts/passkeys";
 import { AuthError, loginUser } from "@/lib/server/modules/auth/service";
 import {
   clearLoginFailures,
@@ -72,10 +73,19 @@ export async function POST(request: Request) {
     clearLoginFailures(rateLimitKey);
 
     if (loginResult.kind === "partial") {
+      // Password is already verified. An unavailable passkey must never
+      // make the ordinary authenticator or backup-code path unavailable.
+      let passkeyAvailable = false;
+      if (parsePasskeyOrigin(request.headers.get("origin"))) {
+        passkeyAvailable = await import("@/lib/server/modules/auth/passkey-service")
+          .then(module => module.hasPasskeyForOrigin(request, loginResult.user.id))
+          .catch(() => false);
+      }
       return NextResponse.json({
         data: {
           requiresTotp: true,
           partialAuthToken: loginResult.partialAuthToken,
+          ...(passkeyAvailable ? { passkeyAvailable: true } : {}),
         },
       });
     }

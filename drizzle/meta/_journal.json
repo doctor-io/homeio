@@ -330,6 +330,13 @@
       "when": 1794650000000,
       "tag": "0047_file_history",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798481286366,
+      "tag": "0048_passkeys",
+      "breakpoints": true
     }
   ]
 }

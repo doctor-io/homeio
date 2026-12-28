@@ -202,6 +202,7 @@ export async function completeTotpEnrollment(params: {
     .update(users)
     .set({
       totpEnabled: true,
+      passkeys: [],
       totpBackupCodes: params.encryptedBackupCodes,
       totpEnrolledAt: params.enrolledAt,
     })
@@ -247,6 +248,7 @@ export async function clearTotpEnrollment(userId: string) {
     .set({
       totpSecret: null,
       totpEnabled: false,
+      passkeys: [],
       totpBackupCodes: null,
       totpEnrolledAt: null,
     })
