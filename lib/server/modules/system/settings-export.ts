@@ -96,6 +96,31 @@ export function remoteAccessAfterImport(here: unknown, imported: unknown) {
   return { apps: (imported as { apps?: string[] } | undefined)?.apps ?? [] };
 }
 
+/** Read a single enrolled authenticator from a password-protected settings file.
+ * Never returns other account data or resurrects the file's old backup codes. */
+export function readAuthenticatorRecovery(file: Buffer, password: string, username: string): string {
+  const json = unseal(file, password);
+  let payload: Payload;
+  try {
+    payload = JSON.parse(json) as Payload;
+  } catch {
+    throw new SettingsExportError("Invalid Homeio settings data.");
+  }
+  if (payload?.format !== "homeio-settings" || payload.version !== 1 || !Array.isArray(payload.parts?.users)) {
+    throw new SettingsExportError("This settings file does not contain accounts.");
+  }
+  const matches = (payload.parts.users as Row[]).filter(user => user?.username === username);
+  if (matches.length !== 1 || matches[0]?.totpEnabled !== true || typeof matches[0]?.totpSecret !== "string") {
+    throw new SettingsExportError("No enrolled authenticator for this username in the settings file.");
+  }
+  const stored = matches[0].totpSecret;
+  let secret: string;
+  try { secret = stored.startsWith(CLEAR) ? stored.slice(CLEAR.length) : totp.decryptSecret(stored); }
+  catch { throw new SettingsExportError("This export cannot recover the authenticator. Create a fresh settings export on the original server."); }
+  if (!/^[A-Z2-7]{32}$/.test(secret)) throw new SettingsExportError("Invalid authenticator data in the settings file.");
+  return secret;
+}
+
 export function seal(json: string, password: string) {
   const salt = randomBytes(16);
   const iv = randomBytes(12);

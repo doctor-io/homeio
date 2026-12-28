@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/server/db/drizzle", () => ({ db: {} }));
@@ -6,7 +6,8 @@ vi.mock("@/lib/server/storage/data-root", () => ({ resolveStoreStacksRoot: () =>
 vi.mock("@/lib/server/env", () => ({ serverEnv: { get AUTH_SESSION_SECRET() { return process.env.AUTH_SESSION_SECRET; } } }));
 
 import * as totp from "@/lib/server/modules/auth/totp-crypto";
-import { keysInClear, remoteAccessAfterImport, seal, sealKeysAgain, unseal, userForExport, userFromExport } from "@/lib/server/modules/system/settings-export";
+import { verifyTotp } from "@/lib/server/modules/auth/totp";
+import { keysInClear, readAuthenticatorRecovery, remoteAccessAfterImport, seal, sealKeysAgain, unseal, userForExport, userFromExport } from "@/lib/server/modules/system/settings-export";
 import { openSecret, sealSecret } from "@/lib/server/modules/system/settings-store";
 
 /** Runs as another server would: with its own secret. */
@@ -14,6 +15,7 @@ const on = <T,>(secret: string, run: () => T) => {
   vi.stubEnv("AUTH_SESSION_SECRET", secret);
   return run();
 };
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 const travel = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 describe("settings export file", () => {
@@ -39,6 +41,40 @@ describe("moving to a server with another secret", () => {
     expect(on("new", () => userFromExport(travel(user)))).toMatchObject({ username: "anna", totpEnabled: false, totpSecret: null, totpBackupCodes: null });
     // Back on the same server, an older file is still readable.
     expect(on("old", () => userFromExport(travel(user)))).toMatchObject({ totpEnabled: true });
+  });
+
+  it("preserves the original authenticator code across encryption keys and time zones", () => {
+    // RFC 6238 Appendix B, six-digit variation of the first SHA-1 vector.
+    const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(59_000));
+    vi.stubEnv("TZ", "America/Toronto");
+    const user = on("old", () => ({ username: "anna", totpEnabled: true, totpSecret: totp.encryptSecret(secret) }));
+    const encrypted = on("old", () => seal(JSON.stringify(userForExport(user)), "test-export-password"));
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const restored = on("new", () => userFromExport(JSON.parse(unseal(encrypted, "test-export-password"))));
+    expect(restored.totpEnabled).toBe(true);
+    expect(on("new", () => verifyTotp(totp.decryptSecret(String(restored.totpSecret)), "287082"))).toBe(true);
+  });
+
+  it("raw database restoration needs the original TOTP encryption key", () => {
+    const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    const row = on("old", () => ({ totpSecret: totp.encryptSecret(secret), totpEnabled: true }));
+    const restored = travel(row);
+    expect(restored.totpEnabled).toBe(true);
+    expect(() => on("new", () => totp.decryptSecret(restored.totpSecret))).toThrow();
+    expect(on("old", () => verifyTotp(totp.decryptSecret(restored.totpSecret), "287082", { now: 59 }))).toBe(true);
+  });
+
+  it("uses the encrypted settings file to recover the same authenticator, never raw or other-account material", () => {
+    const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    const user = on("old", () => userForExport({ username: "anna", totpEnabled: true, totpSecret: totp.encryptSecret(secret) }));
+    const file = seal(JSON.stringify({ format: "homeio-settings", version: 1, parts: { users: [user] } }), "export-password");
+    expect(on("new", () => readAuthenticatorRecovery(file, "export-password", "anna"))).toBe(secret);
+    expect(() => readAuthenticatorRecovery(file, "bad-password", "anna")).toThrow();
+    expect(() => readAuthenticatorRecovery(file, "export-password", "other")).toThrow();
+    const raw = on("old", () => seal(JSON.stringify({ format: "homeio-settings", version: 1, parts: { users: [{ username: "anna", totpEnabled: true, totpSecret: totp.encryptSecret(secret) }] } }), "export-password"));
+    expect(() => on("new", () => readAuthenticatorRecovery(raw, "export-password", "anna"))).toThrow(/fresh settings export/);
   });
 
   it("the VPN keeps its keys, so phones connect without a new file", () => {
