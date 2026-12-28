@@ -180,6 +180,7 @@ Contract: `lib/shared/contracts/scheduled-tasks.ts`.
 | `DELETE` | `/api/v1/settings/google-oauth` | Y | Clear Google OAuth client credentials |
 | `GET` | `/api/v1/system/info` | Y | Server info |
 | `GET` | `/api/v1/system/metrics` | Y | Metrics snapshot |
+| `GET` | `/api/v1/system/boot-history` | Y | Read up to 30 retained native Linux boot sessions |
 | `GET` | `/api/v1/system/stream` | Y | SSE metrics stream |
 | `GET` | `/api/v1/system/preferences` | Y | System preferences |
 | `PUT` | `/api/v1/system/preferences` | Y | Save system preferences |

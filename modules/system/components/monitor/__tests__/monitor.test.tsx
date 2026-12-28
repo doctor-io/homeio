@@ -133,6 +133,10 @@ vi.mock("@/modules/system/hooks/useDiskMonitor", () => ({
   }),
 }));
 
+vi.mock("@/modules/system/hooks/useBootHistory", () => ({
+  useBootHistory: () => ({ data: { status: "available", reason: null, uptimeSeconds: 90000, estimatedBootAt: "2026-12-27T00:00:00Z", sessions: [], limit: 30, checkedAt: "2026-12-28T01:00:00Z" }, isFetching: false }),
+}));
+
 import { Monitor } from "@/modules/system/components/monitor";
 import { buildMonitorRows, formatUptime, healthTitle, upFor } from "@/modules/system/components/monitor/monitor-model";
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
@@ -144,7 +148,7 @@ describe("Monitor", () => {
 
   it("opens on the overview from the canvas", () => {
     render(<Monitor />);
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Apps", "Network", "Disks"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Apps", "Network", "Disks", "Boot history"]);
     expect(screen.getByRole("heading", { level: 1, name: "Vaultwarden needs attention" })).toBeTruthy();
     expect(screen.getByText(/1 app running · up 3 days 9 h · last backup today at 03:04/)).toBeTruthy();
 
@@ -160,6 +164,16 @@ describe("Monitor", () => {
     expect(within(table).getByText("Uptime Kuma")).toBeTruthy();
     expect(within(table).getByText("3 days")).toBeTruthy();
     expect(within(table).getByText("Crashed (1)")).toBeTruthy();
+  });
+
+  it("opens the read-only boot history tab", () => {
+    render(<Monitor />);
+    fireEvent.click(screen.getByRole("tab", { name: "Boot history" }));
+    expect(screen.getByRole("heading", { name: "Boot & restart history" })).toBeTruthy();
+    expect(screen.getByText("1d 1h")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /restart|shutdown/i })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(screen.queryByRole("heading", { name: "Boot & restart history" })).toBeNull();
   });
 
   it("lists apps and containers, with details for the one needing attention", () => {

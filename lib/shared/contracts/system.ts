@@ -370,3 +370,21 @@ export type OffsiteBackup = {
   lastCopyAt: string | null;
   lastError: string | null;
 };
+
+/** A boot session's retained journal activity, not its exact run time or shutdown time. */
+export type BootHistorySession = {
+  status: "current" | "previous" | "unknown";
+  firstRecordedAt: string;
+  lastRecordedAt: string;
+  observedSeconds: number | null;
+};
+
+export type BootHistorySnapshot = {
+  status: "available" | "partial" | "unavailable";
+  reason: "demo" | "container" | "unsupported" | "journal_unavailable" | "no_records" | "partial_records" | null;
+  uptimeSeconds: number | null;
+  estimatedBootAt: string | null;
+  sessions: BootHistorySession[];
+  limit: number;
+  checkedAt: string;
+};

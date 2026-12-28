@@ -56,6 +56,7 @@ export const queryKeys = {
   usbDrives: ["files", "usb"] as const,
   disks: ["system", "disks"] as const,
   hostProcesses: ["system", "processes"] as const,
+  bootHistory: ["system", "boot-history"] as const,
   serverInfo: ["system", "info"] as const,
   telemetrySettings: ["settings", "telemetry"] as const,
   githubStars: ["about", "github-stars"] as const,

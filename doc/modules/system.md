@@ -8,6 +8,8 @@ For native installations, **Settings → Updates → Update channel** saves a se
 
 To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL` to a disposable empty PostgreSQL database and run `npm run test:integration:updates`. The test applies the migrations, signs in, saves the channel, and exercises the update routes with fixture releases and a simulated systemd launcher.
 
+**Monitor → Boot history** reads up to 30 retained boot sessions from the local systemd journal using a bounded, read-only command. Current uptime and estimated boot time are separate from the journal records; the current session is matched using the kernel boot ID, which is never returned. First/last recorded activity and observed span are not exact boot/shutdown times or downtime. Missing, inaccessible, or partial records are shown explicitly. Demo, Docker and non-Linux installations report unavailable without querying the host. No journal configuration, elevated privileges, database migration or background polling is added.
+
 ## Locations
 
 - Server-side: `lib/server/modules/system/`, plus Docker/network modules for some data
@@ -54,6 +56,7 @@ To run the update channel integration test, set `HOMEIO_INTEGRATION_DATABASE_URL
 ## API Routes Owned
 
 - `GET /api/v1/system/metrics`
+- `GET /api/v1/system/boot-history`
 - `GET /api/v1/system/stream`
 - `GET /api/v1/system/info`
 - `GET/PUT /api/v1/system/preferences`
