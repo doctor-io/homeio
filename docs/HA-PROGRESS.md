@@ -43,3 +43,5 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
 - Need real host-level fencing for unreachable-primary promotion; signed planned handoff and crash-safe ownership journal initially. Fail closed on missing mount, stale ownership or uncertain isolation. No arbitrary force-promote button.
 
 - Baseline commands: `npm run test -- --maxWorkers=2 --reporter=dot` and `npm run lint` under Node 22. Local logs: `/tmp/homeio-ha-baseline-test.log`, `/tmp/homeio-ha-baseline-lint.log`. No results yet; if interrupted, inspect both logs before rerun. No app runtime code changed.
+
+- Baseline lint completed: exit 0, 0 errors, 221 existing warnings. Runtime source unchanged. Baseline tests still running. Do not refactor unrelated warnings as part of HA.
