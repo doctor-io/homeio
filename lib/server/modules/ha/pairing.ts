@@ -1,0 +1,368 @@
+import "server-only";
+
+import {
+  createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify,
+} from "node:crypto";
+import { z } from "zod";
+import { LocalRecordStore } from "./local-record";
+import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
+import { bindPairedCertificate, inspectPeerCertificate, type PeerCertificate } from "./node-identity";
+import { verifyPreflightApproval } from "./preflight";
+
+const MAX_TTL_MS = 10 * 60_000;
+const id = z.uuid();
+const hex = z.string().regex(/^[a-f0-9]{64}$/);
+const randomValue = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const publicKey = z.string().regex(/^[A-Za-z0-9_-]{59}$/);
+const signature = z.string().regex(/^[A-Za-z0-9_-]{86}$/);
+const millis = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const scopeSchema = z.strictObject({
+  clusterId: id,
+  primaryNodeId: id,
+  generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  primaryCertificatePin: hex,
+});
+const invitationSchema = z.strictObject({
+  version: z.literal(1),
+  id,
+  scope: scopeSchema,
+  challenge: randomValue,
+  issuedAt: millis,
+  expiresAt: millis,
+}).refine(value => value.expiresAt > value.issuedAt && value.expiresAt - value.issuedAt <= MAX_TTL_MS);
+const claimSchema = z.strictObject({
+  invitationId: id,
+  token: randomValue,
+  nodeId: id,
+  publicKey,
+  signature,
+  certificate: z.string().max(4096).optional(),
+});
+const pendingSchema = z.strictObject({
+  invitationId: id,
+  scope: scopeSchema,
+  nodeId: id,
+  publicKey,
+  claimedAt: millis,
+  certificate: z.string().max(4096).optional(),
+});
+const sessionSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("empty") }),
+  z.strictObject({
+    status: z.literal("issued"),
+    invitation: invitationSchema,
+    tokenDigest: hex,
+  }),
+  z.strictObject({ status: z.literal("pending"), peer: pendingSchema }),
+]);
+
+// Bounded records fit the local-record 64 KiB limit. Retired keys remain
+// tombstoned; a later explicitly authorized compaction protocol is required
+// before the safety cap can be raised or old tombstones removed.
+const MAX_PEERS = 32;
+const MAX_RETIRED = 128;
+const bindingSchema = z.strictObject({ clusterId: id, localNodeId: id });
+const certificateSchema = z.strictObject({
+  nodeId: id, certificate: z.string().max(4096), pin: hex, publicKey,
+});
+const grantSchema = z.strictObject({
+  status: z.enum(["staged", "active"]),
+  invitationId: id,
+  peer: certificateSchema,
+  sourceGeneration: scopeSchema.shape.generation.max(Number.MAX_SAFE_INTEGER - 1),
+  sourceMembership: hex,
+  preflightPlanDigest: hex,
+  preflightMeasurementDigest: hex,
+});
+const retiredSchema = z.strictObject({
+  invitationId: id, nodeId: id, pin: hex, publicKey,
+});
+const ledgerSchema = z.strictObject({
+  version: z.literal(1),
+  binding: bindingSchema.nullable(),
+  session: sessionSchema,
+  grants: z.array(grantSchema).max(MAX_PEERS),
+  retired: z.array(retiredSchema).max(MAX_RETIRED),
+}).superRefine((ledger, ctx) => {
+  const invalid = () => ctx.addIssue({ code: "custom", message: "Inconsistent pairing ledger" });
+  if (!ledger.binding) {
+    if (ledger.session.status !== "empty" || ledger.grants.length || ledger.retired.length) invalid();
+    return;
+  }
+  const scope = ledger.session.status === "issued" ? ledger.session.invitation.scope :
+    ledger.session.status === "pending" ? ledger.session.peer.scope : null;
+  if (scope && (scope.clusterId !== ledger.binding.clusterId || scope.primaryNodeId !== ledger.binding.localNodeId)) invalid();
+  const entries = [...ledger.grants.map(grant => ({
+    invitationId: grant.invitationId, ...grant.peer,
+  })), ...ledger.retired];
+  if (new Set(entries.map(entry => entry.invitationId)).size !== entries.length ||
+      new Set(entries.map(entry => entry.pin)).size !== entries.length ||
+      new Set(entries.map(entry => entry.publicKey)).size !== entries.length ||
+      new Set(ledger.grants.map(grant => grant.peer.nodeId)).size !== ledger.grants.length ||
+      entries.some(entry => entry.nodeId === ledger.binding!.localNodeId) ||
+      ledger.grants.filter(grant => grant.status === "staged").length > 1 ||
+      ledger.retired.length + ledger.grants.length > MAX_RETIRED ||
+      (ledger.grants.some(grant => grant.status === "staged") && ledger.session.status !== "empty")) invalid();
+});
+
+export type PairingScope = z.infer<typeof scopeSchema>;
+export type PairingInvitation = z.infer<typeof invitationSchema>;
+export type PendingPeer = z.infer<typeof pendingSchema>;
+type Ledger = z.infer<typeof ledgerSchema>;
+export type PeerGrant = z.infer<typeof grantSchema>;
+
+function invalid(): never {
+  throw new ClusterStateError("invalid");
+}
+function conflict(): never {
+  throw new ClusterStateError("conflict");
+}
+function parse<T>(schema: z.ZodType<T>, input: unknown): T {
+  const result = schema.safeParse(input);
+  if (!result.success) invalid();
+  return result.data;
+}
+export function parsePairingInvitation(input: unknown): PairingInvitation {
+  return parse(invitationSchema, input);
+}
+
+function decode(value: string, bytes: number): Buffer {
+  const decoded = Buffer.from(value, "base64url");
+  if (decoded.length !== bytes || decoded.toString("base64url") !== value) invalid();
+  return decoded;
+}
+function digest(value: Buffer): Buffer {
+  return createHash("sha256").update(value).digest();
+}
+function sameScope(a: PairingScope, b: PairingScope): boolean {
+  return a.clusterId === b.clusterId && a.primaryNodeId === b.primaryNodeId &&
+    a.generation === b.generation && a.primaryCertificatePin === b.primaryCertificatePin;
+}
+
+function empty(): Ledger {
+  return { version: 1, binding: null, session: { status: "empty" }, grants: [], retired: [] };
+}
+function bindingFor(scope: PairingScope) {
+  return { clusterId: scope.clusterId, localNodeId: scope.primaryNodeId };
+}
+function matchesBinding(ledger: Ledger, state: ClusterState): boolean {
+  return ledger.binding?.clusterId === state.membership?.clusterId && ledger.binding?.localNodeId === state.nodeId;
+}
+function primaryScope(state: ClusterState, pin: string): PairingScope {
+  if (state.role !== "primary" || !state.membership || state.operation) return conflict();
+  return parse(scopeSchema, {
+    clusterId: state.membership.clusterId, primaryNodeId: state.nodeId,
+    generation: state.membership.generation, primaryCertificatePin: pin,
+  });
+}
+function membershipDigest(members: readonly string[]): string {
+  return digest(Buffer.from(JSON.stringify([...members].sort()), "utf8")).toString("hex");
+}
+
+/** Fixed, versioned transcript: binds the proof to exactly one invitation,
+ * cluster generation, primary TLS pin and prospective peer identity/key.
+ * The token is sent separately over the pinned bootstrap TLS connection. */
+export function pairingProofPayload(invitationInput: unknown, nodeId: string, key: string): Buffer {
+  const invitation = parse(invitationSchema, invitationInput);
+  parse(id, nodeId);
+  parse(publicKey, key);
+  decode(key, 44);
+  return Buffer.from(JSON.stringify([
+    "homeio/ha/pairing-proof/v1", invitation.id, invitation.scope.clusterId,
+    invitation.scope.primaryNodeId, invitation.scope.generation,
+    invitation.scope.primaryCertificatePin, invitation.challenge,
+    invitation.issuedAt, invitation.expiresAt, nodeId, key,
+  ]), "utf8");
+}
+
+function validProof(invitation: PairingInvitation, claim: z.infer<typeof claimSchema>): boolean {
+  try {
+    const der = decode(claim.publicKey, 44);
+    const key = createPublicKey({ key: der, format: "der", type: "spki" });
+    if (key.asymmetricKeyType !== "ed25519" ||
+        !key.export({ format: "der", type: "spki" }).equals(der)) return false;
+    return verify(null, pairingProofPayload(invitation, claim.nodeId, claim.publicKey), key,
+      decode(claim.signature, 64));
+  } catch {
+    return false;
+  }
+}
+
+/** Internal local-admin primitive, one invitation/provisional peer at a time.
+ * Caller must authorize the current primary and validate the actual TLS peer.
+ * This ledger does not admit membership, expose routes, or enable workloads.
+ * Its directory must be private, host-local and excluded from backups. */
+export class PairingStore {
+  private readonly record: LocalRecordStore<Ledger>;
+
+  constructor(directory: string) {
+    this.record = new LocalRecordStore(directory, "pairing.json", input => parse(ledgerSchema, input));
+  }
+
+  /** Explicit fresh initialization only. Never initialize on a request. */
+  async initialize(): Promise<void> {
+    await this.record.initialize(empty);
+  }
+
+  async issue(scopeInput: unknown, ttlMs = MAX_TTL_MS): Promise<{ invitation: PairingInvitation; token: string }> {
+    const scope = parse(scopeSchema, scopeInput);
+    if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > MAX_TTL_MS) invalid();
+    const token = randomBytes(32).toString("base64url");
+    const issuedAt = Date.now();
+    const invitation = parse(invitationSchema, {
+      version: 1, id: randomUUID(), scope, challenge: randomBytes(32).toString("base64url"),
+      issuedAt, expiresAt: issuedAt + ttlMs,
+    });
+    await this.record.update(previous => {
+      const binding = bindingFor(scope);
+      if (previous.binding && (previous.binding.clusterId !== binding.clusterId ||
+          previous.binding.localNodeId !== binding.localNodeId)) conflict();
+      const session = previous.session;
+      if (previous.grants.length >= MAX_PEERS || previous.retired.length + previous.grants.length >= MAX_RETIRED ||
+          previous.grants.some(grant => grant.status === "staged") ||
+          session.status === "pending" || (session.status === "issued" &&
+          (issuedAt < session.invitation.issuedAt || issuedAt < session.invitation.expiresAt))) conflict();
+      return { ...previous, binding, session: { status: "issued", invitation, tokenDigest: digest(decode(token, 32)).toString("hex") } };
+    });
+    return { invitation, token };
+  }
+
+  /** Verify token and proof inside the durable single-writer transition. */
+  async claim(scopeInput: unknown, input: unknown): Promise<PendingPeer> {
+    const scope = parse(scopeSchema, scopeInput);
+    const claim = parse(claimSchema, input);
+    const presented = digest(decode(claim.token, 32));
+    const next = await this.record.update(previous => {
+      if (previous.session.status !== "issued") conflict();
+      const { invitation, tokenDigest } = previous.session;
+      const now = Date.now();
+      if (!sameScope(invitation.scope, scope) || claim.invitationId !== invitation.id ||
+          claim.nodeId === scope.primaryNodeId || now < invitation.issuedAt || now >= invitation.expiresAt ||
+          !timingSafeEqual(presented, Buffer.from(tokenDigest, "hex")) ||
+          !validProof(invitation, claim)) conflict();
+      if (claim.certificate && inspectPeerCertificate(claim.certificate, claim.nodeId).publicKey !== claim.publicKey) conflict();
+      return {
+        ...previous, session: { status: "pending", peer: {
+          invitationId: invitation.id, scope, nodeId: claim.nodeId, publicKey: claim.publicKey, claimedAt: now, ...(claim.certificate ? { certificate: claim.certificate } : {}),
+        } },
+      };
+    });
+    if (next.session.status !== "pending") return conflict();
+    return next.session.peer;
+  }
+
+  async pending(scopeInput: unknown): Promise<PendingPeer | null> {
+    const scope = parse(scopeSchema, scopeInput);
+    const current = (await this.record.load()).session;
+    if (current.status !== "pending") return null;
+    if (!sameScope(scope, current.peer.scope)) conflict();
+    return current.peer;
+  }
+
+  /** Cancel an exact invitation or reject its provisional peer. A late request
+   * cannot clear a newer invitation. An authenticated local admin is required. */
+  async cancel(scopeInput: unknown, invitationId: string): Promise<void> {
+    const scope = parse(scopeSchema, scopeInput);
+    parse(id, invitationId);
+    await this.record.update(previous => {
+      const session = previous.session;
+      if (session.status === "empty") conflict();
+      const active = session.status === "issued" ? session.invitation : {
+        id: session.peer.invitationId, scope: session.peer.scope,
+      };
+      if (active.id !== invitationId || !sameScope(active.scope, scope)) conflict();
+      return { ...previous, session: { status: "empty" } };
+    });
+  }
+
+  /** Called only by the authenticated local-admin approval workflow AFTER
+   * compatibility preflight. Consume the exact pending proof and stage its
+   * certificate atomically. Staging never grants operational access. */
+  async stageApproval(stateInput: unknown, primaryPin: string, invitationId: string, certificate: unknown, evidence: unknown): Promise<PeerGrant> {
+    const state = parseClusterState(stateInput);
+    const scope = primaryScope(state, primaryPin);
+    parse(id, invitationId);
+    const next = await this.record.update(previous => {
+      const session = previous.session;
+      if (!matchesBinding(previous, state) || session.status !== "pending" ||
+          session.peer.invitationId !== invitationId || !sameScope(session.peer.scope, scope) ||
+          state.membership!.members.includes(session.peer.nodeId) ||
+          scope.generation >= Number.MAX_SAFE_INTEGER || previous.grants.length >= MAX_PEERS ||
+          previous.retired.length + previous.grants.length >= MAX_RETIRED ||
+          previous.grants.some(grant => grant.status === "staged")) conflict();
+      if (session.peer.certificate && session.peer.certificate !== certificate) conflict();
+      const peer = bindPairedCertificate(session.peer, certificate);
+      if (previous.grants.some(grant => grant.peer.nodeId === peer.nodeId ||
+          grant.peer.pin === peer.pin || grant.peer.publicKey === peer.publicKey) ||
+          previous.retired.some(entry => entry.pin === peer.pin || entry.publicKey === peer.publicKey)) conflict();
+      const approval = verifyPreflightApproval(evidence, {
+        invitationId, clusterId: scope.clusterId, primaryNodeId: scope.primaryNodeId,
+        generation: scope.generation, targetNodeId: peer.nodeId,
+      });
+      const grant: PeerGrant = {
+        status: "staged", invitationId, peer, sourceGeneration: scope.generation,
+        sourceMembership: membershipDigest(state.membership!.members),
+        preflightPlanDigest: approval.planDigest, preflightMeasurementDigest: approval.measurementDigest,
+      };
+      return { ...previous, session: { status: "empty" }, grants: [...previous.grants, grant] };
+    });
+    return next.grants.find(grant => grant.invitationId === invitationId) ?? conflict();
+  }
+
+  /** Complete only after exactly this single peer was admitted in the next
+   * durable membership generation. Any crash before this step denies access.
+   * No write to cluster membership is performed by these primitives. */
+  async activateApproved(stateInput: unknown, invitationId: string): Promise<void> {
+    const state = parseClusterState(stateInput);
+    parse(id, invitationId);
+    await this.record.update(previous => {
+      const grant = previous.grants.find(item => item.invitationId === invitationId);
+      if (!matchesBinding(previous, state) || state.role !== "primary" || state.operation ||
+          !state.membership || !grant || grant.status !== "staged" ||
+          state.membership.generation !== grant.sourceGeneration + 1 ||
+          !state.membership.members.includes(grant.peer.nodeId) ||
+          membershipDigest(state.membership.members.filter(member => member !== grant.peer.nodeId)) !== grant.sourceMembership) conflict();
+      inspectPeerCertificate(grant.peer.certificate, grant.peer.nodeId);
+      return { ...previous, grants: previous.grants.map(item =>
+        item.invitationId === invitationId ? { ...item, status: "active" } : item) };
+    });
+  }
+
+  /** Explicit local-admin revocation removes staged/active trust even while
+   * membership still contains the node. Exact grant ID and pin prevent a late
+   * request revoking a different credential. No implicit membership removal. */
+  async revoke(stateInput: unknown, invitationId: string, pin: string): Promise<void> {
+    const state = parseClusterState(stateInput);
+    parse(id, invitationId);
+    parse(hex, pin);
+    await this.record.update(previous => {
+      if (!matchesBinding(previous, state)) conflict();
+      const grant = previous.grants.find(item => item.invitationId === invitationId && item.peer.pin === pin);
+      if (!grant || previous.retired.length >= MAX_RETIRED) conflict();
+      const { nodeId, publicKey } = grant.peer;
+      return { ...previous,
+        grants: previous.grants.filter(item => item.invitationId !== invitationId),
+        retired: [...previous.retired, { invitationId, nodeId, publicKey, pin }],
+      };
+    });
+  }
+
+  /** Supply a freshly read, validated local membership on each authorization.
+   * Neither provisional nor revoked peers are ever included. This is not role
+   * authorization and does not replace the independent ownership/boot guard. */
+  async activeTrust(stateInput: unknown): Promise<PeerCertificate[]> {
+    const state = parseClusterState(stateInput);
+    const current = await this.record.load();
+    if (!matchesBinding(current, state) || !state.membership ||
+        (state.role !== "primary" && state.role !== "standby")) conflict();
+    const cluster = state.membership;
+    return current.grants.flatMap(grant => {
+      if (grant.status !== "active" || cluster.generation <= grant.sourceGeneration ||
+          !cluster.members.includes(grant.peer.nodeId)) return [];
+      try {
+        const peer = inspectPeerCertificate(grant.peer.certificate, grant.peer.nodeId);
+        return peer.pin === grant.peer.pin && peer.publicKey === grant.peer.publicKey ? [peer] : [];
+      } catch { return []; }
+    });
+  }
+}

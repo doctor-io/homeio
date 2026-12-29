@@ -64,6 +64,8 @@ type ScanOptions = {
   maxEntries?: number;
   maxMs?: number;
   mountInfo?: string;
+  accounting?: "replication";
+  onFileBytes?: (bytes: number) => void;
 };
 
 /** Descriptor-relative, read-only traversal. Never open file contents or follow links.
@@ -81,6 +83,11 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
   const mountPoints = new Map(mounts.map((mount) => [mount.point, mount]));
   const deadline = performance.now() + (options.maxMs ?? 30_000);
   const seenHardLinks = new Set<string>();
+  // Replication conservatively accounts logical sparse size and separate
+  // hardlink copies; the original allocated-space UI behavior is unchanged.
+  const sizeFor = (stat: BigIntStats) => options.accounting === "replication"
+    ? Number(stat.size > stat.blocks * 512n ? stat.size : stat.blocks * 512n)
+    : allocated(stat);
   const result: StorageAnalysisResult = {
     path: [...parts], totalBytes: 0, folders: [], otherFolderBytes: 0, otherFolderCount: 0,
     filesBytes: 0, filesCount: 0, entriesScanned: 0,
@@ -210,7 +217,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
               result.skipped.unreadable++;
               continue;
             }
-            folderBytes = allocated(opened) + await walk(child, entryPath, depth + 1, false);
+            folderBytes = sizeFor(opened) + await walk(child, entryPath, depth + 1, false);
           } catch (error) {
             options.signal.throwIfAborted();
             if (error instanceof StorageAnalysisError) result.skipped.mounts++;
@@ -222,7 +229,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
           bytes += folderBytes;
           if (collect) addFolder({ name: entry.name, bytes: folderBytes });
         } else if (stat.isFile()) {
-          if (stat.nlink > 1n) {
+          if (stat.nlink > 1n && options.accounting !== "replication") {
             const key = `${stat.dev}:${stat.ino}`;
             if (seenHardLinks.has(key)) {
               result.skipped.hardLinks++;
@@ -230,7 +237,8 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
             }
             seenHardLinks.add(key);
           }
-          const size = allocated(stat);
+          const size = sizeFor(stat);
+          if (options.accounting === "replication") options.onFileBytes?.(size);
           bytes += size;
           if (collect) {
             result.filesBytes += size;
@@ -248,6 +256,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
 
   try {
     result.totalBytes = await walk(current, path.join(root, ...parts), parts.length, true);
+    if (options.accounting === "replication") result.totalBytes += sizeFor(await current.stat({ bigint: true }));
     options.signal.throwIfAborted();
     result.completedAt = new Date().toISOString();
     return result;

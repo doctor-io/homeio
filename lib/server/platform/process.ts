@@ -68,6 +68,7 @@ export const ALLOWED_BINARIES = {
   sshd: "checking the SSH configuration Homeio writes before reloading it",
   nginx: "checking and reloading the web server after adding a domain's certificate",
   pg_dump: "database backups",
+  openssl: "generating a local pinned HA node leaf certificate",
   virsh: "virtual machines (Machines), through libvirt",
   "qemu-img": "creating, converting and growing virtual machine disks",
   xz: "unpacking the Home Assistant OS disk image",

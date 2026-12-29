@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { ClusterStateError } from "./state";
 
 const MAX_RECORD_BYTES = 64 * 1024;
-type RecordName = "state.json" | "enrollment.json";
+type RecordName = "state.json" | "enrollment.json" | "pairing.json" | "identity.json" | "join-intent.json";
 
 function isCode(error: unknown, code: string) {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
@@ -103,7 +103,7 @@ export class LocalRecordStore<T> {
     return withLock(this.directory, () => readRecord(this.directory, this.name, this.parse));
   }
 
-  async initialize(create: () => T): Promise<T> {
+  async initialize(create: () => T | Promise<T>): Promise<T> {
     try { await mkdir(this.directory, { mode: 0o700 }); }
     catch (error) {
       if (isCode(error, "EEXIST")) return this.load();
@@ -111,7 +111,7 @@ export class LocalRecordStore<T> {
     }
     await syncDirectory(dirname(this.directory));
     return withLock(this.directory, async () => {
-      const record = this.parse(create());
+      const record = this.parse(await create());
       await persist(this.directory, this.name, record);
       return record;
     });

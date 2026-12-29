@@ -1,0 +1,102 @@
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PairingStore, pairingProofPayload, type PairingInvitation, type PairingScope } from "../pairing";
+
+let root: string;
+let directory: string;
+let store: PairingStore;
+let scope: PairingScope;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "homeio-ha-pairing-"));
+  directory = join(root, "pairing");
+  store = new PairingStore(directory);
+  scope = { clusterId: randomUUID(), primaryNodeId: randomUUID(), generation: 1, primaryCertificatePin: randomBytes(32).toString("hex") };
+  await store.initialize();
+});
+afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
+
+function proof(invitation: PairingInvitation, token: string, nodeId = randomUUID()) {
+  const pair = generateKeyPairSync("ed25519");
+  const publicKey = pair.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
+  return {
+    invitationId: invitation.id, token, nodeId, publicKey,
+    signature: sign(null, pairingProofPayload(invitation, nodeId, publicKey), pair.privateKey).toString("base64url"),
+  };
+}
+
+describe("durable provisional pairing", () => {
+  it("issues a high-entropy token without persisting the raw secret; accepts proof once across restart", async () => {
+    const { invitation, token } = await store.issue(scope);
+    expect(Buffer.from(token, "base64url")).toHaveLength(32);
+    expect(await readFile(join(directory, "pairing.json"), "utf8")).not.toContain(token);
+    const claim = proof(invitation, token);
+    const peer = await new PairingStore(directory).claim(scope, claim);
+    expect(peer).toMatchObject({ invitationId: invitation.id, nodeId: claim.nodeId, publicKey: claim.publicKey });
+    expect(await store.pending(scope)).toEqual(peer);
+    await expect(store.claim(scope, claim)).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.issue(scope)).rejects.toMatchObject({ code: "conflict" });
+    expect(await readFile(join(directory, "pairing.json"), "utf8")).not.toContain(token);
+  });
+
+  it("rejects invalid proof, token, self-pairing and changed primary scope without consuming the invite", async () => {
+    const { invitation, token } = await store.issue(scope);
+    const claim = proof(invitation, token);
+    for (const bad of [
+      { ...claim, token: randomBytes(32).toString("base64url") },
+      { ...claim, signature: randomBytes(64).toString("base64url") },
+      { ...claim, nodeId: randomUUID() },
+      { ...claim, publicKey: proof(invitation, token).publicKey },
+      { ...claim, invitationId: randomUUID() },
+      proof(invitation, token, scope.primaryNodeId),
+    ]) await expect(store.claim(scope, bad)).rejects.toMatchObject({ code: "conflict" });
+    for (const changed of [
+      { ...scope, generation: 2 }, { ...scope, clusterId: randomUUID() },
+      { ...scope, primaryNodeId: randomUUID() }, { ...scope, primaryCertificatePin: "0".repeat(64) },
+    ]) await expect(store.claim(changed, claim)).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.claim(scope, claim)).resolves.toMatchObject({ nodeId: claim.nodeId });
+  });
+
+  it("rejects expired invitations, stale transcripts and backward clock jumps", async () => {
+    const time = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const first = await store.issue(scope, 1000);
+    const claim = proof(first.invitation, first.token);
+    time.mockReturnValue(999_999);
+    await expect(store.claim(scope, claim)).rejects.toMatchObject({ code: "conflict" });
+    time.mockReturnValue(1_001_000);
+    await expect(store.claim(scope, claim)).rejects.toMatchObject({ code: "conflict" });
+    const next = await store.issue(scope);
+    await expect(store.claim(scope, { ...claim, invitationId: next.invitation.id, token: next.token })).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("allows only one concurrent claim and rejects stale cancellation", async () => {
+    const { invitation, token } = await store.issue(scope);
+    const results = await Promise.allSettled([
+      store.claim(scope, proof(invitation, token)), new PairingStore(directory).claim(scope, proof(invitation, token)),
+    ]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    await store.cancel(scope, invitation.id);
+    const next = await store.issue(scope);
+    await expect(store.cancel(scope, invitation.id)).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.claim(scope, proof(next.invitation, next.token))).resolves.toBeDefined();
+  });
+
+  it("fails closed after a missing ledger; does not regenerate record on restart", async () => {
+    await rm(join(directory, "pairing.json"));
+    await expect(store.initialize()).rejects.toMatchObject({ code: "missing" });
+    await expect(store.issue(scope)).rejects.toMatchObject({ code: "missing" });
+  });
+
+  it("rejects oversized, unexpected and malformed inputs without leaking submitted secrets", async () => {
+    const { invitation, token } = await store.issue(scope);
+    const claim = proof(invitation, token);
+    await expect(store.claim(scope, { ...claim, extra: token })).rejects.toMatchObject({ message: "HA state: invalid" });
+    await expect(store.claim(scope, { ...claim, publicKey: "a".repeat(100_000) })).rejects.toMatchObject({ code: "invalid" });
+    await expect(store.claim(scope, { ...claim, token: "a".repeat(43) })).rejects.toMatchObject({ code: "invalid" });
+    await expect(store.issue(scope, 600_001)).rejects.toMatchObject({ code: "invalid" });
+    await expect(store.claim(scope, claim)).resolves.toBeDefined();
+  });
+});
