@@ -67,7 +67,7 @@ function findMount(raw: string, id: string): MountInfo {
 
 /** Open each path segment through a held descriptor and no-follow, so a
  * concurrent symlink replacement cannot divert the probe outside its root. */
-async function openDirectory(input: string): Promise<FileHandle> {
+export async function openManagedDirectory(input: string): Promise<FileHandle> {
   safePath(input);
   let current = await open("/", DIR_FLAGS);
   try {
@@ -139,7 +139,7 @@ async function probeCapabilities(handle: FileHandle): Promise<{ unixOwnership: b
  * remain false until a trusted local probe verifies them. */
 export async function measureTargetDirectory(input: string, options: { writeProbe: boolean }) {
   const canonical = safePath(input);
-  const handle = await openDirectory(canonical);
+  const handle = await openManagedDirectory(canonical);
   try {
     const info = await readFile(`/proc/self/fdinfo/${handle.fd}`, "utf8");
     const id = /^mnt_id:\s*(\d+)/m.exec(info)?.[1];
@@ -160,7 +160,7 @@ export async function measureTargetDirectory(input: string, options: { writeProb
     // After the probe, re-check that the directory still refers to the path
     // and is empty before returning approval inputs.
     const actual = await handle.stat({ bigint: true });
-    const rechecked = await openDirectory(canonical);
+    const rechecked = await openManagedDirectory(canonical);
     try {
       const atPath = await rechecked.stat({ bigint: true });
       const recheckInfo = await readFile(`/proc/self/fdinfo/${rechecked.fd}`, "utf8");
@@ -175,6 +175,38 @@ export async function measureTargetDirectory(input: string, options: { writeProb
       totalBytes: count(fs.bsize * fs.blocks), availableBytes: count(fs.bsize * fs.bavail),
       availableInodes: fs.files === 0n ? null : count(fs.ffree),
       localPersistent, ...capabilities,
+    };
+  } finally { await handle.close(); }
+}
+
+
+/** Read-only descriptor-anchored mount identity for locally approved source,
+ * target and protected roots. No probe, data enumeration or mutation.
+ * Different bind aliases share the same filesystemId/filesystemPath. */
+export async function inspectManagedRoot(input: string) {
+  const canonical = safePath(input);
+  const handle = await openManagedDirectory(canonical);
+  try {
+    const info = await readFile(`/proc/self/fdinfo/${handle.fd}`, "utf8");
+    const id = /^mnt_id:\s*(\d+)/m.exec(info)?.[1];
+    if (!id) throw new ClusterStateError("conflict");
+    const mount = findMount(await readMountInfo(), id);
+    const relative = path.relative(mount.point, canonical);
+    if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) {
+      throw new ClusterStateError("unsafe-path");
+    }
+    const actual = await handle.stat({ bigint: true });
+    const rechecked = await openManagedDirectory(canonical);
+    try {
+      const atPath = await rechecked.stat({ bigint: true });
+      const recheckInfo = await readFile(`/proc/self/fdinfo/${rechecked.fd}`, "utf8");
+      if (actual.dev !== atPath.dev || actual.ino !== atPath.ino ||
+          /^mnt_id:\s*(\d+)/m.exec(recheckInfo)?.[1] !== id) throw new ClusterStateError("conflict");
+    } finally { await rechecked.close(); }
+    return {
+      path: canonical, filesystemId: `dev-${mount.device}`, mountId: mount.id,
+      filesystemPath: path.posix.join(mount.root, relative),
+      inode: actual.ino.toString(), localPersistent: supported.has(mount.fs) && mount.writable,
     };
   } finally { await handle.close(); }
 }

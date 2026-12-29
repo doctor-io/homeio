@@ -12,7 +12,7 @@ function within(value: number, min: number, max: number) {
   return Number.isSafeInteger(value) && value >= min && value <= max;
 }
 
-type ChunkGate = {
+export type ChunkGate = {
   /** Reserve and pace bytes before reading/writing them. One chunk in flight;
    * the adapter must obey its declared byte limit and cancellation signal. */
   chunk<T>(bytes: number, work: (signal: AbortSignal) => Promise<T>): Promise<T>;

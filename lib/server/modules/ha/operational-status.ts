@@ -58,7 +58,7 @@ function operationalState(input: unknown, markerInput: unknown, local: NodeIdent
 /** Read the independent local marker and current durable trust. A status
  * exchange proves peer identity and matching scope, NOT workload ownership.
  * State-changing RPC must have separate fenced/journaled authorization. */
-async function readContext(options: OperationalStatusContext): Promise<Context> {
+export async function readOperationalContext(options: OperationalStatusContext): Promise<Context> {
   const state = operationalState(await options.loadState(), await options.loadMarker(), options.local);
   const trust = await options.pairing.activeTrust(state);
   const current = operationalState(await options.loadState(), await options.loadMarker(), options.local);
@@ -112,7 +112,7 @@ export async function startPeerStatusListener(options: OperationalStatusContext 
   close: () => Promise<void>; refreshTrust: () => Promise<void>;
 }> {
   const endpoint = assertLocalPrivateEndpoint(options.endpoint);
-  const initial = await readContext(options);
+  const initial = await readOperationalContext(options);
   const sockets = new Set<Duplex>();
   let closing: Promise<void> | undefined;
   const server = createServer({
@@ -126,7 +126,7 @@ export async function startPeerStatusListener(options: OperationalStatusContext 
     }
     try {
       const query = await parseQuery(req);
-      const status = statusFor(query, await readContext(options), req.socket as TLSSocket);
+      const status = statusFor(query, await readOperationalContext(options), req.socket as TLSSocket);
       response(res, 200, JSON.stringify(status));
     } catch { response(res, 409, '{"status":"rejected"}'); }
   });
@@ -160,7 +160,7 @@ export async function startPeerStatusListener(options: OperationalStatusContext 
     return { close, refreshTrust: async () => {
       if (closing) conflict();
       try {
-        const context = await readContext(options);
+        const context = await readOperationalContext(options);
         server.setSecureContext(peerServerOptions(options.local, context.trust));
         for (const socket of sockets) socket.destroy();
       } catch { await close(); conflict(); }
@@ -198,7 +198,7 @@ export async function probePeerStatus(options: OperationalStatusContext & {
 }): Promise<StatusProbe> {
   options.signal.throwIfAborted();
   const endpoint = parsePrivateEndpoint(options.endpoint);
-  const { state, trust } = await readContext(options);
+  const { state, trust } = await readOperationalContext(options);
   const peer = trust.find(item => item.nodeId === options.targetNodeId);
   if (!peer || !state.membership.members.includes(peer.nodeId)) return { result: "scope-mismatch" };
   const query: Query = { version: 1, nonce: randomUUID(), clusterId: state.membership.clusterId,
@@ -234,7 +234,7 @@ export async function probePeerStatus(options: OperationalStatusContext & {
     options.signal.throwIfAborted();
     if (deadline.aborted) return { result: "unreachable" };
     if (result.result === "reachable") {
-      const fresh = await readContext(options);
+      const fresh = await readOperationalContext(options);
       if (JSON.stringify(state) !== JSON.stringify(fresh.state) ||
           !fresh.trust.some(item => item.nodeId === peer.nodeId && item.pin === peer.pin)) return { result: "scope-mismatch" };
     }
