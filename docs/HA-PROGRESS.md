@@ -45,3 +45,5 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
 - Baseline commands: `npm run test -- --maxWorkers=2 --reporter=dot` and `npm run lint` under Node 22. Local logs: `/tmp/homeio-ha-baseline-test.log`, `/tmp/homeio-ha-baseline-lint.log`. No results yet; if interrupted, inspect both logs before rerun. No app runtime code changed.
 
 - Baseline lint completed: exit 0, 0 errors, 221 existing warnings. Runtime source unchanged. Baseline tests still running. Do not refactor unrelated warnings as part of HA.
+
+- Baseline `npm run build` completed exit 0 with Node 22.24.0, NEXT_TELEMETRY_DISABLED=1 and 4096 MiB Node heap limit. Next production compile, page generation, TypeScript validation and server build all succeeded. Test run still pending. No runtime code changed.
