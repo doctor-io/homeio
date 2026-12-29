@@ -8,18 +8,21 @@ import { LocalRecordStore } from "./local-record";
 import { inspectPeerCertificate, type NodeIdentity } from "./node-identity";
 import { parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import { ClusterStateError, parseClusterState } from "./state";
+import { verifyPreflightApproval } from "./preflight";
+import { parseAdmissionReceipt, verifyAdmissionReceipt, type AdmissionReceipt } from "./admission-receipt";
 
 const id = z.uuid();
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const intentSchema = z.strictObject({
-  status: z.enum(["prepared", "claiming", "claimed"]),
+  status: z.enum(["prepared", "claiming", "claimed", "admission-received"]),
   invitationId: id, clusterId: id, primaryNodeId: id,
   sourceGeneration: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   primaryPin: digest, primaryCertificate: z.string().max(4096),
   nodeId: id, nodePin: digest, codeDigest: digest,
-  endpoint: z.unknown(),
+  endpoint: z.unknown(), approvedPlanDigest: digest.nullable(), receipt: z.unknown().nullable(),
 });
-type Intent = Omit<z.infer<typeof intentSchema>, "endpoint"> & { endpoint: PrivateEndpoint };
+export type JoinIntent = Omit<z.infer<typeof intentSchema>, "endpoint" | "receipt"> & { endpoint: PrivateEndpoint; receipt: AdmissionReceipt | null };
+type Intent = JoinIntent;
 type Record = { version: 1; intent: Intent | null };
 const recordSchema = z.strictObject({ version: z.literal(1), intent: intentSchema.nullable() });
 
@@ -30,7 +33,10 @@ function parseRecord(value: unknown): Record {
   const intent = parsed.data.intent;
   if (!intent) return { version: 1, intent: null };
   if (intent.primaryNodeId === intent.nodeId) conflict();
-  return { version: 1, intent: { ...intent, endpoint: parsePrivateEndpoint(intent.endpoint) } };
+  if ((intent.status === "admission-received") !== (intent.receipt !== null) ||
+      (intent.receipt !== null && intent.approvedPlanDigest === null)) conflict();
+  return { version: 1, intent: { ...intent, endpoint: parsePrivateEndpoint(intent.endpoint),
+    receipt: intent.receipt === null ? null : parseAdmissionReceipt(intent.receipt) } };
 }
 
 function forCode(code: unknown, local: NodeIdentity, stateInput: unknown): Intent {
@@ -46,7 +52,7 @@ function forCode(code: unknown, local: NodeIdentity, stateInput: unknown): Inten
     primaryCertificate: decoded.certificate, nodeId: local.nodeId,
     nodePin: inspectPeerCertificate(local.certificate, local.nodeId).pin,
     codeDigest: createHash("sha256").update(code as string, "utf8").digest("hex"),
-    endpoint: decoded.endpoint,
+    endpoint: decoded.endpoint, approvedPlanDigest: null, receipt: null,
   };
 }
 
@@ -93,6 +99,33 @@ export class JoinIntentStore {
       return { version: 1, intent: { ...previous.intent, status: "claimed" } };
     });
   }
+  /** Trusted local-admin consent after reviewing an authenticated preflight
+   * report. This never creates membership. Unknown claim outcomes still need
+   * authenticated primary evidence before this workflow is invoked. */
+  async approvePreflight(invitationId: string, evidence: unknown): Promise<void> {
+    await this.record.update(previous => {
+      const intent = previous.intent;
+      if (!intent || intent.invitationId !== invitationId ||
+          (intent.status !== "claimed" && intent.status !== "claiming")) conflict();
+      const approval = verifyPreflightApproval(evidence, {
+        invitationId, clusterId: intent.clusterId, primaryNodeId: intent.primaryNodeId,
+        targetNodeId: intent.nodeId, generation: intent.sourceGeneration,
+      });
+      return { version: 1, intent: { ...intent, approvedPlanDigest: approval.planDigest } };
+    });
+  }
+
+  /** Persist the exact verified receipt before writing membership. Crash
+   * recovery can verify it again or request a fresh signed receipt; no local
+   * state or workload is changed by storing it. */
+  async saveAdmission(receipt: unknown, local: NodeIdentity, state: unknown): Promise<void> {
+    await this.record.update(previous => {
+      if (!previous.intent) conflict();
+      const verified = verifyAdmissionReceipt(receipt, previous.intent, local, state);
+      return { version: 1, intent: { ...previous.intent, status: "admission-received", receipt: verified.receipt } };
+    });
+  }
+
   /** Only unsent intents can be discarded locally. An uncertain/claimed
    * intent needs explicit primary-side reconciliation, not local reset. */
   async cancelUnsent(invitationId: string): Promise<void> {

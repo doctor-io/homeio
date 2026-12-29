@@ -8,6 +8,9 @@ import { LocalRecordStore } from "./local-record";
 import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
 import { bindPairedCertificate, inspectPeerCertificate, type PeerCertificate } from "./node-identity";
 import { verifyPreflightApproval } from "./preflight";
+import { verifyAdmissionReceipt, verifyAdmissionAcknowledgment, type AdmissionRosterEntry } from "./admission-receipt";
+import type { JoinIntent } from "./join-intent";
+import type { NodeIdentity } from "./node-identity";
 
 const MAX_TTL_MS = 10 * 60_000;
 const id = z.uuid();
@@ -73,6 +76,7 @@ const grantSchema = z.strictObject({
   sourceMembership: hex,
   preflightPlanDigest: hex,
   preflightMeasurementDigest: hex,
+  admissionAcknowledged: z.boolean(),
 });
 const retiredSchema = z.strictObject({
   invitationId: id, nodeId: id, pin: hex, publicKey,
@@ -100,9 +104,10 @@ const ledgerSchema = z.strictObject({
       new Set(entries.map(entry => entry.publicKey)).size !== entries.length ||
       new Set(ledger.grants.map(grant => grant.peer.nodeId)).size !== ledger.grants.length ||
       entries.some(entry => entry.nodeId === ledger.binding!.localNodeId) ||
-      ledger.grants.filter(grant => grant.status === "staged").length > 1 ||
+      ledger.grants.filter(grant => !grant.admissionAcknowledged).length > 1 ||
+      ledger.grants.some(grant => grant.status === "staged" && grant.admissionAcknowledged) ||
       ledger.retired.length + ledger.grants.length > MAX_RETIRED ||
-      (ledger.grants.some(grant => grant.status === "staged") && ledger.session.status !== "empty")) invalid();
+      (ledger.grants.some(grant => !grant.admissionAcknowledged) && ledger.session.status !== "empty")) invalid();
 });
 
 export type PairingScope = z.infer<typeof scopeSchema>;
@@ -219,7 +224,7 @@ export class PairingStore {
           previous.binding.localNodeId !== binding.localNodeId)) conflict();
       const session = previous.session;
       if (previous.grants.length >= MAX_PEERS || previous.retired.length + previous.grants.length >= MAX_RETIRED ||
-          previous.grants.some(grant => grant.status === "staged") ||
+          previous.grants.some(grant => !grant.admissionAcknowledged) ||
           session.status === "pending" || (session.status === "issued" &&
           (issuedAt < session.invitation.issuedAt || issuedAt < session.invitation.expiresAt))) conflict();
       return { ...previous, binding, session: { status: "issued", invitation, tokenDigest: digest(decode(token, 32)).toString("hex") } };
@@ -302,7 +307,7 @@ export class PairingStore {
       const grant: PeerGrant = {
         status: "staged", invitationId, peer, sourceGeneration: scope.generation,
         sourceMembership: membershipDigest(state.membership!.members),
-        preflightPlanDigest: approval.planDigest, preflightMeasurementDigest: approval.measurementDigest,
+        preflightPlanDigest: approval.planDigest, preflightMeasurementDigest: approval.measurementDigest, admissionAcknowledged: false,
       };
       return { ...previous, session: { status: "empty" }, grants: [...previous.grants, grant] };
     });
@@ -312,7 +317,7 @@ export class PairingStore {
   /** Complete only after exactly this single peer was admitted in the next
    * durable membership generation. Any crash before this step denies access.
    * No write to cluster membership is performed by these primitives. */
-  async activateApproved(stateInput: unknown, invitationId: string): Promise<void> {
+  async activateApproved(stateInput: unknown, invitationId: string, evidence: unknown): Promise<void> {
     const state = parseClusterState(stateInput);
     parse(id, invitationId);
     await this.record.update(previous => {
@@ -323,8 +328,78 @@ export class PairingStore {
           !state.membership.members.includes(grant.peer.nodeId) ||
           membershipDigest(state.membership.members.filter(member => member !== grant.peer.nodeId)) !== grant.sourceMembership) conflict();
       inspectPeerCertificate(grant.peer.certificate, grant.peer.nodeId);
+      const approval = verifyPreflightApproval(evidence, {
+        invitationId, clusterId: state.membership.clusterId, primaryNodeId: state.nodeId,
+        generation: grant.sourceGeneration, targetNodeId: grant.peer.nodeId,
+      });
+      if (approval.planDigest !== grant.preflightPlanDigest) conflict();
       return { ...previous, grants: previous.grants.map(item =>
-        item.invitationId === invitationId ? { ...item, status: "active" } : item) };
+        item.invitationId === invitationId ? { ...item, status: "active", preflightMeasurementDigest: approval.measurementDigest } : item) };
+    });
+  }
+
+  /** Snapshot exact active admission and complete current roster for a signed
+   * receipt. Missing/revoked members or a newer generation require explicit
+   * reconciliation, not an incomplete roster or a reconstructed decision. */
+  async admissionSnapshot(stateInput: unknown, invitationId: string): Promise<{ grant: PeerGrant; roster: AdmissionRosterEntry[] }> {
+    const state = parseClusterState(stateInput);
+    const current = await this.record.load();
+    const grant = current.grants.find(item => item.invitationId === invitationId);
+    if (!matchesBinding(current, state) || state.role !== "primary" || state.operation ||
+        !state.membership || !grant || grant.status !== "active" ||
+        state.membership.generation !== grant.sourceGeneration + 1 ||
+        !state.membership.members.includes(grant.peer.nodeId) ||
+        membershipDigest(state.membership.members.filter(member => member !== grant.peer.nodeId)) !== grant.sourceMembership) conflict();
+    const roster = state.membership.members.filter(member => member !== state.nodeId).map(member => {
+      const entry = current.grants.find(item => item.status === "active" && item.peer.nodeId === member &&
+        item.sourceGeneration < state.membership!.generation);
+      if (!entry) return conflict();
+      const peer = inspectPeerCertificate(entry.peer.certificate, member);
+      if (peer.pin !== entry.peer.pin || peer.publicKey !== entry.peer.publicKey) conflict();
+      return { grantId: entry.invitationId, ...peer };
+    });
+    return { grant, roster };
+  }
+
+  /** Install only an exact signed roster after the receiving host has recorded
+   * the identical standby membership. Native startup guard/isolation must
+   * already be enforced by the future coordinator. Never overwrites an
+   * existing altered or revoked ledger. */
+  async installReceivedTrust(receipt: unknown, intent: JoinIntent, local: NodeIdentity, stateInput: unknown): Promise<void> {
+    const state = parseClusterState(stateInput);
+    if (state.role !== "standby" || intent.status !== "admission-received" || !intent.receipt) conflict();
+    const verified = verifyAdmissionReceipt(receipt, intent, local, state);
+    if (JSON.stringify(verified.receipt) !== JSON.stringify(intent.receipt)) conflict();
+    const payload = verified.receipt.payload;
+    const grants: PeerGrant[] = verified.roster.filter(entry => entry.nodeId !== state.nodeId).map(entry => ({
+      status: "active", invitationId: entry.grantId, peer: {
+        nodeId: entry.nodeId, pin: entry.pin, certificate: entry.certificate, publicKey: entry.publicKey,
+      }, sourceGeneration: payload.sourceGeneration, sourceMembership: payload.sourceMembership,
+      preflightPlanDigest: payload.preflightPlanDigest, preflightMeasurementDigest: payload.preflightMeasurementDigest, admissionAcknowledged: true,
+    }));
+    const binding = { clusterId: payload.clusterId, localNodeId: state.nodeId };
+    await this.record.update(previous => {
+      if (previous.binding) {
+        if (previous.binding.clusterId !== binding.clusterId || previous.binding.localNodeId !== binding.localNodeId ||
+            previous.retired.length || previous.session.status !== "empty" ||
+            JSON.stringify(previous.grants) !== JSON.stringify(grants)) conflict();
+        return previous;
+      }
+      return { ...previous, binding, grants };
+    });
+  }
+
+  /** Do not issue further invitations until the prior admitted standby has
+   * acknowledged the signed receipt, or its trust has been explicitly revoked.
+   * This does not authorize protected workload writes. */
+  async acknowledgeAdmission(stateInput: unknown, local: NodeIdentity, receipt: unknown, acknowledgment: unknown, invitationId: string): Promise<void> {
+    const state = parseClusterState(stateInput);
+    await this.record.update(previous => {
+      const grant = previous.grants.find(item => item.invitationId === invitationId);
+      if (!matchesBinding(previous, state) || !grant || grant.status !== "active") conflict();
+      verifyAdmissionAcknowledgment(receipt, acknowledgment, local, state, grant);
+      return { ...previous, grants: previous.grants.map(item =>
+        item.invitationId === invitationId ? { ...item, admissionAcknowledged: true } : item) };
     });
   }
 

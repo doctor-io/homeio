@@ -1,0 +1,103 @@
+import "server-only";
+
+import { z } from "zod";
+import { LocalRecordStore } from "./local-record";
+import { ClusterStateError } from "./state";
+
+/** A small host-local audit ring. Only operation-level milestones belong here;
+ * never write per-file, per-packet or routine heartbeat events. */
+export const HA_AUDIT_CAPACITY = 128;
+const counter = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const eventSchema = z.strictObject({
+  code: z.enum([
+    "pairing", "preflight", "admission", "membership", "connection",
+    "replication", "capacity", "isolation", "handoff", "activation",
+    "ingress", "recovery",
+  ]),
+  result: z.enum(["started", "succeeded", "blocked", "failed", "cancelled"]),
+  reason: z.enum([
+    "identity", "generation", "incompatible", "capacity", "unreachable",
+    "timeout", "integrity", "interrupted", "ownership", "unsupported",
+    "io", "busy", "stale", "cancelled",
+  ]).optional(),
+  peerId: z.uuid().optional(),
+  operationId: z.uuid().optional(),
+  generation: counter.positive().optional(),
+  bytes: counter.optional(),
+  durationMs: counter.optional(),
+});
+const entrySchema = eventSchema.extend({
+  sequence: counter.positive(),
+  timestampMs: counter,
+});
+const ledgerSchema = z.strictObject({
+  version: z.literal(1),
+  nodeId: z.uuid(),
+  nextSequence: counter.positive(),
+  events: z.array(entrySchema).max(HA_AUDIT_CAPACITY),
+}).refine(ledger => {
+  const first = ledger.nextSequence - ledger.events.length;
+  return first >= 1 &&
+    ledger.events.length === Math.min(HA_AUDIT_CAPACITY, ledger.nextSequence - 1) &&
+    ledger.events.every((entry, index) => entry.sequence === first + index);
+});
+export type HaAuditEvent = z.infer<typeof eventSchema>;
+type Ledger = z.infer<typeof ledgerSchema>;
+
+function validate<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new ClusterStateError("invalid");
+  return result.data;
+}
+
+export class HaAuditStore {
+  private readonly record: LocalRecordStore<Ledger>;
+
+  /** Own private directory, excluded from replicated/restored data. Bind to the
+   * independently verified local identity. Never initialize during recovery. */
+  constructor(directory: string, private readonly nodeId: string) {
+    validate(z.uuid(), nodeId);
+    this.record = new LocalRecordStore(directory, "ha-events.json", value => {
+      const ledger = validate(ledgerSchema, value);
+      if (ledger.nodeId !== this.nodeId) throw new ClusterStateError("conflict");
+      return ledger;
+    });
+  }
+
+  async initialize() {
+    await this.record.initialize(() => ({
+      version: 1, nodeId: this.nodeId, nextSequence: 1, events: [],
+    }));
+  }
+
+  /** Await durable success before a critical operation's next transition.
+   * Strict schemas reject arbitrary strings, paths, error objects and secrets. */
+  async append(input: HaAuditEvent) {
+    const event = validate(eventSchema, input);
+    const ledger = await this.record.update(previous => {
+      if (previous.nextSequence === Number.MAX_SAFE_INTEGER) throw new ClusterStateError("invalid");
+      return {
+        ...previous, nextSequence: previous.nextSequence + 1,
+        events: [...previous.events, {
+          ...event, sequence: previous.nextSequence, timestampMs: Date.now(),
+        }].slice(-HA_AUDIT_CAPACITY),
+      };
+    });
+    return ledger.events[ledger.events.length - 1];
+  }
+
+  /** A cursor beyond the current ledger is invalid, not an empty success
+   * (it may indicate a rollback). Report gaps after rotation explicitly. */
+  async tail(after = 0, limit = 50) {
+    validate(counter, after);
+    validate(counter.positive().max(HA_AUDIT_CAPACITY), limit);
+    const { events, nextSequence } = await this.record.load();
+    const latest = nextSequence - 1;
+    if (after > latest) throw new ClusterStateError("conflict");
+    const earliest = nextSequence - events.length;
+    return {
+      earliest, latest, lost: Math.max(0, earliest - after - 1),
+      events: events.filter(event => event.sequence > after).slice(0, limit),
+    };
+  }
+}

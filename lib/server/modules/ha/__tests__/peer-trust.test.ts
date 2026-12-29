@@ -8,6 +8,10 @@ import { inspectPeerCertificate, NodeIdentityStore, type NodeIdentity } from "..
 import { ClusterStateStore } from "../state-store";
 import type { ClusterState } from "../state";
 import { assessPreflight, type PreflightEvidence } from "../preflight";
+import { createAdmissionAcknowledgment, createAdmissionReceipt, verifyAdmissionReceipt } from "../admission-receipt";
+import { markerForState } from "../enrollment-marker";
+import type { JoinIntent } from "../join-intent";
+import { newStandaloneState } from "../state";
 
 let root: string;
 let directory: string;
@@ -16,6 +20,7 @@ let stateStore: ClusterStateStore;
 let state: ClusterState;
 let scope: PairingScope;
 let peer: NodeIdentity;
+let primaryIdentity: NodeIdentity;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "homeio-ha-trust-"));
@@ -25,6 +30,7 @@ beforeEach(async () => {
   stateStore = new ClusterStateStore(join(root, "state"));
   const initial = await stateStore.initialize();
   const primary = await new NodeIdentityStore(join(root, "primary")).initialize(initial.nodeId);
+  primaryIdentity = primary;
   const primaryCert = inspectPeerCertificate(primary.certificate, initial.nodeId);
   scope = { clusterId: randomUUID(), primaryNodeId: initial.nodeId, generation: 1, primaryCertificatePin: primaryCert.pin };
   state = await stateStore.compareAndSwap(initial.revision, {
@@ -82,12 +88,12 @@ describe("durable peer trust and approval", () => {
     const restarted = new PairingStore(directory);
     expect(await restarted.activeTrust(state)).toEqual([]);
     await expect(restarted.issue(scope)).rejects.toMatchObject({ code: "conflict" });
-    await expect(restarted.activateApproved(state, invitation.id)).rejects.toMatchObject({ code: "conflict" });
+    await expect(restarted.activateApproved(state, invitation.id, evidence(invitation.id))).rejects.toMatchObject({ code: "conflict" });
     await admit();
     const wrong = { ...state, membership: { ...state.membership!, members: [...state.membership!.members, randomUUID()] } };
-    await expect(restarted.activateApproved(wrong, invitation.id)).rejects.toMatchObject({ code: "conflict" });
+    await expect(restarted.activateApproved(wrong, invitation.id, evidence(invitation.id))).rejects.toMatchObject({ code: "conflict" });
     expect(await restarted.activeTrust(state)).toEqual([]);
-    await restarted.activateApproved(state, invitation.id);
+    await restarted.activateApproved(state, invitation.id, evidence(invitation.id));
     expect(await new PairingStore(directory).activeTrust(state)).toEqual([certificate]);
     expect(await restarted.activeTrust({ ...state, membership: { ...state.membership!, generation: 1 } })).toEqual([]);
     expect(await restarted.activeTrust({ ...state, membership: { ...state.membership!, members: [state.nodeId] } })).toEqual([]);
@@ -114,12 +120,12 @@ describe("durable peer trust and approval", () => {
     const { invitation, certificate } = await claim();
     await store.stageApproval(state, scope.primaryCertificatePin, invitation.id, peer.certificate, evidence(invitation.id));
     await admit();
-    await store.activateApproved(state, invitation.id);
+    await store.activateApproved(state, invitation.id, evidence(invitation.id));
     await expect(store.revoke(state, invitation.id, "0".repeat(64))).rejects.toMatchObject({ code: "conflict" });
     await store.revoke(state, invitation.id, certificate.pin);
     const restarted = new PairingStore(directory);
     expect(await restarted.activeTrust(state)).toEqual([]);
-    await expect(restarted.activateApproved(state, invitation.id)).rejects.toMatchObject({ code: "conflict" });
+    await expect(restarted.activateApproved(state, invitation.id, evidence(invitation.id))).rejects.toMatchObject({ code: "conflict" });
     // Simulate a later explicit membership removal; actual removal workflow is
     // a subsequent phase, not implemented by the trust ledger.
     state = { ...state, membership: { ...state.membership!, generation: 3, members: [state.nodeId] } };
@@ -148,7 +154,17 @@ describe("durable peer trust and approval", () => {
     const first = await claim();
     await store.stageApproval(state, scope.primaryCertificatePin, first.invitation.id, peer.certificate, evidence(first.invitation.id));
     await admit();
-    await store.activateApproved(state, first.invitation.id);
+    await store.activateApproved(state, first.invitation.id, evidence(first.invitation.id));
+    const receipt = await createAdmissionReceipt(state, primaryIdentity, store, first.invitation.id);
+    const intent: JoinIntent = {
+      status: "admission-received", invitationId: first.invitation.id, clusterId: scope.clusterId, primaryNodeId: scope.primaryNodeId,
+      sourceGeneration: scope.generation, primaryPin: scope.primaryCertificatePin, primaryCertificate: primaryIdentity.certificate,
+      nodeId: peer.nodeId, nodePin: first.certificate.pin, codeDigest: "0".repeat(64), endpoint: { host: "127.0.0.1", port: 9443 },
+      approvedPlanDigest: receipt.payload.preflightPlanDigest, receipt,
+    };
+    const standby = verifyAdmissionReceipt(receipt, intent, peer, { ...newStandaloneState(), nodeId: peer.nodeId }).standby;
+    const ack = createAdmissionAcknowledgment(intent, peer, standby, markerForState(standby));
+    await store.acknowledgeAdmission(state, primaryIdentity, receipt, ack, first.invitation.id);
     await expect(store.activeTrust({ ...state, membership: { ...state.membership!, clusterId: randomUUID() } })).rejects.toMatchObject({ code: "conflict" });
     await expect(store.issue({ ...scope, primaryNodeId: randomUUID() })).rejects.toMatchObject({ code: "conflict" });
     scope = { ...scope, generation: 2 };
@@ -156,7 +172,7 @@ describe("durable peer trust and approval", () => {
     const second = await claim();
     await store.stageApproval(state, scope.primaryCertificatePin, second.invitation.id, peer.certificate, evidence(second.invitation.id));
     await admit();
-    await store.activateApproved(state, second.invitation.id);
+    await store.activateApproved(state, second.invitation.id, evidence(second.invitation.id));
     expect(await store.activeTrust(state)).toHaveLength(2);
   });
 });
