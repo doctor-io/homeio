@@ -47,3 +47,5 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
 - Baseline lint completed: exit 0, 0 errors, 221 existing warnings. Runtime source unchanged. Baseline tests still running. Do not refactor unrelated warnings as part of HA.
 
 - Baseline `npm run build` completed exit 0 with Node 22.24.0, NEXT_TELEMETRY_DISABLED=1 and 4096 MiB Node heap limit. Next production compile, page generation, TypeScript validation and server build all succeeded. Test run still pending. No runtime code changed.
+
+- Full baseline test run exited 1: 408/409 test files passed, 2386/2387 tests passed, one failure in `lib/server/platform/__tests__/light-video.test.ts` (15s FFmpeg conversion timeout; build was running concurrently). Duration 780.91s. Isolated rerun started without concurrent build, same 15s timeout. Log `/tmp/homeio-ha-baseline-retry.log`. No HA runtime code or test changed. Phase 0 gate pending rerun; physical host/Docker/PostgreSQL performance testing remains pending.
