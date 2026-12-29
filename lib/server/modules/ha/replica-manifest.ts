@@ -39,7 +39,8 @@ const entrySchema = z.discriminatedUnion("kind", [
   metadata.extend({ kind: z.literal("directory") }),
   metadata.extend({ kind: z.literal("file"), bytes: count, sha256: digest }),
 ]);
-type Entry = z.infer<typeof entrySchema>;
+export type ManifestEntry = z.infer<typeof entrySchema>;
+type Entry = ManifestEntry;
 export type ManifestScope = z.infer<typeof manifestScopeSchema>;
 export type CheckpointScope = z.infer<typeof checkpointScopeSchema>;
 export type ManifestSummary = {
@@ -49,6 +50,10 @@ export type ManifestSummary = {
   bytes: number;
   largestFile: number;
 };
+
+export function parseManifestEntry(input: unknown): ManifestEntry {
+  return parse(entrySchema, input);
+}
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
