@@ -81,6 +81,12 @@ vi.mock("@/modules/system/hooks/useMetricsHistory", () => ({
     ],
   }),
 }));
+vi.mock("@/modules/system/hooks/useAppAvailability", () => ({
+  useAppAvailability: () => ({
+    data: { runningSamples: 9, unavailableSamples: 1, unknownSamples: 4, lastSampleAt: null },
+    isError: false, isPending: false,
+  }),
+}));
 vi.mock("@/modules/system/hooks/useHostProcesses", () => ({
   useHostProcesses: () => ({
     isError: false,
@@ -142,6 +148,14 @@ import { buildMonitorRows, formatUptime, healthTitle, upFor } from "@/modules/sy
 import { linkSpeed } from "@/modules/system/components/monitor/monitor-network";
 
 describe("Monitor", () => {
+  it("shows sample-based availability without counting unknown samples", () => {
+    render(<Monitor />);
+    fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
+    expect(screen.getByText("Observed availability (24h)")).toBeTruthy();
+    expect(screen.getByText("90.0%")).toBeTruthy();
+    expect(screen.getByText(/9 running, 1 not running or unhealthy, 4 unknown samples/)).toBeTruthy();
+  });
+
   beforeEach(() => {
     for (const fn of Object.values(actions)) fn.mockReset().mockResolvedValue(undefined);
   });

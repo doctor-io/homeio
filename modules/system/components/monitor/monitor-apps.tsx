@@ -7,6 +7,7 @@ import type { AppWindowTab } from "@/modules/apps/components/app-window/app-wind
 import { useSharedStoreActions } from "@/modules/apps/hooks/StoreActionsContext";
 import { formatMemory, formatRate, upFor, type MonitorRow } from "@/modules/system/components/monitor/monitor-model";
 import { CARD, RowLogo, RowStatus } from "@/modules/system/components/monitor/monitor-parts";
+import { AppAvailabilitySummary } from "@/modules/system/components/monitor/app-availability";
 import { MonitorProcesses } from "@/modules/system/components/monitor/monitor-processes";
 import { useHostProcesses } from "@/modules/system/hooks/useHostProcesses";
 import { useState } from "react";
@@ -72,6 +73,7 @@ function Details({
           <span className="min-w-0 truncate text-right font-bold">{fact.v}</span>
         </div>
       ))}
+      {row.kind === "app" && app ? <AppAvailabilitySummary appId={app.id} /> : null}
       {error ? <p role="alert" className="text-[13px] font-semibold text-danger-ink">{error}</p> : null}
       <span className="flex-1" />
       <div className="grid grid-cols-2 gap-2">

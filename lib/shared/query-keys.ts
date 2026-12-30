@@ -44,6 +44,7 @@ export const queryKeys = {
   powerCapabilities: ["system", "power", "capabilities"] as const,
   logs: (source: "homeio" | "system" | "docker") =>
     ["logs", source] as const,
+  appAvailability: (appId: string) => ["apps", appId, "availability"] as const,
   notifications: ["notifications"] as const,
   doNotDisturb: ["notifications", "do-not-disturb"] as const,
   scheduledTasks: ["scheduled-tasks"] as const,

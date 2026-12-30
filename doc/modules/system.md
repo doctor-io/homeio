@@ -103,3 +103,14 @@ To add a system setting:
 5. Add its state to the matching hook in `modules/settings/hooks/backend/`.
 6. Add UI in the relevant section under `modules/settings/components/sections/`.
 7. Add tests for service, route, and save-policy helpers.
+
+### App availability samples
+
+Monitor → Apps → select an installed app shows the percentage of known
+one-minute Docker stack observations that were running in the preceding 24
+hours. Unhealthy, partially running and stopped stacks count as unavailable
+(including deliberate stops); Docker errors, ambiguous ownership, and missing
+samples do not enter the percentage. The sample count conveys coverage.
+It is in memory, resets when Homeio restarts, and is not external HTTP
+monitoring or a guarantee of actual service uptime. No automated alerts or
+restart actions are performed by this sampler.
