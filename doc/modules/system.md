@@ -103,3 +103,13 @@ To add a system setting:
 5. Add its state to the matching hook in `modules/settings/hooks/backend/`.
 6. Add UI in the relevant section under `modules/settings/components/sections/`.
 7. Add tests for service, route, and save-policy helpers.
+
+### Migration readiness
+
+Settings → Backup and restore can generate a read-only source inventory for
+an amd64 or arm64 target. It reports installed app IDs, Compose/data folder
+presence, explicit platform declarations and source free storage, and the
+latest completed full backup metadata. An absent platform is unknown, not
+proof of compatibility. Images, target disk capacity, external mounts and
+backup restoreability still need independent checks. The JSON export contains
+no Compose YAML, credentials or absolute paths; review app IDs before sharing.
