@@ -254,3 +254,36 @@ export async function restoreDatabaseBundle(options: {
     } finally { client.release(failed); }
   } finally { await root.close(); }
 }
+
+/** Read bundle metadata from a verified materialized DB dataset. The caller
+ * must have verified every file (including bundle.json) against the signed
+ * checkpoint manifest first; restore re-checks manifestDigest in-transaction. */
+export async function readDatabaseBundleManifest(directory: string): Promise<{
+  manifestDigest: string;
+  catalogDigest: string;
+  header: DatabaseBundleManifest["header"];
+  scope: CheckpointScope;
+}> {
+  const root = await privateDirectory(directory);
+  try {
+    const { file, info } = await openRecordFile(root, "bundle.json", checkBudget(MAX_MANIFEST));
+    try {
+      if (!info.size || info.size > MAX_MANIFEST) conflict();
+      const buffer = Buffer.alloc(info.size);
+      for (let offset = 0; offset < buffer.length;) {
+        const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+        if (!bytesRead) conflict();
+        offset += bytesRead;
+      }
+      await unchanged(file, info);
+      const manifest = manifestSchema.parse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer)),
+      );
+      if (!manifest.tables.every((table, index) => table.table === tables[index])) conflict();
+      return {
+        manifestDigest: hash(buffer), catalogDigest: manifest.catalogDigest,
+        header: manifest.header, scope: manifest.scope,
+      };
+    } finally { await file.close(); }
+  } finally { await root.close(); }
+}

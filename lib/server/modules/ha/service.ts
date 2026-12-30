@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import { createAdmissionAcknowledgment, createAdmissionReceipt, verifyAdmissionReceipt } from "./admission-receipt";
 import { HaAuditStore } from "./audit";
 import { startBootstrapListener } from "./bootstrap-transport";
 import { EnrollmentMarkerStore, markerForState } from "./enrollment-marker";
@@ -187,4 +188,86 @@ export async function cancelHaInvitation(invitationId: string): Promise<void> {
   const state = parseClusterState(await node.stateStore.load());
   await node.pairing.cancel(pairingScope(node, state), invitationId);
   await node.audit.append({ code: "pairing", result: "cancelled", generation: state.membership?.generation });
+}
+
+/**
+ * Primary-side admission: stage approval against fresh preflight evidence,
+ * record the membership generation adding exactly the pending peer, activate
+ * trust, and return the signed admission receipt for delivery to the standby
+ * (control plane or admin transfer; the receipt is signed and expiring).
+ */
+export async function approveHaPeer(options: {
+  invitationId: string;
+  certificate: string;
+  evidence: unknown;
+}) {
+  const node = await provisionHaNode();
+  const state = parseClusterState(await node.stateStore.load());
+  const scope = pairingScope(node, state);
+  const pending = await node.pairing.pending(scope);
+  if (!pending || pending.invitationId !== options.invitationId) conflict();
+  await node.pairing.stageApproval(
+    state, scope.primaryCertificatePin, options.invitationId, options.certificate, options.evidence,
+  );
+  const next = validateSuccessor(state, {
+    ...state, revision: state.revision + 1,
+    membership: {
+      ...state.membership!, generation: state.membership!.generation + 1,
+      members: [...state.membership!.members, pending.nodeId],
+    },
+  });
+  const recorded = await recordHaState(node, state, next);
+  await node.pairing.activateApproved(recorded, options.invitationId, options.evidence);
+  const receipt = await createAdmissionReceipt(recorded, node.identity, node.pairing, options.invitationId);
+  await node.audit.append({ code: "admission", result: "started", peerId: pending.nodeId,
+    generation: recorded.membership!.generation });
+  return receipt;
+}
+
+/**
+ * Standby-side admission: approve the same preflight evidence locally,
+ * persist and verify the signed receipt, write marker before standby state
+ * (interruption blocks), install roster trust, return signed ack.
+ */
+export async function acceptHaAdmission(options: {
+  receipt: unknown;
+  evidence: unknown;
+}) {
+  const node = await provisionHaNode();
+  const state = parseClusterState(await node.stateStore.load());
+  const intent = await node.joinIntent.load();
+  if (!intent) conflict();
+  await node.joinIntent.approvePreflight(intent.invitationId, options.evidence);
+  await node.joinIntent.saveAdmission(options.receipt, node.identity, state);
+  const saved = await node.joinIntent.load();
+  if (!saved) conflict();
+  const verified = verifyAdmissionReceipt(saved.receipt, saved, node.identity, state);
+  if (verified.standby.revision !== state.revision) {
+    await node.markerStore.initialize(verified.standby);
+    await node.stateStore.compareAndSwap(state.revision, verified.standby);
+    node.state = verified.standby;
+  }
+  await node.pairing.installReceivedTrust(options.receipt, saved, node.identity, verified.standby);
+  const marker = await node.markerStore.load();
+  const ack = createAdmissionAcknowledgment(saved, node.identity, verified.standby, marker);
+  await node.audit.append({ code: "admission", result: "succeeded",
+    generation: verified.standby.membership!.generation });
+  await refreshHaRuntime().catch(() => undefined);
+  return ack;
+}
+
+/** Primary-side: record the standby's signed admission acknowledgment.
+ * No further invitation is issued until this completes (pairing enforces). */
+export async function acknowledgeHaAdmission(options: {
+  receipt: unknown;
+  acknowledgment: unknown;
+  invitationId: string;
+}): Promise<void> {
+  const node = await provisionHaNode();
+  const state = parseClusterState(await node.stateStore.load());
+  await node.pairing.acknowledgeAdmission(
+    state, node.identity, options.receipt, options.acknowledgment, options.invitationId,
+  );
+  await node.audit.append({ code: "admission", result: "succeeded",
+    generation: state.membership?.generation });
 }
