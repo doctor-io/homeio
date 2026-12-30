@@ -1,5 +1,5 @@
 import { randomUUID, randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Pool } from "pg";
@@ -11,11 +11,14 @@ import { markerForState } from "../enrollment-marker";
 import { parseClusterState } from "../state";
 import { type OperationalStatusContext } from "../operational-status";
 import type { CheckpointScope } from "../replica-manifest";
-import { createRecipientKeyOffer, createSecretSealer, createSecretOpener, type SecretEnvelope } from "../secret-envelope";
+import { createRecipientKeyOffer, createSecretSealer, createSecretOpener, durableRecipientOffer, durableRecipientOpener, type SecretEnvelope } from "../secret-envelope";
 import { sealPortableUser, openPortableUser, exportPortableUsers, restorePortableUsers, stagingDatabaseName, type PortableUser } from "../user-data-adapter";
 
 import { exportPortableTable, restorePortableTable, type PortableTableRow, type TableSnapshot, type PhotoCompatibilityCheck, type StackCompatibilityCheck, type PortableTable } from "../portable-table-adapter";
 import { encodeVersion } from "@/lib/server/modules/files/file-history-policy";
+import { provisionStageDatabase, reopenStageDatabase } from "../stage-database";
+import { inspectHaDatabase } from "../database-inventory";
+import { captureDatabaseBundle, restoreDatabaseBundle } from "../database-bundle";
 import { exportIntegrationSettings, restoreIntegrationSettings } from "../integration-settings-adapter";
 import { exportIngressSettings, restoreIngressSettings } from "../ingress-settings-adapter";
 import { encryptSecret as encryptFileSecret, decryptSecret as decryptFileSecret } from "@/lib/server/modules/files/secrets";
@@ -95,6 +98,29 @@ describe("HA portable encrypted accounts", () => {
     await expect(createSecretSealer(source, session.offer, scope)).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("retains an identity-wrapped recipient key across restart and refuses corrupt or missing keys", async () => {
+    const keyRoot = join(root, "recipient-keys");
+    await mkdir(keyRoot, { mode: 0o700 });
+    const offer = await durableRecipientOffer(target, keyRoot, scope);
+    expect(await durableRecipientOffer(target, keyRoot, scope)).toEqual(offer);
+    const sealer = await createSecretSealer(source, offer, scope);
+    try {
+      const envelope = sealer.seal("restart-test", "synthetic-checkpoint-secret");
+      const opener = await durableRecipientOpener(target, keyRoot, scope, sealer.header);
+      try { expect(opener.open("restart-test", envelope)).toBe("synthetic-checkpoint-secret"); } finally { opener.destroy(); }
+      const keyPath = join(keyRoot, scope.checkpointId, "recipient-key.json");
+      const record = JSON.parse(await readFile(keyPath, "utf8"));
+      expect(Object.keys(record).sort()).toEqual(["nonce", "offer", "tag", "version", "wrapped"]);
+      // Tampering must not create a replacement key or silently accept it.
+      await writeFile(keyPath, JSON.stringify({ ...record, tag: "A".repeat(22) }));
+      await expect(durableRecipientOpener(target, keyRoot, scope, sealer.header)).rejects.toMatchObject({ code: "conflict" });
+      await expect(durableRecipientOffer(target, keyRoot, scope)).rejects.toMatchObject({ code: "conflict" });
+      await rm(keyPath);
+      await expect(durableRecipientOpener(target, keyRoot, scope, sealer.header)).rejects.toMatchObject({ code: "conflict" });
+      await expect(durableRecipientOffer(target, keyRoot, scope)).rejects.toMatchObject({ code: "conflict" });
+    } finally { sealer.destroy(); }
+  });
+
   it("fails closed on partially enrolled or unreadable source TOTP data", async () => {
     const session = await createRecipientKeyOffer(target, scope);
     const sealer = await createSecretSealer(source, session.offer, scope);
@@ -119,20 +145,39 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
     const admin = new Pool({ connectionString: url.toString(), max: 1 });
     const sourceDb = "ha_test_" + randomUUID().replaceAll("-", "");
     const targetDb = stagingDatabaseName(scope.checkpointId);
+    const localTargetDb = "ha_local_" + randomUUID().replaceAll("-", "");
     const pools: Pool[] = [];
     const created: string[] = [];
     const session = await createRecipientKeyOffer(target, scope);
     const sealer = await createSecretSealer(source, session.offer, scope);
     const opener = await createSecretOpener(target, session, sealer.header);
     try {
-      for (const name of [sourceDb, targetDb]) {
+      for (const name of [sourceDb, localTargetDb]) {
         await admin.query(`CREATE DATABASE "${name}"`);
         created.push(name);
         const local = new URL(url); local.pathname = "/" + name;
         const pool = new Pool({ connectionString: local.toString(), max: 1 }); pools.push(pool);
         await migrate(drizzle(pool), { migrationsFolder: "drizzle" });
       }
-      const [from, to] = pools;
+      const [from, localTarget] = pools;
+      await localTarget.query("INSERT INTO public.settings(id) VALUES ('singleton') ON CONFLICT DO NOTHING");
+      await localTarget.query("UPDATE public.settings SET tailscale_tailnet='standby-local.invalid',telemetry_instance_id='target-local',default_storage_root='/standby' WHERE id='singleton'");
+      const stageRoot = join(root, "staged-databases");
+      await mkdir(stageRoot, { mode: 0o700 });
+      const localUrl = new URL(url);
+      localUrl.pathname = "/" + localTargetDb;
+      const stageOptions = { localConnectionString: localUrl.toString(), privateRoot: stageRoot, scope,
+        catalogDigest: (await inspectHaDatabase(from)).digest, signal: signal() };
+      const provisioned = await provisionStageDatabase(stageOptions);
+      created.push(targetDb);
+      pools.push(provisioned.pool);
+      expect(provisioned.database).toBe(targetDb);
+      await expect(provisionStageDatabase(stageOptions)).rejects.toMatchObject({ code: "conflict" });
+      const reopened = await reopenStageDatabase(stageOptions);
+      await reopened.pool.end();
+      expect(reopened.nonce).toBe(provisioned.nonce);
+      const to = provisioned.pool;
+      expect((await to.query("SELECT tailscale_tailnet,default_storage_root FROM public.settings WHERE id='singleton'")).rows[0]).toEqual({ tailscale_tailnet: "standby-local.invalid", default_storage_root: "/standby" });
       const original = user();
       const sourceFileKey = randomBytes(32).toString("base64");
       const targetFileKey = randomBytes(32).toString("base64");
@@ -227,6 +272,15 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       expect(JSON.stringify(shared.get("files_google_drive_tokens"))).not.toContain("synthetic-drive-access");
       expect(JSON.stringify(shared.get("files_google_drive_tokens"))).not.toContain(access.ciphertext);
       expect(JSON.stringify(shared.get("file_share_links"))).not.toContain(shareToken);
+      const spool = join(root, "database-spool");
+      await mkdir(spool, { mode: 0o700 });
+      const bundle = await captureDatabaseBundle({ pool: from, directory: spool, scope, sealer, maxBytes: 16 * 1024 * 1024, signal: signal() });
+      expect(JSON.stringify(bundle.header)).toBe(JSON.stringify(sealer.header));
+      expect((await readFile(join(spool, "bundle.json"), "utf8"))).not.toContain("synthetic-smtp-password");
+      const rejectedSpool = join(root, "database-spool-budget");
+      await mkdir(rejectedSpool, { mode: 0o700 });
+      await expect(captureDatabaseBundle({ pool: from, directory: rejectedSpool, scope, sealer, maxBytes: 1, signal: signal() })).rejects.toMatchObject({ code: "conflict" });
+      await expect(readFile(join(rejectedSpool, "bundle.json"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(JSON.stringify(integrations)).not.toContain("synthetic-smtp-password");
       expect(JSON.stringify(integrations)).not.toContain("synthetic-secret-hook");
       expect(JSON.stringify(integrations)).not.toContain("synthetic-relay-token");
@@ -258,10 +312,7 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       } finally { badSource.release(); }
       expect(snapshot.rows).toBe(66);
       expect(JSON.stringify(records)).not.toContain(secret);
-      const nonce = randomBytes(32).toString("hex");
-      await to.query("CREATE SCHEMA homeio_ha_stage");
-      await to.query("CREATE TABLE homeio_ha_stage.marker (checkpoint_id text NOT NULL, nonce text NOT NULL)");
-      await to.query("INSERT INTO homeio_ha_stage.marker VALUES ($1,$2)", [scope.checkpointId, nonce]);
+      const nonce = provisioned.nonce;
       const write = await to.connect();
       env.AUTH_SESSION_SECRET = TARGET_KEY;
       vi.stubEnv("FILES_CREDENTIALS_KEY", targetFileKey);
@@ -370,6 +421,24 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
         webhooks_secret: null, offsite_json: {}, offsite_password_secret: null, remote_access_json: {}, remote_access_token_secret: null,
         photos_ml_enabled: false, apps_auto_update: false, mcp_enabled: false, domains_json: [] });
       expect(decryptFileSecret({ ciphertext: settings.google_client_secret_ciphertext, iv: settings.google_client_secret_iv, tag: settings.google_client_secret_tag })).toBe("synthetic-google-client-secret");
+
+      // Disposable test stage only: clear the previously verified adapter fixture.
+      await to.query("TRUNCATE public.users, public." + tables.join(", public.") + " CASCADE");
+      const bundleOptions = { pool: to, directory: spool, scope, localNonce: nonce, expectedManifestDigest: bundle.manifestDigest,
+        opener, maxBytes: 16 * 1024 * 1024, signal: signal(), verifyPhotoCompatibility: compatibility, verifyStackCompatibility: stackCompatibility };
+      // Fail late, after earlier table inserts. The complete stage must roll back.
+      const historyFile = join(spool, "file_versions.ndjson");
+      const historyContents = await readFile(historyFile);
+      await appendFile(historyFile, "{}\n");
+      await expect(restoreDatabaseBundle(bundleOptions)).rejects.toMatchObject({ code: "conflict" });
+      expect((await to.query("SELECT count(*)::int AS count FROM public.users")).rows[0].count).toBe(0);
+      expect((await to.query("SELECT count(*)::int AS count FROM public.app_stacks")).rows[0].count).toBe(0);
+      await writeFile(historyFile, historyContents);
+      await expect(restoreDatabaseBundle({ ...bundleOptions, expectedManifestDigest: "0".repeat(64) })).rejects.toMatchObject({ code: "conflict" });
+      await expect(restoreDatabaseBundle(bundleOptions)).resolves.toMatchObject({ manifestDigest: bundle.manifestDigest, catalogDigest: bundle.catalogDigest });
+      expect((await to.query("SELECT count(*)::int AS count FROM public.users")).rows[0].count).toBe(66);
+      expect((await to.query("SELECT token FROM public.file_share_links")).rows[0].token).toBe(shareToken);
+      expect((await to.query("SELECT enabled FROM public.scheduled_tasks")).rows[0].enabled).toBe(false);
     } finally {
       sealer.destroy(); opener.destroy();
       await Promise.all(pools.map(pool => pool.end()));

@@ -6,6 +6,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { z } from "zod";
+import { checkpointScopeSchema, type CheckpointScope } from "./replica-manifest";
+import type { RecipientKeyOffer } from "./secret-envelope";
 import { parseEnrollmentMarker, type EnrollmentMarker } from "./enrollment-marker";
 import type { NodeIdentity, PeerCertificate } from "./node-identity";
 import type { PairingStore } from "./pairing";
@@ -15,6 +17,7 @@ import type { ProbeResult } from "./private-path-selector";
 import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
 
 const PATH = "/ha/v1/status";
+export const RECIPIENT_OFFER_PATH = "/ha/v1/recipient-offer";
 const MAX_BODY = 1024;
 const DEADLINE_MS = 3000;
 const id = z.uuid();
@@ -66,7 +69,7 @@ export async function readOperationalContext(options: OperationalStatusContext):
   return { state, trust };
 }
 
-async function parseQuery(req: IncomingMessage): Promise<Query> {
+async function parseBody(req: IncomingMessage): Promise<unknown> {
   const length = req.headers["content-length"];
   if (req.headers["content-type"] !== "application/json" || req.headers["transfer-encoding"] ||
       typeof length !== "string" || !/^[1-9][0-9]{0,3}$/.test(length) || Number(length) > MAX_BODY) conflict();
@@ -79,7 +82,7 @@ async function parseQuery(req: IncomingMessage): Promise<Query> {
     chunks.push(data);
   }
   if (bytes !== Number(length)) conflict();
-  try { return querySchema.parse(JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"))); }
+  try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, bytes))); }
   catch { return conflict(); }
 }
 
@@ -104,11 +107,35 @@ function statusFor(query: Query, context: Context, socket: TLSSocket): PeerStatu
     revision: state.revision, operationInProgress: state.operation !== null };
 }
 
-/** Explicit read-only operational listener. No generic RPC, shell, files,
+type RecipientAdmission = {
+  // Local admission/journal only, never derived from the inbound request.
+  approvedScope: () => Promise<CheckpointScope | null>;
+  issue: (scope: CheckpointScope) => Promise<RecipientKeyOffer>;
+};
+async function recipientFor(options: OperationalStatusContext, admission: RecipientAdmission, req: IncomingMessage) {
+  const scope = checkpointScopeSchema.parse(await parseBody(req));
+  const context = await readOperationalContext(options);
+  const peer = authenticatedPeer(req.socket as TLSSocket, context.trust);
+  const { state } = context;
+  if (state.role !== "standby" || state.operation || peer.nodeId !== scope.sourceNodeId ||
+      scope.sourceNodeId !== state.membership.primaryNodeId || scope.targetNodeId !== state.nodeId ||
+      scope.clusterId !== state.membership.clusterId || scope.generation !== state.membership.generation ||
+      JSON.stringify(await admission.approvedScope()) !== JSON.stringify(scope)) conflict();
+  const offer = await admission.issue(scope);
+  const fresh = await readOperationalContext(options);
+  if (JSON.stringify(fresh.state) !== JSON.stringify(state) ||
+      authenticatedPeer(req.socket as TLSSocket, fresh.trust).nodeId !== peer.nodeId ||
+      JSON.stringify(await admission.approvedScope()) !== JSON.stringify(scope) ||
+      JSON.stringify(offer.scope) !== JSON.stringify(scope)) conflict();
+  return offer;
+}
+
+/** Explicit operational listener. Read-only unless recipient admission is
+ * locally configured for a single checkpoint. No generic RPC, shell, files,
  * application data or role/ownership mutation. It is never started implicitly.
  * Rebuild TLS context after trust updates; every request independently checks
  * fresh authorization even on connections from the previous TLS context. */
-export async function startPeerStatusListener(options: OperationalStatusContext & { endpoint: PrivateEndpoint }): Promise<{
+export async function startPeerStatusListener(options: OperationalStatusContext & { endpoint: PrivateEndpoint; recipientAdmission?: RecipientAdmission }): Promise<{
   close: () => Promise<void>; refreshTrust: () => Promise<void>;
 }> {
   const endpoint = assertLocalPrivateEndpoint(options.endpoint);
@@ -120,12 +147,16 @@ export async function startPeerStatusListener(options: OperationalStatusContext 
     handshakeTimeout: DEADLINE_MS, maxHeaderSize: 4096, headersTimeout: DEADLINE_MS,
     requestTimeout: DEADLINE_MS, connectionsCheckingInterval: 1000, keepAliveTimeout: 1000,
   }, async (req, res) => {
-    if (req.method !== "POST" || req.url !== PATH) {
+    if (req.method !== "POST" || (req.url !== PATH && !(req.url === RECIPIENT_OFFER_PATH && options.recipientAdmission))) {
       response(res, 404, '{"status":"rejected"}');
       return;
     }
     try {
-      const query = await parseQuery(req);
+      if (req.url === RECIPIENT_OFFER_PATH && options.recipientAdmission) {
+        response(res, 200, JSON.stringify(await recipientFor(options, options.recipientAdmission, req)));
+        return;
+      }
+      const query = querySchema.parse(await parseBody(req));
       const status = statusFor(query, await readOperationalContext(options), req.socket as TLSSocket);
       response(res, 200, JSON.stringify(status));
     } catch { response(res, 409, '{"status":"rejected"}'); }

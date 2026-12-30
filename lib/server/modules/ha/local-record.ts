@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { ClusterStateError } from "./state";
 
 const MAX_RECORD_BYTES = 64 * 1024;
-type RecordName = "state.json" | "enrollment.json" | "pairing.json" | "identity.json" | "join-intent.json" | "ha-events.json" | "checkpoint.json";
+type RecordName = "state.json" | "enrollment.json" | "pairing.json" | "identity.json" | "join-intent.json" | "ha-events.json" | "checkpoint.json" | "recipient-key.json" | "stage.json";
 
 function isCode(error: unknown, code: string) {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;

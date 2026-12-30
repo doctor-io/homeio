@@ -106,3 +106,9 @@ export function settingDisposition(column: string): Disposition {
   }
   throw new ClusterStateError("invalid");
 }
+
+/** Every portable table, excluding node-local and derived state. */
+export function assertPortableAdapterCoverage(names: readonly string[]) {
+  const expected = Object.entries(tables).filter(([, policy]) => policy.disposition === "adapter" || policy.disposition === "shared").map(([name]) => name);
+  if (!exact(expected, names)) throw new ClusterStateError("conflict");
+}

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { assertDataPolicyCoverage } from "./data-policy";
 import { ClusterStateError } from "./state";
 
@@ -100,6 +100,13 @@ function catalogFingerprint(columns: Column[], facts: Fact[]) {
   return { digest: hash.digest("hex"), tables: inventory.size, columns: columns.length };
 }
 
+/** Caller already holds the consistent transaction and trusted local DB. */
+export async function readHaDatabaseCatalog(client: Pick<PoolClient, "query">) {
+  const columns = await client.query<Column>(COLUMNS);
+  const facts = await client.query<Fact>(FACTS);
+  return catalogFingerprint(columns.rows, facts.rows);
+}
+
 /** Read-only compatibility inventory, not a replication or restore grant.
  * Call using the existing trusted local pool, never a peer-supplied DSN.
  * Two compatible fingerprints still require explicit data adapters, a
@@ -114,9 +121,7 @@ export async function inspectHaDatabase(pool: Pick<Pool, "connect">) {
     await client.query("SET LOCAL statement_timeout = '10s'");
     await client.query("SET LOCAL lock_timeout = '2s'");
     await client.query("SET LOCAL search_path = pg_catalog");
-    const columns = await client.query<Column>(COLUMNS);
-    const facts = await client.query<Fact>(FACTS);
-    const result = catalogFingerprint(columns.rows, facts.rows);
+    const result = await readHaDatabaseCatalog(client);
     await client.query("COMMIT");
     failed = false;
     return result;

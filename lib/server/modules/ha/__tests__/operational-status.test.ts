@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
@@ -9,6 +9,9 @@ import { markerForState } from "../enrollment-marker";
 import { inspectPeerCertificate, NodeIdentityStore } from "../node-identity";
 import { probePeerStatus, startPeerStatusListener } from "../operational-status";
 import { PrivatePathSelector } from "../private-path-selector";
+import { durableRecipientOffer, durableRecipientOpener } from "../secret-envelope";
+import { fetchRecipientSealer } from "../recipient-transport";
+import type { CheckpointScope } from "../replica-manifest";
 import { newStandaloneState, parseClusterState } from "../state";
 
 async function availablePort() {
@@ -40,11 +43,28 @@ describe("read-only operational peer status", () => {
       const clientContext = { local: primary, pairing: { activeTrust: async () => clientTrust },
         loadState: async () => primaryState, loadMarker: async () => markerForState(primaryState) };
       const endpoint = { host: "127.0.0.1", port: await availablePort() };
-      const listener = await startPeerStatusListener({ ...serverContext, endpoint });
+      const recipientRoot = join(root, "recipient-keys");
+      await mkdir(recipientRoot, { mode: 0o700 });
+      const scope: CheckpointScope = { version: 1, clusterId: membership.clusterId, generation: 2,
+        sourceNodeId: a.nodeId, targetNodeId: b.nodeId, checkpointId: randomUUID(), previousCheckpointDigest: null, planDigest: "a".repeat(64) };
+      let approvedScope: CheckpointScope | null = scope;
+      const listener = await startPeerStatusListener({ ...serverContext, endpoint, recipientAdmission: {
+        approvedScope: async () => approvedScope, issue: admitted => durableRecipientOffer(serverContext, recipientRoot, admitted),
+      } });
       const signal = new AbortController().signal;
       const probe = (ep = endpoint) => probePeerStatus({ ...clientContext, endpoint: ep, targetNodeId: b.nodeId, signal });
       try {
         expect(await probe()).toMatchObject({ result: "reachable", status: { role: "standby", nodeId: b.nodeId, generation: 2 } });
+        const sealer = await fetchRecipientSealer({ ...clientContext, endpoint, scope, signal });
+        try {
+          const sealed = sealer.seal("rpc-test", "synthetic-checkpoint-data");
+          const opener = await durableRecipientOpener(serverContext, recipientRoot, scope, sealer.header);
+          try { expect(opener.open("rpc-test", sealed)).toBe("synthetic-checkpoint-data"); } finally { opener.destroy(); }
+          await expect(fetchRecipientSealer({ ...clientContext, endpoint, scope: { ...scope, checkpointId: randomUUID() }, signal })).rejects.toMatchObject({ code: "conflict" });
+          approvedScope = null;
+          await expect(fetchRecipientSealer({ ...clientContext, endpoint, scope, signal })).rejects.toMatchObject({ code: "conflict" });
+          approvedScope = scope;
+        } finally { sealer.destroy(); }
         const unavailable = { host: "127.0.0.1", port: await availablePort() };
         const selector = new PrivatePathSelector([{ id: "lan", kind: "lan", endpoint: unavailable }, { id: "vpn", kind: "tailscale", endpoint }]);
         expect((await selector.choose(async (path, attempt) => (await probePeerStatus({
@@ -71,6 +91,7 @@ describe("read-only operational peer status", () => {
         standbyState = parseClusterState({ ...b, revision: 1, role: "standby", membership });
         standbyMarker = markerForState(standbyState);
         serverTrust = []; // Existing TLS listener still pins old cert; live trust rejects.
+        await expect(fetchRecipientSealer({ ...clientContext, endpoint, scope, signal })).rejects.toMatchObject({ code: "conflict" });
         expect(await probe()).toEqual({ result: "scope-mismatch" });
         serverTrust = [primaryCert];
         clientTrust = [];

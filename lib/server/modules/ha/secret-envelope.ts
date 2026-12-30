@@ -1,8 +1,11 @@
 import "server-only";
 
-import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync,
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   hkdfSync, randomBytes, sign, verify, X509Certificate, type KeyObject } from "node:crypto";
 import { z } from "zod";
+import { join } from "node:path";
+import { LocalRecordStore } from "./local-record";
+import { openManagedDirectory } from "./storage-measure";
 import { checkpointScopeSchema, type CheckpointScope } from "./replica-manifest";
 import { readOperationalContext, type OperationalStatusContext } from "./operational-status";
 import { ClusterStateError } from "./state";
@@ -18,15 +21,15 @@ const offerSchema = z.strictObject({
   expiresAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   signature: signatureSchema,
 });
-const headerSchema = z.strictObject({ recipientOfferDigest: digest, sourcePublicKey: publicKeySchema });
-const envelopeSchema = z.strictObject({
+export const secretTransferHeaderSchema = z.strictObject({ recipientOfferDigest: digest, sourcePublicKey: publicKeySchema });
+export const secretEnvelopeSchema = z.strictObject({
   nonce: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
   ciphertext: z.string().regex(/^[A-Za-z0-9_-]+$/).max(Math.ceil(MAX_SECRET_BYTES / 3) * 4),
   tag: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
 });
 export type RecipientKeyOffer = z.infer<typeof offerSchema>;
-export type SecretTransferHeader = z.infer<typeof headerSchema>;
-export type SecretEnvelope = z.infer<typeof envelopeSchema>;
+export type SecretTransferHeader = z.infer<typeof secretTransferHeaderSchema>;
+export type SecretEnvelope = z.infer<typeof secretEnvelopeSchema>;
 type RecipientSession = { offer: RecipientKeyOffer; privateKey: KeyObject };
 
 function invalid(): never { throw new ClusterStateError("conflict"); }
@@ -79,6 +82,89 @@ export async function createRecipientKeyOffer(context: OperationalStatusContext,
   return { offer, privateKey: keys.privateKey };
 }
 
+const persistedRecipientSchema = z.strictObject({
+  version: z.literal(1), offer: offerSchema,
+  nonce: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
+  wrapped: z.string().regex(/^[A-Za-z0-9_-]{64}$/),
+  tag: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+});
+type PersistedRecipient = z.infer<typeof persistedRecipientSchema>;
+function wrapKey(context: OperationalStatusContext, offer: RecipientKeyOffer) {
+  const identity = createPrivateKey(context.local.privateKey).export({ type: "pkcs8", format: "der" });
+  try {
+    return Buffer.from(hkdfSync("sha256", identity, Buffer.from(offerDigest(offer), "hex"), "homeio local HA recipient key v1", 32));
+  } finally { identity.fill(0); }
+}
+function wrapRecipient(context: OperationalStatusContext, session: RecipientSession): PersistedRecipient {
+  const key = wrapKey(context, session.offer);
+  const plain = session.privateKey.export({ type: "pkcs8", format: "der" });
+  try {
+    if (plain.length !== 48) invalid();
+    const nonce = randomBytes(12), cipher = createCipheriv("aes-256-gcm", key, nonce);
+    cipher.setAAD(payload(session.offer));
+    const wrapped = Buffer.concat([cipher.update(plain), cipher.final()]);
+    return persistedRecipientSchema.parse({ version: 1, offer: session.offer, nonce: nonce.toString("base64url"),
+      wrapped: wrapped.toString("base64url"), tag: cipher.getAuthTag().toString("base64url") });
+  } finally { key.fill(0); plain.fill(0); }
+}
+function unwrapRecipient(context: OperationalStatusContext, record: PersistedRecipient, scope: CheckpointScope): RecipientSession {
+  const { offer } = record;
+  if (JSON.stringify(offer.scope) !== JSON.stringify(scope) ||
+      !verify(null, payload(offer), new X509Certificate(context.local.certificate).publicKey, exactDecode(offer.signature, 64))) invalid();
+  const key = wrapKey(context, offer);
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, exactDecode(record.nonce, 12));
+    decipher.setAAD(payload(offer));
+    decipher.setAuthTag(exactDecode(record.tag, 16));
+    const plain = Buffer.concat([decipher.update(exactDecode(record.wrapped, 48)), decipher.final()]);
+    try {
+      const privateKey = createPrivateKey({ key: plain, format: "der", type: "pkcs8" });
+      if (privateKey.asymmetricKeyType !== "x25519" || publicBytes(createPublicKey(privateKey)) !== offer.publicKey) invalid();
+      return { offer, privateKey };
+    } finally { plain.fill(0); }
+  } finally { key.fill(0); }
+}
+async function recipientStore(root: string, scope: CheckpointScope) {
+  const parent = await openManagedDirectory(root);
+  try {
+    const info = await parent.stat();
+    if ((info.mode & 0o077) !== 0 || (process.getuid && info.uid !== process.getuid())) invalid();
+  } finally { await parent.close(); }
+  return new LocalRecordStore(join(root, scope.checkpointId), "recipient-key.json",
+    (value: unknown) => parse(persistedRecipientSchema, value));
+}
+
+/** Persist a single offer/key per checkpoint under the receiver's private,
+ * excluded local HA metadata root. A crash never rotates an existing key.
+ * Expiration blocks new admission; a previously admitted bundle can still
+ * be opened. Never send the wrapped key or private key in an RPC response.
+ */
+export async function durableRecipientOffer(context: OperationalStatusContext, root: string, scopeInput: CheckpointScope) {
+  try {
+    const scope = parse(checkpointScopeSchema, scopeInput);
+    await peerFor(context, scope, false);
+    const store = await recipientStore(root, scope);
+    const record = await store.initialize(async () => wrapRecipient(context, await createRecipientKeyOffer(context, scope)));
+    const session = unwrapRecipient(context, record, scope);
+    if (session.offer.expiresAt <= Date.now()) invalid();
+    await peerFor(context, scope, false);
+    return session.offer;
+  } catch { return invalid(); }
+}
+
+/** Reopen an already admitted checkpoint after a restart. The source
+ * header must still come from the independently authenticated bundle.
+ * Missing/corrupt key, host identity change and revoked membership fail
+ * closed; the coordinator must request a fresh checkpoint. */
+export async function durableRecipientOpener(context: OperationalStatusContext, root: string, scopeInput: CheckpointScope, header: unknown) {
+  try {
+    const scope = parse(checkpointScopeSchema, scopeInput);
+    await peerFor(context, scope, false);
+    const session = unwrapRecipient(context, await (await recipientStore(root, scope)).load(), scope);
+    return await createSecretOpener(context, session, header);
+  } catch { return invalid(); }
+}
+
 function derive(privateKey: KeyObject, remote: KeyObject, header: SecretTransferHeader, offer: RecipientKeyOffer) {
   const shared = diffieHellman({ privateKey, publicKey: remote });
   try {
@@ -110,11 +196,11 @@ export async function createSecretSealer(context: OperationalStatusContext, offe
         offer.expiresAt - offer.issuedAt > OFFER_MS ||
         !verify(null, payload(offer), new X509Certificate(peer.certificate).publicKey, exactDecode(offer.signature, 64))) invalid();
     const keys = generateKeyPairSync("x25519");
-    const header = parse(headerSchema, { recipientOfferDigest: offerDigest(offer), sourcePublicKey: publicBytes(keys.publicKey) });
+    const header = parse(secretTransferHeaderSchema, { recipientOfferDigest: offerDigest(offer), sourcePublicKey: publicBytes(keys.publicKey) });
     const key = derive(keys.privateKey, publicKey(offer.publicKey), header, offer);
     let destroyed = false;
     return {
-      header,
+      header, scope: offer.scope,
       seal(label: string, plaintext: string): SecretEnvelope {
         if (destroyed || typeof plaintext !== "string" || !plaintext.length || Buffer.byteLength(plaintext) > MAX_SECRET_BYTES) invalid();
         const nonce = randomBytes(12);
@@ -138,17 +224,18 @@ export async function createSecretOpener(context: OperationalStatusContext, sess
   try {
     const offer = parse(offerSchema, session.offer);
     await peerFor(context, offer.scope, false);
-    const header = parse(headerSchema, headerInput);
+    const header = parse(secretTransferHeaderSchema, headerInput);
     if (header.recipientOfferDigest !== offerDigest(offer) ||
         publicBytes(createPublicKey(session.privateKey)) !== offer.publicKey ||
         !verify(null, payload(offer), new X509Certificate(context.local.certificate).publicKey, exactDecode(offer.signature, 64))) invalid();
     const key = derive(session.privateKey, publicKey(header.sourcePublicKey), header, offer);
     let destroyed = false;
     return {
+      header, scope: offer.scope,
       open(label: string, input: unknown): string {
         try {
           if (destroyed) invalid();
-          const envelope = parse(envelopeSchema, input);
+          const envelope = parse(secretEnvelopeSchema, input);
           const data = exactDecode(envelope.ciphertext);
           if (!data.length || data.length > MAX_SECRET_BYTES) invalid();
           const decipher = createDecipheriv("aes-256-gcm", key, exactDecode(envelope.nonce, 12));
