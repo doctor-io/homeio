@@ -58,3 +58,12 @@ export async function createPlainArchive(archivePath: string, parent: string, na
     loggableArgs: ["-cf", archivePath, name],
   });
 }
+
+/** A cold app archive must fail if any file changes or cannot be read. */
+export async function createColdAppArchive(archivePath: string, stackDir: string, dataRoot: string, appId: string) {
+  await run("tar", ["-czf", archivePath, "--one-file-system", "-C", stackDir, "docker-compose.yml", ".env", "-C", dataRoot, appId], {
+    timeoutMs: 60 * 60_000,
+    env: process.env,
+    loggableArgs: ["-czf", archivePath],
+  });
+}
