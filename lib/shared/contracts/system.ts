@@ -223,6 +223,13 @@ export type SystemBackupSummary = {
   status: "completed" | "failed";
 };
 
+/** Result of reading the latest local archive without extracting it. */
+export type BackupArchiveCheck = {
+  backupId: string;
+  status: "running" | "passed" | "failed";
+  finishedAt: string | null;
+};
+
 /** Whether an action can work on this host, and if not, why not. */
 export type SystemFeatureAvailability = {
   available: boolean;

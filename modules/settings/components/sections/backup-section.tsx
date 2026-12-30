@@ -1,5 +1,6 @@
 "use client";
 
+import { BackupArchiveCheckRow } from "@/modules/settings/components/sections/backup-archive-check";
 import { OffsiteDialog, useCopyNow, useOffsite } from "@/modules/settings/components/sections/offsite-dialog";
 
 import {
@@ -231,6 +232,9 @@ export function BackupSection({ backend }: { backend: SettingsBackend }) {
               <span>Today</span>
             </div>
           </div>
+        </Card>
+        <Card title="Archive integrity" wide>
+          <BackupArchiveCheckRow latestId={latest?.id ?? null} />
         </Card>
         <Card title="Where backups go" wide>
           <Gallery cols={2}>
