@@ -11,7 +11,7 @@ not applicable with reason.
   → **36 files passed, 1 skipped; 141 passed, 3 skipped** (opt-in real PG).
 - Real PostgreSQL (disposable embedded PG, loopback, dedicated role):
   `database-inventory.integration.test.ts` **2/2**, `user-data-adapter.test.ts`
-  **5/5** — so all 144 HA tests verified across runs.
+  **5/5** — so all 145 HA tests verified (incl. failback + UI test added after inventory audit) across runs.
 - Full regression: **442 files passed, 2 failed, 1 skipped; 2,516 passed,
   2 failed, 3 skipped**. The 2 failures
   (`storage-space-analyzer.test.tsx`, `monitor-services.test.tsx`) are known
@@ -47,6 +47,8 @@ not applicable with reason.
 | DB activation rename swap, preservation, rollback on failure | N | `fault-injection.test.ts` (mock query; real rename = H) |
 | Config validation: public endpoint, overlaps, auto-failover literal false | N | `fault-injection.test.ts` |
 | Audit log integrity | A | `audit.test.ts` |
+| Failback reverse handoff, former primary quarantined | N | `fault-injection.test.ts` failback |
+| Settings HA section standby/disabled controls | N | `modules/settings/components/sections/__tests__/ha-section.test.tsx` |
 | Enrollment marker mismatch / stale backup restore blocked | A | `enrollment-marker.test.ts`, `runtime.test.ts` ownership-required |
 | Source inventory completeness blocks undercount | A | `source-inventory.test.ts`, `data-policy.test.ts` |
 

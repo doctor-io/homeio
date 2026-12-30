@@ -347,3 +347,41 @@ describe("fault injection: data integrity", () => {
     scheduler.stop();
   });
 });
+
+describe("failback", () => {
+  it("reverse replication + signed failback returns ownership, former primary quarantined", async () => {
+    // B is primary (gen 4 after earlier switchover), A reconciled standby.
+    const membership = { clusterId, generation: 4, primaryNodeId: b.nodeId, members: [a.nodeId, b.nodeId] };
+    const sourceState = statePort(parseClusterState({
+      version: 1, nodeId: b.nodeId, revision: 5, role: "primary", membership, operation: null,
+    }));
+    const targetState = statePort(parseClusterState({
+      version: 1, nodeId: a.nodeId, revision: 5, role: "standby", membership, operation: null,
+    }));
+    const ports: SourcePorts = {
+      state: sourceState, audit, local: b, trust: trustOf(a),
+      quiesce: async () => undefined, resume: async () => undefined,
+      captureCheckpoint: captureOk() as SourcePorts["captureCheckpoint"],
+      serveCheckpoint: async () => undefined,
+      deliverGrant: async grant => acceptSwitchover({
+        ports: {
+          state: targetState, audit, local: a, trust: trustOf(b),
+          receiveCheckpoint: async () => { throw new Error("unused"); },
+          activate: async () => undefined,
+          committedCheckpointDigest: async () => grant.payload.checkpointDigest,
+        } satisfies TargetPorts,
+        grant, signal: new AbortController().signal,
+      }),
+    };
+    const result = await runManualSwitchover({
+      ports, targetNodeId: a.nodeId, kind: "failback", planDigest,
+      previousCheckpointDigest: null, datasets, homeioDatabaseDatasetId: "homeio-db",
+      signal: new AbortController().signal,
+    });
+    expect(result.generation).toBe(6);
+    expect(targetState.current()).toMatchObject({ role: "primary" });
+    expect(sourceState.current()).toMatchObject({
+      role: "quarantined", operation: { stage: "committed", kind: "failback" },
+    });
+  });
+});
