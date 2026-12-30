@@ -7,6 +7,18 @@ export async function register() {
     );
     await loadExtensions();
 
+    // Native HA (opt-in, HOMEIO_HA_ENABLED): resolve the writer disposition
+    // before any shared-writer service starts. Disabled = standalone, every
+    // service below runs exactly as before. Enabled standby/quarantined/
+    // unverified nodes keep node-local services only (metrics, USB, HA
+    // management) and never start protected workloads or shared jobs.
+    const { startHaRuntime } = await import("@/lib/server/modules/ha/runtime");
+    const haStatus = await startHaRuntime();
+    const haShared = haStatus.sharedWrites;
+    if (haStatus.enabled && !haShared) {
+      console.error(`[ha] shared writers blocked on this node: role=${haStatus.role} reason=${haStatus.reason}`);
+    }
+
     // Operations left "running" by the last process can never finish. Once per
     // start, here: from a module's top level it also ran whenever that module
     // was loaded again (each route compiled in dev, a second bundle layer) and
@@ -14,7 +26,7 @@ export async function register() {
     const { markStaleOperationsAsError } = await import(
       "@/lib/server/modules/apps/stacks-repository"
     );
-    await markStaleOperationsAsError().catch(() => undefined);
+    if (haShared) await markStaleOperationsAsError().catch(() => undefined);
 
     // Before the first sign-in after a restore, or it would ask for a code no one can give.
     const { turnOffUnreadableTwoFactor } = await import("@/lib/server/modules/auth/restored-two-factor");
@@ -22,7 +34,7 @@ export async function register() {
 
     // Not awaited: Docker may answer slowly, and the server should still start.
     const { repairMissingComposeFiles } = await import("@/lib/server/modules/apps/compose-repair");
-    void repairMissingComposeFiles().catch((error) => console.error("[apps] Compose repair failed:", error));
+    if (haShared) void repairMissingComposeFiles().catch((error) => console.error("[apps] Compose repair failed:", error));
 
     // After an update run by an older updater (1.x): apply the system part it
     // left out, once, in the background. No-op when it is already in place.
@@ -35,19 +47,19 @@ export async function register() {
 
     // Shared folders lose their bind mount and Samba at each reboot.
     const { restoreLocalFolderShares } = await import("@/lib/server/modules/files/local-sharing");
-    void restoreLocalFolderShares().catch((error) => console.error("[files] Share restore failed:", error));
+    if (haShared) void restoreLocalFolderShares().catch((error) => console.error("[files] Share restore failed:", error));
 
     const { recoverInterruptedBackup, refreshScheduledBackupService } = await import("@/lib/server/modules/system/backup-service");
-    void recoverInterruptedBackup().catch((error) => console.error("[backup] Recovery of a cut-off backup failed:", error));
-    void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
+    if (haShared) void recoverInterruptedBackup().catch((error) => console.error("[backup] Recovery of a cut-off backup failed:", error));
+    if (haShared) void refreshScheduledBackupService().catch((error) => console.error("[backup] Schedule refresh failed:", error));
 
     const { startScheduledTaskRunner } = await import(
       "@/lib/server/modules/scheduled-tasks/runner"
     );
-    startScheduledTaskRunner();
+    if (haShared) startScheduledTaskRunner();
 
     const { startAppAutoUpdater } = await import("@/lib/server/modules/apps/auto-update");
-    startAppAutoUpdater();
+    if (haShared) startAppAutoUpdater();
 
     const { startUsbPoller } = await import(
       "@/lib/server/modules/files/usb-storage"
@@ -59,36 +71,36 @@ export async function register() {
     const { startAppHealthService } = await import(
       "@/lib/server/modules/apps/health-service"
     );
-    startAppHealthService();
+    if (haShared) startAppHealthService();
 
     // Photos: a first scan of Pictures 30 s after start, then every 10 minutes.
     const { startPhotoLibrary } = await import("@/lib/server/modules/photos/library");
-    startPhotoLibrary();
+    if (haShared) startPhotoLibrary();
     // Faces and search: reads new photos every minute while it is turned on.
     const { startSmartWorker } = await import("@/lib/server/modules/photos/smart");
-    startSmartWorker();
+    if (haShared) startSmartWorker();
 
     // Daily check of the Let's Encrypt certificates for domains on this network.
     const { startCertificateRenewal } = await import("@/lib/server/modules/network/domains");
-    startCertificateRenewal();
+    if (haShared) startCertificateRenewal();
 
     // The homeio.me plan: tells the owner before and after it ends.
     const { startRemoteAccessChecks } = await import("@/lib/server/modules/remote-access/notices");
-    startRemoteAccessChecks();
+    if (haShared) startRemoteAccessChecks();
 
     // VPN: rebuilt if this version writes another config, names refreshed otherwise.
     const { ensureVpn } = await import("@/lib/server/modules/vpn/service");
-    void ensureVpn();
+    if (haShared) void ensureVpn();
 
     const { startStoreCatalogSync } = await import(
       "@/lib/server/modules/store/catalog-sync"
     );
-    startStoreCatalogSync();
+    if (haShared) startStoreCatalogSync();
 
     const { startTelemetry } = await import(
       "@/lib/server/modules/telemetry/service"
     );
-    startTelemetry();
+    if (haShared) startTelemetry();
 
     const { startMetricsHistory } = await import(
       "@/lib/server/modules/system/metrics-history"

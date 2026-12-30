@@ -118,9 +118,62 @@ function validJournalProgress(previous: ClusterState, next: ClusterState) {
     (before.checkpointDigest === null || after.checkpointDigest === before.checkpointDigest);
 }
 
+/**
+ * Receiving-side handoff, in two durable steps mirroring the source journal so
+ * the enrollment marker never advances more than one generation at a time:
+ * standby (gen G, owner=source) -> quarantined (gen G+1, owner=null) ->
+ * primary (gen G+2, owner=self). Shape only: the signed handoff grant and a
+ * verified committed checkpoint are checked by handoff.ts before either step.
+ * A quarantined former source whose operation is committed may reconcile to
+ * standby at the same generation once reverse replication is verified; it can
+ * never return directly to primary. A merely prepared (not yet isolated)
+ * transfer may be aborted back to primary; isolated/checkpointed may not.
+ */
+function validOperationExit(previous: ClusterState, next: ClusterState): boolean {
+  const before = previous.membership!;
+  const after = next.membership!;
+  const op = previous.operation;
+  if (!op || next.operation) return false;
+  const sameGeneration = after.generation === before.generation;
+  if (op.stage === "prepared") {
+    return sameGeneration && previous.role === "primary" && next.role === "primary" &&
+      after.primaryNodeId === previous.nodeId;
+  }
+  return sameGeneration && op.stage === "committed" && previous.role === "quarantined" &&
+    next.role === "standby" && after.primaryNodeId === op.targetNodeId &&
+    after.primaryNodeId !== previous.nodeId;
+}
+
+function validOwnershipTransition(previous: ClusterState, next: ClusterState): boolean {
+  const before = previous.membership;
+  const after = next.membership;
+  if (!before || !after || !sameMembers(before, after)) return false;
+  if (previous.operation || next.operation) return validOperationExit(previous, next);
+  const step = `${previous.role}->${next.role}`;
+  if (after.generation !== before.generation + 1) return false;
+  if (step === "standby->quarantined") {
+    return before.primaryNodeId !== null && before.primaryNodeId !== previous.nodeId &&
+      after.primaryNodeId === null;
+  }
+  if (step === "quarantined->primary") {
+    return before.primaryNodeId === null && after.primaryNodeId === previous.nodeId;
+  }
+  return false;
+}
+
+function validMemberRemoval(previous: ClusterState, next: ClusterState): boolean {
+  const before = previous.membership!;
+  const after = next.membership!;
+  const removed = before.members.filter(id => !after.members.includes(id));
+  if (!removed.length) return true;
+  const added = after.members.filter(id => !before.members.includes(id));
+  return previous.role === "primary" && removed.length === 1 && added.length === 0 &&
+    removed[0] !== before.primaryNodeId && after.members.length >= 1;
+}
+
 /** The local store rejects regressive ownership and journal rewrites. This is
- * not distributed fencing. No receiving-side promotion or detach is supported
- * until authenticated handoff/recovery protocols are implemented.
+ * not distributed fencing: shape-valid transitions still require the signed
+ * handoff protocol (handoff.ts) and verified isolation/checkpoint evidence.
  */
 export function validateSuccessor(previous: ClusterState, candidate: unknown): ClusterState {
   const next = parseClusterState(candidate);
@@ -134,6 +187,7 @@ export function validateSuccessor(previous: ClusterState, candidate: unknown): C
   }
   if (!after || before.clusterId !== after.clusterId) throw new ClusterStateError("conflict");
   const same = sameMembers(before, after);
+  if (validOwnershipTransition(previous, next)) return next;
   if (previous.operation || next.operation) {
     if (!same || !validJournalProgress(previous, next) ||
         (!previous.operation && after.generation !== before.generation)) fail();
@@ -141,8 +195,27 @@ export function validateSuccessor(previous: ClusterState, candidate: unknown): C
   }
   if (next.role !== previous.role || before.primaryNodeId !== after.primaryNodeId) fail();
   if (after.generation !== before.generation + (same ? 0 : 1)) fail();
-  // An isolated node must reconcile through a future explicit recovery protocol,
-  // and a primary cannot remove members without an authenticated revoke protocol.
-  if (next.role === "quarantined" || !before.members.every(id => after.members.includes(id))) fail();
+  if (next.role === "quarantined") fail();
+  // Membership may grow (admission) or shrink by exactly one non-primary
+  // member removed by the primary itself (revocation is checked by caller
+  // against durable peer trust before this transition is recorded).
+  if (!validMemberRemoval(previous, next)) fail();
   return next;
+}
+
+/**
+ * A checkpoint may be captured/signed/transferred either as ordinary
+ * replication (no operation) or as the final checkpoint of a prepared manual
+ * transfer to exactly that target. Prepared alone does not fence writes: the
+ * coordinator must quiesce workloads and hold the operation lock first, and
+ * isolation is recorded immediately after the final checkpoint commits on
+ * the target. Isolated/checkpointed/committed sources can never checkpoint.
+ */
+export function checkpointOperationAllowed(
+  state: ClusterState, sourceNodeId: string, targetNodeId: string,
+): boolean {
+  if (!state.operation) return true;
+  const op = state.operation;
+  return op.stage === "prepared" && state.nodeId === sourceNodeId &&
+    op.sourceNodeId === sourceNodeId && op.targetNodeId === targetNodeId;
 }

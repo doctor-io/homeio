@@ -5,7 +5,7 @@ import { z } from "zod";
 import { checkpointSetSchema, type CheckpointSet } from "./checkpoint-set";
 import { inspectPeerCertificate, type PeerCertificate } from "./node-identity";
 import { readOperationalContext, type OperationalStatusContext } from "./operational-status";
-import { ClusterStateError } from "./state";
+import { checkpointOperationAllowed, ClusterStateError } from "./state";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const millis = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -75,7 +75,7 @@ export async function createCheckpointReceipt(
   const plan = parse(digest, approvedPlanDigest);
   const { state, trust } = await readOperationalContext(context);
   const scope = set.scope;
-  if (state.role !== "primary" || state.operation || state.nodeId !== scope.sourceNodeId ||
+  if (state.role !== "primary" || !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) || state.nodeId !== scope.sourceNodeId ||
       state.membership.primaryNodeId !== state.nodeId || state.membership.clusterId !== scope.clusterId ||
       state.membership.generation !== scope.generation || !state.membership.members.includes(scope.targetNodeId) ||
       scope.planDigest !== plan) conflict();

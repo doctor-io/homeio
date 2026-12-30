@@ -3,6 +3,7 @@ import "server-only";
 import { dockerCall, type DockerResponse } from "@/lib/server/modules/docker/engine";
 import { logServerAction } from "@/lib/server/logging/logger";
 import { getCloudflareTunnelConfig } from "@/lib/server/modules/integrations/cloudflare-tunnel-config";
+import { assertHaSharedWriter } from "@/lib/server/modules/ha/runtime";
 import {
   CLOUDFLARE_TUNNEL_COMPONENT,
   CLOUDFLARED_CONTAINER_NAME,
@@ -156,6 +157,9 @@ async function pullImage() {
  * so a new token needs a new container.
  */
 export async function activateCloudflareTunnel(token: string): Promise<CloudflareTunnelStatus> {
+  // App ingress follows the authoritative HA writer; deactivation stays
+  // allowed on every node. No-op unless HOMEIO_HA_ENABLED=true.
+  assertHaSharedWriter();
   const trimmed = token.trim();
   if (!trimmed) {
     throw new Error("A connector token is required to activate the tunnel");

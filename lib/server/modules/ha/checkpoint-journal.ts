@@ -140,6 +140,19 @@ export class ReplicaCheckpointJournal {
     });
   }
 
+  /** Explicit recovery: discard an uncommitted pending checkpoint (failed or
+   * interrupted replication). Committed/previous history is untouched and no
+   * bytes are deleted here; staged data is retained for inspection or removed
+   * by the separate retention policy. Never call automatically on boot. */
+  discardPending(expectedRevision: number, checkpointDigest: string) {
+    parse(digest, checkpointDigest);
+    return this.record.update(ledger => {
+      const revision = nextRevision(ledger, expectedRevision);
+      if (!ledger.pending || ledger.pending.set.digest !== checkpointDigest) conflict();
+      return { ...ledger, revision, pending: null };
+    });
+  }
+
   /** Atomic local pointer switch only after matching verified evidence.
    * Old committed replica remains referenced as previous. Its bytes may not be
    * deleted until a separate, safe retention/recovery policy allows it. */

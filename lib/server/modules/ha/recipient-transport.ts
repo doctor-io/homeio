@@ -6,7 +6,7 @@ import { readOperationalContext, RECIPIENT_OFFER_PATH, type OperationalStatusCon
 import { parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import { peerClientOptions } from "./peer-tls";
 import { checkpointScopeSchema, type CheckpointScope } from "./replica-manifest";
-import { ClusterStateError } from "./state";
+import { checkpointOperationAllowed, ClusterStateError } from "./state";
 
 const MAX_BODY = 2048;
 function conflict(): never { throw new ClusterStateError("conflict"); }
@@ -23,7 +23,7 @@ export async function fetchRecipientSealer(options: OperationalStatusContext & {
   const scope = checkpointScopeSchema.parse(options.scope);
   const { state, trust } = await readOperationalContext(options);
   const peer = trust.find(item => item.nodeId === scope.targetNodeId);
-  if (!peer || state.role !== "primary" || state.operation || state.nodeId !== scope.sourceNodeId ||
+  if (!peer || state.role !== "primary" || !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) || state.nodeId !== scope.sourceNodeId ||
       state.membership.primaryNodeId !== scope.sourceNodeId || state.membership.clusterId !== scope.clusterId ||
       state.membership.generation !== scope.generation || !state.membership.members.includes(peer.nodeId)) conflict();
   const body = JSON.stringify(scope);

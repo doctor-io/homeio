@@ -54,7 +54,10 @@ describe("manual transfer journal", () => {
   it("rejects dropping an operation or changing membership during transfer", () => {
     const state = primary();
     const prepared = prepareManualTransfer(state, state.membership!.members[1]!, "switchover");
-    expect(() => validateSuccessor(prepared, { ...prepared, revision: prepared.revision + 1, operation: null })).toThrow();
+    // Dropping a merely-prepared operation is the abort path; after isolation
+    // the operation can never be dropped (see handoff.test.ts).
+    const isolated = advanceManualTransfer(prepared, { type: "isolation-recorded", operationId: prepared.operation!.id });
+    expect(() => validateSuccessor(isolated, { ...isolated, revision: isolated.revision + 1, operation: null })).toThrow();
     expect(() => validateSuccessor(prepared, {
       ...prepared, revision: prepared.revision + 1,
       membership: { ...prepared.membership, members: [...prepared.membership!.members, randomUUID()] },

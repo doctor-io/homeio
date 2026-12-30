@@ -104,6 +104,14 @@ const envSchema = z.object({
   // Module specifier for an optional extensions bundle, loaded at boot. Unset
   // on a stock install, which is why the core never looks for one.
   HOMEIO_EXTENSIONS_ENTRY: z.string().min(1).optional(),
+  // Native HA is opt-in and off by default: a stock install reads one boolean
+  // and never imports HA state, listeners or timers. The state directory must
+  // be node-local, private, and outside every replicated/backup root.
+  HOMEIO_HA_ENABLED: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
+  HOMEIO_HA_STATE_DIR: z.string().optional().transform((value) => value?.trim() ? value.trim() : undefined),
   HOMEIO_AUTOHEAL: z
     .string()
     .optional()
