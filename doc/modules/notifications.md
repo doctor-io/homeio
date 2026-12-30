@@ -40,6 +40,7 @@ Notifications persist user-visible events in PostgreSQL and stream real-time upd
 ## API Routes Owned
 
 - `GET /api/v1/notifications`
+- `GET /api/v1/notifications/history`
 - `DELETE /api/v1/notifications`
 - `POST /api/v1/notifications/read-all`
 - `GET /api/v1/notifications/stream`
@@ -47,7 +48,7 @@ Notifications persist user-visible events in PostgreSQL and stream real-time upd
 ## Known Issues
 
 - SSE pub/sub is in-memory and does not replay events after restart.
-- The notification list has a hard cap in service code.
+- The tray shows 50 recent notifications. The Notifications window History tab can search and filter the latest 500 persisted notifications, including read records. Older records are pruned; Clear all permanently removes the history too. This is not an audit log and does not record events that never generated notifications.
 - Notification routes and stream are protected by `requireApiSession()`.
 - `toRecord()` in `service.ts` casts DB `kind` values without runtime validation.
 
