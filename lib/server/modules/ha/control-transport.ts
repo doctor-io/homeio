@@ -70,15 +70,20 @@ async function parseBody(req: IncomingMessage): Promise<unknown> {
 export async function startHaControlListener(options: OperationalStatusContext & {
   endpoint: PrivateEndpoint;
   handler: HaControlHandler;
+  /** Long checkpoint offers need hours; default stays 30s. Bounded 12h. */
+  handlerDeadlineMs?: number;
 }): Promise<{ close: () => Promise<void>; refreshTrust: () => Promise<void> }> {
   const endpoint = assertLocalPrivateEndpoint(options.endpoint);
+  const handlerDeadlineMs = options.handlerDeadlineMs ?? DEADLINE_MS;
+  if (!Number.isInteger(handlerDeadlineMs) || handlerDeadlineMs < DEADLINE_MS ||
+      handlerDeadlineMs > 12 * 60 * 60_000) conflict();
   const initial = await readOperationalContext(options);
   const sockets = new Set<Duplex>();
   let closing: Promise<void> | undefined;
   const server = createServer({
     ...peerServerOptions(options.local, initial.trust),
     handshakeTimeout: 3000, maxHeaderSize: 4096, headersTimeout: 3000,
-    requestTimeout: DEADLINE_MS, connectionsCheckingInterval: 1000, keepAliveTimeout: 1000,
+    requestTimeout: handlerDeadlineMs, connectionsCheckingInterval: 1000, keepAliveTimeout: 1000,
   }, async (req, res) => {
     const respond = (code: number, body: string) => {
       if (res.destroyed || res.writableEnded) return;
@@ -102,7 +107,7 @@ export async function startHaControlListener(options: OperationalStatusContext &
           message.generation !== state.membership.generation ||
           !state.membership.members.includes(peer.nodeId)) conflict();
       const result = await options.handler(
-        message, peer.nodeId, AbortSignal.timeout(DEADLINE_MS),
+        message, peer.nodeId, AbortSignal.timeout(handlerDeadlineMs),
       );
       // Trust/scope must still hold after handling before acknowledging.
       const fresh = await readOperationalContext(options);
@@ -161,7 +166,11 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
   kind: HaControlMessage["kind"];
   payload: unknown;
   signal: AbortSignal;
+  deadlineMs?: number;
 }): Promise<unknown> {
+  const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
+  if (!Number.isInteger(deadlineMs) || deadlineMs < DEADLINE_MS ||
+      deadlineMs > 12 * 60 * 60_000) conflict();
   const endpoint = parsePrivateEndpoint(options.endpoint);
   const { state, trust } = await readOperationalContext(options);
   const peer = trust.find(item => item.nodeId === options.targetNodeId);
@@ -173,7 +182,7 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
   };
   const body = JSON.stringify(message);
   if (Buffer.byteLength(body) > MAX_BODY) conflict();
-  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(DEADLINE_MS)]);
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(deadlineMs)]);
   const agent = new Agent({ keepAlive: false, maxSockets: 1 });
   try {
     const result = await new Promise<unknown>((resolve, reject) => {

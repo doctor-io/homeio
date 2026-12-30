@@ -1,0 +1,74 @@
+# HA test matrix — coverage classification
+
+Classification key: **A** automated test exists and was run passing (file named) ·
+**N** newly added this session and run passing · **H** only testable on Albin's
+two hosts (exact steps in `docs/HA.md` acceptance checklist) · **B** blocked /
+not applicable with reason.
+
+## Automated coverage run this session
+
+- HA suite: `npm run test -- lib/server/modules/ha/__tests__ --maxWorkers=2`
+  → **36 files passed, 1 skipped; 141 passed, 3 skipped** (opt-in real PG).
+- Real PostgreSQL (disposable embedded PG, loopback, dedicated role):
+  `database-inventory.integration.test.ts` **2/2**, `user-data-adapter.test.ts`
+  **5/5** — so all 144 HA tests verified across runs.
+- Full regression: **442 files passed, 2 failed, 1 skipped; 2,516 passed,
+  2 failed, 3 skipped**. The 2 failures
+  (`storage-space-analyzer.test.tsx`, `monitor-services.test.tsx`) are known
+  async flakes; isolated rerun **6/6 passed**. No unrelated code changed.
+- Lint: `npm run lint` → **0 errors**, 223 pre-existing warnings repo-wide.
+- Typecheck: clean.
+
+## Acceptance matrix by area
+
+| Area | Class | Evidence |
+|---|---|---|
+| Single-node unaffected, HA disabled = standalone | A | `runtime.test.ts` |
+| Enabled unconfigured / missing state fail-closed | A | `runtime.test.ts`, `state-store.test.ts` |
+| Standby shared writes blocked; multi-member primary needs peer proof | A/N | `runtime.test.ts` |
+| Join code single-use, expiry, hashing | A | `join-code.test.ts`, `pairing.test.ts` |
+| Provisional enrollment, approval, admission receipt/ack | A | `pairing.test.ts`, `admission-receipt.test.ts`, `join-intent.test.ts` |
+| Certificate pinning, revocation, retired credentials | A | `peer-trust.test.ts`, `node-identity.test.ts`, `control-transport.test.ts` (revoked trust rejects grant) |
+| mTLS bootstrap + control plane loopback | A/N | `bootstrap-transport.test.ts`, `peer-tls.test.ts`, `control-transport.test.ts` |
+| Private endpoint validation (LAN/Tailscale only) | A/N | `private-path-selector.test.ts`, `fault-injection.test.ts` config |
+| Preflight compatibility, space/inode budgets, overlaps | A | `preflight.test.ts`, `storage-measure.test.ts`, `managed-layout.test.ts` |
+| Dataset manifest digests, tamper/corruption | A/N | `replica-manifest.test.ts`, `verified-file.test.ts`, `fault-injection.test.ts` tampered staged file |
+| Dataset streaming, resume, bounded spool/rate | A | `dataset-stream.test.ts`, `replica-transport.test.ts`, `resource-budget.test.ts` |
+| Checkpoint set assembly, signed receipts, journal | A/N | `checkpoint-set/receipt/journal.test.ts`, discard/replay in `fault-injection.test.ts` |
+| DB catalog/schema compatibility (real PG) | A | `database-inventory.integration.test.ts` 2/2 |
+| Portable account/secret transfer, re-encryption (real PG) | A | `user-data-adapter.test.ts` 5/5 |
+| Manual transfer journal stages, abort rules | A/N | `manual-transfer.test.ts`, `fault-injection.test.ts` |
+| Signed handoff grant, expiry, clock skew, replay, dual-primary attempt | N | `handoff.test.ts`, `fault-injection.test.ts` |
+| Coordinator order quiesce→capture→serve→grant→activate | N | `coordinator.test.ts` |
+| Crash/failure at each stage: capture, serve (disk-full), grant delivery, activation | N | `fault-injection.test.ts` |
+| Concurrent operations rejected busy; scheduler no-overlap/non-primary skip | N | `fault-injection.test.ts` |
+| Divergence classification, checkpoint retention | N | `coordinator.test.ts` |
+| Materialization paths/modes/bytes, non-empty dest refused | N | `coordinator.test.ts` |
+| DB activation rename swap, preservation, rollback on failure | N | `fault-injection.test.ts` (mock query; real rename = H) |
+| Config validation: public endpoint, overlaps, auto-failover literal false | N | `fault-injection.test.ts` |
+| Audit log integrity | A | `audit.test.ts` |
+| Enrollment marker mismatch / stale backup restore blocked | A | `enrollment-marker.test.ts`, `runtime.test.ts` ownership-required |
+| Source inventory completeness blocks undercount | A | `source-inventory.test.ts`, `data-policy.test.ts` |
+
+## Only testable on the two hosts (H)
+
+1. End-to-end enrollment → admission → sync → switchover → failback between
+   ThinkPad L14 and HP laptop over LAN, then over Tailscale.
+2. Power loss at each handoff stage (pull plug during capture/serve/grant/activate).
+3. Network partition: disconnect standby mid-sync; confirm no promotion, no dual writer.
+4. Docker restart-policy resurrection: reboot standby, protected apps/ingress stay stopped.
+5. Cloudflare tunnel follows writer; hostname serves from new primary only.
+6. Real DB rename activation against production-shaped database + app restart.
+7. App-specific consistency: Nextcloud/Immich/Vaultwarden/Jellyfin/Open WebUI data after failover; unsupported DB workloads blocked.
+8. Disk-full on real filesystem during receive; clock skew between hosts.
+9. Simultaneous reboot of both nodes; stale primary return after failover (divergence preserved).
+10. Overhead benchmark: CPU/RAM/network during sync on both laptops.
+
+## Blocked / not applicable (B)
+
+- Automatic failover: intentionally disabled — no safe fencing/quorum in a
+  two-node cluster; heartbeat-only promotion is forbidden by design.
+- Upstream PR / maintainer mockup approval: blocked on maintainer (issue #139);
+  not authorized in this task.
+- Production homelab migration: blocked until H items pass and Albin approves
+  a migration plan; existing scripts untouched.

@@ -389,3 +389,105 @@ export async function reconcileSource(options: {
     generation: recorded.membership!.generation });
   return recorded;
 }
+
+/** Ordinary (non-handoff) replication: capture + serve one checkpoint while
+ * remaining primary. Used by the scheduler and manual "sync now". */
+export async function runReplication(options: {
+  ports: SourcePorts;
+  targetNodeId: string;
+  planDigest: string;
+  previousCheckpointDigest: string | null;
+  datasets: HaDatasetPlan[];
+  homeioDatabaseDatasetId: string;
+  signal: AbortSignal;
+  onProgress?: (progress: HaProgress) => void;
+}): Promise<{ checkpointDigest: string; bytes: number }> {
+  const { ports, signal } = options;
+  digest.parse(options.planDigest);
+  const initial = parseClusterState(await ports.state.load());
+  if (initial.role !== "primary" || initial.operation || !initial.membership ||
+      !initial.membership.members.includes(options.targetNodeId)) conflict();
+  const startedAtMs = Date.now();
+  return withOperationLock(randomUUID(), async () => {
+    const scope: CheckpointScope = {
+      version: 1, clusterId: initial.membership!.clusterId,
+      generation: initial.membership!.generation,
+      sourceNodeId: initial.nodeId, targetNodeId: options.targetNodeId,
+      checkpointId: randomUUID(),
+      previousCheckpointDigest: options.previousCheckpointDigest,
+      planDigest: options.planDigest,
+    };
+    await ports.audit.append({ code: "replication", result: "started",
+      peerId: options.targetNodeId, generation: scope.generation });
+    try {
+      const captured = await ports.captureCheckpoint({
+        scope, datasets: options.datasets, signal,
+        onProgress: p => options.onProgress?.(p),
+      });
+      const set = assembleCheckpointSet({
+        scope, homeioDatabaseDatasetId: options.homeioDatabaseDatasetId,
+        expectedDatasets: options.datasets.map(({ datasetId, kind, consistency }) =>
+          ({ datasetId, kind, consistency })),
+        manifests: captured.summaries.map(({ datasetId, summary }) =>
+          ({ scope: { ...scope, datasetId }, summary })),
+      });
+      if (set.digest !== captured.set.digest) conflict();
+      options.onProgress?.({ phase: "transfer", bytesTransferred: 0,
+        bytesTotal: set.bytes, startedAtMs });
+      await ports.serveCheckpoint({
+        scope, receipt: captured.receipt, summaries: captured.summaries, signal,
+        onProgress: p => options.onProgress?.(p),
+      });
+      await ports.audit.append({ code: "replication", result: "succeeded",
+        peerId: options.targetNodeId, generation: scope.generation, bytes: set.bytes,
+        durationMs: Date.now() - startedAtMs });
+      options.onProgress?.({ phase: "done", bytesTransferred: set.bytes,
+        bytesTotal: set.bytes, startedAtMs });
+      return { checkpointDigest: set.digest, bytes: set.bytes };
+    } catch (error) {
+      await ports.audit.append({ code: "replication",
+        result: signal.aborted ? "cancelled" : "failed",
+        peerId: options.targetNodeId, generation: scope.generation,
+        reason: signal.aborted ? "cancelled" : "interrupted",
+      }).catch(() => undefined);
+      throw error;
+    }
+  });
+}
+
+/**
+ * Periodic replication scheduler. Demand-driven: no timer exists until
+ * started with a configured interval, ticks never overlap, and a tick that
+ * finds this node is not the verified primary does nothing. Disabled HA
+ * never starts it.
+ */
+export function startReplicationScheduler(options: {
+  intervalMinutes: number;
+  isPrimary: () => Promise<boolean>;
+  run: (signal: AbortSignal) => Promise<void>;
+  onError?: (error: unknown) => void;
+}): { stop: () => void; tickNow: () => Promise<void> } {
+  if (!Number.isInteger(options.intervalMinutes) ||
+      options.intervalMinutes < 5 || options.intervalMinutes > 24 * 60) conflict();
+  let running = false;
+  let stopped = false;
+  const tick = async () => {
+    if (running || stopped) return;
+    running = true;
+    try {
+      if (await options.isPrimary()) {
+        await options.run(AbortSignal.timeout(12 * 60 * 60_000));
+      }
+    } catch (error) {
+      options.onError?.(error);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => { void tick(); }, options.intervalMinutes * 60_000);
+  timer.unref?.();
+  return {
+    stop: () => { stopped = true; clearInterval(timer); },
+    tickNow: tick,
+  };
+}

@@ -63,6 +63,7 @@ export function haPaths() {
     recipient: join(root, "recipient"),
     stage: join(root, "stage"),
     spool: join(root, "spool"),
+    config: join(root, "config"),
   };
 }
 

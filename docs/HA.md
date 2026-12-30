@@ -94,4 +94,4 @@ Two-host LAN/Tailscale, Docker restart-policy fencing on real hosts, power
 failure at each handoff stage, app-specific consistency (Nextcloud, Immich,
 Vaultwarden, Jellyfin, Open WebUI, MySpeed), resource overhead benchmarks,
 and maintainer UI mockup approval for an upstream PR. See the acceptance
-matrix in `docs/HA-PROGRESS.md`.
+matrix in `docs/HA-TEST-MATRIX.md` (H items are the exact two-host steps).

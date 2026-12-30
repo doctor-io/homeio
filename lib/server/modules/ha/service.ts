@@ -14,6 +14,13 @@ import { parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import { haEnabled, haPaths, refreshHaRuntime } from "./runtime";
 import { ClusterStateError, parseClusterState, validateSuccessor, type ClusterState } from "./state";
 import { ClusterStateStore } from "./state-store";
+import { captureCheckpointAdapter, operationalContext, quiesceWorkloads, receiveCheckpointAdapter, serveCheckpointAdapter, startWorkloads, type HaAdapterConfig } from "./adapters";
+import { HaConfigStore, parseHaConfig, type HaConfig } from "./config";
+import {
+  acceptSwitchover, runManualSwitchover, runReplication, type SourcePorts, type TargetPorts,
+} from "./coordinator";
+import { sendHaControlMessage, startHaControlListener, type HaControlMessage } from "./control-transport";
+import { ReplicaCheckpointJournal } from "./checkpoint-journal";
 
 /**
  * Native HA enrollment service: provision node-local records, create a
@@ -270,4 +277,147 @@ export async function acknowledgeHaAdmission(options: {
   );
   await node.audit.append({ code: "admission", result: "succeeded",
     generation: state.membership?.generation });
+}
+
+async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter: HaAdapterConfig }> {
+  const config = await new HaConfigStore(node.paths.config).load();
+  if (!config) conflict();
+  return { config, adapter: {
+    peerEndpoint: config.peerEndpoint, sourceRoots: config.sourceRoots,
+    stagingRoots: config.stagingRoots, planDigest: config.planDigest,
+    layoutDigest: config.layoutDigest, maxBundleBytes: config.maxBundleBytes,
+    ...(config.rateBytesPerSecond ? { rateBytesPerSecond: config.rateBytesPerSecond } : {}),
+  } };
+}
+
+export async function getHaConfig(): Promise<HaConfig | null> {
+  const node = await provisionHaNode();
+  return new HaConfigStore(node.paths.config).load();
+}
+
+export async function saveHaConfig(input: unknown): Promise<HaConfig> {
+  const node = await provisionHaNode();
+  const parsed = parseHaConfig(input);
+  const state = parseClusterState(await node.stateStore.load());
+  if (!state.membership?.members.includes(parsed.peerNodeId) ||
+      parsed.peerNodeId === state.nodeId) conflict();
+  const saved = await new HaConfigStore(node.paths.config).save(parsed);
+  await node.audit.append({ code: "membership", result: "succeeded",
+    peerId: parsed.peerNodeId, generation: state.membership.generation });
+  return saved;
+}
+
+function statePort(node: HaNode) {
+  return {
+    load: () => node.stateStore.load(),
+    record: (previous: ClusterState, next: ClusterState) => recordHaState(node, previous, next),
+  };
+}
+
+async function trust(node: HaNode) {
+  return node.pairing.activeTrust(await node.stateStore.load());
+}
+
+async function previousDigest(node: HaNode): Promise<string | null> {
+  const state = parseClusterState(await node.stateStore.load());
+  if (!state.membership) return null;
+  try {
+    const journal = new ReplicaCheckpointJournal(node.paths.journal, {
+      clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
+    });
+    return (await journal.load()).committed?.set.digest ?? null;
+  } catch { return null; }
+}
+
+function sourcePorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): SourcePorts {
+  let stoppedApps: string[] = [];
+  return {
+    state: statePort(node), audit: node.audit, local: node.identity,
+    trust: () => trust(node),
+    quiesce: async () => { stoppedApps = await quiesceWorkloads(); },
+    resume: async () => { await startWorkloads(stoppedApps); },
+    captureCheckpoint: captureCheckpointAdapter(node, adapter),
+    serveCheckpoint: serveCheckpointAdapter(node, adapter, config.datasets),
+    deliverGrant: async grant => sendHaControlMessage({
+      ...operationalContext(node), endpoint: config.peerEndpoint,
+      targetNodeId: config.peerNodeId, kind: "handoff-grant", payload: grant,
+      signal: AbortSignal.timeout(15 * 60_000), deadlineMs: 15 * 60_000,
+    }) as Promise<never>,
+  };
+}
+
+function dbDatasetId(config: HaConfig): string {
+  return config.datasets.find(d => d.kind === "database-checkpoint")!.datasetId;
+}
+
+/** Manual switchover/failback to the configured peer. Elevated admin only. */
+export async function runHaSwitchover(kind: "switchover" | "failback") {
+  const node = await provisionHaNode();
+  const { config, adapter } = await adapterConfig(node);
+  return runManualSwitchover({
+    ports: sourcePorts(node, config, adapter),
+    targetNodeId: config.peerNodeId, kind, planDigest: config.planDigest,
+    previousCheckpointDigest: await previousDigest(node),
+    datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
+    signal: AbortSignal.timeout(12 * 60 * 60_000),
+  });
+}
+
+/** Manual "sync now" ordinary replication to the configured peer. */
+export async function runHaSyncNow() {
+  const node = await provisionHaNode();
+  const { config, adapter } = await adapterConfig(node);
+  return runReplication({
+    ports: sourcePorts(node, config, adapter),
+    targetNodeId: config.peerNodeId, planDigest: config.planDigest,
+    previousCheckpointDigest: await previousDigest(node),
+    datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
+    signal: AbortSignal.timeout(12 * 60 * 60_000),
+  });
+}
+
+function targetPorts(node: HaNode): TargetPorts {
+  return {
+    state: statePort(node), audit: node.audit, local: node.identity,
+    trust: () => trust(node),
+    // Offers arrive via the control handler; the coordinator promotion path
+    // only needs the committed digest.
+    receiveCheckpoint: async () => conflict(),
+    activate: async () => { await refreshHaRuntime().catch(() => undefined); },
+    committedCheckpointDigest: () => previousDigest(node),
+  };
+}
+
+let controlListener: { close: () => Promise<void> } | null = null;
+
+/** Start the authenticated control listener on this node's configured port.
+ * The bind address must be a private LAN/Tailscale address the admin set as
+ * this node's endpoint in HOMEIO_HA_LISTEN_HOST; without it, no listener. */
+export async function startHaControlListenerService(listenHost: string): Promise<void> {
+  if (controlListener) return;
+  const node = await provisionHaNode();
+  const { config, adapter } = await adapterConfig(node);
+  const receive = receiveCheckpointAdapter(node, adapter, config.datasets);
+  controlListener = await startHaControlListener({
+    ...operationalContext(node),
+    endpoint: { host: listenHost, port: config.peerEndpoint.port },
+    handlerDeadlineMs: 12 * 60 * 60_000,
+    handler: async (message: HaControlMessage, _peer, signal) => {
+      if (message.kind === "checkpoint-offer") {
+        const payload = message.payload as { receipt: never; offers: never };
+        const result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
+        return { setDigest: result.setDigest };
+      }
+      if (message.kind === "handoff-grant") {
+        return acceptSwitchover({
+          ports: targetPorts(node),
+          grant: message.payload as never, signal,
+        });
+      }
+      if (message.kind === "checkpoint-status") {
+        return { committedCheckpointDigest: await previousDigest(node) };
+      }
+      return conflict();
+    },
+  });
 }

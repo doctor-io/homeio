@@ -112,6 +112,7 @@ const envSchema = z.object({
     .optional()
     .transform((value) => value === "true"),
   HOMEIO_HA_STATE_DIR: z.string().optional().transform((value) => value?.trim() ? value.trim() : undefined),
+  HOMEIO_HA_LISTEN_HOST: z.string().optional().transform((value) => value?.trim() ? value.trim() : undefined),
   HOMEIO_AUTOHEAL: z
     .string()
     .optional()

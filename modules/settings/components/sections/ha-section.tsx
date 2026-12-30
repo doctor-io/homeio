@@ -35,6 +35,34 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
+
+function HaOperationButtons(props: {
+  status: HaStatus; configured: boolean;
+  syncPending: boolean; switchoverPending: boolean;
+  onSync: () => void; onSwitchover: (kind: "switchover" | "failback") => void;
+}) {
+  const disabled = props.status.role !== "primary" || !props.configured;
+  const title = props.configured ? undefined : "Save peer/dataset configuration first";
+  return (
+    <>
+      <button type="button" className={SECONDARY_BUTTON} title={title}
+        disabled={disabled || props.syncPending} onClick={props.onSync}>
+        {props.syncPending ? "Syncing…" : "Sync now"}
+      </button>
+      <button type="button" className={SECONDARY_BUTTON} title={title}
+        disabled={disabled || props.switchoverPending}
+        onClick={() => props.onSwitchover("switchover")}>
+        {props.switchoverPending ? "Handing over…" : "Fail over…"}
+      </button>
+      <button type="button" className={SECONDARY_BUTTON} title={title}
+        disabled={disabled || props.switchoverPending}
+        onClick={() => props.onSwitchover("failback")}>
+        Fail back…
+      </button>
+    </>
+  );
+}
+
 function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => void }) {
   const queryClient = useQueryClient();
   const [host, setHost] = useState("");
@@ -57,6 +85,19 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
     mutationFn: () => apiJson<{ code: string }>("/api/v1/settings/ha/join-code", {
       method: "POST", body: { host, port: Number(port) },
     }),
+  });
+  const configQuery = useQuery({
+    queryKey: ["settings", "ha", "config"],
+    queryFn: () => apiJson<unknown>("/api/v1/settings/ha/config"),
+    enabled: status.enabled,
+  });
+  const configured = Boolean(configQuery.data);
+  const syncNow = useMutation({
+    mutationFn: () => apiJson("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
+  });
+  const switchover = useMutation({
+    mutationFn: (kind: "switchover" | "failback") =>
+      apiJson("/api/v1/settings/ha/switchover", { method: "POST", body: { kind } }),
   });
   const claimCode = useMutation({
     mutationFn: () => apiJson<HaStatus>("/api/v1/settings/ha/join", {
@@ -132,12 +173,10 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
           </div>
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className={SECONDARY_BUTTON} disabled title="Available from the active node once a standby is enrolled and verified">
-            Fail over…
-          </button>
-          <button type="button" className={SECONDARY_BUTTON} disabled title="Available after reverse replication from the active node is verified">
-            Fail back…
-          </button>
+          <HaOperationButtons status={status} configured={configured}
+            syncPending={syncNow.isPending} switchoverPending={switchover.isPending}
+            onSync={() => void run(() => syncNow.mutateAsync())}
+            onSwitchover={(kind) => void run(() => switchover.mutateAsync(kind))} />
           <button type="button" className={SECONDARY_BUTTON} onClick={onRefresh}>
             Refresh
           </button>

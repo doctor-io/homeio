@@ -161,6 +161,7 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
         ...context, endpoint: config.peerEndpoint,
         targetNodeId: input.scope.targetNodeId, kind: "checkpoint-offer",
         payload: { receipt: input.receipt, offers }, signal: input.signal,
+        deadlineMs: 12 * 60 * 60_000,
       }) as { setDigest?: unknown };
       if (result?.setDigest !== input.receipt.payload.set.digest) conflict();
     } finally {

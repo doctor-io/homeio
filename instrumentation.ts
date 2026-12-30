@@ -15,6 +15,32 @@ export async function register() {
     const { startHaRuntime } = await import("@/lib/server/modules/ha/runtime");
     const haStatus = await startHaRuntime();
     const haShared = haStatus.sharedWrites;
+    if (haStatus.enabled) {
+      // Control listener + replication scheduler: only with HA enabled and a
+      // configured private listen host; failures never unblock shared writes.
+      void (async () => {
+        try {
+          const { serverEnv } = await import("@/lib/server/env");
+          const service = await import("@/lib/server/modules/ha/service");
+          if (serverEnv.HOMEIO_HA_LISTEN_HOST) {
+            await service.startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
+          }
+          const config = await service.getHaConfig().catch(() => null);
+          if (config?.replicationIntervalMinutes) {
+            const { startReplicationScheduler } = await import("@/lib/server/modules/ha/coordinator");
+            const { getHaStatus } = await import("@/lib/server/modules/ha/runtime");
+            startReplicationScheduler({
+              intervalMinutes: config.replicationIntervalMinutes,
+              isPrimary: async () => (await getHaStatus()).sharedWrites,
+              run: async () => { await service.runHaSyncNow(); },
+              onError: (error) => console.error("[ha] scheduled replication failed:", error),
+            });
+          }
+        } catch (error) {
+          console.error("[ha] control listener/scheduler not started:", error);
+        }
+      })();
+    }
     if (haStatus.enabled && !haShared) {
       console.error(`[ha] shared writers blocked on this node: role=${haStatus.role} reason=${haStatus.reason}`);
     }

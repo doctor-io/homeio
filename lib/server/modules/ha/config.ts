@@ -1,0 +1,93 @@
+import "server-only";
+
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+import { LocalRecordStore } from "./local-record";
+import { parsePrivateEndpoint } from "./private-endpoint";
+import { ClusterStateError } from "./state";
+
+/**
+ * Durable node-local HA configuration, written only by an elevated admin.
+ * Contains no secrets: peer endpoint, dataset roots/plans and digests.
+ * Automatic failover is a literal false — it cannot be enabled until a safe
+ * fencing/quorum design exists.
+ */
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const datasetId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/);
+const absolutePath = z.string().refine(value => isAbsolute(value) && value !== "/");
+
+export const haConfigSchema = z.strictObject({
+  version: z.literal(1),
+  peerEndpoint: z.strictObject({ host: z.string(), port: z.number().int().min(1).max(65535) }),
+  peerNodeId: z.uuid(),
+  datasets: z.array(z.strictObject({
+    datasetId,
+    kind: z.enum(["files", "stack", "database-checkpoint"]),
+    consistency: z.enum(["quiesced", "logical-dump"]),
+    maxSpoolBytes: z.number().int().positive().max(256 * 1024 * 1024),
+  })).min(1).max(512),
+  sourceRoots: z.record(datasetId, absolutePath),
+  stagingRoots: z.record(datasetId, absolutePath),
+  planDigest: digest,
+  layoutDigest: digest,
+  maxBundleBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  rateBytesPerSecond: z.number().int().min(64 * 1024).max(128 * 1024 * 1024).optional(),
+  replicationIntervalMinutes: z.number().int().min(5).max(24 * 60).nullable(),
+  automaticFailover: z.literal(false),
+}).superRefine((config, ctx) => {
+  try { parsePrivateEndpoint(config.peerEndpoint); }
+  catch { ctx.addIssue({ code: "custom", message: "peerEndpoint must be a private address" }); }
+  const ids = config.datasets.map(d => d.datasetId);
+  if (new Set(ids).size !== ids.length) {
+    ctx.addIssue({ code: "custom", message: "duplicate dataset" });
+  }
+  if (!config.datasets.some(d => d.kind === "database-checkpoint")) {
+    ctx.addIssue({ code: "custom", message: "a database-checkpoint dataset is required" });
+  }
+  for (const dataset of config.datasets) {
+    if (dataset.kind !== "database-checkpoint" && !config.sourceRoots[dataset.datasetId]) {
+      ctx.addIssue({ code: "custom", message: `missing source root for ${dataset.datasetId}` });
+    }
+    if (!config.stagingRoots[dataset.datasetId]) {
+      ctx.addIssue({ code: "custom", message: `missing staging root for ${dataset.datasetId}` });
+    }
+  }
+  const roots = [...Object.values(config.sourceRoots), ...Object.values(config.stagingRoots)];
+  for (const a of roots) {
+    for (const b of roots) {
+      if (a !== b && (a.startsWith(b + "/") || b.startsWith(a + "/"))) {
+        ctx.addIssue({ code: "custom", message: "dataset roots must not overlap" });
+        return;
+      }
+    }
+  }
+});
+export type HaConfig = z.infer<typeof haConfigSchema>;
+
+export function parseHaConfig(input: unknown): HaConfig {
+  const result = haConfigSchema.safeParse(input);
+  if (!result.success) throw new ClusterStateError("invalid");
+  return result.data;
+}
+
+export class HaConfigStore {
+  private readonly record: LocalRecordStore<HaConfig>;
+  constructor(directory: string) {
+    this.record = new LocalRecordStore(directory, "config.json", parseHaConfig);
+  }
+  async load(): Promise<HaConfig | null> {
+    try { return await this.record.load(); }
+    catch (error) {
+      if ((error as ClusterStateError).code === "missing") return null;
+      throw error;
+    }
+  }
+  async save(config: unknown): Promise<HaConfig> {
+    const parsed = parseHaConfig(config);
+    try {
+      return await this.record.initialize(() => parsed);
+    } catch {
+      return this.record.update(() => parsed);
+    }
+  }
+}
