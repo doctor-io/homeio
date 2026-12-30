@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, open, unlink, type FileHandle } from "node:fs/promises";
+import { link, lstat, open, readFile, unlink, type FileHandle } from "node:fs/promises";
 import { z } from "zod";
 import { openManagedDirectory } from "./storage-measure";
 import { HA_CHUNK_BYTES, type ChunkGate } from "./resource-budget";
@@ -32,12 +32,18 @@ function parseDescriptor(value: unknown): ReplicaFileDescriptor {
   return parsed.data;
 }
 
-async function privateDirectory(path: string): Promise<FileHandle> {
+type DirectoryIdentity = { inode: string; mountId: string };
+async function privateDirectory(path: string, expected?: DirectoryIdentity): Promise<FileHandle> {
   const directory = await openManagedDirectory(path);
   try {
     const stat = await directory.stat();
     if ((stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
       throw new ClusterStateError("unsafe-path");
+    }
+    if (expected) {
+      const big = await directory.stat({ bigint: true });
+      const mount = /^mnt_id:\s*(\d+)/m.exec(await readFile(`/proc/self/fdinfo/${directory.fd}`, "utf8"))?.[1];
+      if (big.ino.toString() !== expected.inode || mount !== expected.mountId) throw new ClusterStateError("conflict");
     }
     return directory;
   } catch (error) {
@@ -68,6 +74,7 @@ function missing(error: unknown) {
  */
 export async function stageVerifiedFile(options: {
   directory: string;
+  directoryIdentity?: DirectoryIdentity;
   expected: ReplicaFileDescriptor;
   gate: ChunkGate;
   readChunk: ReadChunk;
@@ -75,7 +82,7 @@ export async function stageVerifiedFile(options: {
 }): Promise<{ id: string; bytes: number; sha256: string }> {
   const expected = parseDescriptor(options.expected);
   options.signal.throwIfAborted();
-  const directory = await privateDirectory(options.directory);
+  const directory = await privateDirectory(options.directory, options.directoryIdentity);
   const root = `/proc/self/fd/${directory.fd}`;
   const temporary = `${root}/.ha-${randomUUID()}.part`;
   const final = `${root}/file-${expected.id}`;
@@ -133,13 +140,14 @@ export async function stageVerifiedFile(options: {
  * digest. A stale/corrupt/linked object fails closed for explicit recovery. */
 export async function verifyStagedFile(options: {
   directory: string;
+  directoryIdentity?: DirectoryIdentity;
   expected: ReplicaFileDescriptor;
   gate: ChunkGate;
   signal: AbortSignal;
 }): Promise<ReplicaFileDescriptor> {
   const expected = parseDescriptor(options.expected);
   options.signal.throwIfAborted();
-  const directory = await privateDirectory(options.directory);
+  const directory = await privateDirectory(options.directory, options.directoryIdentity);
   const location = `/proc/self/fd/${directory.fd}/file-${expected.id}`;
   let file: FileHandle | undefined;
   try {

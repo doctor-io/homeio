@@ -68,36 +68,38 @@ function sameFile(before: BigIntStats, after: BigIntStats, entry: FileEntry) {
   }
 }
 
-/** Stage a locally inventoried object from a quiesced, approved dataset.
- * The manifest entry and descriptor must come from the same local validated
- * manifest callback, not a peer-controlled pathname. Staging is private and
- * incomplete until the whole dataset/checkpoint is independently verified.
- */
-export async function stageSourceFile(options: {
-  root: Root; entry: FileEntry; expected: ReplicaFileDescriptor; directory: string;
-  gate: ChunkGate; signal: AbortSignal;
-}) {
-  const { root, entry, expected, directory, gate, signal } = options;
+type SourceReader = (offset: number, length: number, signal: AbortSignal) => Promise<Buffer>;
+
+/** Call only with a locally inventoried regular file on a quiesced, approved
+ * source root. Hold an inert/no-follow descriptor, verify metadata before and
+ * after reads, and recheck path identity before returning success. */
+export async function withSourceFile<T>(options: {
+  root: Root; entry: FileEntry; expected: ReplicaFileDescriptor; signal: AbortSignal;
+}, consume: (read: SourceReader) => Promise<T>): Promise<T> {
+  const { root, entry, expected, signal } = options;
   signal.throwIfAborted();
   if (entry.bytes !== expected.bytes || entry.sha256 !== expected.sha256) throw new ClusterStateError("invalid");
   const file = await openSource(root, entry);
   try {
     const before = await file.stat({ bigint: true });
     assertMetadata(before, entry);
-    const result = await stageVerifiedFile({ directory, expected, gate, signal,
-      readChunk: async (offset, length, chunkSignal) => {
-        if (length > HA_CHUNK_BYTES || offset < 0 || offset + length > entry.bytes) throw new ClusterStateError("invalid");
-        const buffer = Buffer.alloc(length);
-        for (let read = 0; read < length;) {
-          chunkSignal.throwIfAborted();
-          const { bytesRead } = await file.read(buffer, read, length - read, offset + read);
-          if (!bytesRead) throw new ClusterStateError("conflict");
-          read += bytesRead;
-        }
-        sameFile(before, await file.stat({ bigint: true }), entry);
-        return buffer;
-      },
+    let offsetRead = 0;
+    const result = await consume(async (offset, length, chunkSignal) => {
+      if (!Number.isSafeInteger(length) || length < 1 || length > HA_CHUNK_BYTES ||
+          offset !== offsetRead || offset + length > entry.bytes) throw new ClusterStateError("invalid");
+      signal.throwIfAborted();
+      const buffer = Buffer.alloc(length);
+      for (let read = 0; read < length;) {
+        chunkSignal.throwIfAborted();
+        const { bytesRead } = await file.read(buffer, read, length - read, offset + read);
+        if (!bytesRead) throw new ClusterStateError("conflict");
+        read += bytesRead;
+      }
+      sameFile(before, await file.stat({ bigint: true }), entry);
+      offsetRead += length;
+      return buffer;
     });
+    if (offsetRead !== entry.bytes) throw new ClusterStateError("conflict");
     sameFile(before, await file.stat({ bigint: true }), entry);
     const atPath = await openSource(root, entry);
     try { sameFile(before, await atPath.stat({ bigint: true }), entry); }
@@ -106,4 +108,16 @@ export async function stageSourceFile(options: {
     signal.throwIfAborted();
     return result;
   } finally { await file.close(); }
+}
+
+/** Stage a locally inventoried object. Never activate a workload or grant
+ * ownership based on a successful object-level transfer. */
+export async function stageSourceFile(options: {
+  root: Root; entry: FileEntry; expected: ReplicaFileDescriptor; directory: string;
+  gate: ChunkGate; signal: AbortSignal;
+}) {
+  return withSourceFile(options, readChunk => stageVerifiedFile({
+    directory: options.directory, expected: options.expected, gate: options.gate,
+    signal: options.signal, readChunk,
+  }));
 }
