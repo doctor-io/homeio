@@ -17,3 +17,16 @@ screenshots
 .codex
 *.md
 !README.md
+
+# Test/build artifacts and local state never belong in the build context
+**/__tests__
+**/*.test.ts
+**/*.test.tsx
+test-results
+playwright-report
+.turbo
+*.tsbuildinfo
+reset-*
+ha-*.png
+*.log
+tmp

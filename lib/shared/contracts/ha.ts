@@ -27,9 +27,42 @@ export type HaStatus = {
   enrollment?: HaEnrollmentStatus;
 };
 
+/**
+ * One sanitized HA audit-ring entry for the Logs view. The audit store's
+ * strict schema only ever persists these enum/number/uuid fields — no
+ * secrets, join codes, tokens, paths or free-form error text can appear.
+ */
+export type HaAuditLogEntry = {
+  sequence: number;
+  timestampMs: number;
+  code:
+    | "pairing" | "preflight" | "admission" | "membership" | "connection"
+    | "replication" | "capacity" | "isolation" | "handoff" | "activation"
+    | "ingress" | "recovery";
+  result: "started" | "succeeded" | "blocked" | "failed" | "cancelled";
+  reason?:
+    | "identity" | "generation" | "incompatible" | "capacity" | "unreachable"
+    | "timeout" | "integrity" | "interrupted" | "ownership" | "unsupported"
+    | "io" | "busy" | "stale" | "cancelled";
+  peerId?: string;
+  operationId?: string;
+  generation?: number;
+  bytes?: number;
+  durationMs?: number;
+};
+
+export type HaAuditLog = {
+  /** HA enabled + state directory configured on this node. */
+  enabled: boolean;
+  /** Newest first, bounded by the audit ring capacity. */
+  events: HaAuditLogEntry[];
+  /** Entries rotated out of the ring before the oldest returned entry. */
+  lost: number;
+};
+
 /** Display-only enrollment progress; never contains invitation secrets or grants. */
 export type HaEnrollmentStatus =
   | { status: "none" | "unavailable" }
   | { status: "issued"; invitationId: string; expiresAt: number }
-  | { status: "pending"; nodeId: string; certificatePin: string }
+  | { status: "pending"; nodeId: string; certificatePin: string; autoSetup?: boolean }
   | { status: "prepared" | "claiming" | "claimed" | "admission-received" };

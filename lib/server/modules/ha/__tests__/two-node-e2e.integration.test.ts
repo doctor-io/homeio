@@ -10,9 +10,12 @@ import { afterAll, describe, expect, it } from "vitest";
  * REAL two-node end-to-end test (opt-in): two separate Node processes, each
  * a full HA node stack with its own state dir/identity, its own PostgreSQL
  * database, its own files root, talking pinned mTLS over loopback.
- * Flow: create -> join code -> claim -> config -> preflight -> admission ->
- * sync -> switchover (DB swap + files + quarantine) -> new writes ->
- * reverse sync (reconcile) -> failback. Plus negative cases.
+ * Flow: create -> join code -> claim (auto-setup consent) -> ONE automated
+ * setup action (auto-config + preflight both + evidence + admission
+ * receipt/ack over pinned setup channel + dynamic listeners) -> sync ->
+ * switchover (DB swap + files + quarantine) -> new writes -> reverse sync
+ * (reconcile) -> failback. Plus negative cases. Manual JSON flow remains
+ * covered by unit tests.
  *
  * Run with a disposable PostgreSQL whose admin URL can CREATE DATABASE:
  *   HOMEIO_HA_E2E_PG_ADMIN_URL=postgres://user:pass@127.0.0.1:55432/postgres \
@@ -116,9 +119,12 @@ describe.skipIf(!adminUrl)("HA real two-node end-to-end (two processes, real PG/
             ...process.env,
             NODE_ENV: "test",
             DATABASE_URL: urlFor(database),
+            NO_PROXY: `${process.env.NO_PROXY ?? ""},127.0.0.2`,
+            no_proxy: `${process.env.no_proxy ?? ""},127.0.0.2`,
             HOMEIO_HA_ENABLED: "true",
             HOMEIO_HA_STATE_DIR: join(dir, "ha-state"),
             HOMEIO_HA_LISTEN_HOST: label === "b" ? "127.0.0.2" : "127.0.0.1",
+            HOMEIO_HA_LISTEN_PORT: label === "b" ? "47841" : "47831",
             HOMEIO_HA_DOCKER_API: "1.45",
             HOMEIO_HA_ALLOW_EPHEMERAL_FS: "true",
             HA_E2E_FILES_ROOT: filesRoot,
@@ -138,70 +144,34 @@ describe.skipIf(!adminUrl)("HA real two-node end-to-end (two processes, real PG/
     };
     const a = await spawnNode("a", dbA);
     const b = await spawnNode("b", dbB);
-    const portA = 47831, portB = 47841, bootstrapPort = 47830;
+    const bootstrapPort = 47830;
 
-    // Create + join (with negative cases first).
+    // Create + join with automated-setup consent (negative case first).
     const statusA = await a.node.call<{ nodeId: string; role: string }>("createCluster");
     expect(statusA.role).toBe("primary");
     const issued = await a.node.call<{ code: string; invitationId: string }>(
       "issueJoinCode", { host: "127.0.0.1", port: bootstrapPort });
     await b.node.callExpectFail("claim", { code: "not-a-real-join-code" });
-    await b.node.call("claim", { code: issued.code });
-    // Duplicate claim by the SAME node identity is an idempotent local ack
-    // (lost-response/duplicate-click safety, no second network claim); the
-    // invitation itself remains single-use on the primary.
-    await b.node.call("claim", { code: issued.code });
-    const pending = await a.node.call<{
-      invitationId: string; nodeId: string; certificate: string;
-    }>("pending");
+    await b.node.call("claim", { code: issued.code, autoSetup: true, peerHost: "127.0.0.1" });
+    // Duplicate claim by the SAME node identity is an idempotent local ack.
+    await b.node.call("claim", { code: issued.code, autoSetup: true, peerHost: "127.0.0.1" });
+    const pending = await a.node.call<{ invitationId: string; nodeId: string }>("pending");
     expect(pending.invitationId).toBe(issued.invitationId);
-    const provisionB = await b.node.call<{ nodeId: string }>("provision");
-    expect(provisionB.nodeId).toBe(pending.nodeId);
 
-    // Config (placeholder digest), preflight both sides, evidence, real digest.
-    // Distinct loopback addresses per node (127.0.0.1 vs 127.0.0.2) so a
-    // listener binding the PEER's address fails exactly as on two machines.
-    const configFor = (self: typeof a, peerPort: number, selfPort: number,
-      peerNodeId: string, planDigest: string) => ({
-      peerEndpoint: { host: self === a ? "127.0.0.2" : "127.0.0.1", port: peerPort },
-      localEndpoint: { host: self === a ? "127.0.0.1" : "127.0.0.2", port: selfPort },
-      peerNodeId, filesRoot: self.filesRoot,
-      stagingRoot: join(self.dir, "staging"), planDigest,
-    });
-    const placeholder = "0".repeat(64);
-    await a.node.call("saveConfig", configFor(a, portB, portA, pending.nodeId, placeholder));
-    await b.node.call("saveConfig", configFor(b, portA, portB, statusA.nodeId, placeholder));
-    const source = await a.node.call<{ measuredAt: number; preflight: unknown }>("preflight");
-    const target = await b.node.call<{ measuredAt: number; preflight: unknown }>("preflight");
-    const { evidence, report } = await a.node.call<{
-      evidence: { approvedPlanDigest: string };
-      report: { allowed: boolean; issues: unknown[] };
-    }>("buildEvidence", {
-      source: source.preflight, target: target.preflight,
-      invitationId: issued.invitationId, generation: 1,
-      sourceMeasuredAt: source.measuredAt, targetMeasuredAt: target.measuredAt,
-    });
-    expect(report.allowed, JSON.stringify(report.issues)).toBe(true);
-    const planDigest = evidence.approvedPlanDigest;
-    await a.node.call("saveConfig", configFor(a, portB, portA, pending.nodeId, planDigest));
-    await b.node.call("saveConfig", configFor(b, portA, portB, statusA.nodeId, planDigest));
-
-    // Admission: approve (A) -> accept (B) -> acknowledge (A).
-    const { receipt } = await a.node.call<{ receipt: unknown }>("approve", {
-      invitationId: issued.invitationId, certificate: pending.certificate, evidence,
-    });
-    const { acknowledgment } = await b.node.call<{ acknowledgment: unknown }>("accept", {
-      receipt, evidence,
-    });
-    await a.node.call("acknowledge", {
-      receipt, acknowledgment, invitationId: issued.invitationId,
-    });
+    // One automated setup action on the primary: auto-config both nodes,
+    // preflight both, evidence, admission receipt/ack over the pinned setup
+    // channel, control listeners started dynamically (no restart, no JSON
+    // carry-over). Distinct loopback addresses per node (127.0.0.1 vs
+    // 127.0.0.2) so a listener binding the PEER's address fails exactly as
+    // on two machines.
+    const auto = await a.node.call<{ allowed: boolean; generation: number }>("autoSetup");
+    expect(auto.allowed).toBe(true);
+    expect(auto.generation).toBe(2);
     expect((await b.node.call<{ role: string }>("status")).role).toBe("standby");
     await b.node.callExpectFail("switchover", { kind: "switchover" }); // standby cannot
 
-    // Listeners + ordinary sync; standby data stays staged, not live.
-    await a.node.call("startListener", { host: "127.0.0.1" });
-    await b.node.call("startListener", { host: "127.0.0.2" });
+    // Ordinary sync over the dynamically started listeners; standby data
+    // stays staged, not live.
     const sync = await a.node.call<{ checkpointDigest: string; bytes: number }>("sync");
     expect(sync.bytes).toBeGreaterThan(0);
     const stagedB = await b.node.call<{ hello: string | null; users: string[] }>("readData");

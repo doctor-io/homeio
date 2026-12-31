@@ -79,6 +79,8 @@ describe("HA enrollment service", () => {
       serverEnv.HOMEIO_HA_STATE_DIR = standby;
       runtime.stopHaRuntimeForTests();
       expect(await runtime.getHaStatus()).toMatchObject({ role: "standalone", nodeId: null });
+      serverEnv.HOMEIO_HA_DOCKER_API = "1.45";
+      serverEnv.HOMEIO_HA_MIN_FREE_GIB = 0;
       expect(await service.claimHaJoinCode(issued.code)).toEqual({ status: "claimed" });
       const joining = await runtime.getHaStatus();
       expect(joining).toMatchObject({ role: "standalone", sharedWrites: false, nodeId: expect.any(String) });
@@ -110,6 +112,51 @@ describe("HA enrollment service", () => {
       await new Promise<void>(resolve => occupied.close(() => resolve()));
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+
+  it("gates join codes by role and surfaces field-level config errors", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-gates-"));
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      const service = await import("../service");
+      await service.provisionHaNode();
+      await expect(service.issueHaJoinCode({ host: "127.0.0.1", port: 47821 }))
+        .rejects.toThrow(/Create the cluster on this node first/);
+      const err = await service.buildAndSaveHaConfig({
+        peerEndpoint: { host: "8.8.8.8", port: 47821 },
+        localEndpoint: { host: "127.0.0.1", port: 47821 },
+        peerNodeId: "not-a-uuid",
+        filesRoot: "relative/path",
+        stagingRoot: "/tmp/ha-staging-test",
+        planDigest: "short",
+      }).catch((e: unknown) => e) as { fields?: { field: string }[] };
+      expect(err.fields?.map((f) => f.field)).toEqual(
+        expect.arrayContaining(["peerEndpoint", "peerNodeId", "filesRoot", "planDigest"]),
+      );
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("leave/reset works from standalone-pending and single-member primary, archiving records", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-leave-"));
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      const service = await import("../service");
+      const { readdir } = await import("node:fs/promises");
+      await service.createHaCluster();
+      const dissolved = await service.resetHaEnrollment();
+      expect(dissolved).toEqual({ reset: true, previousRole: "primary" });
+      const entries = await readdir(root);
+      expect(entries.some((e) => e.startsWith("reset-"))).toBe(true);
+      const node = await service.provisionHaNode();
+      expect(node.state.role).toBe("standalone");
+      // Dual-primary recovery: create again, reset again, then it can join.
+      await service.createHaCluster();
+      expect(await service.resetHaEnrollment()).toEqual({ reset: true, previousRole: "primary" });
+      expect((await service.provisionHaNode()).state.role).toBe("standalone");
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
 });

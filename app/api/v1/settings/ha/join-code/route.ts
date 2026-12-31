@@ -3,10 +3,15 @@ import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import { cancelUnusedHaInvitation, issueHaJoinCode, pendingHaPeer } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
 function failure(err: unknown, requestId: string, action: string) {
+  if (err instanceof HaActionError) {
+    logServerAction({ level: "error", layer: "api", action, status: "error", requestId, message: err.message });
+    return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+  }
   const conflict = err instanceof ClusterStateError;
   logServerAction({ level: "error", layer: "api", action, status: "error", requestId, message: "HA join-code operation failed", error: conflict ? undefined : err });
   return NextResponse.json(

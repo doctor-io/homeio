@@ -361,3 +361,32 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
 - Probe PostgreSQL over TCP (not its temporary initialization socket), wait for a bounded successful SQL connection before starting migrations, and preserve immediate failure on permanent configuration errors. Capture failed lab container logs and status before teardown, redact database connection URLs, and discover the actual loopback ports assigned by Compose.
 - Permit restart reconciliation of the exact durably accepted signed admission receipt after its delivery deadline, including the acknowledgment for the matching active grant and source membership. Expired first-use receipts, altered receipts and nonmatching grants remain rejected. The UI explicitly identifies pairing as experimental and activation as unavailable.
 - Clean production-only npm installation and a reconstructed standalone runtime on Linux with two isolated PostgreSQL 17 databases passed delayed database startup, registration, signed TLS pairing/cancellation, idempotent claims and restart persistence. The reconstructed runtime is not an Alpine Docker image; the fixed Docker workflow must still pass. Focused startup/UI and admission/trust regression: 21 tests passed. The remaining real workload activation, fencing, coordinated detach and multi-host failover/failback gates above are unchanged.
+
+## Seamless setup checkpoint (2026-12-31)
+
+- Automated setup over pinned mTLS setup channel: standby consents at join
+  (IP + code only), primary one-tap approve runs auto-config, both
+  preflights, evidence assessment, signed admission receipt/ack, dynamic
+  control listeners. No JSON carry-over, no extra restarts. Manual Advanced
+  flow retained. Blocked preflight admits nothing and is retryable.
+- Minimum-spec hardware gate before join (CPU/RAM/storage/inodes/arch/
+  Docker/filesystem), per-item required-vs-actual in UI and API errors.
+- Leave/reset in every state (archive, never delete app data), cancel
+  pending peer, remove member with trust revocation, dual-primary recovery.
+- Logs menu (bounded audit ring, sanitized, filter/search) + diagnostics
+  export (no secrets/codes/paths).
+- Field-level actionable errors for config build/save, join, join-code
+  role gating, Docker-socket ENOENT explained (DinD per node, never shared
+  host socket). Config hydration from saved config + defaults prefill.
+- Lab compose: Docker-in-Docker sidecar per node, static IPs
+  172.28.0.5/.6, distinct session cookie names per node (browsers ignore
+  ports), volume names preserved for migration.
+- DBus helper: exponential backoff to 5 min, one warning per 5 min.
+- Dockerfile: BuildKit cache mounts (npm/Next/apk), deps layers keyed on
+  package files, apk upgrade opt-in with base-refresh strategy.
+- Evidence: two-node e2e (real PG/mTLS/files) passes the automated
+  IP+code flow incl. sync/failover/reverse-sync/failback; HA suite, UI
+  tests, typecheck, lint (0 errors), production build, npm audit
+  (0 vulnerabilities) run before push. Docker daemon unavailable in the
+  dev VM, so lab compose is YAML-validated only; two-host/Docker
+  acceptance remains for Albin's lab.

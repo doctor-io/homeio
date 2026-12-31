@@ -3,8 +3,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createTestQueryClient, createWrapper } from "@/test/query-client-wrapper";
 import { ElevationProvider } from "@/modules/auth/elevation/elevation-provider";
-import { HaSection } from "@/modules/settings/components/sections/ha-section";
-import type { HaStatus } from "@/lib/shared/contracts/ha";
+import {
+  HaSection,
+  describeHaLogEntry,
+  filterHaLogEntries,
+} from "@/modules/settings/components/sections/ha-section";
+import type { HaAuditLog, HaStatus } from "@/lib/shared/contracts/ha";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,7 +36,11 @@ function status(patch: Partial<HaStatus> = {}): HaStatus {
 }
 
 /** Status + config reads, plus a record of every POST the section makes. */
-function stubApi(haStatus: HaStatus, config: unknown = null) {
+function stubApi(
+  haStatus: HaStatus,
+  config: unknown = null,
+  logs: HaAuditLog = { enabled: true, events: [], lost: 0 },
+) {
   const posts: { url: string; body: unknown }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -42,7 +50,8 @@ function stubApi(haStatus: HaStatus, config: unknown = null) {
         posts.push({ url: path, body: init.body ? JSON.parse(init.body) : undefined });
         return Response.json({ data: haStatus });
       }
-      if (path.includes("/config")) return Response.json({ data: config });
+      if (path.includes("/logs")) return Response.json({ data: logs });
+      if (path.includes("/config")) return Response.json({ data: { config, defaults: null } });
       return Response.json({ data: haStatus });
     }),
   );
@@ -88,6 +97,10 @@ it("guides a standalone node through create-or-join as step 1", async () => {
   expect(join.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText(/Paste a join code/i), {
     target: { value: "  some-code  " },
+  });
+  expect(join.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Other node's IP address/i), {
+    target: { value: "192.168.1.10" },
   });
   expect(join.disabled).toBe(false);
 });
@@ -249,4 +262,51 @@ it("cancels an unused invitation after refresh and enables a new code", async ()
   fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
   await waitFor(() => expect((screen.getByRole("button", { name: "Create join code" }) as HTMLButtonElement).disabled).toBe(false));
   expect(cancellations).toBe(1);
+});
+
+const LOG_EVENTS: HaAuditLog = {
+  enabled: true,
+  lost: 2,
+  events: [
+    { sequence: 5, timestampMs: 1798682000000, code: "handoff", result: "succeeded", generation: 4, peerId: PEER },
+    { sequence: 4, timestampMs: 1798681900000, code: "replication", result: "failed", reason: "unreachable", generation: 2, bytes: 313860 },
+    { sequence: 3, timestampMs: 1798681800000, code: "admission", result: "succeeded", generation: 2 },
+  ],
+};
+
+it("shows the logs menu in plain language with filter and search", async () => {
+  stubApi(status(), null, LOG_EVENTS);
+  renderSection();
+  expect(await screen.findByRole("heading", { name: "Logs" })).toBeTruthy();
+  expect(await screen.findByText(/Failover handoff finished/)).toBeTruthy();
+  expect(screen.getByText(/Sync \(replication\) failed — the other node was unreachable/)).toBeTruthy();
+  expect(screen.getByText(/Admission finished/)).toBeTruthy();
+  expect(screen.getByText(/2 older events rotated out/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Problems" }));
+  expect(screen.queryByText(/Failover handoff finished/)).toBeNull();
+  expect(screen.getByText(/Sync \(replication\) failed/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  fireEvent.change(screen.getByLabelText("Search logs"), { target: { value: "admission" } });
+  expect(screen.getByText(/Admission finished/)).toBeTruthy();
+  expect(screen.queryByText(/Failover handoff finished/)).toBeNull();
+});
+
+it("shows an empty logs state before any HA activity", async () => {
+  stubApi(status({ role: "standalone", reason: "standalone", members: [], clusterId: null, generation: null, primaryNodeId: null }));
+  renderSection();
+  expect(await screen.findByText(/No HA events yet/)).toBeTruthy();
+});
+
+it("log descriptions never render unsanitized extra fields", () => {
+  const dirty = {
+    sequence: 1, timestampMs: 0, code: "replication", result: "failed",
+    reason: "io", path: "/var/lib/homeio/ha", token: "join-secret",
+  } as never;
+  const text = describeHaLogEntry(dirty);
+  expect(text).toContain("storage read/write problem");
+  expect(text).not.toContain("/var/lib");
+  expect(text).not.toContain("join-secret");
+  expect(filterHaLogEntries(LOG_EVENTS.events, "failover", "")).toHaveLength(1);
+  expect(filterHaLogEntries(LOG_EVENTS.events, "sync", "")).toHaveLength(1);
+  expect(filterHaLogEntries(LOG_EVENTS.events, "admission", "generation 2")).toHaveLength(1);
 });

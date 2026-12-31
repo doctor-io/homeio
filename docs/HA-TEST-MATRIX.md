@@ -99,3 +99,26 @@ two-node test (below) before these counts were recorded.
   not authorized in this task.
 - Production homelab migration: blocked until H items pass and Albin approves
   a migration plan; existing scripts untouched.
+
+## Seamless setup / devices matrix (2026-12-31)
+
+Covered in this VM (automated or real capture, production build):
+- Viewports: phone 390, tablet 834, desktop 1440, large 1920 screenshots
+  (join-simple + wizard-done all four; other states desktop+phone),
+  inspected, no blank/overflow; logs phone row layout fixed after capture.
+- States: standalone HA-off, standalone ready, create cluster, join code
+  issued, pending peer, precheck, configure, clustered primary, standby,
+  sync in-progress, switchover confirm/in-progress, after-failover primary,
+  quarantined, failback, blocked, advanced, wizard approve/done,
+  join-simple IP+code, hardware pass/fail, logs populated/empty,
+  leave/reset, field errors (API tests).
+- Automated: two-node e2e IP+code automated setup + sync/failover/
+  reverse-sync/failback; leave/reset + dual-primary recovery (service
+  tests); below-spec block (hardware-check tests); LAN/Tailscale/private
+  endpoint validation incl. 100.64/10, public rejected
+  (private-endpoint tests); cookie coexistence (cookies tests + lab
+  compose distinct names); lab compose YAML + isolation test; native
+  build measured warm ~3 min in VM.
+Hardware-only (Albin's lab/hosts): Docker DinD lab end-to-end, two real
+hosts LAN/Tailscale, power failure, app consistency, cold Docker build
+timing. No Docker daemon in the dev VM.

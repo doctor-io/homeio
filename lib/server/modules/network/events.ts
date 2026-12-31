@@ -14,6 +14,8 @@ let latestNetworkEvent: NetworkEvent | null = null;
 let unsubscribeHelper: (() => void) | null = null;
 let reconnectTimer: NodeJS.Timeout | null = null;
 let bridgeStarted = false;
+let reconnectStreak = 0;
+let bridgeLoggedAt = 0;
 
 function emit(event: NetworkEvent) {
   latestNetworkEvent = event;
@@ -24,10 +26,15 @@ function emit(event: NetworkEvent) {
 
 function scheduleReconnect() {
   if (reconnectTimer) return;
+  // Optional host service: exponential backoff to 5 minutes instead of a
+  // 2-second retry/log spam loop when the DBus helper is absent.
+  reconnectStreak += 1;
+  const delay = Math.min(5 * 60_000, 2_000 * 2 ** Math.min(reconnectStreak - 1, 7));
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connectHelperStream();
-  }, 2_000);
+  }, delay);
+  reconnectTimer.unref?.();
 }
 
 function connectHelperStream() {
@@ -36,6 +43,7 @@ function connectHelperStream() {
 
   unsubscribeHelper = subscribeToHelperEvents(
     (event) => {
+      reconnectStreak = 0;
       emit(event);
     },
     {
@@ -43,6 +51,11 @@ function connectHelperStream() {
         unsubscribeHelper = null;
 
         const helperError = error as NetworkHelperError | Error;
+        if (Date.now() - bridgeLoggedAt < 5 * 60_000) {
+          if (subscribers.size > 0) scheduleReconnect();
+          return;
+        }
+        bridgeLoggedAt = Date.now();
         logServerAction({
           level: "warn",
           layer: "service",

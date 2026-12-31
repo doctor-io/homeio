@@ -7,6 +7,14 @@ import { CROSS_ORIGIN_ERROR, isSameOriginRequest } from "@/lib/server/http/same-
 import { type NextRequest, NextResponse } from "next/server";
 
 const DEMO_MODE = process.env.DEMO_MODE === "true";
+// Instance-scoped session cookie (see HOMEIO_SESSION_COOKIE_NAME): two
+// nodes on one host with different ports must not overwrite each other's
+// session. Must match getAuthCookieName() in the route handlers.
+const SESSION_COOKIE_NAME =
+  process.env.HOMEIO_SESSION_COOKIE_NAME &&
+  /^[A-Za-z0-9_-]{1,64}$/.test(process.env.HOMEIO_SESSION_COOKIE_NAME)
+    ? process.env.HOMEIO_SESSION_COOKIE_NAME
+    : AUTH_SESSION_COOKIE_NAME;
 const MUTATING_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
 
 const PUBLIC_ROUTES = new Set(["/login", "/register"]);
@@ -195,7 +203,7 @@ function getAuthEntryPath(hasUsers: boolean) {
 
 function clearSessionCookie(response: NextResponse) {
   response.cookies.set({
-    name: AUTH_SESSION_COOKIE_NAME,
+    name: SESSION_COOKIE_NAME,
     value: "",
     path: "/",
     expires: new Date(0),
@@ -298,7 +306,7 @@ async function route(request: NextRequest) {
     );
   }
 
-  const sessionToken = request.cookies.get(AUTH_SESSION_COOKIE_NAME)?.value;
+  const sessionToken = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const isAuthenticated = await verifySessionTokenInMiddleware(sessionToken);
 
   if (PUBLIC_ROUTES.has(pathname)) {

@@ -1,9 +1,10 @@
 import "server-only";
 
+import { serverEnv } from "@/lib/server/env";
 import { AUTH_SESSION_COOKIE_NAME } from "@/lib/shared/auth/session";
 
 export function getAuthCookieName() {
-  return AUTH_SESSION_COOKIE_NAME;
+  return serverEnv.HOMEIO_SESSION_COOKIE_NAME ?? AUTH_SESSION_COOKIE_NAME;
 }
 
 function isSecureRequest(request: Request): boolean {

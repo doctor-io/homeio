@@ -4,6 +4,7 @@ import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import { claimHaJoinCode } from "@/lib/server/modules/ha/service";
 import { BootstrapError } from "@/lib/server/modules/ha/bootstrap-transport";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
@@ -14,13 +15,20 @@ export async function POST(request: Request) {
   if (apiSession.response) return apiSession.response;
   const requestId = createRequestId();
   try {
-    const body = (await request.json().catch(() => null)) as { code?: unknown } | null;
+    const body = (await request.json().catch(() => null)) as { code?: unknown; autoSetup?: unknown; peerHost?: unknown } | null;
     if (typeof body?.code !== "string" || !body.code) {
       return NextResponse.json({ error: "code is required", code: "validation_error" }, { status: 400 });
     }
-    const result = await claimHaJoinCode(body.code);
+    const result = await claimHaJoinCode(body.code, {
+      autoSetup: body.autoSetup === true,
+      peerHost: typeof body.peerHost === "string" ? body.peerHost : undefined,
+    });
     return NextResponse.json({ data: result }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
+    if (err instanceof HaActionError) {
+      logServerAction({ level: "error", layer: "api", action: "settings.ha.join.claim", status: "error", requestId, message: err.message });
+      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+    }
     const conflict = err instanceof ClusterStateError;
     const unknown = err instanceof BootstrapError && err.code === "outcome-unknown";
     const rejected = err instanceof BootstrapError && err.code === "rejected";

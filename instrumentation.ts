@@ -32,6 +32,9 @@ export async function register() {
           if (config && serverEnv.HOMEIO_HA_LISTEN_HOST) {
             await service.startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
           }
+          // Claimed standby that consented to automated setup: serve the
+          // pinned setup channel until admission hands the port over.
+          await service.ensureHaSetupListener().catch(() => false);
           if (config?.replicationIntervalMinutes) {
             const { startReplicationScheduler } = await import("@/lib/server/modules/ha/coordinator");
             const { getHaStatus } = await import("@/lib/server/modules/ha/runtime");

@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/modules/ha/admission-preflight-service";
 import { collectHaPreflight } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store" };
@@ -47,6 +48,10 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ data: await collectHaPreflight() }, { headers });
   } catch (err) {
+    if (err instanceof HaActionError) {
+      logServerAction({ level: "error", layer: "api", action: "settings.ha.preflight", status: "error", requestId, message: err.message });
+      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status, headers });
+    }
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.preflight", status: "error", requestId, message: "HA preflight collection failed", error: conflict ? undefined : err });
     return NextResponse.json(

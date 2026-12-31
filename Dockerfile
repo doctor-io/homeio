@@ -1,10 +1,18 @@
+# syntax=docker/dockerfile:1
+# Build speed: BuildKit cache mounts (npm, Next.js, apk) + deps layers keyed
+# only on package files, so source-only changes never reinstall. Warm rebuild
+# target: minutes, not ~30. Cold build still pays npm ci + next build once.
+# Security floor: docker-cli pin below + base image refresh. `apk upgrade`
+# is opt-in (APK_UPGRADE=1) because it busts the runner layer cache on every
+# build; refresh the base instead: docker pull node:22-alpine weekly / in CI.
+
 # ─── Stage 1: deps ────────────────────────────────────────────────────────────
 FROM node:22-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY packages/server-only/package.json packages/server-only/
-RUN npm ci --ignore-scripts
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
 
 # ─── Stage 1b: prod-deps ──────────────────────────────────────────────────────
 # The same install without the dev tree. The builder needs TypeScript, Vite and
@@ -16,7 +24,7 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY packages/server-only/package.json packages/server-only/
-RUN npm ci --omit=dev --ignore-scripts
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # ─── Stage 1c: pty ────────────────────────────────────────────────────────────
 # The terminal's native module. @lydell/node-pty only ships glibc builds, which
@@ -25,7 +33,8 @@ RUN npm ci --omit=dev --ignore-scripts
 # musl, is the same N-API module and drops in where the fork looks for it.
 FROM node:22-alpine AS pty
 WORKDIR /pty
-RUN apk add --no-cache python3 make g++ linux-headers && \
+RUN --mount=type=cache,target=/var/cache/apk --mount=type=cache,target=/root/.npm \
+    apk add python3 make g++ linux-headers && \
     npm init -y >/dev/null && \
     npm install --no-audit --no-fund --save-exact node-pty@1.1.0 && \
     cp node_modules/node-pty/build/Release/pty.node /pty/pty.node
@@ -44,7 +53,7 @@ ENV NEXT_OUTPUT=standalone
 ENV DATABASE_URL=postgresql://placeholder:placeholder@localhost:5432/placeholder
 ENV AUTH_SESSION_SECRET=placeholder-build-secret-32-chars-min
 
-RUN npm run build
+RUN --mount=type=cache,target=/app/.next/cache npm run build
 
 # ─── Stage 3: runner ──────────────────────────────────────────────────────────
 FROM node:22-alpine AS runner
@@ -65,8 +74,10 @@ ENV UV_THREADPOOL_SIZE=64
 # than Alpine ships security fixes: a freshly pulled base still carries the
 # openssl libraries at the version that was current when the tag was built.
 # The docker-cli floor (CVE-2024-7594) also changes this line, so CI's layer cache cannot serve an older one.
-RUN apk upgrade --no-cache && \
-    apk add --no-cache git zip unzip 'docker-cli>=29.10.2-r0' docker-cli-compose lsblk bash libheif-tools openssl python3 && \
+ARG APK_UPGRADE=0
+RUN --mount=type=cache,target=/var/cache/apk \
+    if [ "$APK_UPGRADE" = "1" ]; then apk upgrade; fi && \
+    apk add git zip unzip 'docker-cli>=29.10.2-r0' docker-cli-compose lsblk bash libheif-tools openssl python3 && \
     openssl version && /usr/bin/python3 --version && \
     mkdir -p /DATA && mkdir -p -m 0700 /ha
 

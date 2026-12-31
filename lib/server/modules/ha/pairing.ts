@@ -37,6 +37,17 @@ const invitationSchema = z.strictObject({
   issuedAt: millis,
   expiresAt: millis,
 }).refine(value => value.expiresAt > value.issuedAt && value.expiresAt - value.issuedAt <= MAX_TTL_MS);
+/** Automated-setup offer from the joining node, bound into the signed claim
+ * proof: where its pinned setup listener lives, and whether its admin
+ * consented (at join time, elevated) to the primary finishing setup. */
+const setupOfferSchema = z.strictObject({
+  endpoint: z.strictObject({
+    host: z.string().min(1).max(64),
+    port: z.number().int().min(1).max(65535),
+  }),
+  autoSetup: z.boolean(),
+});
+export type HaSetupOffer = z.infer<typeof setupOfferSchema>;
 const claimSchema = z.strictObject({
   invitationId: id,
   token: randomValue,
@@ -44,6 +55,7 @@ const claimSchema = z.strictObject({
   publicKey,
   signature,
   certificate: z.string().max(4096).optional(),
+  setup: setupOfferSchema.optional(),
 });
 const pendingSchema = z.strictObject({
   invitationId: id,
@@ -52,6 +64,7 @@ const pendingSchema = z.strictObject({
   publicKey,
   claimedAt: millis,
   certificate: z.string().max(4096).optional(),
+  setup: setupOfferSchema.optional(),
 });
 const sessionSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("empty") }),
@@ -173,16 +186,22 @@ function membershipDigest(members: readonly string[]): string {
 /** Fixed, versioned transcript: binds the proof to exactly one invitation,
  * cluster generation, primary TLS pin and prospective peer identity/key.
  * The token is sent separately over the pinned bootstrap TLS connection. */
-export function pairingProofPayload(invitationInput: unknown, nodeId: string, key: string): Buffer {
+export function pairingProofPayload(
+  invitationInput: unknown, nodeId: string, key: string, setup?: HaSetupOffer,
+): Buffer {
   const invitation = parse(invitationSchema, invitationInput);
   parse(id, nodeId);
   parse(publicKey, key);
   decode(key, 44);
+  const offer = setup ? parse(setupOfferSchema, setup) : null;
   return Buffer.from(JSON.stringify([
     "homeio/ha/pairing-proof/v1", invitation.id, invitation.scope.clusterId,
     invitation.scope.primaryNodeId, invitation.scope.generation,
     invitation.scope.primaryCertificatePin, invitation.challenge,
     invitation.issuedAt, invitation.expiresAt, nodeId, key,
+    // The setup endpoint + auto-setup consent are signed too: neither can be
+    // swapped in transit to redirect setup or fabricate consent.
+    offer ? [offer.endpoint.host, offer.endpoint.port, offer.autoSetup] : null,
   ]), "utf8");
 }
 
@@ -192,7 +211,7 @@ function validProof(invitation: PairingInvitation, claim: z.infer<typeof claimSc
     const key = createPublicKey({ key: der, format: "der", type: "spki" });
     if (key.asymmetricKeyType !== "ed25519" ||
         !key.export({ format: "der", type: "spki" }).equals(der)) return false;
-    return verify(null, pairingProofPayload(invitation, claim.nodeId, claim.publicKey), key,
+    return verify(null, pairingProofPayload(invitation, claim.nodeId, claim.publicKey, claim.setup), key,
       decode(claim.signature, 64));
   } catch {
     return false;
@@ -255,6 +274,7 @@ export class PairingStore {
       return {
         ...previous, session: { status: "pending", peer: {
           invitationId: invitation.id, scope, nodeId: claim.nodeId, publicKey: claim.publicKey, claimedAt: now, ...(claim.certificate ? { certificate: claim.certificate } : {}),
+          ...(claim.setup ? { setup: claim.setup } : {}),
         } },
       };
     });
@@ -274,7 +294,8 @@ export class PairingStore {
     }
     if (!sameScope(scope, current.peer.scope)) conflict();
     return { status: "pending", nodeId: current.peer.nodeId,
-      certificatePin: current.peer.certificate ? inspectPeerCertificate(current.peer.certificate, current.peer.nodeId).pin : "" };
+      certificatePin: current.peer.certificate ? inspectPeerCertificate(current.peer.certificate, current.peer.nodeId).pin : "",
+      autoSetup: current.peer.setup?.autoSetup === true };
   }
 
   async pending(scopeInput: unknown): Promise<PendingPeer | null> {
@@ -476,6 +497,28 @@ export class PairingStore {
         retired: [...previous.retired, { invitationId, nodeId, publicKey, pin }],
       };
     });
+  }
+
+  /** Revoke every grant for a member being removed by the local admin. */
+  async revokeMember(stateInput: unknown, peerNodeId: string): Promise<boolean> {
+    const state = parseClusterState(stateInput);
+    parse(id, peerNodeId);
+    let revoked = false;
+    await this.record.update(previous => {
+      if (!matchesBinding(previous, state)) conflict();
+      const grants = previous.grants.filter(item => item.peer.nodeId === peerNodeId);
+      if (!grants.length) return previous;
+      if (previous.retired.length + grants.length > MAX_RETIRED) conflict();
+      revoked = true;
+      return { ...previous,
+        grants: previous.grants.filter(item => item.peer.nodeId !== peerNodeId),
+        retired: [...previous.retired, ...grants.map(grant => ({
+          invitationId: grant.invitationId, nodeId: grant.peer.nodeId,
+          publicKey: grant.peer.publicKey, pin: grant.peer.pin,
+        }))],
+      };
+    });
+    return revoked;
   }
 
   /** Supply a freshly read, validated local membership on each authorization.

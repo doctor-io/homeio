@@ -113,9 +113,18 @@ const envSchema = z.object({
     .transform((value) => value === "true"),
   HOMEIO_HA_STATE_DIR: z.string().optional().transform((value) => value?.trim() ? value.trim() : undefined),
   HOMEIO_HA_LISTEN_HOST: z.string().optional().transform((value) => value?.trim() ? value.trim() : undefined),
+  // Control/setup listener port on HOMEIO_HA_LISTEN_HOST (default 47821).
+  HOMEIO_HA_LISTEN_PORT: z.coerce.number().int().min(1).max(65535).default(47821),
   // Override only for nonstandard Docker endpoints / HA integration tests;
   // normally the Docker Engine API version is read from the socket.
   HOMEIO_HA_DOCKER_API: z.string().optional().transform((value) => value?.trim() ? value.trim() : undefined),
+  // Explicit operator override for the minimum-spec free-storage gate (GiB).
+  HOMEIO_HA_MIN_FREE_GIB: z.coerce.number().min(0).optional(),
+  // Instance-scoped session cookie name. Browsers ignore ports, so two
+  // nodes on 127.0.0.1:12046/12047 would overwrite each other's session
+  // cookie and sign each other out. Default keeps single-node installs
+  // unchanged; the HA lab sets a distinct name per node.
+  HOMEIO_SESSION_COOKIE_NAME: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   HOMEIO_AUTOHEAL: z
     .string()
     .optional()

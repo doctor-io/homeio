@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,7 +14,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useElevation } from "@/modules/auth/elevation/elevation-provider";
 import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
-import type { HaEnrollmentStatus, HaStatus } from "@/lib/shared/contracts/ha";
+import type {
+  HaAuditLog,
+  HaAuditLogEntry,
+  HaEnrollmentStatus,
+  HaStatus,
+} from "@/lib/shared/contracts/ha";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { cn } from "@/lib/utils";
 import {
@@ -423,7 +428,7 @@ function IssuedInvitation({
   );
 }
 
-type ConfirmKind = "switchover" | "failback" | "discard-pending";
+type ConfirmKind = "switchover" | "failback" | "discard-pending" | "leave" | "remove-member";
 
 const CONFIRMS: Record<
   ConfirmKind,
@@ -439,6 +444,16 @@ const CONFIRMS: Record<
     body: "The same signed handoff runs in reverse: this node quiesces, sends a final verified checkpoint, and the other node becomes active again. Stale data never overwrites newer data. Expect a short interruption, and this node stays quarantined until reverse replication completes. You'll need your password again.",
     action: "Fail back now",
   },
+  leave: {
+    title: "Leave HA / reset this node?",
+    body: "This node leaves the cluster and returns to standalone with a fresh HA identity, so it can rejoin with IP + join code. Your app data, files and database are NOT deleted — only HA records are archived on this node. If both nodes think they are the active node, keep one, reset the other here, then rejoin. You'll need your password again.",
+    action: "Leave / reset this node",
+  },
+  "remove-member": {
+    title: "Remove the other member?",
+    body: "The other node is removed from the cluster and its trust is revoked, so it can no longer sync or receive a failover. Its data is not deleted. It should also use Leave / reset before rejoining. You'll need your password again.",
+    action: "Remove member",
+  },
   "discard-pending": {
     title: "Discard the pending checkpoint?",
     body: "The staged, uncommitted checkpoint on this node is thrown away so a fresh sync can start. Committed history and live data are not touched. You'll need your password again.",
@@ -446,14 +461,51 @@ const CONFIRMS: Record<
   },
 };
 
+type HaSetupDefaults = {
+  localHost: string;
+  localPort: number;
+  filesRoot: string;
+  stagingRoot: string;
+} | null;
+
+function HardwarePanel({
+  hardware,
+  loading,
+}: {
+  hardware: { ok: boolean; items: { id: string; label: string; ok: boolean; required: string; actual: string; fix?: string }[] } | undefined;
+  loading: boolean;
+}) {
+  if (loading) {
+    return <p className="text-xs font-semibold text-fg-2">Checking this machine meets the HA minimum spec…</p>;
+  }
+  if (!hardware || !Array.isArray(hardware.items)) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-2xl bg-bg px-4 py-3" aria-label="Hardware check">
+      <p className="text-sm font-extrabold text-fg">
+        Hardware check: {hardware.ok ? "this machine can join" : "below minimum spec — joining is blocked"}
+      </p>
+      {hardware.items.map((item) => (
+        <p key={item.id} className="text-xs font-semibold text-fg-2">
+          {item.ok ? "✓" : "✗"} {item.label}: needs {item.required}; this machine has {item.actual}.
+          {!item.ok && item.fix ? ` ${item.fix}` : ""}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function HaWorkspace({
   status,
   configured,
+  savedConfig,
+  defaults,
   refreshing,
   onRefresh,
 }: {
   status: HaStatus;
   configured: boolean;
+  savedConfig: Record<string, unknown> | null;
+  defaults: HaSetupDefaults;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
@@ -462,6 +514,9 @@ function HaWorkspace({
   const [host, setHost] = useState("");
   const [port, setPort] = useState("47821");
   const [joinCode, setJoinCode] = useState("");
+  const [autoSetupConsent, setAutoSetupConsent] = useState(true);
+  const [peerIp, setPeerIp] = useState("");
+  const [autoIssues, setAutoIssues] = useState<string[] | null>(null);
   const [issuedCode, setIssuedCode] = useState<{ code: string; invitationId: string } | null>(
     null,
   );
@@ -484,6 +539,43 @@ function HaWorkspace({
   const [output, setOutput] = useState("");
   const show = (value: unknown) => setOutput(JSON.stringify(value, null, 2));
   const parseTransfer = () => JSON.parse(transfer) as Record<string, unknown>;
+
+  // Auto-fill safe defaults (this node's endpoint/roots, pending peer ID);
+  // the operator can still edit every field before saving manually.
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (prefilled.current || !defaults) return;
+    prefilled.current = true;
+    setHost((value) => value || defaults.localHost);
+    setLocalHost((value) => value || defaults.localHost);
+    setLocalPort(String(defaults.localPort));
+    setFilesRoot((value) => value || defaults.filesRoot);
+    setStagingRoot((value) => value || defaults.stagingRoot);
+  }, [defaults]);
+  const hydratedConfig = useRef<string | null>(null);
+  useEffect(() => {
+    if (!savedConfig) return;
+    const key = JSON.stringify(savedConfig);
+    if (hydratedConfig.current === key) return;
+    hydratedConfig.current = key;
+    const peer = savedConfig.peerEndpoint as { host?: string; port?: number } | undefined;
+    const local = savedConfig.localEndpoint as { host?: string; port?: number } | undefined;
+    if (peer?.host) setPeerHost(peer.host);
+    if (peer?.port) setPeerPort(String(peer.port));
+    if (local?.host) { setLocalHost(local.host); setHost(local.host); }
+    if (local?.port) { setLocalPort(String(local.port)); setPort(String(local.port)); }
+    if (typeof savedConfig.peerNodeId === "string") setPeerNodeId(savedConfig.peerNodeId);
+    const roots = savedConfig.sourceRoots as Record<string, string> | undefined;
+    if (roots?.files) setFilesRoot(roots.files);
+    const staging = savedConfig.stagingRoots as Record<string, string> | undefined;
+    if (staging?.files) setStagingRoot(staging.files.replace(/\/files$/, ""));
+    if (typeof savedConfig.planDigest === "string") setPlanDigest(savedConfig.planDigest);
+  }, [savedConfig]);
+  useEffect(() => {
+    if (status.enrollment?.status === "pending") {
+      setPeerNodeId((value) => value || (status.enrollment as { nodeId: string }).nodeId);
+    }
+  }, [status.enrollment]);
 
   const refresh = async () => {
     await Promise.all([
@@ -533,7 +625,7 @@ function HaWorkspace({
     mutationFn: () =>
       apiJson<{ status: "claimed" }>("/api/v1/settings/ha/join", {
         method: "POST",
-        body: { code: joinCode.trim() },
+        body: { code: joinCode.trim(), autoSetup: autoSetupConsent, peerHost: peerIp.trim() || undefined },
       }),
   });
   const enrollment = status.enrollment?.status ?? "none";
@@ -551,6 +643,39 @@ function HaWorkspace({
     mutationFn: (request: { url: string; body: Record<string, unknown> }) =>
       apiJson(request.url, { method: "POST", body: request.body }),
   });
+
+  const autoSetup = useMutation({
+    mutationFn: () =>
+      apiJson<{ allowed: boolean; issues?: { code?: string; severity?: string }[] }>(
+        "/api/v1/settings/ha/setup-auto",
+        { method: "POST", body: {} },
+      ),
+  });
+
+  const hardware = useQuery({
+    queryKey: ["ha", "hardware"],
+    queryFn: () =>
+      apiJson<{ ok: boolean; items: { id: string; label: string; ok: boolean; required: string; actual: string; fix?: string }[] }>(
+        "/api/v1/settings/ha/hardware",
+      ),
+    enabled: status.enabled,
+  });
+  const leaveReset = useMutation({
+    mutationFn: () =>
+      apiJson<{ reset: boolean; reason?: string }>("/api/v1/settings/ha/reset", { method: "POST", body: {} }),
+  });
+  const removeMember = useMutation({
+    mutationFn: (peerNodeId: string) =>
+      apiJson<{ removed: boolean; reason?: string }>("/api/v1/settings/ha/remove-member", {
+        method: "POST",
+        body: { peerNodeId },
+      }),
+  });
+  const cancelPending = useMutation({
+    mutationFn: () =>
+      apiJson<{ cancelled: boolean; reason?: string }>("/api/v1/settings/ha/cancel-pending", { method: "POST", body: {} }),
+  });
+  const otherMember = status.members.find((member) => member !== status.nodeId);
 
   const states = stepStates(status, configured);
   const pendingLabel = status.operation
@@ -603,6 +728,18 @@ function HaWorkspace({
         () => switchover.mutateAsync(kind),
         kind === "failback" ? "Failback finished." : "Failover finished.",
       );
+    } else if (kind === "leave") {
+      void run(async () => {
+        const result = await leaveReset.mutateAsync();
+        if (!result.reset) throw new Error(result.reason ?? "Leave is blocked in the current state.");
+        setIssuedCode(null);
+        setJoinCode("");
+      }, "This node left HA and is standalone again. App data was not deleted. Rejoin any time with the other node's IP + join code.");
+    } else if (kind === "remove-member" && otherMember) {
+      void run(async () => {
+        const result = await removeMember.mutateAsync(otherMember);
+        if (!result.removed) throw new Error(result.reason ?? "Member removal is blocked.");
+      }, "Member removed and its trust revoked.");
     } else if (kind === "discard-pending") {
       runSetup(
         { url: "/api/v1/settings/ha/admission", body: { action: "discard-pending" } },
@@ -697,17 +834,38 @@ function HaWorkspace({
               <span className="text-xs font-extrabold tracking-wide text-fg-2 uppercase">or join</span>
               <span className="h-px flex-1 bg-line" />
             </div>
+            <HardwarePanel hardware={hardware.data} loading={hardware.isPending} />
+            <TextField
+              label="Other node's IP address"
+              value={peerIp}
+              onChange={setPeerIp}
+              placeholder="192.168.1.10"
+              hint="The active node's LAN or Tailscale IP. Everything else is set up automatically."
+            />
             <JsonBox
               label="Paste a join code from the active node"
               value={joinCode}
               onChange={setJoinCode}
               placeholder="The single-use code from the other node's step 1"
             />
+            <label className="flex min-w-0 items-start gap-2.5 text-sm font-semibold text-fg-2">
+              <input
+                type="checkbox"
+                checked={autoSetupConsent}
+                onChange={(event) => setAutoSetupConsent(event.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-accent-fill"
+              />
+              <span>
+                Let the active node finish setup automatically (precheck, configuration and
+                admission over the pinned connection). Safety checks still run and setup stops
+                if precheck blocks. Uncheck to do every step manually.
+              </span>
+            </label>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 className={BTN_SECONDARY}
-                disabled={busy || !joinCode.trim() || claimCode.isPending}
+                disabled={busy || !joinCode.trim() || !peerIp.trim() || claimCode.isPending || hardware.data?.ok === false}
                 onClick={() =>
                   void run(
                     async () => {
@@ -721,9 +879,14 @@ function HaWorkspace({
                 {claimCode.isPending ? <Spinner /> : null}
                 {claimCode.isPending ? "Joining…" : "Join cluster"}
               </button>
-              {!joinCode.trim() ? (
+              {hardware.data?.ok === false ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  Paste a code to enable joining.
+                  This machine is below the minimum spec above, so joining is blocked. Fix the
+                  failed items first.
+                </span>
+              ) : !peerIp.trim() || !joinCode.trim() ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  Enter the other node&apos;s IP and paste its join code to enable joining.
                 </span>
               ) : null}
             </div>
@@ -828,9 +991,62 @@ function HaWorkspace({
       <StepCard index={1} state={states[1]}>
         <p className="text-sm font-semibold text-fg-2">
           Before the standby is trusted, both nodes check themselves and you approve the result.
-          Save the endpoints in step 3 first (the plan digest can start as all zeros), collect
-          preflight on each node, then carry the result across and approve admission on the active
-          node. Every step re-verifies signatures locally, and needs your password again.
+          With automated setup this is one click here: both nodes are configured, preflight is
+          collected on each, and admission is exchanged over the pinned connection — no JSON to
+          carry across. Every check still runs, and it needs your password again.
+        </p>
+        {status.role === "primary" && enrollment === "pending" ? (
+          <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                disabled={
+                  busy ||
+                  autoSetup.isPending ||
+                  status.enrollment?.status !== "pending" ||
+                  !status.enrollment.autoSetup
+                }
+                onClick={() =>
+                  void run(async () => {
+                    setAutoIssues(null);
+                    const result = await autoSetup.mutateAsync();
+                    if (!result.allowed) {
+                      setAutoIssues(
+                        (result.issues ?? []).map(
+                          (issue) => issue.code ?? "blocked",
+                        ),
+                      );
+                      throw new Error(
+                        "Precheck blocked automated setup — nothing was admitted. See the issues below, fix them, then retry.",
+                      );
+                    }
+                  }, "Setup finished automatically. The standby is admitted — run Sync now in step 4 for the first checkpoint.")
+                }
+              >
+                {autoSetup.isPending ? <Spinner /> : null}
+                {autoSetup.isPending
+                  ? "Setting up both nodes…"
+                  : "Approve & finish setup automatically"}
+              </button>
+              {status.enrollment?.status === "pending" && !status.enrollment.autoSetup ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  The standby did not consent to automated setup when it joined, so use the
+                  manual steps below.
+                </span>
+              ) : null}
+            </div>
+            {autoIssues && autoIssues.length > 0 ? (
+              <Notice tone="bad">
+                Precheck issues: {autoIssues.join(", ")}. Fix these on the nodes, then retry —
+                or use the manual steps below.
+              </Notice>
+            ) : null}
+          </div>
+        ) : null}
+        <p className="text-xs font-semibold text-fg-2">
+          Manual fallback: save endpoints in step 3, collect preflight on each node, carry the
+          JSON across, and approve admission by hand.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1071,6 +1287,83 @@ function HaWorkspace({
         )}
       </StepCard>
 
+      {status.enabled ? (
+        <section aria-label="Leave or reset HA" className={cn(CARD, "flex min-w-0 flex-col gap-3 motion-safe:animate-homeio-in")}>
+          <h3 className="text-base font-extrabold text-fg">Leave / reset</h3>
+          <p className="text-sm font-semibold text-fg-2">
+            Pressed join on both nodes, or want out? Leave here — one flow, password confirm,
+            and your app data is never deleted. If both nodes think they are active, keep one,
+            reset the other, then rejoin with IP + join code.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => setConfirm("leave")}>
+              Leave / reset this node
+            </button>
+            {status.role === "primary" && (enrollment === "issued" || enrollment === "pending") ? (
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const result = await cancelPending.mutateAsync();
+                    if (!result.cancelled) throw new Error(result.reason ?? "Nothing to cancel.");
+                    setIssuedCode(null);
+                  }, "Pending peer / invitation cancelled.")
+                }
+              >
+                Cancel pending peer
+              </button>
+            ) : null}
+            {status.role === "primary" && otherMember ? (
+              <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => setConfirm("remove-member")}>
+                Remove other member
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const logs = await apiJson("/api/v1/settings/ha/logs").catch(() => null);
+                  const diagnostics = {
+                    exportedAt: new Date().toISOString(),
+                    role: status.role,
+                    reason: status.reason,
+                    generation: status.generation,
+                    members: status.members.length,
+                    nodeId: status.nodeId,
+                    primaryNodeId: status.primaryNodeId,
+                    clusterId: status.clusterId,
+                    operation: status.operation,
+                    enrollment: status.enrollment?.status ?? "none",
+                    configured,
+                    hardware: hardware.data ?? null,
+                    logs,
+                  };
+                  const blob = new Blob([JSON.stringify(diagnostics, null, 2)], { type: "application/json" });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = "homeio-ha-diagnostics.json";
+                  link.click();
+                  URL.revokeObjectURL(url);
+                }, "Diagnostics exported (no secrets, codes or file paths).")
+              }
+            >
+              Export diagnostics
+            </button>
+          </div>
+          {status.role === "primary" && status.members.length > 1 ? (
+            <p className="text-xs font-semibold text-fg-2">
+              This node is the active writer with another member: fail over first or remove the
+              other member, then dissolve. Automatic failover stays off until fencing/quorum exists.
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         {confirm ? (
           <AlertDialogContent>
@@ -1089,6 +1382,232 @@ function HaWorkspace({
   );
 }
 
+/** Plain-language labels for audit codes; raw codes stay available as titles. */
+const LOG_CODE_TEXT: Record<HaAuditLogEntry["code"], string> = {
+  pairing: "Pairing (join code)",
+  preflight: "Precheck",
+  admission: "Admission",
+  membership: "Cluster membership",
+  connection: "Peer connection",
+  replication: "Sync (replication)",
+  capacity: "Capacity check",
+  isolation: "Isolation (quarantine)",
+  handoff: "Failover handoff",
+  activation: "Activation",
+  ingress: "Ingress (tunnel)",
+  recovery: "Recovery",
+};
+
+const LOG_REASON_TEXT: Record<NonNullable<HaAuditLogEntry["reason"]>, string> = {
+  identity: "node identity did not match",
+  generation: "cluster generation moved on",
+  incompatible: "nodes are not compatible",
+  capacity: "not enough space or capacity",
+  unreachable: "the other node was unreachable",
+  timeout: "timed out",
+  integrity: "integrity check failed",
+  interrupted: "interrupted before it finished",
+  ownership: "ownership could not be verified",
+  unsupported: "not supported on this node",
+  io: "storage read/write problem",
+  busy: "another HA operation was running",
+  stale: "the information was stale",
+  cancelled: "cancelled",
+};
+
+export function describeHaLogEntry(entry: HaAuditLogEntry): string {
+  const base = LOG_CODE_TEXT[entry.code] ?? entry.code;
+  const result =
+    entry.result === "succeeded"
+      ? "finished"
+      : entry.result === "started"
+        ? "started"
+        : entry.result;
+  const reason = entry.reason ? ` — ${LOG_REASON_TEXT[entry.reason] ?? entry.reason}` : "";
+  return `${base} ${result}${reason}`;
+}
+
+export type HaLogFilter = "all" | "sync" | "failover" | "admission" | "problems";
+
+export function filterHaLogEntries(
+  events: HaAuditLogEntry[],
+  filter: HaLogFilter,
+  search: string,
+): HaAuditLogEntry[] {
+  const needle = search.trim().toLowerCase();
+  return events.filter((entry) => {
+    if (filter === "sync" && entry.code !== "replication") return false;
+    if (
+      filter === "failover" &&
+      !["handoff", "isolation", "activation", "recovery"].includes(entry.code)
+    )
+      return false;
+    if (
+      filter === "admission" &&
+      !["pairing", "preflight", "admission", "membership"].includes(entry.code)
+    )
+      return false;
+    if (filter === "problems" && !["blocked", "failed"].includes(entry.result)) return false;
+    if (!needle) return true;
+    const haystack = [
+      describeHaLogEntry(entry),
+      entry.code,
+      entry.result,
+      entry.reason ?? "",
+      entry.peerId ?? "",
+      entry.generation ? `generation ${entry.generation}` : "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
+function logResultTone(result: HaAuditLogEntry["result"]): Tone {
+  if (result === "succeeded") return "ok";
+  if (result === "started") return "info";
+  if (result === "cancelled") return "off";
+  return "bad";
+}
+
+function formatLogBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Logs menu: the bounded HA audit ring in plain language. Entries are
+ * sanitized by construction (strict audit schema + API whitelist) — this
+ * view only ever renders the whitelisted fields, never raw errors or paths.
+ */
+function HaLogs() {
+  const [filter, setFilter] = useState<HaLogFilter>("all");
+  const [search, setSearch] = useState("");
+  const query = useQuery({
+    queryKey: ["settings", "ha", "logs"] as const,
+    queryFn: () => apiJson<HaAuditLog>("/api/v1/settings/ha/logs"),
+    refetchInterval: 10_000,
+  });
+  const events = query.data?.events ?? [];
+  const visible = filterHaLogEntries(events, filter, search);
+  const filters: { id: HaLogFilter; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "sync", label: "Sync" },
+    { id: "failover", label: "Failover" },
+    { id: "admission", label: "Setup" },
+    { id: "problems", label: "Problems" },
+  ];
+  return (
+    <section aria-label="High availability logs" className={cn(CARD, "motion-safe:animate-homeio-in")}>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <h3 className="min-w-0 flex-1 text-base font-extrabold">Logs</h3>
+        <Chip tone="off">{events.length} events</Chip>
+        <button
+          type="button"
+          className={BTN_SECONDARY}
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          Refresh
+        </button>
+      </div>
+      <p className="mt-2 text-sm font-semibold text-fg-2">
+        Recent HA activity on this node — setup, sync, failover and problems, newest first. Only
+        the last 128 events are kept.
+      </p>
+      <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter logs">
+          {filters.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={filter === item.id}
+              onClick={() => setFilter(item.id)}
+              className={cn(
+                "rounded-full px-3 py-1.5 text-xs font-extrabold transition-colors duration-200 motion-reduce:transition-none",
+                filter === item.id
+                  ? "bg-accent-fill text-white"
+                  : "bg-surface-2 text-fg-2 hover:text-fg",
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search logs…"
+          aria-label="Search logs"
+          className={cn(FIELD, "min-w-0 flex-1")}
+        />
+      </div>
+      {query.isPending ? (
+        <p role="status" className="mt-4 text-sm font-bold text-fg-2">
+          Loading logs…
+        </p>
+      ) : query.isError ? (
+        <div className="mt-4">
+          <Notice tone="bad">Could not read the HA log. Nothing has been changed — try Refresh.</Notice>
+        </div>
+      ) : visible.length === 0 ? (
+        <p className="mt-4 rounded-2xl bg-bg px-4 py-3 text-sm font-semibold text-fg-2">
+          {events.length === 0
+            ? "No HA events yet. Create or join a cluster and activity will appear here."
+            : "No log entries match this filter."}
+        </p>
+      ) : (
+        <ol className="mt-3 flex min-w-0 flex-col divide-y divide-line">
+          {visible.map((entry) => {
+            const when = new Date(entry.timestampMs);
+            const whenText = Number.isNaN(when.getTime())
+              ? ""
+              : when.toLocaleString([], {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                });
+            const detail = [
+              entry.generation ? `generation ${entry.generation}` : null,
+              entry.bytes !== undefined ? formatLogBytes(entry.bytes) : null,
+              entry.durationMs !== undefined
+                ? `${(entry.durationMs / 1000).toFixed(1)}s`
+                : null,
+              entry.peerId ? `peer ${entry.peerId.slice(0, 8)}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li
+                key={entry.sequence}
+                className="flex min-w-0 flex-col items-start gap-x-3 gap-y-1 py-2.5 motion-safe:animate-homeio-in sm:flex-row sm:flex-wrap sm:items-center"
+              >
+                <span className="shrink-0 text-xs font-bold text-fg-2 tabular-nums">{whenText}</span>
+                <span className="min-w-0 flex-1 text-sm font-bold" title={entry.code}>
+                  {describeHaLogEntry(entry)}
+                  {detail ? (
+                    <span className="block text-xs font-semibold text-fg-2">{detail}</span>
+                  ) : null}
+                </span>
+                <Chip tone={logResultTone(entry.result)}>{entry.result}</Chip>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {query.data && query.data.lost > 0 ? (
+        <p className="mt-3 text-xs font-semibold text-fg-2">
+          {query.data.lost} older event{query.data.lost === 1 ? "" : "s"} rotated out of the log.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export function HaSection() {
   const query = useQuery({
     queryKey: queryKeys.haStatus,
@@ -1098,10 +1617,11 @@ export function HaSection() {
   const status = query.data;
   const configQuery = useQuery({
     queryKey: CONFIG_QUERY_KEY,
-    queryFn: () => apiJson<unknown>("/api/v1/settings/ha/config"),
+    queryFn: () =>
+      apiJson<{ config: unknown; defaults: HaSetupDefaults }>("/api/v1/settings/ha/config"),
     enabled: Boolean(status?.enabled),
   });
-  const configured = Boolean(configQuery.data);
+  const configured = Boolean(configQuery.data?.config);
 
   if (query.isPending) {
     return (
@@ -1220,9 +1740,12 @@ export function HaSection() {
       <HaWorkspace
         status={status}
         configured={configured}
+        savedConfig={(configQuery.data?.config as Record<string, unknown> | null) ?? null}
+        defaults={configQuery.data?.defaults ?? null}
         refreshing={query.isFetching}
         onRefresh={() => void query.refetch()}
       />
+      <HaLogs />
     </div>
   );
 }

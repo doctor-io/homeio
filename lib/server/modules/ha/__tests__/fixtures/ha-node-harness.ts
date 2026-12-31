@@ -17,7 +17,7 @@ import {
   acceptHaAdmission, acknowledgeHaAdmission, approveHaPeer, buildAndSaveHaConfig,
   buildHaEvidence, claimHaJoinCode, collectHaPreflight, createHaCluster,
   issueHaJoinCode, pendingHaPeer, provisionHaNode, registerHaOwnershipVerifier,
-  runHaSwitchover, runHaSyncNow, startHaControlListenerService,
+  runHaAutoSetup, runHaSwitchover, runHaSyncNow, startHaControlListenerService,
 } from "../../service";
 import { getHaStatus, refreshHaRuntime, startHaRuntime } from "../../runtime";
 
@@ -75,7 +75,8 @@ const commands: Record<string, (args: never) => Promise<unknown>> = {
   },
   createCluster: async () => { await createHaCluster(); return getHaStatus(); },
   issueJoinCode: (args: { host: string; port: number }) => issueHaJoinCode(args),
-  claim: (args: { code: string }) => claimHaJoinCode(args.code),
+  claim: (args: { code: string; autoSetup?: boolean; peerHost?: string }) => claimHaJoinCode(args.code, { autoSetup: args.autoSetup, peerHost: args.peerHost }),
+  autoSetup: () => runHaAutoSetup(),
   pending: () => pendingHaPeer(),
   saveConfig: (args: never) => buildAndSaveHaConfig(args),
   preflight: () => collectHaPreflight(),

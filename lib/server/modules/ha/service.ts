@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { HaEnrollmentStatus } from "@/lib/shared/contracts/ha";
+import type { HaAuditLog, HaEnrollmentStatus } from "@/lib/shared/contracts/ha";
 
 import { serverEnv } from "@/lib/server/env";
 import { z } from "zod";
@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import packageJson from "@/package.json";
 import { join } from "node:path";
 import { lstat, mkdir } from "node:fs/promises";
+import { DOCKER_SOCKET_MESSAGE, HaActionError } from "./action-error";
+import { collectHardwareCheck } from "./hardware-check";
 import { completePrimaryAdmission } from "./primary-admission";
 import { HaAuditStore } from "./audit";
 import { startBootstrapListener } from "./bootstrap-transport";
@@ -48,6 +50,9 @@ import { checkpointScopeSchema } from "./replica-manifest";
 import { RecipientAdmissionStore, validateRecipientRequest } from "./recipient-admission";
 import { durableRecipientOffer } from "./secret-envelope";
 import { completeStandbyAdmission } from "./standby-admission";
+import {
+  sendHaSetupMessage, startHaSetupListener, type HaSetupMessage,
+} from "./setup-transport";
 
 /**
  * Native HA enrollment service: provision node-local records, create a
@@ -188,9 +193,24 @@ let bootstrapListener: { close: () => Promise<void> } | null = null;
 export async function issueHaJoinCode(endpointInput: unknown): Promise<{
   code: string; expiresAt: number; invitationId: string;
 }> {
-  const endpoint: PrivateEndpoint = assertLocalPrivateEndpoint(parsePrivateEndpoint(endpointInput));
+  let endpoint: PrivateEndpoint;
+  try {
+    endpoint = assertLocalPrivateEndpoint(parsePrivateEndpoint(endpointInput));
+  } catch {
+    throw new HaActionError("This node's HA address is not usable.", [
+      { field: "host", message: "Enter this node's own private LAN/Tailscale IP (an address this machine actually has), so the other node can reach it." },
+    ]);
+  }
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
+  if (state.role !== "primary") {
+    throw new HaActionError(
+      state.role === "standalone"
+        ? "Create the cluster on this node first, then issue a join code — or join the other node's cluster with its IP + code."
+        : "Join codes are issued on the active node only. Open HA settings on the active node to get a code for this one.",
+      [], 409,
+    );
+  }
   const scope = pairingScope(node, state);
   const { invitation, token } = await node.pairing.issue(scope);
   if (bootstrapListener) await bootstrapListener.close().catch(() => undefined);
@@ -213,14 +233,55 @@ export async function issueHaJoinCode(endpointInput: unknown): Promise<{
 
 /** Joining node: persist intent, then claim. Unknown outcomes stay
  * "claiming" and are never retried automatically. */
-export async function claimHaJoinCode(code: unknown): Promise<{ status: "claimed" }> {
+export async function claimHaJoinCode(
+  code: unknown, options: { autoSetup?: boolean; peerHost?: string } = {},
+): Promise<{ status: "claimed" }> {
+  const peerHost = options.peerHost?.trim() || undefined;
+  if (peerHost) {
+    try { parsePrivateEndpoint({ host: peerHost, port: 47821 }); }
+    catch {
+      throw new HaActionError("That IP address cannot be used for HA.", [
+        { field: "peerHost", message: "Enter the other node's private LAN or Tailscale IP address (for example 192.168.1.10), not a public IP or hostname." },
+      ]);
+    }
+  }
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
-  if (state.role !== "standalone" || state.membership) conflict();
+  if (state.role !== "standalone" || state.membership) {
+    throw new HaActionError(
+      "This node is already in a cluster, so it cannot join another one. " +
+      "If this was pressed by accident on both nodes, keep one as the active node, " +
+      "use Leave / reset on this node, then join with the other node's IP + code.",
+      [], 409,
+    );
+  }
+  const hardware = await getHaHardwareCheck();
+  if (!hardware.ok) {
+    const failed = hardware.items.filter(item => !item.ok);
+    throw new HaActionError(
+      "This machine does not meet the minimum spec for HA, so joining is blocked before anything changes: " +
+      failed.map(item => `${item.label} needs ${item.required} (this machine: ${item.actual})`).join("; ") +
+      ". Fix these first, then join again.",
+      failed.map(item => ({ field: item.id, message: item.fix ?? item.label })),
+      409,
+    );
+  }
+  const autoSetup = options.autoSetup === true;
+  if (autoSetup && !serverEnv.HOMEIO_HA_LISTEN_HOST) {
+    throw new HaActionError(
+      "Automatic setup needs this node's HA listen address (HOMEIO_HA_LISTEN_HOST) set to its LAN/Tailscale IP. " +
+      "Set it and restart once, or uncheck automatic setup to join manually.",
+      [], 409,
+    );
+  }
+  const setup = serverEnv.HOMEIO_HA_LISTEN_HOST
+    ? { endpoint: { host: serverEnv.HOMEIO_HA_LISTEN_HOST, port: serverEnv.HOMEIO_HA_LISTEN_PORT }, autoSetup }
+    : undefined;
   try {
     if (await node.joinIntent.alreadyClaimed(code, node.identity, state)) return { status: "claimed" };
-    await node.joinIntent.prepare(code, node.identity, state);
-    await node.joinIntent.claim(code, node.identity, state);
+    await node.joinIntent.prepare(code, node.identity, state, peerHost);
+    await node.joinIntent.claim(code, node.identity, state, setup, peerHost);
+    if (autoSetup) await ensureHaSetupListener().catch((e) => { console.error("[ha] setup listener failed:", e); });
     await node.audit.append({ code: "pairing", result: "succeeded" });
     return { status: "claimed" };
   } finally {
@@ -382,6 +443,46 @@ async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter:
   } };
 }
 
+/**
+ * Read the bounded, sanitized audit ring for the Logs view. Read-only: a
+ * status/log poll never provisions a node. The audit store's strict schema
+ * guarantees entries carry only enum/number/uuid fields (no secrets, join
+ * codes, paths or free-form errors); fields are still whitelisted here so
+ * the API contract cannot widen by accident.
+ */
+export async function getHaAuditLog(): Promise<HaAuditLog> {
+  const paths = haPaths();
+  if (!haEnabled() || !paths) return { enabled: false, events: [], lost: 0 };
+  let state: ClusterState;
+  try {
+    state = await new ClusterStateStore(paths.state).load();
+  } catch (error) {
+    if (error instanceof ClusterStateError && error.code === "missing") {
+      return { enabled: true, events: [], lost: 0 };
+    }
+    throw error;
+  }
+  const tail = await new HaAuditStore(paths.audit, state.nodeId).tail(0, 128)
+    .catch((error) => {
+      if (error instanceof ClusterStateError && error.code === "missing") return null;
+      throw error;
+    });
+  if (!tail) return { enabled: true, events: [], lost: 0 };
+  const events = tail.events.map((event) => ({
+    sequence: event.sequence,
+    timestampMs: event.timestampMs,
+    code: event.code,
+    result: event.result,
+    ...(event.reason ? { reason: event.reason } : {}),
+    ...(event.peerId ? { peerId: event.peerId } : {}),
+    ...(event.operationId ? { operationId: event.operationId } : {}),
+    ...(event.generation ? { generation: event.generation } : {}),
+    ...(event.bytes !== undefined ? { bytes: event.bytes } : {}),
+    ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+  })).reverse();
+  return { enabled: true, events, lost: tail.lost };
+}
+
 export async function getHaConfig(): Promise<HaConfig | null> {
   const paths = haPaths();
   if (!haEnabled() || !paths) return null;
@@ -392,7 +493,11 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
   const node = await provisionHaNode();
   const parsed = parseHaConfig(input);
   const state = parseClusterState(await node.stateStore.load());
-  if (parsed.peerNodeId === state.nodeId) conflict();
+  if (parsed.peerNodeId === state.nodeId) {
+    throw new HaActionError("A node cannot be its own peer.", [
+      { field: "peerNodeId", message: "That is this node's own ID. Enter the other node's ID." },
+    ]);
+  }
   if (!state.membership?.members.includes(parsed.peerNodeId)) {
     // Pre-admission: peer must be the pending claimant (primary side) or
     // the primary named in our join intent (standby side).
@@ -400,7 +505,9 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
       ? await node.pairing.pending(pairingScope(node, state)).catch(() => null) : null;
     const intent = await node.joinIntent.load().catch(() => null);
     if (pending?.nodeId !== parsed.peerNodeId && intent?.primaryNodeId !== parsed.peerNodeId) {
-      conflict();
+      throw new HaActionError("That peer is not part of this cluster yet.", [
+        { field: "peerNodeId", message: "The peer node ID does not match the pending peer or the node this one joined. Pair the nodes first (IP + join code), then save." },
+      ], 409);
     }
   }
   const saved = await new HaConfigStore(node.paths.config).save(parsed);
@@ -720,8 +827,9 @@ export async function haCapabilities() {
   let dockerApi = serverEnv.HOMEIO_HA_DOCKER_API;
   if (!dockerApi) {
     const { dockerCall } = await import("@/lib/server/modules/docker/engine");
-    const response = await dockerCall("/version", { timeoutMs: 5000 });
-    if (response.statusCode >= 400) conflict();
+    const response = await dockerCall("/version", { timeoutMs: 5000 })
+      .catch(() => { throw new HaActionError(DOCKER_SOCKET_MESSAGE, [], 409); });
+    if (response.statusCode >= 400) throw new HaActionError(DOCKER_SOCKET_MESSAGE, [], 409);
     dockerApi = String((JSON.parse(response.body) as { ApiVersion?: unknown }).ApiVersion ?? "");
     if (!/^\d{1,3}\.\d{1,3}$/.test(dockerApi)) conflict();
   }
@@ -766,6 +874,212 @@ export function buildHaEvidence(input: {
   return buildPreflightEvidence(input as never);
 }
 
+/** Safe auto-fill defaults for setup: this node's endpoint from env, the
+ * configured files root, and a private staging root inside the HA state
+ * directory (node-local, excluded from replication). */
+export function haSetupDefaults(node: HaNode) {
+  if (!serverEnv.HOMEIO_HA_LISTEN_HOST) conflict();
+  return {
+    localEndpoint: {
+      host: serverEnv.HOMEIO_HA_LISTEN_HOST,
+      port: serverEnv.HOMEIO_HA_LISTEN_PORT,
+    },
+    filesRoot: serverEnv.FILES_ROOT,
+    stagingRoot: join(node.paths.root, "staging"),
+  };
+}
+
+/** Defaults for the setup form (no secrets; session-readable like config). */
+export async function getHaSetupDefaults() {
+  const paths = haPaths();
+  if (!haEnabled() || !paths || !serverEnv.HOMEIO_HA_LISTEN_HOST) return null;
+  return {
+    localHost: serverEnv.HOMEIO_HA_LISTEN_HOST,
+    localPort: serverEnv.HOMEIO_HA_LISTEN_PORT,
+    filesRoot: serverEnv.FILES_ROOT,
+    stagingRoot: join(paths.root, "staging"),
+  };
+}
+
+let setupListener: { close: () => Promise<void> } | null = null;
+
+/**
+ * Standby side: serve the pinned setup channel while a claimed join intent
+ * with auto-setup consent is outstanding. Started after claim and on boot;
+ * closed when admission completes (the control listener takes the port).
+ * Every handler re-verifies through the existing config/preflight/admission
+ * code — consent only removes the manual JSON carry-over, never a check.
+ */
+export async function ensureHaSetupListener(): Promise<boolean> {
+  if (setupListener) return true;
+  if (!haEnabled() || !serverEnv.HOMEIO_HA_LISTEN_HOST) return false;
+  const node = await provisionHaNode().catch(() => null);
+  if (!node) return false;
+  const intent = await node.joinIntent.load().catch(() => null);
+  if (!intent || intent.autoSetup !== true || intent.status !== "claimed") return false;
+  const defaults = haSetupDefaults(node);
+  setupListener = await startHaSetupListener({
+    endpoint: defaults.localEndpoint,
+    local: node.identity,
+    peerNodeId: intent.primaryNodeId,
+    peerCertificate: intent.primaryCertificate,
+    invitationId: intent.invitationId,
+    handler: async (message: HaSetupMessage) => {
+      const fresh = await provisionHaNode();
+      const current = await fresh.joinIntent.load();
+      if (!current || current.autoSetup !== true ||
+          current.invitationId !== message.invitationId ||
+          current.primaryNodeId !== message.fromNodeId) conflict();
+      const payload = message.payload as {
+        primaryEndpoint?: PrivateEndpoint; planDigest?: string;
+        receipt?: unknown; evidence?: unknown;
+      };
+      if (message.kind === "prepare") {
+        if (!payload.primaryEndpoint) conflict();
+        const local = haSetupDefaults(fresh);
+        await buildAndSaveHaConfig({
+          peerEndpoint: payload.primaryEndpoint,
+          localEndpoint: local.localEndpoint,
+          peerNodeId: current.primaryNodeId,
+          filesRoot: local.filesRoot,
+          stagingRoot: local.stagingRoot,
+          planDigest: "0".repeat(64),
+        });
+        const collected = await collectHaPreflight();
+        if (collected.kind !== "target") conflict();
+        return { ...collected, localEndpoint: local.localEndpoint };
+      }
+      if (message.kind === "configure") {
+        if (!payload.primaryEndpoint || !payload.planDigest) conflict();
+        const local = haSetupDefaults(fresh);
+        await buildAndSaveHaConfig({
+          peerEndpoint: payload.primaryEndpoint,
+          localEndpoint: local.localEndpoint,
+          peerNodeId: current.primaryNodeId,
+          filesRoot: local.filesRoot,
+          stagingRoot: local.stagingRoot,
+          planDigest: payload.planDigest,
+        });
+        return { configured: true };
+      }
+      // admission: signed receipt + evidence, verified exactly as manual.
+      const acknowledgment = await acceptHaAdmission({
+        receipt: payload.receipt, evidence: payload.evidence,
+      });
+      // Hand the port to the operational control listener; no restart.
+      // Deferred: closing now would destroy this very response socket
+      // before the acknowledgment reaches the primary.
+      const closing = setupListener;
+      setupListener = null;
+      const timer = setTimeout(() => {
+        void (async () => {
+          await closing?.close().catch(() => undefined);
+          if (serverEnv.HOMEIO_HA_LISTEN_HOST) {
+            await startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST)
+              .catch(() => undefined);
+          }
+        })();
+      }, 500);
+      timer.unref();
+      return { acknowledgment };
+    },
+  });
+  return true;
+}
+
+export type HaAutoSetupResult =
+  | { allowed: false; issues: unknown[] }
+  | { allowed: true; generation: number; peerNodeId: string };
+
+/**
+ * Primary side, one elevated admin action: auto-configure both nodes,
+ * collect both preflights, build+assess evidence, and only if allowed
+ * approve admission, deliver the signed receipt to the standby over the
+ * pinned setup channel, record its acknowledgment, and start the control
+ * listener. Blocked preflight stops before any membership change and
+ * returns the report issues for the UI. Manual Advanced flow is unchanged.
+ */
+export async function runHaAutoSetup(): Promise<HaAutoSetupResult> {
+  const node = await provisionHaNode();
+  const state = parseClusterState(await node.stateStore.load());
+  if (state.role !== "primary" || !state.membership || state.operation) conflict();
+  const pending = await node.pairing.pending(pairingScope(node, state));
+  if (!pending?.certificate || !pending.setup?.autoSetup) conflict();
+  const local = haSetupDefaults(node);
+  const peerEndpoint = parsePrivateEndpoint(pending.setup.endpoint);
+  const send = (kind: "prepare" | "configure" | "admission", payload: unknown) =>
+    sendHaSetupMessage({
+      endpoint: peerEndpoint, local: node.identity,
+      peerNodeId: pending.nodeId, peerCertificate: pending.certificate!,
+      invitationId: pending.invitationId, kind, payload,
+    });
+
+  await buildAndSaveHaConfig({
+    peerEndpoint, localEndpoint: local.localEndpoint,
+    peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
+    stagingRoot: local.stagingRoot, planDigest: "0".repeat(64),
+  });
+  const prepared = await send("prepare", { primaryEndpoint: local.localEndpoint }) as {
+    kind: string; measuredAt: number; preflight: unknown;
+  };
+  if (prepared.kind !== "target") conflict();
+  const collected = await collectHaPreflight();
+  if (collected.kind !== "source") conflict();
+  const { evidence, report } = buildHaEvidence({
+    source: collected.preflight, target: prepared.preflight,
+    invitationId: pending.invitationId,
+    generation: state.membership.generation,
+    sourceMeasuredAt: collected.measuredAt,
+    targetMeasuredAt: prepared.measuredAt,
+  });
+  await node.audit.append({
+    code: "preflight", result: report.allowed ? "succeeded" : "blocked",
+    peerId: pending.nodeId, generation: state.membership.generation,
+  });
+  if (!report.allowed) return { allowed: false, issues: report.issues };
+
+  await buildAndSaveHaConfig({
+    peerEndpoint, localEndpoint: local.localEndpoint,
+    peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
+    stagingRoot: local.stagingRoot, planDigest: evidence.approvedPlanDigest,
+  });
+  await send("configure", {
+    primaryEndpoint: local.localEndpoint, planDigest: evidence.approvedPlanDigest,
+  });
+  const receipt = await approveHaPeer({
+    invitationId: pending.invitationId, certificate: pending.certificate, evidence,
+  });
+  const admitted = await send("admission", { receipt, evidence }) as {
+    acknowledgment: unknown;
+  };
+  await acknowledgeHaAdmission({
+    receipt, acknowledgment: admitted.acknowledgment,
+    invitationId: pending.invitationId,
+  });
+  if (serverEnv.HOMEIO_HA_LISTEN_HOST) {
+    await startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST)
+      .catch(() => undefined);
+  }
+  // The standby swaps its setup listener for the control listener just
+  // after acknowledging; wait until it answers so ownership verifies and
+  // the first sync can run immediately, with no restart and no retry.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const probe = await probePeerStatus({
+      ...operationalContext(node), endpoint: peerEndpoint,
+      targetNodeId: pending.nodeId, signal: AbortSignal.timeout(2000),
+    }).catch(() => null);
+    if (probe?.result === "reachable") break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  await refreshHaRuntime().catch(() => undefined);
+  const after = parseClusterState(await node.stateStore.load());
+  return {
+    allowed: true,
+    generation: after.membership?.generation ?? state.membership.generation + 1,
+    peerNodeId: pending.nodeId,
+  };
+}
+
 /** Build + save a standard two-dataset config (database + files) from the
  * simple operator form; digests are computed here, never typed by hand.
  * planDigest comes from the approved preflight evidence and must match on
@@ -776,9 +1090,33 @@ export async function buildAndSaveHaConfig(input: {
   replicationIntervalMinutes?: number | null;
   photoEmbeddingDimensions?: { face?: number; clip?: number };
 }): Promise<HaConfig> {
+  const fields: { field: string; message: string }[] = [];
+  const endpointField = (field: string, value: unknown, label: string) => {
+    try { parsePrivateEndpoint(value); }
+    catch { fields.push({ field, message: `${label} must be a private LAN/Tailscale IP with a port between 1024 and 65535.` }); }
+  };
+  endpointField("peerEndpoint", input.peerEndpoint, "Peer endpoint");
+  endpointField("localEndpoint", input.localEndpoint, "This node's endpoint");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.peerNodeId ?? "")) {
+    fields.push({ field: "peerNodeId", message: "Peer node ID must be the other node's UUID (shown on its HA page)." });
+  }
+  if (!/^[a-f0-9]{64}$/.test(input.planDigest ?? "")) {
+    fields.push({ field: "planDigest", message: "Plan digest is missing or malformed — run the precheck again so it can be computed automatically." });
+  }
+  if (!input.filesRoot?.startsWith("/")) {
+    fields.push({ field: "filesRoot", message: "Files folder must be an absolute path on this node." });
+  }
+  if (!input.stagingRoot?.startsWith("/")) {
+    fields.push({ field: "stagingRoot", message: "Staging folder must be an absolute path on this node." });
+  }
+  if (fields.length) throw new HaActionError("Some HA settings need fixing.", fields);
   const { createHash } = await import("node:crypto");
   const { access } = await import("node:fs/promises");
-  await access(input.filesRoot).catch(() => conflict());
+  await access(input.filesRoot).catch(() => {
+    throw new HaActionError("The files folder does not exist on this node.", [
+      { field: "filesRoot", message: "This folder was not found on this node. Check the path or create the folder, then save again." },
+    ]);
+  });
   await ensurePrivateDirectory(`${input.stagingRoot}/homeio-db`);
   await ensurePrivateDirectory(`${input.stagingRoot}/files`);
   const layoutDigest = createHash("sha256").update(JSON.stringify([
@@ -824,4 +1162,125 @@ export async function discardHaPendingCheckpoint(): Promise<void> {
   await journal.discardPending(ledger.revision, ledger.pending.set.digest);
   await node.audit.append({ code: "recovery", result: "succeeded",
     generation: state.membership.generation });
+}
+
+/**
+ * Leave / reset HA on this node (accidental join, dual-primary recovery,
+ * decommission). Archives every HA record under reset-<timestamp>/ inside
+ * the HA state root (nothing is deleted, app data is never touched), then
+ * provisions a fresh standalone identity so the node can rejoin with
+ * IP + code. A multi-member primary must fail over or remove the other
+ * member first; a handoff in progress blocks reset.
+ */
+export async function resetHaEnrollment(): Promise<
+  | { reset: true; previousRole: string }
+  | { reset: false; reason: string }
+> {
+  const node = await provisionHaNode();
+  const state = node.state;
+  if (state.operation && state.operation.stage !== "committed") {
+    return { reset: false, reason: "A failover is in progress. Wait for it to finish, then leave." };
+  }
+  if (state.role === "primary" && (state.membership?.members.length ?? 1) > 1) {
+    return {
+      reset: false,
+      reason: "This node is the active writer for a cluster with another member. " +
+        "Fail over to the other node first, or remove that member, then dissolve.",
+    };
+  }
+  await node.audit.append({
+    code: "recovery", result: "started", reason: "cancelled",
+    generation: state.membership?.generation,
+  }).catch(() => undefined);
+  if (setupListener) { await setupListener.close().catch(() => undefined); setupListener = null; }
+  if (controlListener) { await controlListener.close().catch(() => undefined); controlListener = null; }
+  const { mkdir, rename, readdir } = await import("node:fs/promises");
+  const archive = join(node.paths.root, `reset-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  await mkdir(archive, { recursive: true, mode: 0o700 });
+  const entries = await readdir(node.paths.root).catch(() => [] as string[]);
+  for (const entry of entries) {
+    if (entry.startsWith("reset-") || entry === "staging") continue;
+    await rename(join(node.paths.root, entry), join(archive, entry)).catch(() => undefined);
+  }
+  await provisionHaNode();
+  await refreshHaRuntime().catch(() => undefined);
+  return { reset: true, previousRole: state.role };
+}
+
+/** Primary removes another member: membership generation advances and the
+ * peer's trust is revoked, so it can no longer sync or receive handoffs. */
+export async function removeHaMember(peerNodeId: string): Promise<
+  | { removed: true; generation: number }
+  | { removed: false; reason: string }
+> {
+  const node = await provisionHaNode();
+  const state = node.state;
+  if (state.role !== "primary" || !state.membership) {
+    return { removed: false, reason: "Only the active node can remove a member." };
+  }
+  if (peerNodeId === state.nodeId) {
+    return { removed: false, reason: "Use Leave / dissolve to remove this node itself." };
+  }
+  if (!state.membership.members.includes(peerNodeId)) {
+    return { removed: false, reason: "That node is not a member of this cluster." };
+  }
+  if (state.operation) {
+    return { removed: false, reason: "A failover is in progress. Wait for it to finish." };
+  }
+  await node.pairing.revokeMember(state, peerNodeId).catch(() => false);
+  const next = {
+    ...state, revision: state.revision + 1,
+    membership: {
+      ...state.membership,
+      generation: state.membership.generation + 1,
+      members: state.membership.members.filter((member: string) => member !== peerNodeId),
+    },
+  };
+  const saved = await node.stateStore.compareAndSwap(state.revision, next);
+  await node.markerStore.advance(markerForState(state), saved).catch(() => undefined);
+  await node.audit.append({
+    code: "membership", result: "succeeded", peerId: peerNodeId,
+    generation: saved.membership?.generation,
+  }).catch(() => undefined);
+  await refreshHaRuntime().catch(() => undefined);
+  return { removed: true, generation: saved.membership!.generation };
+}
+
+/** Cancel an outstanding invitation / pending peer on the primary. */
+export async function cancelHaPendingPeer(): Promise<{ cancelled: boolean; reason?: string }> {
+  const node = await provisionHaNode();
+  const state = node.state;
+  if (state.role !== "primary") {
+    return { cancelled: false, reason: "Only the active node can cancel a pending peer. Use Leave on this node instead." };
+  }
+  const pending = await node.pairing.pending(state).catch(() => null);
+  const enrollment = await node.pairing.enrollmentStatus(state).catch(() => null);
+  if (pending) await node.pairing.cancel(state, pending.invitationId);
+  else if (enrollment?.status === "issued") await node.pairing.cancelUnclaimed(state, enrollment.invitationId);
+  else return { cancelled: false, reason: "There is no pending peer or invitation to cancel." };
+  await node.audit.append({ code: "pairing", result: "cancelled", reason: "cancelled" }).catch(() => undefined);
+  return { cancelled: true };
+}
+
+
+export async function getHaHardwareCheck() {
+  const paths = haPaths();
+  let dockerApi: string | null = serverEnv.HOMEIO_HA_DOCKER_API ?? null;
+  if (!dockerApi) {
+    try {
+      const { dockerCall } = await import("@/lib/server/modules/docker/engine");
+      const response = await dockerCall("/version", { timeoutMs: 3000 });
+      if (response.statusCode < 400) {
+        const version = String((JSON.parse(response.body) as { ApiVersion?: unknown }).ApiVersion ?? "");
+        dockerApi = /^\d{1,3}\.\d{1,3}$/.test(version) ? version : null;
+      }
+    } catch { dockerApi = null; }
+  }
+  return collectHardwareCheck({
+    storageRoot: paths?.root ?? serverEnv.FILES_ROOT,
+    dockerApi,
+    minFreeBytes: serverEnv.HOMEIO_HA_MIN_FREE_GIB === undefined
+      ? undefined
+      : serverEnv.HOMEIO_HA_MIN_FREE_GIB * 1024 ** 3,
+  });
 }

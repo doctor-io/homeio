@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireApiSession, requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
-import { buildAndSaveHaConfig, getHaConfig, saveHaConfig } from "@/lib/server/modules/ha/service";
+import { buildAndSaveHaConfig, getHaConfig, getHaSetupDefaults, saveHaConfig } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ export async function GET(request: Request) {
   const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
   try {
-    return NextResponse.json({ data: await getHaConfig() });
+    return NextResponse.json({ data: { config: await getHaConfig(), defaults: await getHaSetupDefaults() } });
   } catch {
     return NextResponse.json({ error: "HA configuration is unreadable", code: "ha_config_unreadable" }, { status: 500 });
   }
@@ -25,6 +26,10 @@ export async function PUT(request: Request) {
     const body = await request.json().catch(() => null);
     return NextResponse.json({ data: await saveHaConfig(body) });
   } catch (err) {
+    if (err instanceof HaActionError) {
+      logServerAction({ level: "error", layer: "api", action: "settings.ha.config.save", status: "error", requestId, message: err.message, meta: { fields: err.fields.map(f => f.field).join(",") } });
+      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+    }
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.config.save", status: "error", requestId, message: "HA config save failed", error: conflict ? undefined : err });
     return NextResponse.json(
@@ -43,6 +48,10 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null);
     return NextResponse.json({ data: await buildAndSaveHaConfig(body as never) });
   } catch (err) {
+    if (err instanceof HaActionError) {
+      logServerAction({ level: "error", layer: "api", action: "settings.ha.config.build", status: "error", requestId, message: err.message, meta: { fields: err.fields.map(f => f.field).join(",") } });
+      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+    }
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.config.build", status: "error", requestId, message: "HA config build failed", error: conflict ? undefined : err });
     return NextResponse.json(

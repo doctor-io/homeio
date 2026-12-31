@@ -7,8 +7,8 @@ import type { Duplex } from "node:stream";
 import { checkServerIdentity } from "node:tls";
 import { decodeJoinCode } from "./join-code";
 import { inspectPeerCertificate, nodeTlsName, type NodeIdentity } from "./node-identity";
-import { type PairingStore, pairingProofPayload, parsePairingInvitation, type PairingInvitation, type PairingScope } from "./pairing";
-import { assertLocalPrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
+import { type HaSetupOffer, type PairingStore, pairingProofPayload, parsePairingInvitation, type PairingInvitation, type PairingScope } from "./pairing";
+import { assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
 
 const CLAIM_PATH = "/ha/v1/claim";
@@ -167,14 +167,24 @@ export async function startBootstrapListener(options: {
  * explicit private IP. No redirects, default global proxy agent or URL token.
  * A network failure has unknown claim outcome; resolve through the primary
  * admin screen rather than automatically issuing another claim. */
-export async function claimJoinCode(code: unknown, local: NodeIdentity): Promise<void> {
-  const { invitation, token, certificate, endpoint } = decodeJoinCode(code);
+export async function claimJoinCode(
+  code: unknown, local: NodeIdentity, setup?: HaSetupOffer, peerHost?: string,
+): Promise<void> {
+  const decoded = decodeJoinCode(code);
+  const { invitation, token, certificate } = decoded;
+  // Minimal join form: the operator types the primary's IP/hostname; the
+  // code still carries the port + pinned certificate, so routing can be
+  // corrected (Docker IP change) without weakening identity checks.
+  const endpoint = peerHost
+    ? parsePrivateEndpoint({ host: peerHost, port: decoded.endpoint.port })
+    : decoded.endpoint;
   if (local.nodeId === invitation.scope.primaryNodeId) throw new BootstrapError("rejected");
   const peer = inspectPeerCertificate(local.certificate, local.nodeId);
   const body = JSON.stringify({
     invitationId: invitation.id, token, nodeId: local.nodeId, publicKey: peer.publicKey,
     certificate: local.certificate,
-    signature: sign(null, pairingProofPayload(invitation, local.nodeId, peer.publicKey), local.privateKey).toString("base64url"),
+    ...(setup ? { setup } : {}),
+    signature: sign(null, pairingProofPayload(invitation, local.nodeId, peer.publicKey, setup), local.privateKey).toString("base64url"),
   });
   if (Buffer.byteLength(body) > MAX_BODY) throw new BootstrapError("rejected");
   const expectedName = nodeTlsName(invitation.scope.primaryNodeId);

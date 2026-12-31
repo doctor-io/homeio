@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { claimJoinCode } from "./bootstrap-transport";
+import type { HaSetupOffer } from "./pairing";
 import { decodeJoinCode } from "./join-code";
 import { LocalRecordStore } from "./local-record";
 import { inspectPeerCertificate, type NodeIdentity } from "./node-identity";
@@ -20,6 +21,7 @@ const intentSchema = z.strictObject({
   primaryPin: digest, primaryCertificate: z.string().max(4096),
   nodeId: id, nodePin: digest, codeDigest: digest,
   endpoint: z.unknown(), approvedPlanDigest: digest.nullable(), receipt: z.unknown().nullable(),
+  autoSetup: z.boolean().optional(),
 });
 export type JoinIntent = Omit<z.infer<typeof intentSchema>, "endpoint" | "receipt"> & { endpoint: PrivateEndpoint; receipt: AdmissionReceipt | null };
 type Intent = JoinIntent;
@@ -39,7 +41,7 @@ function parseRecord(value: unknown): Record {
     receipt: intent.receipt === null ? null : parseAdmissionReceipt(intent.receipt) } };
 }
 
-function forCode(code: unknown, local: NodeIdentity, stateInput: unknown): Intent {
+function forCode(code: unknown, local: NodeIdentity, stateInput: unknown, peerHost?: string): Intent {
   const state = parseClusterState(stateInput);
   if (state.role !== "standalone" || state.nodeId !== local.nodeId) conflict();
   const decoded = decodeJoinCode(code);
@@ -52,7 +54,8 @@ function forCode(code: unknown, local: NodeIdentity, stateInput: unknown): Inten
     primaryCertificate: decoded.certificate, nodeId: local.nodeId,
     nodePin: inspectPeerCertificate(local.certificate, local.nodeId).pin,
     codeDigest: createHash("sha256").update(code as string, "utf8").digest("hex"),
-    endpoint: decoded.endpoint, approvedPlanDigest: null, receipt: null,
+    endpoint: peerHost ? { host: peerHost, port: decoded.endpoint.port } : decoded.endpoint,
+    approvedPlanDigest: null, receipt: null,
   };
 }
 
@@ -91,20 +94,20 @@ export class JoinIntentStore {
       intent.nodePin === inspectPeerCertificate(local.certificate, local.nodeId).pin &&
       intent.codeDigest === createHash("sha256").update(code, "utf8").digest("hex");
   }
-  async prepare(code: unknown, local: NodeIdentity, state: unknown): Promise<void> {
-    const intent = forCode(code, local, state);
+  async prepare(code: unknown, local: NodeIdentity, state: unknown, peerHost?: string): Promise<void> {
+    const intent = forCode(code, local, state, peerHost);
     await this.record.update(previous => {
       if (previous.intent && (previous.intent.status !== "prepared" || !sameIntent(previous.intent, intent))) conflict();
       return { version: 1, intent };
     });
   }
-  async claim(code: unknown, local: NodeIdentity, state: unknown): Promise<void> {
-    const expected = forCode(code, local, state);
+  async claim(code: unknown, local: NodeIdentity, state: unknown, setup?: HaSetupOffer, peerHost?: string): Promise<void> {
+    const expected = forCode(code, local, state, peerHost);
     await this.record.update(previous => {
       if (!previous.intent || previous.intent.status !== "prepared" || !sameIntent(previous.intent, expected)) conflict();
-      return { version: 1, intent: { ...previous.intent, status: "claiming" } };
+      return { version: 1, intent: { ...previous.intent, status: "claiming", autoSetup: setup?.autoSetup === true } };
     });
-    await claimJoinCode(code, local);
+    await claimJoinCode(code, local, setup, peerHost);
     await this.record.update(previous => {
       if (!previous.intent || previous.intent.status !== "claiming" || !sameIntent(previous.intent, expected)) conflict();
       return { version: 1, intent: { ...previous.intent, status: "claimed" } };

@@ -57,10 +57,17 @@ ports (12046 and 12047), and no host Docker socket or user-data mount.
 bash scripts/ha-test-lab.sh local
 ```
 
-This builds the image once, using Buildx when available, starts both nodes and
-databases, waits for health checks, verifies OpenSSL/Python, and prints each
-node's private IP. Use the primary's private container IP when generating a
-join code, not the Windows browser address. Register an independent admin
+This builds the image once, using Buildx when available, starts both nodes,
+their databases and a **Docker-in-Docker sidecar per node** (each node
+controls only its own daemon; the host socket is never mounted), waits for
+health checks, and verifies OpenSSL/Python. Node addresses are pinned
+(primary 172.28.0.5, standby 172.28.0.6), so join with IP 172.28.0.5 plus
+the code. Volume names are unchanged from earlier labs, so existing
+identities/data survive the upgrade to the DinD layout. Each node sets a
+distinct `HOMEIO_SESSION_COOKIE_NAME`: browsers ignore ports, so without
+it the two nodes on 127.0.0.1:12046/12047 overwrite each other's session
+cookie and sign each other out. Single-node installs keep the default
+cookie name unchanged. Register an independent admin
 account on each node. The lab does not connect to existing Homeio deployments.
 Run `bash scripts/ha-test-lab.sh status` to inspect it or
 `bash scripts/ha-test-lab.sh stop` to stop it without deleting volumes.
@@ -79,29 +86,75 @@ workflow does not publish stable/latest or upstream release tags. The smoke
 test verifies installation and runtime prerequisites, not data takeover.
 Neither this lab nor a successful image build proves production readiness.
 
-## Create and join
+## Minimum spec (checked before joining)
 
-1. On the current server: **Create cluster on this node** (password
-   re-authentication required). It becomes the single-member primary.
-2. Enter this node's LAN/Tailscale address and create a join code. The code
-   is single-use, expires in 10 minutes, and is a secret.
-3. On the standby (HA enabled, standalone): paste the join code and join.
-   This is provisional only.
-4. In the setup panel on both nodes, save peer/local endpoints, peer node
-   ID, files root and staging root (plan digest can start as all zeros).
-5. **Collect preflight** on each node and carry the JSON to the other node.
-   Build evidence, check the report has no blocking issues, then re-save
-   the configuration on both nodes with the evidence plan digest.
-6. **Approve admission** on the primary (paste evidence; the pending peer
-   panel shows the invitation ID and certificate), carry the signed
-   receipt to the standby, **Accept admission** there, carry the signed
-   acknowledgment back, and **Acknowledge** on the primary. Every step
-   re-verifies signatures/freshness locally; the JSON transfer channel
-   does not need to be trusted, but treat it as internal.
-7. Restart Homeio on both nodes (starts the control listener), then use
-   **Sync now** for the first checkpoint. Sync/Fail over/Fail back are
-   enabled only on the primary with saved configuration; the backend
-   still refuses unsafe states.
+The join form runs a hardware check first; below spec blocks joining early
+with per-item required-vs-actual reasons, never mid-setup:
+
+- CPU: at least 2 cores, x64 or arm64, Linux.
+- RAM: at least 2 GiB (4 GiB recommended).
+- Free storage: at least 2 GiB free, and enough for the primary's workload
+  (preflight compares against the actual dataset sizes before admission).
+  At least 100,000 free inodes where the filesystem reports them.
+- Docker: this node's **own** Docker daemon reachable (socket or
+  `DOCKER_HOST`). Never share one host socket between both nodes — a shared
+  daemon breaks fencing. The lab gives each node a Docker-in-Docker sidecar.
+- Filesystem: local, persistent, case-sensitive, Unix ownership
+  (ext4/xfs/btrfs), not a network share.
+
+`HOMEIO_HA_MIN_FREE_GIB` explicitly overrides the free-storage floor.
+
+Ports, labelled everywhere in the UI: the **web UI** port is whatever you
+browse to; the **enrollment/bootstrap** listener and the **control**
+listener share `HOMEIO_HA_LISTEN_PORT` (default 47821) on
+`HOMEIO_HA_LISTEN_HOST`; dataset listeners use the following ports
+(47822+). Endpoints are literal private IPs (LAN/Tailscale/Docker lab
+subnet), so a changed Docker IP means re-entering the IP — the lab pins
+static addresses (primary 172.28.0.5, standby 172.28.0.6) to avoid that.
+
+## Create and join (7 steps, ~5 minutes)
+
+1. Enable HA on both nodes (above) and restart each once. This is the only
+   restart; listeners start dynamically after that.
+2. On the current server: **Create cluster on this node** (password
+   re-authentication). It becomes the single-member primary.
+3. On the primary: **Create join code** (this node's IP is pre-filled).
+   Copy the code — single-use, expires in 10 minutes, treat as a secret.
+4. On the standby: type the **other node's IP**, paste the **join code**,
+   leave "finish setup automatically" checked, press **Join cluster**.
+   The hardware check runs first; below spec blocks here.
+5. On the primary, the pending peer appears: press **Approve & finish
+   setup automatically** (one tap). Both nodes are configured, preflight
+   is collected on each, evidence is assessed, and the signed admission
+   receipt/acknowledgment is exchanged over the pinned mTLS setup channel.
+   If preflight blocks, the issues are listed and nothing is admitted —
+   fix and retry, no need to start over.
+6. Press **Sync now** for the first verified checkpoint.
+7. Done. Fail over / fail back from the active node when needed.
+
+No JSON is carried by hand in the normal flow; the manual evidence/receipt
+steps remain under **Advanced** as a fallback (uncheck automatic setup at
+join). Every safety check still runs in the automated flow: single-use
+expiring code, elevation, certificate pinning, signed evidence, preflight
+blocks. Estimated added time over a base install: about 5 minutes,
+mostly the two restarts in step 1.
+
+## Leave / reset (accidental join, dual primary)
+
+**Leave / reset this node** is always available in Settings → High
+availability (password confirm). It archives the HA records on that node
+and returns it to standalone with a fresh identity; **app data, files and
+database are never deleted**. A multi-member primary must fail over or
+remove the other member first. If both nodes think they are active: keep
+one, reset the other, then rejoin with IP + join code. The primary can
+also cancel a pending peer/invitation and remove a member (trust revoked).
+
+## Logs and diagnostics
+
+The HA section includes a bounded event log (pairing, precheck, admission,
+sync, failover, recovery) in plain language with filter/search, and an
+**Export diagnostics** button producing a sanitized JSON summary (role,
+generation, hardware check, event log — no secrets, codes or file paths).
 
 ## Failover / failback (planned)
 
@@ -152,3 +205,26 @@ failure at each handoff stage, app-specific consistency (Nextcloud, Immich,
 Vaultwarden, Jellyfin, Open WebUI, MySpeed), resource overhead benchmarks,
 and maintainer UI mockup approval for an upstream PR. See the acceptance
 matrix in `docs/HA-TEST-MATRIX.md` (H items are the exact two-host steps).
+
+## Build times (Docker and native Linux)
+
+Budget: HA adds at most ~5 minutes over the original build; warm
+source-only rebuilds should take minutes, not tens.
+
+- Dockerfile: BuildKit cache mounts for npm, Next.js and apk; dependency
+  layers keyed only on package files, so source changes never reinstall;
+  `apk upgrade` is opt-in (`--build-arg APK_UPGRADE=1`) because it busts
+  the runner cache every build — refresh the base instead
+  (`docker pull node:22-alpine`) and keep the docker-cli version pin.
+- Build once, reuse everywhere: `docker buildx build -t homeio-ha-lab:ha-test .`
+  then both lab nodes use that tag; or export/share the image
+  (`docker save homeio-ha-lab:ha-test | gzip > homeio-ha.tar.gz`,
+  `docker load` on the other machine) instead of rebuilding per node.
+- Native: `npm ci` (cached by npm; `--offline`/`--prefer-offline` with a
+  warm cache or local registry mirror), then `npm run build`. Typecheck
+  and lint are separate gates (`npm run typecheck`, `npm run lint`) — run
+  them in CI, not duplicated inside every build. Next.js incremental
+  cache lives in `.next/cache`; keep it between builds.
+- Measure on your machine:
+  `time docker buildx build -t homeio-ha-lab:ha-test .` (cold, then warm
+  after a source-only change) and `time npm run build` (warm).
