@@ -14,7 +14,7 @@ x-node-env: &node-env
 x-db: &db
   image: postgres:16-alpine
   healthcheck:
-    test: ["CMD-SHELL", "pg_isready -U homeio -d homeio"]
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U homeio -d homeio"]
     interval: 3s
     timeout: 5s
     retries: 30

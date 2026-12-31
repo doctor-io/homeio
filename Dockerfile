@@ -95,6 +95,10 @@ COPY --from=builder /app/services/dbus-helper ./services/dbus-helper
 # Runtime dependencies only — the server entry and the migrator resolve
 # drizzle-orm, pg, ws and the rest from here.
 COPY --from=prod-deps /app/node_modules ./node_modules
+# npm installs this workspace dependency as a symlink. Do not depend on
+# Turbopack tracing its target: the plain Node migration/server needs it.
+COPY --from=builder /app/packages/server-only ./packages/server-only
+RUN node -e 'require("server-only"); require("pg"); require("drizzle-orm/node-postgres/migrator"); require("next")'
 
 # The musl build of the terminal module, where @lydell/node-pty-linux-<arch>
 # looks first (build/Release), whichever architecture this image is built for.

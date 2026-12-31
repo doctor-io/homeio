@@ -23,6 +23,7 @@ it("shows standby role, blocked writers and disabled failover without config", a
   render(<HaSection />, { wrapper: createWrapper(createTestQueryClient()) });
   expect(await screen.findByRole("heading", { name: "Standby node" })).toBeTruthy();
   expect(screen.getByText(/missing heartbeat never promotes/i)).toBeTruthy();
+  expect(screen.getByText(/failover and failback are unavailable/i)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Fail over…" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
 });

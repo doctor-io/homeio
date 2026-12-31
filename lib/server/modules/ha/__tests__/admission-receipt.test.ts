@@ -105,32 +105,41 @@ describe("signed admission handoff", () => {
       const intent = (await intentStore.load())!;
       expect(() => verifyAdmissionReceipt({ ...receipt, payload: { ...receipt.payload, preflightMeasurementDigest: "0".repeat(64) } }, intent, target, standalone)).toThrow("HA state: conflict");
       expect(() => verifyAdmissionReceipt(receipt, { ...intent, approvedPlanDigest: null }, target, standalone)).toThrow("HA state: conflict");
+      // Expiration still prevents accepting a never-recorded receipt.
+      const expired = vi.spyOn(Date, "now").mockReturnValue(receipt.payload.expiresAt + 1);
+      try {
+        await expect(intentStore.saveAdmission(receipt, target, standalone)).rejects.toMatchObject({ code: "conflict" });
+      } finally { expired.mockRestore(); }
       await intentStore.saveAdmission(receipt, target, standalone);
-      const saved = (await new JoinIntentStore(join(root, "target-intent")).load())!;
-      const verified = verifyAdmissionReceipt(saved.receipt, saved, target, standalone);
-      const targetTrust = new PairingStore(join(root, "target-trust"));
-      await targetTrust.initialize();
-      await expect(targetTrust.installReceivedTrust(receipt, saved, target, standalone)).rejects.toMatchObject({ code: "conflict" });
-      // Disposable state only, not actual production isolation. Independent
-      // marker is written before standby state so an interrupted write blocks.
-      const marker = new EnrollmentMarkerStore(join(root, "target-marker"), join(root, "target-state"));
-      await marker.initialize(verified.standby);
-      const ports = { stateStore: targetState, markerStore: marker, pairing: targetTrust,
-        joinIntent: intentStore, identity: target };
-      const completed = await completeStandbyAdmission(ports, receipt, null);
-      const standby = completed.state;
-      expect(await targetState.load()).toEqual(standby);
-      const retried = await completeStandbyAdmission(ports, receipt, null);
-      expect(retried).toEqual(completed);
-      await expect(completeStandbyAdmission(ports, { ...receipt, signature: "A".repeat(86) }, null))
-        .rejects.toMatchObject({ code: "conflict" });
-      expect(await new PairingStore(join(root, "target-trust")).activeTrust(standby)).toEqual([primaryCert]);
-      const persistedMarker = await marker.load();
-      expect(() => createAdmissionAcknowledgment(saved, target, standby, { ...persistedMarker, revision: 0 })).toThrow("HA state: conflict");
-      const ack = createAdmissionAcknowledgment(saved, target, standby, persistedMarker);
-      await expect(sourceTrust.acknowledgeAdmission(primary, local, receipt, { ...ack, receiptDigest: "0".repeat(64) }, invitation.invitation.id)).rejects.toMatchObject({ code: "conflict" });
-      await sourceTrust.acknowledgeAdmission(primary, local, receipt, ack, invitation.invitation.id);
-      await expect(sourceTrust.issue({ ...scope, generation: 2 })).resolves.toBeDefined();
+      // An already accepted exact receipt must survive a longer interruption.
+      const recoveryClock = vi.spyOn(Date, "now").mockReturnValue(receipt.payload.expiresAt + 1);
+      try {
+        const saved = (await new JoinIntentStore(join(root, "target-intent")).load())!;
+        const verified = verifyAdmissionReceipt(saved.receipt, saved, target, standalone);
+        const targetTrust = new PairingStore(join(root, "target-trust"));
+        await targetTrust.initialize();
+        await expect(targetTrust.installReceivedTrust(receipt, saved, target, standalone)).rejects.toMatchObject({ code: "conflict" });
+        // Disposable state only, not actual production isolation. Independent
+        // marker is written before standby state so an interrupted write blocks.
+        const marker = new EnrollmentMarkerStore(join(root, "target-marker"), join(root, "target-state"));
+        await marker.initialize(verified.standby);
+        const ports = { stateStore: targetState, markerStore: marker, pairing: targetTrust,
+          joinIntent: intentStore, identity: target };
+        const completed = await completeStandbyAdmission(ports, receipt, null);
+        const standby = completed.state;
+        expect(await targetState.load()).toEqual(standby);
+        const retried = await completeStandbyAdmission(ports, receipt, null);
+        expect(retried).toEqual(completed);
+        await expect(completeStandbyAdmission(ports, { ...receipt, signature: "A".repeat(86) }, null))
+          .rejects.toMatchObject({ code: "conflict" });
+        expect(await new PairingStore(join(root, "target-trust")).activeTrust(standby)).toEqual([primaryCert]);
+        const persistedMarker = await marker.load();
+        expect(() => createAdmissionAcknowledgment(saved, target, standby, { ...persistedMarker, revision: 0 })).toThrow("HA state: conflict");
+        const ack = createAdmissionAcknowledgment(saved, target, standby, persistedMarker);
+        await expect(sourceTrust.acknowledgeAdmission(primary, local, receipt, { ...ack, receiptDigest: "0".repeat(64) }, invitation.invitation.id)).rejects.toMatchObject({ code: "conflict" });
+        await sourceTrust.acknowledgeAdmission(primary, local, receipt, ack, invitation.invitation.id);
+        await expect(sourceTrust.issue({ ...scope, generation: 2 })).resolves.toBeDefined();
+      } finally { recoveryClock.mockRestore(); }
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

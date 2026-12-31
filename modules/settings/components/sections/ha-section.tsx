@@ -148,7 +148,7 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
       <section aria-label="HA actions" className="rounded-[26px] bg-surface px-[22px] py-4 shadow-[var(--shadow-hairline)]">
         <p className="text-sm font-bold text-fg-2">
           {status.enabled
-            ? "Failover is manual and signed: the active node quiesces, sends a final verified checkpoint, and only then hands over. A missing heartbeat never promotes a standby."
+            ? "Experimental HA enrollment: pairing alone does not approve a standby or replicate data. Failover and failback are unavailable until data activation and recovery are verified. A missing heartbeat never promotes a standby."
             : "To use HA, set HOMEIO_HA_ENABLED=true and HOMEIO_HA_STATE_DIR to a private node-local directory on each node, then restart Homeio. Creating or joining a cluster appears here once HA is enabled."}
         </p>
         {actionError ? (
@@ -268,7 +268,7 @@ export function HaSection() {
         chips={[
           { text: status.enabled ? "HA enabled" : "HA off", tone: roleTone(status) },
           { text: status.sharedWrites ? "Writer" : "Not writing", tone: status.sharedWrites ? "ok" : "off" },
-          { text: "Manual failover", tone: "info" },
+          { text: "Failover unavailable", tone: "warn" },
         ]}
         stats={[
           { label: "Members", value: String(status.members.length || 1) },

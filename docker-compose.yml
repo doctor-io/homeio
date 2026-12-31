@@ -42,7 +42,7 @@ services:
     volumes:
       - homeio_db:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U homeio -d homeio"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U homeio -d homeio"]
       interval: 10s
       timeout: 5s
       retries: 5

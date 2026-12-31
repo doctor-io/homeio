@@ -40,6 +40,16 @@ case "$mode" in
     docker image inspect "${HOMEIO_HA_TEST_IMAGE:-homeio-ha-lab:ha-test}" >/dev/null ;;
 esac
 
+# Preserve failure evidence before the CI cleanup removes the containers.
+diagnose() {
+  local result=$?
+  if (( result != 0 )); then
+    dc ps -a || true
+    dc logs --no-color --tail=80 primary standby primary-db standby-db \
+      | sed -E 's#postgres(ql)?://[^[:space:]]+#[redacted database URL]#g' || true
+  fi
+}
+trap diagnose EXIT
 dc up -d --wait --wait-timeout 180
 for service in primary standby; do
   dc exec -T "$service" sh -c 'openssl version && python3 --version'
@@ -48,20 +58,26 @@ for service in primary standby; do
   printf '%s private lab IP: %s\n' "$service" "$ip"
 done
 dc ps
-printf 'Primary: http://localhost:%s\nStandby: http://localhost:%s\n' "${HA_PRIMARY_PORT:-12046}" "${HA_STANDBY_PORT:-12047}"
+# Read actual published ports (including Compose env-file overrides).
+primary_address="$(dc port primary 3000)"
+standby_address="$(dc port standby 3000)"
+[[ "$primary_address" =~ ^127\.0\.0\.1:[0-9]+$ && "$standby_address" =~ ^127\.0\.0\.1:[0-9]+$ ]] || {
+  echo "HA lab must publish only on IPv4 loopback." >&2; exit 1;
+}
+printf 'Primary: http://%s\nStandby: http://%s\n' "$primary_address" "$standby_address"
 echo "Enrollment test only: application takeover, fencing and production HA remain unverified."
 
 if [[ "$mode" == verify ]]; then
   # Fresh lab only: registration deliberately fails if a user already exists.
   primary_id="$(dc ps -q primary)"
   primary_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$primary_id")"
-  HA_SMOKE_PRIMARY_IP="$primary_ip" node --input-type=module <<'JS'
+  HA_SMOKE_PRIMARY_IP="$primary_ip" HA_SMOKE_PRIMARY_URL="http://$primary_address" HA_SMOKE_STANDBY_URL="http://$standby_address" node --input-type=module <<'JS'
 import { execFileSync } from "node:child_process";
 import { runEnrollmentSmoke } from "./scripts/ha-test-enrollment.mjs";
 const compose = ["compose", "-p", "homeio-ha-test", "--env-file", ".env.ha-test", "-f", "compose.ha-test.yml"];
 await runEnrollmentSmoke({
-  primaryUrl: "http://127.0.0.1:" + (process.env.HA_PRIMARY_PORT || "12046"),
-  standbyUrl: "http://127.0.0.1:" + (process.env.HA_STANDBY_PORT || "12047"),
+  primaryUrl: process.env.HA_SMOKE_PRIMARY_URL,
+  standbyUrl: process.env.HA_SMOKE_STANDBY_URL,
   endpoint: { host: process.env.HA_SMOKE_PRIMARY_IP, port: 47821 },
   restart: () => {
     execFileSync("docker", [...compose, "restart", "primary", "standby"], { stdio: "inherit" });

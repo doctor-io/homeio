@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, sign, verify, X509Certificate } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { inspectPeerCertificate, type NodeIdentity, type PeerCertificate } from "./node-identity";
 import type { PairingStore, PeerGrant } from "./pairing";
@@ -43,10 +44,13 @@ function receiptSignature(receipt: AdmissionReceipt, certificate: string): boole
   return signature.length === 64 && signature.toString("base64url") === receipt.signature &&
     verify(null, signedBytes(receipt.payload), new X509Certificate(certificate).publicKey, signature);
 }
-function freshReceipt(payload: AdmissionReceipt["payload"]): boolean {
-  const now = Date.now();
-  return payload.issuedAt <= now + 30_000 && now < payload.expiresAt && payload.expiresAt > payload.issuedAt &&
+function validReceiptWindow(payload: AdmissionReceipt["payload"]): boolean {
+  return payload.issuedAt <= Date.now() + 30_000 && payload.expiresAt > payload.issuedAt &&
     payload.expiresAt - payload.issuedAt <= MAX_RECEIPT_LIFETIME;
+}
+
+function freshReceipt(payload: AdmissionReceipt["payload"]): boolean {
+  return validReceiptWindow(payload) && Date.now() < payload.expiresAt;
 }
 function memberDigest(members: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify([...members].sort()), "utf8").digest("hex");
@@ -87,14 +91,21 @@ function checkedRoster(payload: AdmissionReceipt["payload"]): PeerCertificate[] 
   return result;
 }
 
-function assertIntentScope(payload: AdmissionReceipt["payload"], intent: JoinIntent, local: NodeIdentity, state: ClusterState) {
+function assertIntentScope(receipt: AdmissionReceipt, intent: JoinIntent, local: NodeIdentity, state: ClusterState) {
+  const { payload } = receipt;
+  // Expiry gates first acceptance. A crash after the exact authenticated
+  // receipt was durably accepted must not force a new invitation or reset.
+  // This exception cannot authorize a different receipt, generation or role.
+  const accepted = intent.status === "admission-received" &&
+    isDeepStrictEqual(intent.receipt, receipt);
   if ((intent.status !== "claimed" && intent.status !== "claiming" && intent.status !== "admission-received") ||
       state.nodeId !== local.nodeId || local.nodeId !== intent.nodeId ||
       payload.invitationId !== intent.invitationId || payload.clusterId !== intent.clusterId ||
       payload.primaryNodeId !== intent.primaryNodeId || payload.primaryPin !== intent.primaryPin ||
       payload.targetNodeId !== intent.nodeId || payload.targetPin !== intent.nodePin ||
       payload.sourceGeneration !== intent.sourceGeneration || payload.generation !== intent.sourceGeneration + 1 ||
-      !intent.approvedPlanDigest || payload.preflightPlanDigest !== intent.approvedPlanDigest || !freshReceipt(payload)) conflict();
+      !intent.approvedPlanDigest || payload.preflightPlanDigest !== intent.approvedPlanDigest ||
+      !(accepted ? validReceiptWindow(payload) : freshReceipt(payload))) conflict();
 }
 
 function matchingStandby(state: ClusterState, membership: NonNullable<ClusterState["membership"]>): ClusterState {
@@ -117,7 +128,7 @@ export function verifyAdmissionReceipt(receiptInput: unknown, intent: JoinIntent
   const receipt = parseAdmissionReceipt(receiptInput);
   const { payload } = receipt;
   const state = parseClusterState(stateInput);
-  assertIntentScope(payload, intent, local, state);
+  assertIntentScope(receipt, intent, local, state);
 
   const primary = inspectPeerCertificate(intent.primaryCertificate, intent.primaryNodeId);
   const own = inspectPeerCertificate(local.certificate, local.nodeId);
@@ -164,7 +175,8 @@ export function createAdmissionAcknowledgment(intent: JoinIntent, local: NodeIde
 
 function assertReceiptGrant(payload: AdmissionReceipt["payload"], state: ClusterState, grant: PeerGrant) {
   if (!state.membership) conflict();
-  if (payload.invitationId !== grant.invitationId || payload.targetNodeId !== grant.peer.nodeId ||
+  if (grant.status !== "active" || payload.invitationId !== grant.invitationId || payload.targetNodeId !== grant.peer.nodeId ||
+      payload.sourceMembership !== grant.sourceMembership ||
       payload.targetPin !== grant.peer.pin || payload.sourceGeneration !== grant.sourceGeneration ||
       payload.preflightPlanDigest !== grant.preflightPlanDigest || payload.preflightMeasurementDigest !== grant.preflightMeasurementDigest ||
       payload.clusterId !== state.membership.clusterId || payload.generation !== state.membership.generation ||
@@ -180,8 +192,11 @@ export function verifyAdmissionAcknowledgment(receiptInput: unknown, ackInput: u
   const ack = parsed.data, { payload } = receipt;
   const primary = inspectPeerCertificate(local.certificate, local.nodeId);
   if (state.role !== "primary" || !state.membership || state.operation || state.nodeId !== local.nodeId ||
-      payload.primaryNodeId !== local.nodeId || payload.primaryPin !== primary.pin || !freshReceipt(payload) ||
+      payload.primaryNodeId !== local.nodeId || payload.primaryPin !== primary.pin || !validReceiptWindow(payload) ||
       !receiptSignature(receipt, primary.certificate)) conflict();
+  // An acknowledgment confirms the signed, current active grant; it does
+  // not approve a new peer. A late ack for a durably accepted receipt is safe
+  // to reconcile only while the exact membership and grant still match.
   assertReceiptGrant(payload, state, grant);
   if (ack.invitationId !== payload.invitationId || ack.clusterId !== payload.clusterId || ack.generation !== payload.generation ||
       ack.nodeId !== grant.peer.nodeId || ack.receiptDigest !== receiptDigest(receipt)) conflict();
