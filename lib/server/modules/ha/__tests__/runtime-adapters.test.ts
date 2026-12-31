@@ -53,3 +53,134 @@ describe("HA runtime adapters", () => {
     await expect(waitForWorkloadOperation("test-op", AbortSignal.abort(), async () => ({ status: "success" }), 0)).rejects.toThrow();
   });
 });
+
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  fenceProtectedWorkloads, restoreProtectedWorkloadRestartPolicies,
+} from "../runtime";
+
+type FakeContainer = {
+  id: string; name: string; project?: string; service?: string;
+  policy: string; maxRetry?: number; running: boolean;
+};
+
+/** In-memory Docker daemon: update/stop/inspect/list plus a reboot that
+ * resurrects every container whose restart policy is not "no". */
+function fakeDocker(containers: FakeContainer[]) {
+  const calls: string[] = [];
+  const docker = async (path: string, options?: { method?: string; body?: unknown }) => {
+    calls.push(`${options?.method ?? "GET"} ${path}`);
+    if (path.startsWith("/containers/json")) {
+      return { statusCode: 200, body: JSON.stringify(containers.map(c => ({
+        Id: c.id, Names: [`/${c.name}`], State: c.running ? "running" : "exited",
+        Labels: {
+          ...(c.project ? { "com.docker.compose.project": c.project } : {}),
+          ...(c.service ? { "com.docker.compose.service": c.service } : {}),
+        },
+      }))) };
+    }
+    const match = path.match(/^\/containers\/([^/]+)(\/json|\/update|\/stop|\/start)?/);
+    const container = containers.find(c => c.id === match?.[1] || c.name === match?.[1]);
+    if (!container) return { statusCode: 404, body: "{}" };
+    if (match?.[2] === "/json") {
+      return { statusCode: 200, body: JSON.stringify({
+        Id: container.id, Name: `/${container.name}`,
+        State: { Running: container.running, Status: container.running ? "running" : "exited" },
+        HostConfig: { RestartPolicy: { Name: container.policy,
+          MaximumRetryCount: container.maxRetry ?? 0 } },
+      }) };
+    }
+    if (match?.[2] === "/update") {
+      const policy = (options?.body as { RestartPolicy: { Name: string; MaximumRetryCount?: number } })
+        .RestartPolicy;
+      container.policy = policy.Name;
+      container.maxRetry = policy.MaximumRetryCount ?? 0;
+      return { statusCode: 200, body: "{}" };
+    }
+    if (match?.[2] === "/stop") {
+      const was = container.running;
+      container.running = false;
+      return { statusCode: was ? 204 : 304, body: "" };
+    }
+    if (match?.[2] === "/start") {
+      const was = container.running;
+      container.running = true;
+      return { statusCode: was ? 304 : 204, body: "" };
+    }
+    return { statusCode: 400, body: "{}" };
+  };
+  return { docker, calls,
+    reboot: () => { for (const c of containers) c.running = c.policy !== "no" && c.policy !== ""; } };
+}
+
+describe("Docker restart-policy resurrection fencing", () => {
+  it("disables and stops protected containers so a daemon/host reboot cannot resurrect them, sparing Homeio infra", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "homeio-ha-fence-"));
+    try {
+      const containers: FakeContainer[] = [
+        { id: "a1", name: "jellyfin", project: "jellyfin", policy: "unless-stopped", running: true },
+        { id: "a2", name: "vaultwarden", project: "vaultwarden", policy: "always", running: false },
+        { id: "a3", name: "worker", project: "worker", policy: "on-failure", maxRetry: 5, running: true },
+        { id: "h1", name: "homeio", service: "homeio", policy: "unless-stopped", running: true },
+        { id: "h2", name: "homeio-db", service: "db", policy: "unless-stopped", running: true },
+      ];
+      const fake = fakeDocker(containers);
+      const recordPath = join(dir, "workload-fence.json");
+      const result = await fenceProtectedWorkloads({ docker: fake.docker, recordPath });
+      expect(result.fenced.sort()).toEqual(["jellyfin", "vaultwarden", "worker"]);
+      expect(containers.filter(c => c.name.startsWith("homeio")))
+        .toEqual(expect.arrayContaining([expect.objectContaining({ policy: "unless-stopped", running: true })]));
+      fake.reboot();
+      expect(containers.filter(c => !c.name.startsWith("homeio")).every(c => !c.running)).toBe(true);
+      // Idempotent: a second fence keeps the recorded originals, not "no".
+      await fenceProtectedWorkloads({ docker: fake.docker, recordPath });
+      const restored = await restoreProtectedWorkloadRestartPolicies({
+        docker: fake.docker, recordPath, startWasRunning: true,
+      });
+      expect(restored.restored.sort()).toEqual(["jellyfin", "vaultwarden", "worker"]);
+      expect(containers.find(c => c.name === "jellyfin"))
+        .toMatchObject({ policy: "unless-stopped", running: true });
+      expect(containers.find(c => c.name === "vaultwarden"))
+        .toMatchObject({ policy: "always", running: false });
+      expect(containers.find(c => c.name === "worker"))
+        .toMatchObject({ policy: "on-failure", maxRetry: 5, running: true });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("fails closed when Docker is unreachable or an update does not take", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "homeio-ha-fence-"));
+    try {
+      const recordPath = join(dir, "workload-fence.json");
+      await expect(fenceProtectedWorkloads({
+        docker: async () => { throw new Error("socket missing"); }, recordPath,
+      })).rejects.toThrow();
+      const containers: FakeContainer[] = [
+        { id: "a1", name: "jellyfin", policy: "always", running: true },
+      ];
+      const fake = fakeDocker(containers);
+      const lying = async (path: string, options?: { method?: string; body?: unknown }) => {
+        if (path.endsWith("/update")) return { statusCode: 200, body: "{}" };
+        return fake.docker(path, options);
+      };
+      await expect(fenceProtectedWorkloads({ docker: lying, recordPath })).rejects.toThrow();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("fences only the named projects when scoped (quiesce), leaving other containers alone", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "homeio-ha-fence-"));
+    try {
+      const containers: FakeContainer[] = [
+        { id: "a1", name: "jellyfin", project: "jellyfin", policy: "always", running: false },
+        { id: "a2", name: "unmanaged", policy: "always", running: true },
+      ];
+      const fake = fakeDocker(containers);
+      await fenceProtectedWorkloads({
+        docker: fake.docker, recordPath: join(dir, "fence.json"), projects: ["jellyfin"],
+      });
+      expect(containers[0].policy).toBe("no");
+      expect(containers[1]).toMatchObject({ policy: "always", running: true });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+});

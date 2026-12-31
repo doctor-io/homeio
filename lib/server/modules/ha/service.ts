@@ -39,7 +39,9 @@ import { probePeerStatus } from "./operational-status";
 import {
   buildPreflightEvidence, collectSourcePreflight, collectTargetPreflight, localCapabilities,
 } from "./preflight-collector";
-import { HaConfigStore, parseHaConfig, type HaConfig } from "./config";
+import {
+  HaConfigStore, parseHaConfig, resolveReplicationIntervalMinutes, type HaConfig,
+} from "./config";
 import {
   acceptSwitchover, resumeManualSwitchover, runManualSwitchover, runReplication,
   type SourcePorts, type TargetPorts,
@@ -976,6 +978,12 @@ export async function ensureHaSetupListener(): Promise<boolean> {
       };
       if (message.kind === "prepare") {
         if (!payload.primaryEndpoint) conflict();
+        // Subnet may have changed since join: the pinned primary's current
+        // endpoint replaces the stale join-time endpoint in the intent and
+        // (via buildAndSaveHaConfig below) the saved config.
+        await fresh.joinIntent.reconcilePrimaryEndpoint(
+          current.invitationId, current.primaryNodeId, payload.primaryEndpoint,
+        );
         const local = haSetupDefaults(fresh);
         await buildAndSaveHaConfig({
           peerEndpoint: payload.primaryEndpoint,
@@ -991,6 +999,9 @@ export async function ensureHaSetupListener(): Promise<boolean> {
       }
       if (message.kind === "configure") {
         if (!payload.primaryEndpoint || !payload.planDigest) conflict();
+        await fresh.joinIntent.reconcilePrimaryEndpoint(
+          current.invitationId, current.primaryNodeId, payload.primaryEndpoint,
+        );
         const local = haSetupDefaults(fresh);
         await buildAndSaveHaConfig({
           peerEndpoint: payload.primaryEndpoint,
@@ -1167,10 +1178,34 @@ export async function runHaAutoSetup(
     );
   }
   const local = haSetupDefaults(node);
+  // Endpoint reconciliation: admin-typed address wins, then the address
+  // recorded at join/consent, then any saved config. A successful pinned
+  // prepare below rewrites the pending record + saved config on both
+  // nodes, so a subnet change since pairing self-heals on retry.
+  const savedConfig = await getHaConfig().catch(() => null);
   const peerEndpoint = parsePrivateEndpoint({
-    host: peerHost ?? pending.setup!.endpoint.host,
-    port: options.peerPort ?? pending.setup?.endpoint.port ?? serverEnv.HOMEIO_HA_LISTEN_PORT,
+    host: peerHost ?? pending.setup?.endpoint.host ?? savedConfig?.peerEndpoint.host,
+    port: options.peerPort ?? pending.setup?.endpoint.port ??
+      savedConfig?.peerEndpoint.port ?? serverEnv.HOMEIO_HA_LISTEN_PORT,
   });
+  let stage = "reaching the standby (prepare)";
+  const stageFailure = (error: unknown): never => {
+    if (error instanceof HaActionError) throw error;
+    if (error instanceof HaSetupRejectedError) {
+      throw haSetupPrepareFailure(error, peerEndpoint, peerHost);
+    }
+    const code = error instanceof ClusterStateError ? error.code : "unexpected";
+    throw new HaActionError(
+      `Approve & finish setup stopped while ${stage} (${code}). Nothing was admitted. ` +
+      `Check the standby IP address above is its current LAN/Tailscale address ` +
+      `(currently trying ${peerEndpoint.host}:${peerEndpoint.port}), that Allow automated ` +
+      `setup was pressed on the standby (step 2), then press Approve & finish again — ` +
+      `saved addresses on both nodes update automatically. If it keeps failing, ` +
+      `cancel the pending peer and pair again with a fresh join code.`,
+      [{ field: "peerHost", message: "Check this is the paired standby's current LAN/Tailscale IP address." }],
+      409,
+    );
+  };
   const send = (kind: "prepare" | "configure" | "admission", payload: unknown) =>
     sendHaSetupMessage({
       endpoint: peerEndpoint, local: node.identity,
@@ -1179,15 +1214,12 @@ export async function runHaAutoSetup(
     });
 
   let prepared: { kind: string; measuredAt: number; preflight: unknown };
+  let evidence: ReturnType<typeof buildHaEvidence>["evidence"];
+  let receipt: Awaited<ReturnType<typeof approveHaPeer>>;
   try {
-    prepared = await send("prepare", { primaryEndpoint: local.localEndpoint }) as typeof prepared;
-  } catch (error) {
-    if (error instanceof HaSetupRejectedError) {
-      throw haSetupPrepareFailure(error, peerEndpoint, peerHost);
-    }
-    throw error;
-  }
+  prepared = await send("prepare", { primaryEndpoint: local.localEndpoint }) as typeof prepared;
   if (prepared.kind !== "target") conflict();
+  stage = "recording the standby address";
   if (!consented || pending.setup?.endpoint.host !== peerEndpoint.host ||
       pending.setup?.endpoint.port !== peerEndpoint.port) {
     // Successful prepare over the pinned channel is the proof of the
@@ -1197,44 +1229,57 @@ export async function runHaAutoSetup(
     await node.audit.append({ code: "pairing", result: "succeeded", peerId: pending.nodeId,
       generation: state.membership.generation }).catch(() => undefined);
   }
+  stage = "saving this node's configuration";
   await buildAndSaveHaConfig({
     peerEndpoint, localEndpoint: local.localEndpoint,
     peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
     stagingRoot: local.stagingRoot, planDigest: "0".repeat(64),
   });
+  stage = "collecting this node's preflight";
   const collected = await collectHaPreflight();
   if (collected.kind !== "source") conflict();
-  const { evidence, report } = buildHaEvidence({
+  stage = "assessing preflight evidence";
+  const built = buildHaEvidence({
     source: collected.preflight, target: prepared.preflight,
     invitationId: pending.invitationId,
     generation: state.membership.generation,
     sourceMeasuredAt: collected.measuredAt,
     targetMeasuredAt: prepared.measuredAt,
   });
+  evidence = built.evidence;
+  const report = built.report;
   await node.audit.append({
     code: "preflight", result: report.allowed ? "succeeded" : "blocked",
     peerId: pending.nodeId, generation: state.membership.generation,
   });
   if (!report.allowed) return { allowed: false, issues: report.issues };
 
+  stage = "saving the approved configuration";
   await buildAndSaveHaConfig({
     peerEndpoint, localEndpoint: local.localEndpoint,
     peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
     stagingRoot: local.stagingRoot, planDigest: evidence.approvedPlanDigest,
   });
+  stage = "configuring the standby";
   await send("configure", {
     primaryEndpoint: local.localEndpoint, planDigest: evidence.approvedPlanDigest,
   });
-  const receipt = await approveHaPeer({
+  stage = "approving admission";
+  receipt = await approveHaPeer({
     invitationId: pending.invitationId, certificate: pending.certificate, evidence,
   });
+  stage = "delivering admission to the standby";
   const admitted = await send("admission", { receipt, evidence }) as {
     acknowledgment: unknown;
   };
+  stage = "recording the standby acknowledgment";
   await acknowledgeHaAdmission({
     receipt, acknowledgment: admitted.acknowledgment,
     invitationId: pending.invitationId,
   });
+  } catch (error) {
+    stageFailure(error);
+  }
   if (serverEnv.HOMEIO_HA_LISTEN_HOST) {
     await startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST)
       .catch(() => undefined);
@@ -1262,7 +1307,13 @@ export async function runHaAutoSetup(
 /** Build + save a standard two-dataset config (database + files) from the
  * simple operator form; digests are computed here, never typed by hand.
  * planDigest comes from the approved preflight evidence and must match on
- * both nodes. Advanced layouts can still PUT a full config. */
+ * both nodes. Advanced layouts can still PUT a full config.
+ * Checkpoint cadence: an explicit `replicationIntervalMinutes` (including
+ * `null` = manual-only opt-out) is saved as given; when omitted, an
+ * interval already saved on this node is preserved, and a first-time
+ * configuration gets the scheduled default (see config.ts) instead of
+ * manual-only. The scheduler itself starts at boot from the saved config
+ * (instrumentation), so a newly saved interval takes effect on restart. */
 export async function buildAndSaveHaConfig(input: {
   peerEndpoint: unknown; localEndpoint: unknown; peerNodeId: string;
   filesRoot: string; stagingRoot: string; planDigest: string;
@@ -1301,6 +1352,7 @@ export async function buildAndSaveHaConfig(input: {
   const layoutDigest = createHash("sha256").update(JSON.stringify([
     "homeio-ha-layout-v1", input.planDigest, input.filesRoot, input.stagingRoot,
   ])).digest("hex");
+  const existing = await getHaConfig();
   return saveHaConfig({
     version: 1,
     peerEndpoint: input.peerEndpoint,
@@ -1320,7 +1372,10 @@ export async function buildAndSaveHaConfig(input: {
     planDigest: input.planDigest,
     layoutDigest,
     maxBundleBytes: 8 * 1024 * 1024 * 1024,
-    replicationIntervalMinutes: input.replicationIntervalMinutes ?? null,
+    replicationIntervalMinutes: resolveReplicationIntervalMinutes({
+      requested: input.replicationIntervalMinutes,
+      existing: existing?.replicationIntervalMinutes,
+    }),
     ...(input.photoEmbeddingDimensions
       ? { photoEmbeddingDimensions: input.photoEmbeddingDimensions } : {}),
     automaticFailover: false,

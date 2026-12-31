@@ -171,6 +171,53 @@ If the primary is unreachable, there is **no force-promote button**.
 Promotion then requires genuine fencing or independently verified isolation
 proving the old primary cannot restart protected workloads.
 
+## Checkpoints (scheduled replication)
+
+A newly configured cluster replicates on a schedule by default: every
+**15 minutes** the primary captures a checkpoint and the standby verifies
+and commits it, so a failover loses at most the changes since the last
+committed checkpoint. The interval is `replicationIntervalMinutes` in the
+saved HA config (5 minutes to 24 hours); setting it to `null` (advanced
+config) is an explicit manual-only opt-out and is preserved across setup
+re-runs. Clusters configured before this default existed were saved with
+`null`, which is indistinguishable from a chosen opt-out, so they stay
+manual-only until an interval is set — they are not silently switched to
+scheduled replication. The scheduler starts at boot from the saved config
+and only ticks on the verified primary, so a newly saved interval takes
+effect on the next restart; **Sync now** always works immediately.
+
+Checkpoints are **incremental**. The standby uploads its previous committed
+checkpoint manifest, the primary merge-joins it against the new manifest,
+and unchanged files (same path, size and SHA-256) are not sent again: the
+standby copies them locally from its previous verified staging and
+hash-verifies every copied byte against the new signed manifest. Only
+changed/new file bytes cross the network (the encrypted database bundle
+changes every checkpoint and is always sent). A missing or corrupt
+previous manifest/object fails the checkpoint closed — it never silently
+falls back or reuses unverified bytes. The one exception is version skew:
+a peer too old to understand incremental transfer gets a plain full
+transfer instead. Reuse saves network transfer and primary disk reads; the
+standby still writes a full local copy of each checkpoint, so standby disk
+usage per retained checkpoint is unchanged.
+
+**Apps-down window.** During a sync (scheduled or manual) protected apps
+are quiesced from capture until the standby commits the checkpoint, then
+resumed. Capture inventories and hashes the whole file tree (rate-limited,
+so large trees dominate the window), and the transfer phase then moves only
+changed bytes plus the database bundle; the standby's database
+stage-restore also happens inside the window. Each replication records its
+total duration in the HA audit log, and sync results report capture vs
+transfer time and reused vs transferred bytes, so the window is measurable
+rather than guessed. Resuming apps between capture and transfer is not
+done yet: serve reads changed files from the live tree the signed manifest
+describes, so writers must stay fenced until the standby commits (a future
+snapshot-copy capture could shorten the window to capture time, at the
+cost of primary spool space equal to the dataset). With a 15-minute
+interval and a tree whose capture takes longer than that, ticks never
+overlap — the next sync simply starts after the previous one finishes, and
+apps are down for a large fraction of the time; raise the interval for
+very large file trees.
+
 ## Safety behaviour
 
 - Standby/quarantined/unverified nodes: shared-writer startup services

@@ -25,7 +25,8 @@ describe("HA authenticated preflight exchange", () => {
       const capabilities = { homeioVersion: "2.2.0", databaseSchema: "42", platform: "linux" as const, architecture: "x64" as const, dockerApi: "1.45" };
       const sourceMeasurement = { version: 1 as const, clusterId: scope.clusterId, primaryNodeId: primary.nodeId,
         manifestDigest: "a".repeat(64), capabilities, workload: { ramBytes: 1024, cpuCores: 1 },
-        datasets: [{ id: "db", kind: "database-checkpoint" as const, consistency: "logical-dump" as const, bytes: 1024, stagingBytes: 1024, entries: 24 }] };
+        datasets: [{ id: "db", kind: "database-checkpoint" as const, consistency: "logical-dump" as const, bytes: 1024, stagingBytes: 1024, entries: 24 }],
+        externalDependencies: [] };
       const targetMeasurement = { version: 1 as const, nodeId: standby.nodeId, capabilities, workload: { ramBytes: 1024, cpuCores: 1 },
         hasConflictingWorkloads: false, filesystems: [{ id: "dev-1", totalBytes: 10 * 1024 ** 3, availableBytes: 8 * 1024 ** 3,
           availableInodes: 100, reserveBytes: 0, localPersistent: true, unixOwnership: true, caseSensitive: true }],

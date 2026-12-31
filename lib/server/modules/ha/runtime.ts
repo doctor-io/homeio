@@ -1,10 +1,12 @@
 import "server-only";
 
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { serverEnv } from "@/lib/server/env";
+import { dockerCall } from "@/lib/server/modules/docker/engine";
 import type { HaStatus } from "@/lib/shared/contracts/ha";
-import { startupDisposition } from "./startup-policy";
+import { restartFenceAction, startupDisposition, type RestartFenceAction } from "./startup-policy";
 import { parseClusterState, type ClusterState } from "./state";
 
 /**
@@ -38,6 +40,10 @@ const globalCache = globalThis as typeof globalThis & {
     refreshVersion: number; transitions: number;
     verifyOwnership?: (state: ClusterState) => Promise<boolean>;
     grantVerified?: { clusterId: string; generation: number; nodeId: string };
+    fenceAction?: RestartFenceAction | null;
+    fenceAttemptAt?: number;
+    fenceInFlight?: Promise<void> | null;
+    fenceHeld?: boolean;
   };
 };
 const store = globalCache.__homeioHaRuntime ??= { cached: null, timer: null, refreshVersion: 0, transitions: 0 };
@@ -164,6 +170,8 @@ export function beginHaStateTransition(): () => void {
   store.transitions += 1;
   store.refreshVersion += 1;
   store.cached = null;
+  // Role may be changing: the next refresh must re-enforce fencing at once.
+  store.fenceAction = null;
   let finished = false;
   return () => {
     if (finished) return;
@@ -174,9 +182,292 @@ export function beginHaStateTransition(): () => void {
   };
 }
 
-export async function refreshHaRuntime(options?: {
+/**
+ * Docker restart-policy resurrection fencing. Stopping a container is not
+ * enough: with restart policy "always" (and "unless-stopped" after a host
+ * crash) the Docker daemon resurrects it on daemon/host reboot, so a
+ * standby/quarantined/unverified node would come back as a second writer.
+ * Fencing records each protected container's original policy durably,
+ * updates the policy to "no" FIRST, then stops it and verifies both.
+ * Restore runs only for a verified primary (see restartFenceAction) and
+ * puts the original policies back, optionally restarting what was running
+ * when fenced. Any Docker error fails closed: fencing throws and the
+ * record keeps the originals for a later restore/retry.
+ */
+export type DockerCallFn = (path: string, options?: {
+  method?: string; body?: unknown; timeoutMs?: number;
+}) => Promise<{ statusCode: number; body: string }>;
+
+type FenceRecord = {
+  version: 1;
+  containers: Record<string, { policy: string; maxRetry: number; wasRunning: boolean }>;
+};
+
+const FENCE_RECORD_FILE = "workload-fence.json";
+const RESTORABLE_POLICIES = new Set(["no", "always", "unless-stopped", "on-failure"]);
+
+function fenceRecordPath(explicit?: string): string | null {
+  if (explicit) return explicit;
+  const paths = haPaths();
+  return paths ? join(paths.root, FENCE_RECORD_FILE) : null;
+}
+
+async function readFenceRecord(path: string | null): Promise<FenceRecord> {
+  if (!path) return { version: 1, containers: {} };
+  try {
+    const parsed = JSON.parse(await readFile(path, "utf8")) as FenceRecord;
+    if (parsed.version !== 1 || !parsed.containers ||
+        typeof parsed.containers !== "object") throw new Error("bad fence record");
+    return parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { version: 1, containers: {} };
+    }
+    throw error; // corrupt record: fail closed, never overwrite originals
+  }
+}
+
+async function writeFenceRecord(path: string, record: FenceRecord): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const tmp = `${path}.tmp-${process.pid}`;
+  await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
+  await rename(tmp, path);
+}
+
+async function dockerJson<T>(docker: DockerCallFn, path: string,
+  options?: { method?: string; body?: unknown; timeoutMs?: number }): Promise<T> {
+  const response = await docker(path, { timeoutMs: 15_000, ...options });
+  if (response.statusCode >= 400) {
+    throw new Error(`Docker ${options?.method ?? "GET"} ${path} failed (${response.statusCode})`);
+  }
+  return (response.body ? JSON.parse(response.body) : null) as T;
+}
+
+type ListedContainer = {
+  Id: string; Names?: string[]; State?: string; Labels?: Record<string, string>;
+};
+type InspectedContainer = {
+  Name?: string;
+  State?: { Running?: boolean; Paused?: boolean; Status?: string };
+  HostConfig?: { RestartPolicy?: { Name?: string; MaximumRetryCount?: number } };
+};
+
+function containerName(entry: ListedContainer): string {
+  return entry.Names?.[0]?.replace(/^\//, "") || entry.Id.slice(0, 12);
+}
+
+function isHomeioInfra(entry: ListedContainer): boolean {
+  const name = containerName(entry);
+  const service = entry.Labels?.["com.docker.compose.service"];
+  // Same stock-infra exemption as admission, plus this process's own
+  // container (hostname is the container id/name in Docker deployments).
+  return (name === "homeio" && service === "homeio") ||
+    (name === "homeio-db" && service === "db") ||
+    name === hostname() || entry.Id.startsWith(hostname());
+}
+
+async function inspectContainer(docker: DockerCallFn, id: string) {
+  const info = await dockerJson<InspectedContainer>(
+    docker, `/containers/${encodeURIComponent(id)}/json`);
+  const policy = info.HostConfig?.RestartPolicy?.Name || "no";
+  return {
+    name: info.Name?.replace(/^\//, "") || id.slice(0, 12),
+    policy,
+    maxRetry: info.HostConfig?.RestartPolicy?.MaximumRetryCount ?? 0,
+    running: Boolean(info.State?.Running),
+    paused: Boolean(info.State?.Paused),
+  };
+}
+
+async function setRestartPolicy(docker: DockerCallFn, id: string,
+  policy: string, maxRetry: number): Promise<void> {
+  await dockerJson(docker, `/containers/${encodeURIComponent(id)}/update`, {
+    method: "POST",
+    body: { RestartPolicy: policy === "on-failure"
+      ? { Name: policy, MaximumRetryCount: maxRetry } : { Name: policy } },
+  });
+  const after = await inspectContainer(docker, id);
+  if (after.policy !== policy) {
+    throw new Error(`Docker restart policy for ${after.name} did not become "${policy}"`);
+  }
+}
+
+export async function fenceProtectedWorkloads(options?: {
+  docker?: DockerCallFn;
+  recordPath?: string;
+  /** Scope to these compose projects / container names (quiesce). The
+   * Homeio tunnel connector is always in scope. Unscoped = every
+   * non-infrastructure container (standby/quarantine/role loss). */
+  projects?: string[];
+  names?: string[];
+}): Promise<{ fenced: string[] }> {
+  const docker = options?.docker ?? dockerCall;
+  const recordPath = fenceRecordPath(options?.recordPath);
+  const listed = await dockerJson<ListedContainer[]>(docker, "/containers/json?all=true");
+  if (!Array.isArray(listed)) throw new Error("Docker container list was not an array");
+  const scoped = options?.projects || options?.names
+    ? (entry: ListedContainer) =>
+        containerName(entry) === "homeio-cloudflared" ||
+        Boolean(options.projects?.includes(entry.Labels?.["com.docker.compose.project"] ?? "")) ||
+        Boolean(options.names?.includes(containerName(entry)))
+    : () => true;
+  const candidates = listed.filter(entry => !isHomeioInfra(entry) && scoped(entry));
+  const inspected = [];
+  for (const entry of candidates) {
+    inspected.push({ id: entry.Id, ...await inspectContainer(docker, entry.Id) });
+  }
+  const record = await readFenceRecord(recordPath);
+  const needsPolicyChange = inspected.some(c => c.policy !== "no");
+  if (needsPolicyChange && !recordPath) {
+    throw new Error("HA state directory is not configured; cannot record " +
+      "original restart policies before fencing");
+  }
+  // Persist originals BEFORE changing anything; earliest original wins so
+  // a re-fence never records the fenced "no" as the policy to restore.
+  let recordDirty = false;
+  for (const container of inspected) {
+    const existing = record.containers[container.name];
+    if (!existing && container.policy !== "no") {
+      record.containers[container.name] = {
+        policy: container.policy, maxRetry: container.maxRetry,
+        wasRunning: container.running,
+      };
+      recordDirty = true;
+    } else if (existing && container.running && !existing.wasRunning) {
+      existing.wasRunning = true;
+      recordDirty = true;
+    }
+  }
+  if (recordDirty && recordPath) await writeFenceRecord(recordPath, record);
+  const fenced: string[] = [];
+  for (const container of inspected) {
+    // Policy first, then stop: a daemon restart between the two must not
+    // resurrect the container.
+    if (container.policy !== "no") {
+      await setRestartPolicy(docker, container.id, "no", 0);
+    }
+    if (container.running || container.paused) {
+      if (container.paused) {
+        await dockerJson(docker,
+          `/containers/${encodeURIComponent(container.id)}/unpause`, { method: "POST" })
+          .catch(() => undefined);
+      }
+      const stopped = await docker(
+        `/containers/${encodeURIComponent(container.id)}/stop?t=30`,
+        { method: "POST", timeoutMs: 45_000 });
+      if (stopped.statusCode >= 400 && stopped.statusCode !== 304) {
+        throw new Error(`Docker stop for ${container.name} failed (${stopped.statusCode})`);
+      }
+      const after = await inspectContainer(docker, container.id);
+      if (after.running) throw new Error(`Container ${container.name} is still running after stop`);
+    }
+    if (container.policy !== "no" || container.running || container.paused) {
+      fenced.push(container.name);
+    }
+  }
+  return { fenced };
+}
+
+/** Restore recorded restart policies. Callers must already have verified
+ * this node is the primary writer (runtime disposition, activation, or
+ * the lifecycle writer guard); this function never decides role itself. */
+export async function restoreProtectedWorkloadRestartPolicies(options?: {
+  docker?: DockerCallFn;
+  recordPath?: string;
+  startWasRunning?: boolean;
+}): Promise<{ restored: string[]; dropped: string[] }> {
+  const docker = options?.docker ?? dockerCall;
+  const recordPath = fenceRecordPath(options?.recordPath);
+  const record = await readFenceRecord(recordPath);
+  const names = Object.keys(record.containers);
+  if (!names.length || !recordPath) return { restored: [], dropped: [] };
+  const listed = await dockerJson<ListedContainer[]>(docker, "/containers/json?all=true");
+  if (!Array.isArray(listed)) throw new Error("Docker container list was not an array");
+  const byName = new Map(listed.map(entry => [containerName(entry), entry]));
+  const restored: string[] = [];
+  const dropped: string[] = [];
+  let firstError: unknown = null;
+  for (const name of names) {
+    const original = record.containers[name];
+    const entry = byName.get(name);
+    if (!entry) {
+      delete record.containers[name];
+      dropped.push(name);
+      continue;
+    }
+    try {
+      const policy = RESTORABLE_POLICIES.has(original.policy) ? original.policy : "no";
+      await setRestartPolicy(docker, entry.Id, policy, original.maxRetry ?? 0);
+      if (options?.startWasRunning && original.wasRunning && policy !== "no") {
+        const started = await docker(
+          `/containers/${encodeURIComponent(entry.Id)}/start`,
+          { method: "POST", timeoutMs: 60_000 });
+        if (started.statusCode >= 400 && started.statusCode !== 304) {
+          throw new Error(`Docker start for ${name} failed (${started.statusCode})`);
+        }
+      }
+      delete record.containers[name];
+      restored.push(name);
+    } catch (error) {
+      firstError ??= error; // keep the entry; a later verified refresh retries
+    }
+  }
+  await writeFenceRecord(recordPath, record);
+  if (firstError) throw firstError;
+  return { restored, dropped };
+}
+
+export type HaRuntimeOptions = {
   verifyOwnership?: (state: ClusterState) => Promise<boolean>;
-}): Promise<HaStatus> {
+  /** Injectable for tests; default to the Docker fencing functions. */
+  fenceWorkloads?: () => Promise<unknown>;
+  restoreWorkloads?: () => Promise<unknown>;
+};
+
+/** Enforce restart-policy fencing for the freshly computed disposition.
+ * Immediate on action change (boot, role loss, verification), then
+ * re-checked at most every 30s so a daemon-only restart that resurrects
+ * containers on a standby is re-fenced without hammering Docker on every
+ * 5s refresh. Failures are logged and retried on the next refresh;
+ * shared writes stay blocked by the disposition either way. */
+async function enforceRestartFence(
+  action: RestartFenceAction, version: number, options?: HaRuntimeOptions,
+): Promise<void> {
+  if (action === "none" || version !== store.refreshVersion) return;
+  // Quiesce holds the fence during capture: a verified primary must not
+  // restore restart policies mid-copy, or a daemon reboot resurrects apps
+  // while their data is being read. Resume/activation releases the hold.
+  if (action === "restore" && store.fenceHeld) return;
+  const now = Date.now();
+  if (store.fenceAction === action && now - (store.fenceAttemptAt ?? 0) < 30_000) return;
+  if (store.fenceInFlight) return store.fenceInFlight;
+  store.fenceAction = action;
+  store.fenceAttemptAt = now;
+  const run = (async () => {
+    try {
+      if (action === "fence") {
+        await (options?.fenceWorkloads ?? (() => fenceProtectedWorkloads()))();
+      } else {
+        await (options?.restoreWorkloads ??
+          (() => restoreProtectedWorkloadRestartPolicies({ startWasRunning: true })))();
+      }
+    } catch (error) {
+      console.error(`[ha] restart-policy ${action} failed; will retry:`, error);
+      store.fenceAttemptAt = Date.now() - 25_000;
+    } finally {
+      store.fenceInFlight = null;
+    }
+  })();
+  store.fenceInFlight = run;
+  return run;
+}
+
+/** Hold/release restart-policy restore around quiesced capture. */
+export function noteWorkloadFenceHeld(held: boolean): void {
+  store.fenceHeld = held;
+}
+
+export async function refreshHaRuntime(options?: HaRuntimeOptions): Promise<HaStatus> {
   const version = ++store.refreshVersion;
   const enabled = haEnabled();
   const paths = haPaths();
@@ -213,7 +504,14 @@ export async function refreshHaRuntime(options?: {
     // this alone never permits protected writes.
     role: freshStandalone ? "standalone" as const : state?.role ?? "unknown" as const,
   };
-  return publish({ status, state, ownershipVerified: decision.ownershipVerified, refreshedAtMs: Date.now() });
+  const published = publish({ status, state, ownershipVerified: decision.ownershipVerified, refreshedAtMs: Date.now() });
+  // Enrolled = membership in durable state or an enrollment marker (even a
+  // mismatched/damaged one). Fresh standalone nodes keep their containers.
+  const enrolled = Boolean(state?.membership) || rawMarker !== null;
+  await enforceRestartFence(restartFenceAction({
+    enrolled, sharedWrites: published.sharedWrites, reason: published.reason,
+  }), version, options);
+  return published;
 }
 
 export async function getHaStatus(): Promise<HaStatus> {
@@ -239,9 +537,7 @@ export function assertHaSharedWriter(): void {
 }
 
 /** Refresh configured HA installations, including disabled but enrolled nodes. */
-export async function startHaRuntime(options?: {
-  verifyOwnership?: (state: ClusterState) => Promise<boolean>;
-}): Promise<HaStatus> {
+export async function startHaRuntime(options?: HaRuntimeOptions): Promise<HaStatus> {
   const status = await refreshHaRuntime(options);
   if ((haEnabled() || haStateDirectory()) && !store.timer) {
     store.timer = setInterval(() => {
@@ -257,4 +553,8 @@ export function stopHaRuntimeForTests(): void {
   store.timer = null;
   store.refreshVersion += 1;
   store.cached = null;
+  store.fenceAction = null;
+  store.fenceAttemptAt = 0;
+  store.fenceInFlight = null;
+  store.fenceHeld = false;
 }

@@ -85,6 +85,29 @@ export const haConfigSchema = z.strictObject({
 });
 export type HaConfig = z.infer<typeof haConfigSchema>;
 
+/** Scheduled checkpoint cadence for a newly configured cluster. Replication
+ * is incremental (unchanged files are reused from the previous verified
+ * checkpoint), so a 15-minute cadence bounds data loss on failover to the
+ * changes since the last checkpoint without re-sending the whole dataset.
+ * `null` in a saved config is an explicit manual-only opt-out and is never
+ * silently replaced: configs saved before this default existed also carry
+ * `null`, and because that is indistinguishable from a chosen opt-out they
+ * stay manual-only until the operator sets an interval. */
+export const DEFAULT_REPLICATION_INTERVAL_MINUTES = 15;
+
+/** Resolve the interval to save: an explicitly requested value (including
+ * `null` for manual-only) wins, then the interval already saved on this
+ * node (so re-running setup never overrides a chosen cadence or opt-out),
+ * then the scheduled default for a first-time configuration. */
+export function resolveReplicationIntervalMinutes(input: {
+  requested?: number | null;
+  existing?: number | null;
+}): number | null {
+  if (input.requested !== undefined) return input.requested;
+  if (input.existing !== undefined) return input.existing;
+  return DEFAULT_REPLICATION_INTERVAL_MINUTES;
+}
+
 export function parseHaConfig(input: unknown): HaConfig {
   const result = haConfigSchema.safeParse(input);
   if (!result.success) throw new ClusterStateError("invalid");

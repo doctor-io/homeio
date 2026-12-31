@@ -158,15 +158,20 @@ function DesktopShellInner() {
     isError: isCurrentUserError,
   } = useCurrentUser();
 
-  const tour = useDesktopTour({
-    hasSeenTour: currentUser?.hasSeenTour ?? true,
-    isReady: Boolean(currentUser),
-  });
-
   const [windows, dispatchWindows] = useReducer(
     windowManagerReducer<DesktopWindowId>,
     EMPTY_WINDOWS as WindowManagerState<DesktopWindowId>,
   );
+  // Settings on screen (not minimized) means the operator is mid-task there
+  // — e.g. HA Approve. The first-run tour is a full-screen overlay, so it
+  // defers until Settings closes instead of landing on top of that task.
+  const settingsVisible =
+    windows.order.includes("settings") && !windows.minimized.includes("settings");
+  const tour = useDesktopTour({
+    hasSeenTour: currentUser?.hasSeenTour ?? true,
+    isReady: Boolean(currentUser),
+    suppressed: settingsVisible,
+  });
   const [panel, setPanel] = useState<TaskbarPanel | null>(null);
   // "Edit home screen", from the desktop's right-click menu.
   const [editingHome, setEditingHome] = useState(false);
@@ -737,7 +742,7 @@ function DesktopShellInner() {
       )}
 
 
-      <DesktopTour open={tour.isOpen} onClose={tour.close} />
+      <DesktopTour open={tour.isOpen} onClose={tour.close} suppressed={settingsVisible} />
 
       {serverConnection.phase !== "online" ? (
         <ConnectionLostScreen

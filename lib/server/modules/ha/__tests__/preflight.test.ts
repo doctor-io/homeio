@@ -12,6 +12,7 @@ function fixture(): { source: SourcePreflight; target: TargetPreflight } {
       { id: "appdata", kind: "files", consistency: "quiesced", bytes: 30 * GIB, stagingBytes: GIB, entries: 800 },
       { id: "db", kind: "database-checkpoint", consistency: "logical-dump", bytes: 10 * GIB, stagingBytes: GIB, entries: 100 },
     ],
+    externalDependencies: [],
   };
   const target: TargetPreflight = {
     version: 1, nodeId: randomUUID(), capabilities: { ...capabilities },
@@ -86,6 +87,39 @@ describe("initial HA admission preflight", () => {
     expect(assessPreflight(source, target).allowed).toBe(true);
     target.mappings.pop();
     expect(assessPreflight(source, target).issues.some(issue => issue.code === "missing-mapping")).toBe(true);
+  });
+
+  it("blocks unreplicated external dependencies with field-level reasons, warns only for stateless ones", () => {
+    const { source, target } = fixture();
+    source.externalDependencies = [
+      { appId: "jellyfin", service: "jellyfin", field: "volumes[0].source", kind: "bind-mount",
+        severity: "block", reason: "jellyfin mounts /mnt/media outside the replicated folders." },
+      { appId: "jellyfin", service: "jellyfin", field: "volumes[1].source", kind: "bind-mount",
+        severity: "warning", reason: "jellyfin reads /etc/localtime, which is not replicated." },
+    ];
+    const report = assessPreflight(source, target);
+    expect(report.allowed).toBe(false);
+    expect(report.issues).toContainEqual(expect.objectContaining({
+      severity: "block", code: "external-dependency", appId: "jellyfin",
+      field: "jellyfin.jellyfin.volumes[0].source",
+      message: expect.stringContaining("/mnt/media"),
+    }));
+    expect(report.issues).toContainEqual(expect.objectContaining({
+      severity: "warning", code: "external-dependency",
+      field: "jellyfin.jellyfin.volumes[1].source",
+    }));
+    source.externalDependencies = [source.externalDependencies[1]];
+    expect(assessPreflight(source, target).allowed).toBe(true);
+  });
+
+  it("blocks admission when external dependencies were never checked", () => {
+    const { source, target } = fixture();
+    delete source.externalDependencies;
+    const report = assessPreflight(source, target);
+    expect(report.allowed).toBe(false);
+    expect(report.issues).toContainEqual(expect.objectContaining({
+      severity: "block", code: "external-dependencies-unchecked",
+    }));
   });
 
   it("fails safely on summed byte overflow instead of wrapping into acceptance", () => {

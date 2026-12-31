@@ -106,3 +106,47 @@ describe("HA runtime guard", () => {
     }
   });
 });
+
+describe("HA runtime restart-policy fencing", () => {
+  it("fences on standby, restores only once ownership is verified, and leaves standalone alone", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-fence-runtime-"));
+    try {
+      const nodeId = randomUUID(), peerId = randomUUID(), clusterId = randomUUID();
+      await mkdir(join(root, "state"), { recursive: true, mode: 0o700 });
+      await mkdir(join(root, "marker"), { recursive: true, mode: 0o700 });
+      const writeState = async (role: string, primaryNodeId: string) => {
+        await writeFile(join(root, "state", "state.json"), JSON.stringify({
+          version: 1, nodeId, revision: 1, role,
+          membership: { clusterId, generation: 1, primaryNodeId, members: [nodeId, peerId] },
+          operation: null,
+        }));
+        await writeFile(join(root, "marker", "enrollment.json"), JSON.stringify({
+          version: 1, nodeId, clusterId, revision: 1, generation: 1,
+        }));
+      };
+      const runtime = await loadRuntime({ HOMEIO_HA_ENABLED: "true", HOMEIO_HA_STATE_DIR: root });
+      const fenceWorkloads = vi.fn(async () => undefined);
+      const restoreWorkloads = vi.fn(async () => undefined);
+      const hooks = { fenceWorkloads, restoreWorkloads };
+
+      await writeState("standby", peerId);
+      await runtime.refreshHaRuntime(hooks);
+      expect(fenceWorkloads).toHaveBeenCalledTimes(1);
+      expect(restoreWorkloads).not.toHaveBeenCalled();
+
+      // Unverified primary: still fenced, never restored.
+      await writeState("primary", nodeId);
+      runtime.beginHaStateTransition()();
+      await runtime.refreshHaRuntime(hooks);
+      expect(fenceWorkloads).toHaveBeenCalledTimes(2);
+      expect(restoreWorkloads).not.toHaveBeenCalled();
+
+      // Verified primary: restore exactly once per transition.
+      runtime.beginHaStateTransition()();
+      await runtime.refreshHaRuntime({ ...hooks, verifyOwnership: async () => true });
+      expect(restoreWorkloads).toHaveBeenCalledTimes(1);
+      expect(fenceWorkloads).toHaveBeenCalledTimes(2);
+      runtime.stopHaRuntimeForTests();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+});

@@ -56,7 +56,7 @@ describe("signed admission handoff", () => {
       const capability = { homeioVersion: "2.2.0", databaseSchema: "42", platform: "linux" as const, architecture: "x64" as const, dockerApi: "1.45" };
       const source = { version: 1 as const, clusterId: scope.clusterId, primaryNodeId: local.nodeId,
         manifestDigest: "a".repeat(64), capabilities: capability, workload: { ramBytes: 1024, cpuCores: 1 },
-        datasets: [{ id: "files", kind: "files" as const, consistency: "quiesced" as const, bytes: 1024, stagingBytes: 1024, entries: 1 }] };
+        datasets: [{ id: "files", kind: "files" as const, consistency: "quiesced" as const, bytes: 1024, stagingBytes: 1024, entries: 1 }], externalDependencies: [] };
       const backup = { version: 1 as const, nodeId: target.nodeId, capabilities: capability, workload: { ramBytes: 1024, cpuCores: 1 },
         hasConflictingWorkloads: false, filesystems: [{ id: "dev-1", totalBytes: 10 * 1024 ** 3, availableBytes: 8 * 1024 ** 3,
           availableInodes: 100, reserveBytes: 0, localPersistent: true, unixOwnership: true, caseSensitive: true }],

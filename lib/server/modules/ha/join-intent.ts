@@ -129,6 +129,26 @@ export class JoinIntentStore {
     return next.intent;
   }
 
+  /** Reconcile the primary endpoint after a network/subnet change. Called
+   * only from the pinned-mTLS setup handler (primary certificate already
+   * authenticated, local consent already granted) with the primary's
+   * current endpoint, so a stale join-time address cannot block admission
+   * forever. Identity/invitation binding is unchanged. */
+  async reconcilePrimaryEndpoint(
+    invitationId: string, primaryNodeId: string, endpointInput: unknown,
+  ): Promise<Intent> {
+    const endpoint = parsePrivateEndpoint(endpointInput);
+    const next = await this.record.update(previous => {
+      const intent = previous.intent;
+      if (!intent || intent.status !== "claimed" || intent.autoSetup !== true ||
+          intent.invitationId !== invitationId ||
+          intent.primaryNodeId !== primaryNodeId) conflict();
+      return { version: 1, intent: { ...intent, endpoint } };
+    });
+    if (!next.intent) return conflict();
+    return next.intent;
+  }
+
   /** Trusted local-admin consent after reviewing an authenticated preflight
    * report. This never creates membership. Unknown claim outcomes still need
    * authenticated primary evidence before this workflow is invoked. */

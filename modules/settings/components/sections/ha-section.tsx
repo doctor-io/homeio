@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,7 +13,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useElevation } from "@/modules/auth/elevation/elevation-provider";
-import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
+import {
+  ELEVATION_REQUIRED_CODE,
+  ElevationRequiredError,
+  isElevationCancelled,
+} from "@/modules/auth/elevation/elevation-error";
 import type {
   HaAuditLog,
   HaAuditLogEntry,
@@ -84,6 +88,172 @@ const TEXTAREA =
   "w-full min-w-0 rounded-[14px] border border-line-strong bg-surface px-3.5 py-2.5 font-mono text-xs break-all text-fg outline-none transition-[border-color,box-shadow] duration-200 focus:border-accent-fill focus:ring-[3px] focus:ring-ring/30 disabled:opacity-60";
 const CARD =
   "min-w-0 rounded-[26px] bg-surface px-[22px] py-4 shadow-[var(--shadow-hairline)] transition-shadow duration-300";
+
+/**
+ * Field-level errors from the HA API: `{ error, fields: [{ field, message }],
+ * code: "ha_field_error" }`. The shared settings `apiJson` throws only the
+ * top-level sentence, which silently dropped every field message — the
+ * operator was told something was wrong but not which input to fix. HA
+ * actions therefore go through `haApiJson` below, which keeps the fields.
+ */
+export type HaFieldError = { field: string; message: string };
+
+/** Which action produced a group of field errors; see HaWorkspace. */
+export type HaFieldErrorContext =
+  | "cluster"
+  | "join-code"
+  | "cancel-invitation"
+  | "join"
+  | "setup-auto"
+  | "setup-consent"
+  | "config"
+  | "preflight"
+  | "admission"
+  | "sync"
+  | "switchover"
+  | "leave"
+  | "remove-member"
+  | "cancel-pending"
+  | "pending-peer"
+  | "diagnostics"
+  | "other";
+
+export type HaFieldErrorGroup = {
+  context: HaFieldErrorContext;
+  summary: string;
+  fields: HaFieldError[];
+};
+
+export class HaFieldErrorsError extends Error {
+  readonly fields: HaFieldError[];
+  constructor(message: string, fields: HaFieldError[]) {
+    super(message);
+    this.name = "HaFieldErrorsError";
+    this.fields = fields;
+  }
+}
+
+const HARDWARE_FIELDS = [
+  "cpu",
+  "ram",
+  "storage",
+  "inodes",
+  "arch",
+  "platform",
+  "docker",
+  "filesystem",
+] as const;
+
+/** Keep only well-formed entries; a malformed payload must not crash the UI. */
+export function parseHaFieldErrors(payload: unknown): HaFieldError[] {
+  if (!payload || typeof payload !== "object") return [];
+  const raw = (payload as { fields?: unknown }).fields;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const fields: HaFieldError[] = [];
+  for (const entry of raw.slice(0, 32)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { field, message } = entry as { field?: unknown; message?: unknown };
+    if (typeof field !== "string" || typeof message !== "string") continue;
+    const name = field.trim().slice(0, 64);
+    const text = message.trim().slice(0, 500);
+    if (!name || !text || seen.has(name)) continue;
+    seen.add(name);
+    fields.push({ field: name, message: text });
+  }
+  return fields;
+}
+
+/**
+ * `apiJson` for HA actions, preserving field errors and the elevation
+ * contract: a 403 `elevation_required` still becomes the typed error the
+ * password prompt keys on, everything else keeps its field messages.
+ */
+async function haApiJson<T>(
+  url: string,
+  init?: { method?: string; body?: unknown },
+): Promise<T> {
+  const response = await fetch(url, {
+    method: init?.method ?? "GET",
+    cache: "no-store",
+    ...(init?.body === undefined
+      ? {}
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(init.body),
+        }),
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      fields?: unknown;
+    };
+    if (response.status === 403 && payload.code === ELEVATION_REQUIRED_CODE) {
+      throw new ElevationRequiredError(
+        typeof payload.error === "string" ? payload.error : undefined,
+      );
+    }
+    const message =
+      typeof payload.error === "string" && payload.error
+        ? payload.error
+        : "That didn’t work.";
+    const fields = parseHaFieldErrors(payload);
+    if (fields.length > 0) throw new HaFieldErrorsError(message, fields);
+    throw new Error(message);
+  }
+  const json = (await response.json().catch(() => ({}))) as { data?: T };
+  return json.data as T;
+}
+
+/** Plain-language name of a flagged field, for the summary list. */
+const HA_FIELD_LABELS: Record<string, string> = {
+  port: "Port",
+  localHost: "This node's LAN/Tailscale address",
+  localPort: "This node's port",
+  peerEndpoint: "Peer endpoint (address and port)",
+  localEndpoint: "This node's endpoint (address and port)",
+  peerNodeId: "Peer node ID",
+  planDigest: "Plan digest",
+  filesRoot: "Files root on this node",
+  stagingRoot: "Staging root on this node",
+  code: "Join code",
+  joinCode: "Join code",
+  autoSetup: "Automated setup consent",
+  transfer: "Pasted JSON from the other node",
+  evidence: "Pasted JSON from the other node",
+  receipt: "Pasted JSON from the other node",
+  acknowledgment: "Pasted JSON from the other node",
+  cpu: "CPU cores",
+  ram: "Memory (RAM)",
+  storage: "Free storage",
+  inodes: "Free inodes",
+  arch: "CPU architecture",
+  platform: "Operating system",
+  docker: "Docker engine",
+  filesystem: "Filesystem",
+};
+
+function haFieldLabel(context: HaFieldErrorContext, field: string): string {
+  // A few names mean different inputs depending on the action that flagged them.
+  if (field === "host") {
+    return context === "config"
+      ? "This node's LAN/Tailscale address"
+      : "LAN/Tailscale address of this node";
+  }
+  if (field === "peerHost") {
+    return context === "setup-auto"
+      ? "Standby node's IP address"
+      : context === "config"
+        ? "Peer LAN/Tailscale address"
+        : "Other node's IP address";
+  }
+  if (field === "peerPort") {
+    return context === "setup-auto" ? "Standby HA port" : "Peer port";
+  }
+  // Unknown fields are summarised under their API name, never dropped.
+  return HA_FIELD_LABELS[field] ?? field;
+}
 
 function roleTone(status: HaStatus): Tone {
   if (!status.enabled) return "off";
@@ -293,9 +463,22 @@ function StepCard({
 }
 
 /** Raw JSON / digest material: one tap away, never the first thing on screen. */
-function Advanced({ title, children }: { title: string; children: ReactNode }) {
+function Advanced({
+  title,
+  children,
+  openWhen = false,
+}: {
+  title: string;
+  children: ReactNode;
+  /** Open when a field inside is flagged, or its error stays hidden. */
+  openWhen?: boolean;
+}) {
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
+  useEffect(() => {
+    if (openWhen && detailsRef.current) detailsRef.current.open = true;
+  }, [openWhen]);
   return (
-    <details className="group min-w-0 rounded-2xl bg-bg px-4 py-3">
+    <details ref={detailsRef} className="group min-w-0 rounded-2xl bg-bg px-4 py-3">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-extrabold select-none [&::-webkit-details-marker]:hidden">
         <span
           aria-hidden
@@ -323,6 +506,19 @@ function Row({ label, value, title }: { label: string; value: string; title?: st
   );
 }
 
+function FieldErrors({ id, errors }: { id: string; errors?: string[] }) {
+  if (!errors || errors.length === 0) return null;
+  return (
+    <span id={id} className="flex flex-col gap-0.5">
+      {errors.map((message) => (
+        <span key={message} className="text-xs font-bold text-danger-ink">
+          {message}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function TextField(props: {
   label: string;
   value: string;
@@ -330,22 +526,46 @@ function TextField(props: {
   placeholder?: string;
   hint?: string;
   inputMode?: "numeric" | "text";
+  /** Field-level messages from the API, shown under this input. */
+  errors?: string[];
 }) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
+  const hasErrors = Boolean(props.errors?.length);
+  const describedBy =
+    [hasErrors ? errorId : null, props.hint ? hintId : null].filter(Boolean).join(" ") ||
+    undefined;
+  // Errors/hints sit outside the <label>: inside it they would become part
+  // of the input's accessible name, which changes as errors come and go.
   return (
-    <label className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-[13px] font-bold text-fg-2">{props.label}</span>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="text-[13px] font-bold text-fg-2">
+        {props.label}
+      </label>
       <input
+        id={id}
         value={props.value}
         placeholder={props.placeholder}
         inputMode={props.inputMode}
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
+        aria-invalid={hasErrors || undefined}
+        aria-describedby={describedBy}
         onChange={(event) => props.onChange(event.target.value)}
-        className={FIELD}
+        className={cn(
+          FIELD,
+          "aria-invalid:border-danger-ink aria-invalid:shadow-[inset_0_0_0_1px_var(--danger-ink)]",
+        )}
       />
-      {props.hint ? <span className="text-xs font-medium text-fg-2">{props.hint}</span> : null}
-    </label>
+      <FieldErrors id={errorId} errors={props.errors} />
+      {props.hint ? (
+        <span id={hintId} className="text-xs font-medium text-fg-2">
+          {props.hint}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -355,11 +575,19 @@ function JsonBox(props: {
   onChange?: (value: string) => void;
   readOnly?: boolean;
   placeholder?: string;
+  /** Field-level messages from the API, shown under this input. */
+  errors?: string[];
 }) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  const hasErrors = Boolean(props.errors?.length);
   return (
-    <label className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-[13px] font-bold text-fg-2">{props.label}</span>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="text-[13px] font-bold text-fg-2">
+        {props.label}
+      </label>
       <textarea
+        id={id}
         value={props.value}
         readOnly={props.readOnly}
         placeholder={props.placeholder}
@@ -367,10 +595,16 @@ function JsonBox(props: {
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
+        aria-invalid={hasErrors || undefined}
+        aria-describedby={hasErrors ? errorId : undefined}
         onChange={(event) => props.onChange?.(event.target.value)}
-        className={TEXTAREA}
+        className={cn(
+          TEXTAREA,
+          "aria-invalid:border-danger-ink aria-invalid:shadow-[inset_0_0_0_1px_var(--danger-ink)]",
+        )}
       />
-    </label>
+      <FieldErrors id={errorId} errors={props.errors} />
+    </div>
   );
 }
 
@@ -526,6 +760,61 @@ function HaWorkspace({
   const running = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionDone, setActionDone] = useState<string | null>(null);
+  /**
+   * Field errors, grouped by the action that produced them. A group is
+   * preserved across other actions (starting, failing or succeeding): it
+   * clears only when its flagged input is edited, or when that same action
+   * later succeeds. A fresh failure of the same action replaces its group.
+   */
+  const [fieldErrorGroups, setFieldErrorGroups] = useState<HaFieldErrorGroup[]>([]);
+
+  const clearFieldErrors = (
+    context: HaFieldErrorContext | readonly HaFieldErrorContext[],
+    fields?: readonly string[],
+  ) => {
+    const contexts: readonly HaFieldErrorContext[] =
+      typeof context === "string" ? [context] : context;
+    setFieldErrorGroups((groups) =>
+      groups.flatMap((group) => {
+        if (!contexts.includes(group.context)) return [group];
+        if (!fields) return [];
+        const remaining = group.fields.filter((entry) => !fields.includes(entry.field));
+        return remaining.length > 0 ? [{ ...group, fields: remaining }] : [];
+      }),
+    );
+  };
+
+  /** Messages flagged for one input, by action context + API field name. */
+  const fieldErrorsFor = (
+    context: HaFieldErrorContext | readonly HaFieldErrorContext[],
+    ...fields: string[]
+  ): string[] | undefined => {
+    const contexts: readonly HaFieldErrorContext[] =
+      typeof context === "string" ? [context] : context;
+    const messages = fieldErrorGroups
+      .filter((group) => contexts.includes(group.context))
+      .flatMap((group) => group.fields)
+      .filter((entry) => fields.includes(entry.field))
+      .map((entry) => entry.message);
+    const unique = [...new Set(messages)];
+    return unique.length > 0 ? unique : undefined;
+  };
+
+  /**
+   * An input's onChange that also clears that input's field errors: editing
+   * is the operator addressing the message, so it should not linger.
+   */
+  const editField =
+    (
+      setValue: (value: string) => void,
+      context: HaFieldErrorContext | readonly HaFieldErrorContext[],
+      ...fields: string[]
+    ) =>
+    (value: string) => {
+      setValue(value);
+      if (fields.length > 0) clearFieldErrors(context, fields);
+    };
+  const autoSetupErrorId = useId();
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
 
   // Peer/dataset configuration + admission transfer state.
@@ -562,8 +851,16 @@ function HaWorkspace({
     hydratedConfig.current = key;
     const peer = savedConfig.peerEndpoint as { host?: string; port?: number } | undefined;
     const local = savedConfig.localEndpoint as { host?: string; port?: number } | undefined;
-    if (peer?.host) setPeerHost(peer.host);
-    if (peer?.port) setPeerPort(String(peer.port));
+    if (peer?.host) {
+      setPeerHost(peer.host);
+      // Step 2's standby address starts from the saved peer endpoint so a
+      // stale subnet is visible and editable before Approve & finish.
+      setStandbyIp((value) => value || peer.host!);
+    }
+    if (peer?.port) {
+      setPeerPort(String(peer.port));
+      setStandbyPort((value) => value || String(peer.port));
+    }
     if (local?.host) { setLocalHost(local.host); setHost(local.host); }
     if (local?.port) { setLocalPort(String(local.port)); setPort(String(local.port)); }
     if (typeof savedConfig.peerNodeId === "string") setPeerNodeId(savedConfig.peerNodeId);
@@ -591,43 +888,57 @@ function HaWorkspace({
   // is outstanding: a second click must not replay a claim, code or handoff.
   // runElevated turns an elevation refusal into the shared password prompt
   // and retries once; cancelling that prompt is not an error to report.
-  const run = async (action: () => Promise<unknown>, doneText?: string) => {
+  const run = async (
+    action: () => Promise<unknown>,
+    doneText?: string,
+    context: HaFieldErrorContext = "other",
+  ) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setActionError(null);
     setActionDone(null);
+    // Field errors are deliberately not cleared here: they describe inputs
+    // that are still unfixed until edited or this action succeeds.
     try {
       await runElevated(action);
+      clearFieldErrors(context);
       if (doneText) setActionDone(doneText);
     } catch (error) {
       if (isElevationCancelled(error)) return;
-      setActionError(error instanceof Error ? error.message : "That didn't work.");
+      if (error instanceof HaFieldErrorsError) {
+        setFieldErrorGroups((groups) => [
+          ...groups.filter((group) => group.context !== context),
+          { context, summary: error.message, fields: error.fields },
+        ]);
+      } else {
+        setActionError(error instanceof Error ? error.message : "That didn't work.");
+      }
     } finally {
       try { await refresh(); } finally { running.current = false; setBusy(false); }
     }
   };
 
   const createCluster = useMutation({
-    mutationFn: () => apiJson<HaStatus>("/api/v1/settings/ha/cluster", { method: "POST", body: {} }),
+    mutationFn: () => haApiJson<HaStatus>("/api/v1/settings/ha/cluster", { method: "POST", body: {} }),
   });
   const issueCode = useMutation({
     mutationFn: () =>
-      apiJson<{ code: string; invitationId: string }>("/api/v1/settings/ha/join-code", {
+      haApiJson<{ code: string; invitationId: string }>("/api/v1/settings/ha/join-code", {
         method: "POST",
         body: { host, port: Number(port) },
       }),
   });
   const cancelCode = useMutation({
     mutationFn: (invitationId: string) =>
-      apiJson("/api/v1/settings/ha/join-code", {
+      haApiJson("/api/v1/settings/ha/join-code", {
         method: "DELETE",
         body: { invitationId },
       }),
   });
   const claimCode = useMutation({
     mutationFn: () =>
-      apiJson<{ status: "claimed" }>("/api/v1/settings/ha/join", {
+      haApiJson<{ status: "claimed" }>("/api/v1/settings/ha/join", {
         method: "POST",
         body: { code: joinCode.trim(), autoSetup: autoSetupConsent, peerHost: peerIp.trim() || undefined },
       }),
@@ -637,20 +948,20 @@ function HaWorkspace({
   const invitationActive =
     enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
   const syncNow = useMutation({
-    mutationFn: () => apiJson("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
+    mutationFn: () => haApiJson("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
   });
   const switchover = useMutation({
     mutationFn: (kind: "switchover" | "failback") =>
-      apiJson("/api/v1/settings/ha/switchover", { method: "POST", body: { kind } }),
+      haApiJson("/api/v1/settings/ha/switchover", { method: "POST", body: { kind } }),
   });
   const setupAction = useMutation({
     mutationFn: (request: { url: string; body: Record<string, unknown> }) =>
-      apiJson(request.url, { method: "POST", body: request.body }),
+      haApiJson(request.url, { method: "POST", body: request.body }),
   });
 
   const autoSetup = useMutation({
     mutationFn: () =>
-      apiJson<{ allowed: boolean; issues?: { code?: string; severity?: string }[] }>(
+      haApiJson<{ allowed: boolean; issues?: { code?: string; severity?: string }[] }>(
         "/api/v1/settings/ha/setup-auto",
         {
           method: "POST",
@@ -663,7 +974,7 @@ function HaWorkspace({
   });
   const grantConsent = useMutation({
     mutationFn: () =>
-      apiJson<{ status: "consented" }>("/api/v1/settings/ha/setup-consent", {
+      haApiJson<{ status: "consented" }>("/api/v1/settings/ha/setup-consent", {
         method: "POST",
         body: {},
       }),
@@ -679,18 +990,18 @@ function HaWorkspace({
   });
   const leaveReset = useMutation({
     mutationFn: () =>
-      apiJson<{ reset: boolean; reason?: string }>("/api/v1/settings/ha/reset", { method: "POST", body: {} }),
+      haApiJson<{ reset: boolean; reason?: string }>("/api/v1/settings/ha/reset", { method: "POST", body: {} }),
   });
   const removeMember = useMutation({
     mutationFn: (peerNodeId: string) =>
-      apiJson<{ removed: boolean; reason?: string }>("/api/v1/settings/ha/remove-member", {
+      haApiJson<{ removed: boolean; reason?: string }>("/api/v1/settings/ha/remove-member", {
         method: "POST",
         body: { peerNodeId },
       }),
   });
   const cancelPending = useMutation({
     mutationFn: () =>
-      apiJson<{ cancelled: boolean; reason?: string }>("/api/v1/settings/ha/cancel-pending", { method: "POST", body: {} }),
+      haApiJson<{ cancelled: boolean; reason?: string }>("/api/v1/settings/ha/cancel-pending", { method: "POST", body: {} }),
   });
   const otherMember = status.members.find((member) => member !== status.nodeId);
 
@@ -733,9 +1044,17 @@ function HaWorkspace({
     request: { url: string; body: Record<string, unknown> },
     doneText: string,
   ) =>
-    void run(async () => {
-      show(await setupAction.mutateAsync(request));
-    }, doneText);
+    void run(
+      async () => {
+        show(await setupAction.mutateAsync(request));
+      },
+      doneText,
+      request.url.endsWith("/config")
+        ? "config"
+        : request.url.endsWith("/preflight")
+          ? "preflight"
+          : "admission",
+    );
 
   const confirmRun = () => {
     const kind = confirm;
@@ -744,6 +1063,7 @@ function HaWorkspace({
       void run(
         () => switchover.mutateAsync(kind),
         kind === "failback" ? "Failback finished." : "Failover finished.",
+        "switchover",
       );
     } else if (kind === "leave") {
       void run(async () => {
@@ -751,12 +1071,12 @@ function HaWorkspace({
         if (!result.reset) throw new Error(result.reason ?? "Leave is blocked in the current state.");
         setIssuedCode(null);
         setJoinCode("");
-      }, "This node left HA and is standalone again. App data was not deleted. Rejoin any time with the other node's IP + join code.");
+      }, "This node left HA and is standalone again. App data was not deleted. Rejoin any time with the other node's IP + join code.", "leave");
     } else if (kind === "remove-member" && otherMember) {
       void run(async () => {
         const result = await removeMember.mutateAsync(otherMember);
         if (!result.removed) throw new Error(result.reason ?? "Member removal is blocked.");
-      }, "Member removed and its trust revoked.");
+      }, "Member removed and its trust revoked.", "remove-member");
     } else if (kind === "discard-pending") {
       runSetup(
         { url: "/api/v1/settings/ha/admission", body: { action: "discard-pending" } },
@@ -776,6 +1096,28 @@ function HaWorkspace({
             ? "Re-enter your password (lock and unlock, or sign in again), then retry."
             : actionError}
         </Notice>
+      ) : null}
+      {fieldErrorGroups.length > 0 ? (
+        <div
+          role="alert"
+          data-testid="ha-field-error-summary"
+          className="rounded-2xl bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink"
+        >
+          {fieldErrorGroups.map((group) => (
+            <div key={group.context} className="flex flex-col gap-1">
+              <p>{group.summary}</p>
+              <ul className="list-disc pl-5">
+                {group.fields.map((entry) => (
+                  <li key={entry.field}>
+                    <strong>{haFieldLabel(group.context, entry.field)}:</strong>{" "}
+                    {entry.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="mt-1">Fix the flagged fields below, then try again.</p>
+        </div>
       ) : null}
       {actionDone && !pendingLabel ? <Notice tone="info">{actionDone}</Notice> : null}
       {status.enabled ? (
@@ -839,6 +1181,7 @@ function HaWorkspace({
                   void run(
                     () => createCluster.mutateAsync(),
                     "Cluster created. Next, make a join code for the standby.",
+                    "cluster",
                   )
                 }
               >
@@ -852,32 +1195,59 @@ function HaWorkspace({
               <span className="h-px flex-1 bg-line" />
             </div>
             <HardwarePanel hardware={hardware.data} loading={hardware.isPending} />
+            {fieldErrorsFor("join", ...HARDWARE_FIELDS) ? (
+              <div
+                data-testid="ha-hardware-field-errors"
+                className="flex flex-col gap-0.5 rounded-2xl bg-danger-soft px-4 py-3"
+              >
+                {fieldErrorsFor("join", ...HARDWARE_FIELDS)?.map((message) => (
+                  <p key={message} className="text-xs font-bold text-danger-ink">
+                    {message}
+                  </p>
+                ))}
+              </div>
+            ) : null}
             <TextField
               label="Other node's IP address"
               value={peerIp}
-              onChange={setPeerIp}
+              onChange={editField(setPeerIp, "join", "peerHost")}
               placeholder="192.168.1.10"
               hint="The active node's LAN or Tailscale IP. Everything else is set up automatically."
+              errors={fieldErrorsFor("join", "peerHost")}
             />
             <JsonBox
               label="Paste a join code from the active node"
               value={joinCode}
-              onChange={setJoinCode}
+              onChange={editField(setJoinCode, "join", "code", "joinCode")}
               placeholder="The single-use code from the other node's step 1"
+              errors={fieldErrorsFor("join", "code", "joinCode")}
             />
-            <label className="flex min-w-0 items-start gap-2.5 text-sm font-semibold text-fg-2">
-              <input
-                type="checkbox"
-                checked={autoSetupConsent}
-                onChange={(event) => setAutoSetupConsent(event.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-accent-fill"
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label className="flex min-w-0 items-start gap-2.5 text-sm font-semibold text-fg-2">
+                <input
+                  type="checkbox"
+                  checked={autoSetupConsent}
+                  aria-invalid={fieldErrorsFor("join", "autoSetup") ? true : undefined}
+                  aria-describedby={
+                    fieldErrorsFor("join", "autoSetup") ? autoSetupErrorId : undefined
+                  }
+                  onChange={(event) => {
+                    setAutoSetupConsent(event.target.checked);
+                    clearFieldErrors("join", ["autoSetup"]);
+                  }}
+                  className="mt-0.5 size-4 shrink-0 accent-accent-fill"
+                />
+                <span>
+                  Let the active node finish setup automatically (precheck, configuration and
+                  admission over the pinned connection). Safety checks still run and setup stops
+                  if precheck blocks. Uncheck to do every step manually.
+                </span>
+              </label>
+              <FieldErrors
+                id={autoSetupErrorId}
+                errors={fieldErrorsFor("join", "autoSetup")}
               />
-              <span>
-                Let the active node finish setup automatically (precheck, configuration and
-                admission over the pinned connection). Safety checks still run and setup stops
-                if precheck blocks. Uncheck to do every step manually.
-              </span>
-            </label>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -890,6 +1260,7 @@ function HaWorkspace({
                       setJoinCode("");
                     },
                     "Joined provisionally. Finish precheck and admission (step 2) to become a real standby.",
+                    "join",
                   )
                 }
               >
@@ -919,10 +1290,17 @@ function HaWorkspace({
               <TextField
                 label="LAN/Tailscale address of this node"
                 value={host}
-                onChange={setHost}
+                onChange={editField(setHost, "join-code", "host")}
                 placeholder="192.168.1.10"
+                errors={fieldErrorsFor("join-code", "host")}
               />
-              <TextField label="Port" value={port} onChange={setPort} inputMode="numeric" />
+              <TextField
+                label="Port"
+                value={port}
+                onChange={editField(setPort, "join-code", "port")}
+                inputMode="numeric"
+                errors={fieldErrorsFor("join-code", "port")}
+              />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -941,7 +1319,7 @@ function HaWorkspace({
                   void run(async () => {
                     const issued = await issueCode.mutateAsync();
                     setIssuedCode(issued);
-                  }, "Join code created — it expires in 10 minutes.")
+                  }, "Join code created — it expires in 10 minutes.", "join-code")
                 }
               >
                 {issueCode.isPending ? <Spinner /> : null}
@@ -990,6 +1368,7 @@ function HaWorkspace({
                         setIssuedCode(null);
                       },
                       "Invitation cancelled — you can create a new join code.",
+                      "cancel-invitation",
                     );
                 }}
               />
@@ -1014,31 +1393,44 @@ function HaWorkspace({
         </p>
         {status.role === "primary" && enrollment === "pending" ? (
           <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3">
-            {status.enrollment?.status === "pending" && !status.enrollment.autoSetup ? (
+            {status.enrollment?.status === "pending" ? (
               <>
                 <p className="text-sm font-semibold text-fg-2">
-                  The standby paired without consenting to automated setup (for example it
-                  joined on an older build), so this node does not know where to reach it.
-                  That is recoverable: on the standby, open HA settings step 2 and press{" "}
-                  <strong>Allow automated setup</strong>, then enter the standby&apos;s IP
-                  address here and approve. Setup only proceeds if the standby actually
-                  allowed it — consent is never assumed.
+                  {status.enrollment.autoSetup ? (
+                    <>
+                      Confirm the standby&apos;s current IP address below — if its network
+                      changed since pairing (for example a new subnet), correct it here and
+                      Approve &amp; finish will update the saved configuration on both nodes
+                      automatically.
+                    </>
+                  ) : (
+                    <>
+                      The standby paired without consenting to automated setup (for example it
+                      joined on an older build), so this node does not know where to reach it.
+                      That is recoverable: on the standby, open HA settings step 2 and press{" "}
+                      <strong>Allow automated setup</strong>, then enter the standby&apos;s IP
+                      address here and approve. Setup only proceeds if the standby actually
+                      allowed it — consent is never assumed.
+                    </>
+                  )}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
                   <TextField
                     label="Standby node's IP address"
                     value={standbyIp}
-                    onChange={setStandbyIp}
+                    onChange={editField(setStandbyIp, "setup-auto", "peerHost")}
                     placeholder="192.168.1.11"
                     hint="The standby's LAN or Tailscale IP."
+                    errors={fieldErrorsFor("setup-auto", "peerHost")}
                   />
                   <TextField
                     label="Standby HA port"
                     value={standbyPort}
-                    onChange={setStandbyPort}
+                    onChange={editField(setStandbyPort, "setup-auto", "peerPort")}
                     placeholder="47821"
                     inputMode="numeric"
                     hint="Default 47821."
+                    errors={fieldErrorsFor("setup-auto", "peerPort")}
                   />
                 </div>
               </>
@@ -1062,6 +1454,9 @@ function HaWorkspace({
                     setAutoIssues(null);
                     const result = await autoSetup.mutateAsync();
                     if (!result.allowed) {
+                      // Reaching precheck means the standby address passed
+                      // validation; a stale field error for it would mislead.
+                      clearFieldErrors("setup-auto");
                       setAutoIssues(
                         (result.issues ?? []).map(
                           (issue) => issue.code ?? "blocked",
@@ -1071,7 +1466,7 @@ function HaWorkspace({
                         "Precheck blocked automated setup — nothing was admitted. See the issues below, fix them, then retry.",
                       );
                     }
-                  }, "Setup finished automatically. The standby is admitted — run Sync now in step 4 for the first checkpoint.")
+                  }, "Setup finished automatically. The standby is admitted — run Sync now in step 4 for the first checkpoint.", "setup-auto")
                 }
               >
                 {autoSetup.isPending ? <Spinner /> : null}
@@ -1129,6 +1524,7 @@ function HaWorkspace({
                       void run(
                         () => grantConsent.mutateAsync(),
                         "Automated setup allowed on this node. Now open HA settings on the active node, step 2, enter this node's IP address, and press Approve & finish setup automatically.",
+                        "setup-consent",
                       )
                     }
                   >
@@ -1171,9 +1567,13 @@ function HaWorkspace({
               className={BTN_SECONDARY}
               disabled={busy || !status.enabled || setupAction.isPending}
               onClick={() =>
-                void run(async () => {
-                  show(await apiJson("/api/v1/settings/ha/join-code"));
-                })
+                void run(
+                  async () => {
+                    show(await haApiJson("/api/v1/settings/ha/join-code"));
+                  },
+                  undefined,
+                  "pending-peer",
+                )
               }
             >
               Show pending peer
@@ -1195,7 +1595,18 @@ function HaWorkspace({
             Available once HA is enabled and this node has created or joined a cluster.
           </p>
         ) : null}
-        <Advanced title="Advanced — evidence, receipts & admission">
+        <Advanced
+          title="Advanced — evidence, receipts & admission"
+          openWhen={Boolean(
+            fieldErrorsFor(
+              "admission",
+              "transfer",
+              "evidence",
+              "receipt",
+              "acknowledgment",
+            ),
+          )}
+        >
           <p className="text-sm font-semibold text-fg-2">
             The signed JSON you carry between nodes. Build evidence from the other node&apos;s
             preflight, approve it on the active node, accept the receipt on the standby, then
@@ -1204,7 +1615,21 @@ function HaWorkspace({
           <JsonBox
             label="Paste JSON from the other node (evidence / receipt / acknowledgment)"
             value={transfer}
-            onChange={setTransfer}
+            onChange={editField(
+              setTransfer,
+              "admission",
+              "transfer",
+              "evidence",
+              "receipt",
+              "acknowledgment",
+            )}
+            errors={fieldErrorsFor(
+              "admission",
+              "transfer",
+              "evidence",
+              "receipt",
+              "acknowledgment",
+            )}
           />
           <div className="flex flex-wrap gap-2">
             {(
@@ -1228,7 +1653,7 @@ function HaWorkspace({
                         body: { action, ...parseTransfer() },
                       }),
                     );
-                  }, doneText)
+                  }, doneText, "admission")
                 }
               >
                 {label}
@@ -1267,48 +1692,74 @@ function HaWorkspace({
           <TextField
             label="Peer LAN/Tailscale address"
             value={peerHost}
-            onChange={setPeerHost}
+            onChange={editField(setPeerHost, "config", "peerEndpoint", "peerHost")}
             placeholder="192.168.1.11"
+            errors={fieldErrorsFor("config", "peerEndpoint", "peerHost")}
           />
-          <TextField label="Peer port" value={peerPort} onChange={setPeerPort} inputMode="numeric" />
+          <TextField
+            label="Peer port"
+            value={peerPort}
+            onChange={editField(setPeerPort, "config", "peerEndpoint", "peerPort")}
+            inputMode="numeric"
+            errors={fieldErrorsFor("config", "peerEndpoint", "peerPort")}
+          />
           <TextField
             label="This node's LAN/Tailscale address"
             value={localHost}
-            onChange={setLocalHost}
+            onChange={editField(setLocalHost, "config", "localEndpoint", "localHost", "host")}
             placeholder="192.168.1.10"
+            errors={fieldErrorsFor("config", "localEndpoint", "localHost", "host")}
           />
           <TextField
             label="This node's port"
             value={localPort}
-            onChange={setLocalPort}
+            onChange={editField(setLocalPort, "config", "localEndpoint", "localPort", "port")}
             inputMode="numeric"
+            errors={fieldErrorsFor("config", "localEndpoint", "localPort", "port")}
           />
           <TextField
             label="Peer node ID"
             value={peerNodeId}
-            onChange={setPeerNodeId}
+            onChange={editField(
+              setPeerNodeId,
+              ["config", "admission", "preflight"],
+              "peerNodeId",
+            )}
             hint="Shown in Cluster details on the other node."
+            errors={fieldErrorsFor(["config", "admission", "preflight"], "peerNodeId")}
           />
           <TextField
             label="Files root on this node"
             value={filesRoot}
-            onChange={setFilesRoot}
+            onChange={editField(setFilesRoot, "config", "filesRoot")}
             placeholder="/srv/homeio/files"
+            errors={fieldErrorsFor("config", "filesRoot")}
           />
           <TextField
             label="Staging root on this node"
             value={stagingRoot}
-            onChange={setStagingRoot}
+            onChange={editField(setStagingRoot, "config", "stagingRoot")}
             placeholder="/srv/homeio/ha-staging"
             hint="Where incoming checkpoints land before they are verified."
+            errors={fieldErrorsFor("config", "stagingRoot")}
           />
         </div>
-        <Advanced title="Advanced — plan digest">
+        <Advanced
+          title="Advanced — plan digest"
+          openWhen={Boolean(
+            fieldErrorsFor(["config", "admission", "preflight"], "planDigest"),
+          )}
+        >
           <TextField
             label="Plan digest (from approved preflight)"
             value={planDigest}
-            onChange={setPlanDigest}
+            onChange={editField(
+              setPlanDigest,
+              ["config", "admission", "preflight"],
+              "planDigest",
+            )}
             hint="Start with all zeros, then re-save with the digest from the approved evidence so both nodes agree on exactly what replicates."
+            errors={fieldErrorsFor(["config", "admission", "preflight"], "planDigest")}
           />
         </Advanced>
         <div className="flex flex-wrap items-center gap-2">
@@ -1359,7 +1810,7 @@ function HaWorkspace({
             className={BTN_SECONDARY}
             disabled={busy || operationsDisabled || syncNow.isPending}
             onClick={() =>
-              void run(() => syncNow.mutateAsync(), "Sync finished — the standby holds a verified checkpoint.")
+              void run(() => syncNow.mutateAsync(), "Sync finished — the standby holds a verified checkpoint.", "sync")
             }
           >
             {syncNow.isPending ? <Spinner /> : null}
@@ -1424,7 +1875,7 @@ function HaWorkspace({
                     const result = await cancelPending.mutateAsync();
                     if (!result.cancelled) throw new Error(result.reason ?? "Nothing to cancel.");
                     setIssuedCode(null);
-                  }, "Pending peer / invitation cancelled.")
+                  }, "Pending peer / invitation cancelled.", "cancel-pending")
                 }
               >
                 Cancel pending peer
@@ -1464,7 +1915,7 @@ function HaWorkspace({
                   link.download = "homeio-ha-diagnostics.json";
                   link.click();
                   URL.revokeObjectURL(url);
-                }, "Diagnostics exported (no secrets, codes or file paths).")
+                }, "Diagnostics exported (no secrets, codes or file paths).", "diagnostics")
               }
             >
               Export diagnostics

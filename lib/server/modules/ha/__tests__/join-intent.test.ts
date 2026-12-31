@@ -130,6 +130,18 @@ describe("durable join-side intent", () => {
       const restarted = new JoinIntentStore(dir);
       expect((await restarted.load())?.autoSetup).toBe(true);
       await expect(restarted.grantAutoSetup()).resolves.toMatchObject({ autoSetup: true });
+      // Stale-subnet reconciliation: join-time endpoint (old subnet) is
+      // replaced by the pinned primary's current endpoint; wrong
+      // invitation/primary cannot move it.
+      const moved = await restarted.reconcilePrimaryEndpoint(
+        issued.invitation.id, primary.nodeId, { host: "172.28.0.5", port: 47821 },
+      );
+      expect(moved.endpoint).toEqual({ host: "172.28.0.5", port: 47821 });
+      expect((await new JoinIntentStore(dir).load())?.endpoint.host).toBe("172.28.0.5");
+      await expect(restarted.reconcilePrimaryEndpoint(
+        randomUUID(), primary.nodeId, { host: "172.28.0.9", port: 47821 },
+      )).rejects.toMatchObject({ code: "conflict" });
+      expect((await restarted.load())?.endpoint.host).toBe("172.28.0.5");
     } finally {
       await listener?.close();
       await rm(root, { recursive: true, force: true });

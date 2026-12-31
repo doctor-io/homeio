@@ -22,10 +22,25 @@ const dataset = z.strictObject({
   consistency: z.enum(["quiesced", "logical-dump", "unsupported"]),
   bytes, stagingBytes: bytes, entries: bytes,
 });
+/** App data/dependencies that live outside the replicated datasets and so
+ * would silently not follow a failover (external bind mounts, Docker named
+ * volumes, external databases, env files). Collected on the primary from
+ * each app's compose file; `reason` is a plain, secret-free explanation.
+ * Absent means the scan never ran and admission blocks (fail closed). */
+const externalDependency = z.strictObject({
+  appId: identifier, service: identifier,
+  field: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._[\]-]{0,127}$/),
+  kind: z.enum(["bind-mount", "named-volume", "external-volume", "external-database",
+    "env-file", "device", "external-network", "build-context", "config-file",
+    "unresolved", "unreadable-compose"]),
+  severity: z.enum(["block", "warning"]),
+  reason: z.string().min(1).max(512).refine(value => !/[\x00-\x1f\x7f]/.test(value)),
+});
 const sourceSchema = z.strictObject({
   version: z.literal(1), clusterId: id, primaryNodeId: id,
   manifestDigest: digest, capabilities: capability, workload,
   datasets: z.array(dataset).min(1).max(MAX_DATASETS),
+  externalDependencies: z.array(externalDependency).max(MAX_DATASETS).optional(),
 });
 const mount = z.strictObject({
   id: identifier, totalBytes: bytes, availableBytes: bytes, availableInodes: bytes.nullable(),
@@ -60,7 +75,9 @@ export type PreflightIssueCode =
   | "duplicate-dataset" | "duplicate-filesystem" | "duplicate-mapping" | "unsupported-consistency"
   | "missing-mapping" | "unknown-dataset" | "unknown-filesystem" | "unsupported-filesystem"
   | "overlapping-paths" | "existing-data" | "insufficient-space" | "insufficient-inodes"
-  | "inode-availability-unknown" | "near-capacity" | "measurement-overflow";
+  | "inode-availability-unknown" | "near-capacity" | "measurement-overflow"
+  | "external-dependency" | "external-dependencies-unchecked";
+export type ExternalDependency = z.infer<typeof externalDependency>;
 export type PreflightIssue = {
   severity: "block" | "warning";
   code: PreflightIssueCode;
@@ -68,6 +85,11 @@ export type PreflightIssue = {
   filesystemId?: string;
   required?: number;
   available?: number;
+  /** Field-level location for external-dependency issues, e.g.
+   * "jellyfin.jellyfin.volumes[0].source", with a plain-language message. */
+  appId?: string;
+  field?: string;
+  message?: string;
 };
 export type FilesystemBudget = {
   filesystemId: string;
@@ -123,6 +145,27 @@ function checkCompatibility(source: SourcePreflight, target: TargetPreflight, bl
   });
   if (target.hasConflictingWorkloads) block("existing-workloads");
 
+}
+
+function checkExternalDependencies(source: SourcePreflight, block: IssueAdder, warn: IssueAdder) {
+  if (!source.externalDependencies) {
+    block("external-dependencies-unchecked", {
+      field: "externalDependencies",
+      message: "Apps were not checked for data outside the replicated folders " +
+        "(external mounts, Docker volumes, external databases), so admission is blocked " +
+        "until preflight is collected again.",
+    });
+    return;
+  }
+  for (const dep of source.externalDependencies) {
+    const details = {
+      appId: dep.appId,
+      field: `${dep.appId}.${dep.service}.${dep.field}`,
+      message: dep.reason,
+    };
+    if (dep.severity === "block") block("external-dependency", details);
+    else warn("external-dependency", details);
+  }
 }
 
 function indexInventory(source: SourcePreflight, target: TargetPreflight, block: IssueAdder) {
@@ -217,6 +260,7 @@ export function assessPreflight(sourceInput: unknown, targetInput: unknown): Pre
     issues.push({ severity: "warning", code, ...details });
 
   checkCompatibility(source, target, block);
+  checkExternalDependencies(source, block, warn);
   const { datasets, filesystems } = indexInventory(source, target, block);
   const grouped = groupMappings(source, target, datasets, filesystems, block);
   const budgets = calculateBudgets(grouped, datasets, filesystems, block, warn);

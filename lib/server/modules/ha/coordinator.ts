@@ -80,12 +80,16 @@ export type SourcePorts = {
     onProgress(progress: HaProgress): void;
   }): Promise<{ set: CheckpointSet; receipt: CheckpointReceipt;
     summaries: Array<{ datasetId: string; summary: ManifestSummary }> }>;
-  /** Serve datasets to the target until it reports the checkpoint committed. */
+  /** Serve datasets to the target until it reports the checkpoint committed.
+   * May report transfer economics (reused vs network bytes) for logging. */
   serveCheckpoint(input: {
     scope: CheckpointScope; receipt: CheckpointReceipt;
     summaries: Array<{ datasetId: string; summary: ManifestSummary }>;
     signal: AbortSignal; onProgress(progress: HaProgress): void;
-  }): Promise<void>;
+  }): Promise<{
+    reusedFiles: number; reusedBytes: number;
+    transferredFiles: number; transferredBytes: number;
+  } | void>;
   /** Deliver the grant; resolve with the target's signed acknowledgment
    * after it has promoted and activated. Reject on any uncertainty. */
   deliverGrant(grant: HandoffGrant, signal: AbortSignal): Promise<HandoffAcknowledgment>;
@@ -300,8 +304,12 @@ export async function runManualSwitchover(options: {
       verifyHandoffAcknowledgment({ acknowledgment: ack, grant, state, trust: await ports.trust() });
       const committed = advanceManualTransfer(state, { type: "handoff-recorded", operationId });
       state = await ports.state.record(state, committed);
+      // durationMs is the apps-down window for a switchover: quiesce start
+      // (operation start) through grant acknowledgment. Workloads stay down
+      // on the source by design; the target activates before acking.
       await ports.audit.append({ code: "handoff", result: "succeeded", operationId,
-        peerId: options.targetNodeId, generation: state.membership!.generation, bytes: set.bytes });
+        peerId: options.targetNodeId, generation: state.membership!.generation, bytes: set.bytes,
+        durationMs: Date.now() - startedAtMs });
       progress("done", set.bytes, set.bytes);
       return { operationId, checkpointDigest: set.digest, generation: state.membership!.generation };
     } catch (error) {
@@ -446,7 +454,18 @@ export async function reconcileSource(options: {
 }
 
 /** Ordinary (non-handoff) replication: capture + serve one checkpoint while
- * remaining primary. Used by the scheduler and manual "sync now". */
+ * remaining primary. Used by the scheduler and manual "sync now".
+ *
+ * Apps-down window: the caller (service sync-now) quiesces workloads before
+ * this runs and resumes them only after it returns, because capture
+ * inventories the live file tree and serve reads changed files from it —
+ * resuming between capture and serve would let writers mutate files the
+ * signed manifest already describes (the transfer would then fail closed
+ * on metadata mismatch, or worse, need a snapshot copy this design does
+ * not yet make). Incremental transfer shrinks the serve phase to changed
+ * bytes; capture still hashes the whole tree. `captureMs`/`transferMs`
+ * (and the audit `durationMs`) measure the window so operators can see
+ * which phase dominates. See docs/HA.md "Checkpoints". */
 export async function runReplication(options: {
   ports: SourcePorts;
   targetNodeId: string;
@@ -456,7 +475,11 @@ export async function runReplication(options: {
   homeioDatabaseDatasetId: string;
   signal: AbortSignal;
   onProgress?: (progress: HaProgress) => void;
-}): Promise<{ checkpointDigest: string; bytes: number }> {
+}): Promise<{
+  checkpointDigest: string; bytes: number;
+  captureMs: number; transferMs: number;
+  reusedBytes: number | null; transferredBytes: number | null;
+}> {
   const { ports, signal } = options;
   digest.parse(options.planDigest);
   const initial = parseClusterState(await ports.state.load());
@@ -475,10 +498,12 @@ export async function runReplication(options: {
     await ports.audit.append({ code: "replication", result: "started",
       peerId: options.targetNodeId, generation: scope.generation });
     try {
+      const captureStartedAtMs = Date.now();
       const captured = await ports.captureCheckpoint({
         scope, datasets: options.datasets, signal,
         onProgress: p => options.onProgress?.(p),
       });
+      const captureMs = Date.now() - captureStartedAtMs;
       const set = assembleCheckpointSet({
         scope, homeioDatabaseDatasetId: options.homeioDatabaseDatasetId,
         expectedDatasets: options.datasets.map(({ datasetId, kind, consistency }) =>
@@ -489,16 +514,22 @@ export async function runReplication(options: {
       if (set.digest !== captured.set.digest) conflict();
       options.onProgress?.({ phase: "transfer", bytesTransferred: 0,
         bytesTotal: set.bytes, startedAtMs });
-      await ports.serveCheckpoint({
+      const transferStartedAtMs = Date.now();
+      const transfer = await ports.serveCheckpoint({
         scope, receipt: captured.receipt, summaries: captured.summaries, signal,
         onProgress: p => options.onProgress?.(p),
       });
+      const transferMs = Date.now() - transferStartedAtMs;
       await ports.audit.append({ code: "replication", result: "succeeded",
         peerId: options.targetNodeId, generation: scope.generation, bytes: set.bytes,
         durationMs: Date.now() - startedAtMs });
       options.onProgress?.({ phase: "done", bytesTransferred: set.bytes,
         bytesTotal: set.bytes, startedAtMs });
-      return { checkpointDigest: set.digest, bytes: set.bytes };
+      return {
+        checkpointDigest: set.digest, bytes: set.bytes, captureMs, transferMs,
+        reusedBytes: transfer ? transfer.reusedBytes : null,
+        transferredBytes: transfer ? transfer.transferredBytes : null,
+      };
     } catch (error) {
       await ports.audit.append({ code: "replication",
         result: signal.aborted ? "cancelled" : "failed",

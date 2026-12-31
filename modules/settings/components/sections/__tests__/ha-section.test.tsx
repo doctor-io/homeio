@@ -319,7 +319,10 @@ it("enables Approve immediately when the standby already consented", async () =>
     name: "Approve & finish setup automatically",
   }) as HTMLButtonElement;
   expect(approve.disabled).toBe(false);
-  expect(screen.queryByLabelText(/Standby node's IP address/i)).toBeNull();
+  // Standby address stays visible/editable even after consent so a subnet
+  // change since pairing can be corrected before Approve & finish.
+  expect(screen.getByLabelText(/Standby node's IP address/i)).toBeTruthy();
+  expect(screen.getByText(/Confirm the standby's current IP address/i)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Show pending peer" })).toBeTruthy();
 });
 
@@ -405,4 +408,242 @@ it("log descriptions never render unsanitized extra fields", () => {
   expect(filterHaLogEntries(LOG_EVENTS.events, "failover", "")).toHaveLength(1);
   expect(filterHaLogEntries(LOG_EVENTS.events, "sync", "")).toHaveLength(1);
   expect(filterHaLogEntries(LOG_EVENTS.events, "admission", "generation 2")).toHaveLength(1);
+});
+
+/** The API's field-error shape: { error, fields: [{ field, message }], code }. */
+function fieldError(error: string, fields: { field: string; message: string }[]) {
+  return Response.json({ error, fields, code: "ha_field_error" }, { status: 400 });
+}
+
+/** Inline means: flagged invalid, and its description carries the message. */
+function expectInlineError(input: HTMLElement, message: string) {
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  const describedBy = input.getAttribute("aria-describedby");
+  expect(describedBy).toBeTruthy();
+  const text = (describedBy ?? "")
+    .split(/\s+/)
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+  expect(text).toContain(message);
+}
+
+function expectNoInlineError(input: HTMLElement) {
+  expect(input.getAttribute("aria-invalid")).not.toBe("true");
+}
+
+it("shows setup-auto field errors inline and in a summary, preserving them across other actions", async () => {
+  let setupAutoFails = true;
+  const primary = status({
+    role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
+    members: [NODE], generation: 1,
+    enrollment: { status: "pending", nodeId: PEER, certificatePin: "a".repeat(64), autoSetup: false },
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+    const path = String(url);
+    if (init?.method === "POST" && path.includes("/setup-auto")) {
+      return setupAutoFails
+        ? fieldError("That standby IP address cannot be used for HA.", [
+            { field: "peerHost", message: "Enter the standby's private LAN or Tailscale IP address." },
+          ])
+        : Response.json({ data: { allowed: true, generation: 2, peerNodeId: PEER } });
+    }
+    if (init?.method === "POST") return Response.json({ data: {} });
+    if (path.includes("/logs")) return Response.json({ data: { enabled: true, events: [], lost: 0 } });
+    if (path.includes("/config")) return Response.json({ data: { config: null, defaults: null } });
+    if (path.includes("/hardware")) return Response.json({ data: { ok: true, items: [] } });
+    return Response.json({ data: primary });
+  }));
+  renderSection();
+  const standbyIp = await screen.findByLabelText(/Standby node's IP address/i);
+  fireEvent.change(standbyIp, { target: { value: "8.8.8.8" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve & finish setup automatically" }));
+
+  const summary = await screen.findByTestId("ha-field-error-summary");
+  expect(summary.textContent).toContain("That standby IP address cannot be used for HA.");
+  expect(summary.textContent).toContain("Standby node's IP address");
+  expect(summary.textContent).toContain("Enter the standby's private LAN or Tailscale IP address.");
+  expectInlineError(standbyIp, "Enter the standby's private LAN or Tailscale IP address.");
+
+  // An unrelated action succeeding must not wipe the still-unfixed field error.
+  fireEvent.click(screen.getByRole("button", { name: "Collect preflight" }));
+  expect(await screen.findByText(/Preflight collected/)).toBeTruthy();
+  expect(screen.getByTestId("ha-field-error-summary").textContent).toContain(
+    "Enter the standby's private LAN or Tailscale IP address.",
+  );
+  expectInlineError(standbyIp, "Enter the standby's private LAN or Tailscale IP address.");
+
+  // Editing the flagged input clears its error (and the summary with it).
+  fireEvent.change(standbyIp, { target: { value: "192.168.1.11" } });
+  expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
+  expectNoInlineError(standbyIp);
+
+  // Fail again, then succeed without editing: success clears the error.
+  fireEvent.click(screen.getByRole("button", { name: "Approve & finish setup automatically" }));
+  expect(await screen.findByTestId("ha-field-error-summary")).toBeTruthy();
+  setupAutoFails = false;
+  fireEvent.click(screen.getByRole("button", { name: "Approve & finish setup automatically" }));
+  expect(await screen.findByText(/Setup finished automatically/)).toBeTruthy();
+  expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
+  expectNoInlineError(standbyIp);
+});
+
+it("shows every config field error inline, including plan digest and unknown fields", async () => {
+  let configFails = true;
+  const primary = status({
+    role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
+    members: [NODE, PEER],
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+    const path = String(url);
+    if (init?.method === "POST" && path.includes("/ha/config")) {
+      return configFails
+        ? fieldError("Some HA settings need fixing.", [
+            { field: "peerEndpoint", message: "Peer endpoint must be a private LAN/Tailscale IP with a port." },
+            { field: "peerNodeId", message: "Peer node ID must be the other node's UUID." },
+            { field: "filesRoot", message: "Files folder must be an absolute path on this node." },
+            { field: "planDigest", message: "Plan digest is missing or malformed." },
+            { field: "mysteryField", message: "Something else needs fixing." },
+          ])
+        : Response.json({ data: {} });
+    }
+    if (init?.method === "POST") return Response.json({ data: {} });
+    if (path.includes("/logs")) return Response.json({ data: { enabled: true, events: [], lost: 0 } });
+    if (path.includes("/config")) return Response.json({ data: { config: null, defaults: null } });
+    if (path.includes("/hardware")) return Response.json({ data: { ok: true, items: [] } });
+    return Response.json({ data: primary });
+  }));
+  renderSection();
+  fireEvent.click(await screen.findByRole("button", { name: "Save configuration" }));
+
+  const summary = await screen.findByTestId("ha-field-error-summary");
+  for (const message of [
+    "Peer endpoint must be a private LAN/Tailscale IP with a port.",
+    "Peer node ID must be the other node's UUID.",
+    "Files folder must be an absolute path on this node.",
+    "Plan digest is missing or malformed.",
+    // An unrecognised field is summarised, never silently dropped.
+    "Something else needs fixing.",
+  ]) {
+    expect(summary.textContent).toContain(message);
+  }
+  expect(summary.textContent).toContain("mysteryField");
+
+  expectInlineError(
+    screen.getByLabelText(/Peer LAN\/Tailscale address/i),
+    "Peer endpoint must be a private LAN/Tailscale IP with a port.",
+  );
+  expectInlineError(
+    screen.getByLabelText(/^Peer port$/i),
+    "Peer endpoint must be a private LAN/Tailscale IP with a port.",
+  );
+  const peerNodeId = screen.getByLabelText(/Peer node ID/i);
+  expectInlineError(peerNodeId, "Peer node ID must be the other node's UUID.");
+  expectInlineError(
+    screen.getByLabelText(/Files root on this node/i),
+    "Files folder must be an absolute path on this node.",
+  );
+  // The digest lives behind Advanced: a field error there opens it, or the
+  // inline message would be hidden inside a closed disclosure.
+  const planDigest = screen.getByLabelText(/Plan digest/i);
+  expect(planDigest.closest("details")?.open).toBe(true);
+  expectInlineError(planDigest, "Plan digest is missing or malformed.");
+
+  // Editing one flagged field clears only that field's error.
+  fireEvent.change(peerNodeId, { target: { value: PEER } });
+  expectNoInlineError(peerNodeId);
+  const remaining = screen.getByTestId("ha-field-error-summary");
+  expect(remaining.textContent).not.toContain("Peer node ID must be the other node's UUID.");
+  expect(remaining.textContent).toContain("Files folder must be an absolute path on this node.");
+
+  // A successful save clears the rest.
+  configFails = false;
+  fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+  expect(await screen.findByText(/Configuration saved on this node/)).toBeTruthy();
+  expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
+  expectNoInlineError(screen.getByLabelText(/Files root on this node/i));
+});
+
+it("shows join field errors by the IP, the code and the hardware check", async () => {
+  const standalone = status({
+    role: "standalone", reason: "standalone", clusterId: null, generation: null,
+    primaryNodeId: null, members: [],
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+    const path = String(url);
+    if (init?.method === "POST" && path.includes("/ha/join")) {
+      return fieldError("That IP address cannot be used for HA.", [
+        { field: "peerHost", message: "Enter the other node's private LAN or Tailscale IP address." },
+        { field: "code", message: "That join code is not valid any more." },
+        { field: "cpu", message: "Add CPU cores before joining." },
+      ]);
+    }
+    if (init?.method === "POST") return Response.json({ data: {} });
+    if (path.includes("/logs")) return Response.json({ data: { enabled: true, events: [], lost: 0 } });
+    if (path.includes("/config")) return Response.json({ data: { config: null, defaults: null } });
+    if (path.includes("/hardware")) {
+      return Response.json({
+        data: {
+          ok: true,
+          items: [{ id: "cpu", label: "CPU cores", ok: true, required: "2", actual: "4" }],
+        },
+      });
+    }
+    return Response.json({ data: standalone });
+  }));
+  renderSection();
+  const peerIp = await screen.findByLabelText(/Other node's IP address/i);
+  fireEvent.change(peerIp, { target: { value: "8.8.8.8" } });
+  const joinCode = screen.getByLabelText(/Paste a join code/i);
+  fireEvent.change(joinCode, { target: { value: "some-code" } });
+  fireEvent.click(screen.getByRole("button", { name: "Join cluster" }));
+
+  const summary = await screen.findByTestId("ha-field-error-summary");
+  expect(summary.textContent).toContain("Enter the other node's private LAN or Tailscale IP address.");
+  expect(summary.textContent).toContain("That join code is not valid any more.");
+  expect(summary.textContent).toContain("Add CPU cores before joining.");
+  expectInlineError(peerIp, "Enter the other node's private LAN or Tailscale IP address.");
+  expectInlineError(joinCode, "That join code is not valid any more.");
+  expect(screen.getByTestId("ha-hardware-field-errors").textContent).toContain(
+    "Add CPU cores before joining.",
+  );
+
+  // Fixing the IP clears only its error; the code/hardware errors remain.
+  fireEvent.change(peerIp, { target: { value: "192.168.1.10" } });
+  expectNoInlineError(peerIp);
+  const remaining = screen.getByTestId("ha-field-error-summary");
+  expect(remaining.textContent).not.toContain("private LAN or Tailscale IP address");
+  expect(remaining.textContent).toContain("That join code is not valid any more.");
+  expect(remaining.textContent).toContain("Add CPU cores before joining.");
+});
+
+it("shows the join-code host field error by this node's address", async () => {
+  const primary = status({
+    role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
+    members: [NODE], generation: 1,
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
+    const path = String(url);
+    if (init?.method === "POST" && path.includes("/join-code")) {
+      return fieldError("This node's HA address is not usable.", [
+        { field: "host", message: "Enter this node's own private LAN/Tailscale IP." },
+      ]);
+    }
+    if (init?.method === "POST") return Response.json({ data: {} });
+    if (path.includes("/logs")) return Response.json({ data: { enabled: true, events: [], lost: 0 } });
+    if (path.includes("/config")) return Response.json({ data: { config: null, defaults: null } });
+    if (path.includes("/hardware")) return Response.json({ data: { ok: true, items: [] } });
+    return Response.json({ data: primary });
+  }));
+  renderSection();
+  const host = await screen.findByLabelText(/LAN\/Tailscale address of this node/i);
+  fireEvent.change(host, { target: { value: "8.8.8.8" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create join code" }));
+
+  const summary = await screen.findByTestId("ha-field-error-summary");
+  expect(summary.textContent).toContain("Enter this node's own private LAN/Tailscale IP.");
+  expectInlineError(host, "Enter this node's own private LAN/Tailscale IP.");
+
+  fireEvent.change(host, { target: { value: "192.168.1.10" } });
+  expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
+  expectNoInlineError(host);
 });

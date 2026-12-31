@@ -58,6 +58,7 @@ function evidence(invitationId: string): PreflightEvidence {
     version: 1 as const, clusterId: scope.clusterId, primaryNodeId: scope.primaryNodeId,
     manifestDigest: "a".repeat(64), capabilities: capability, workload: { ramBytes: 1024 ** 3, cpuCores: 1 },
     datasets: [{ id: "files", kind: "files" as const, consistency: "quiesced" as const, bytes: 1024, stagingBytes: 1024, entries: 1 }],
+    externalDependencies: [],
   };
   const target = {
     version: 1 as const, nodeId: peer.nodeId, capabilities: capability, workload: { ramBytes: 1024 ** 3, cpuCores: 1 },

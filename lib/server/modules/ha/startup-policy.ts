@@ -43,3 +43,22 @@ export function startupDisposition(enabled: boolean, localState: unknown, marker
     return blocked("missing-or-invalid");
   }
 }
+
+export type RestartFenceAction = "fence" | "restore" | "none";
+
+/**
+ * Docker restart-policy fencing disposition. An enrolled node that is not
+ * the verified writer (standby, quarantined, unverified primary, enrollment
+ * mismatch, operation in progress, damaged records) must have protected
+ * containers' restart policies disabled and the containers stopped, or a
+ * daemon/host reboot resurrects them as a second writer. Policies are
+ * restored only for a verified primary. A fresh/standalone node is not
+ * enrolled yet: its containers are its own and are left alone.
+ */
+export function restartFenceAction(input: {
+  enrolled: boolean; sharedWrites: boolean; reason: string;
+}): RestartFenceAction {
+  if (!input.enrolled) return "none";
+  if (input.sharedWrites && input.reason === "primary-verified") return "restore";
+  return "fence";
+}

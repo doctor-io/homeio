@@ -16,7 +16,7 @@ import { sendHaControlMessage } from "./control-transport";
 import {
   captureDatabaseBundle, readDatabaseBundleManifest, restoreDatabaseBundle,
 } from "./database-bundle";
-import type { DatasetOffer } from "./dataset-stream";
+import type { DatasetOffer, DatasetTransferStats } from "./dataset-stream";
 import { materializeDataset } from "./materialize";
 import type { OperationalStatusContext } from "./operational-status";
 import type { PhotoCompatibilityCheck, StackCompatibilityCheck } from "./portable-table-adapter";
@@ -33,6 +33,15 @@ import {
   assertLocalPrivateEndpoint, localDatasetEndpoint, parsePrivateEndpoint,
   type PrivateEndpoint,
 } from "./private-endpoint";
+import { HaConfigStore } from "./config";
+import {
+  collectExternalDependencies, externalDependencyBlockers,
+  HaExternalDependencyError,
+} from "./preflight-collector";
+import {
+  fenceProtectedWorkloads, haSharedWritesAllowed, noteWorkloadFenceHeld,
+  refreshHaRuntime, restoreProtectedWorkloadRestartPolicies,
+} from "./runtime";
 
 /**
  * Runtime adapters binding the coordinator ports to the existing HA
@@ -147,7 +156,9 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
   }) => {
     const context = operationalContext(node);
     const budget = new ReplicationBudget(config.rateBytesPerSecond);
-    const listeners: Array<{ close: () => Promise<void> }> = [];
+    const listeners: Array<{
+      close: () => Promise<void>; stats: () => DatasetTransferStats | null;
+    }> = [];
     try {
       const offers: Array<{ offer: DatasetOffer; endpoint: PrivateEndpoint }> = [];
       for (const [index, { datasetId, summary }] of input.summaries.entries()) {
@@ -186,6 +197,21 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
         deadlineMs: 12 * 60 * 60_000,
       }) as { setDigest?: unknown };
       if (result?.setDigest !== input.receipt.payload.set.digest) conflict();
+      // Transfer economics for the coordinator/audit: unchanged bytes the
+      // target reused from its previous verified checkpoint never crossed
+      // the network (null stats = dataset not fetched incrementally).
+      const totals: DatasetTransferStats = {
+        reusedFiles: 0, reusedBytes: 0, transferredFiles: 0, transferredBytes: 0,
+      };
+      for (const listener of listeners) {
+        const stats = listener.stats();
+        if (!stats) continue;
+        totals.reusedFiles += stats.reusedFiles;
+        totals.reusedBytes += stats.reusedBytes;
+        totals.transferredFiles += stats.transferredFiles;
+        totals.transferredBytes += stats.transferredBytes;
+      }
+      return totals;
     } finally {
       for (const listener of listeners) await listener.close().catch(() => undefined);
     }
@@ -264,6 +290,10 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       throw error;
     });
     const previousDigest = ledger.committed?.set.digest ?? null;
+    // Incremental reuse source: the journal-committed previous checkpoint's
+    // staging (never a pending/failed attempt). Its absence when a previous
+    // checkpoint is committed fails closed in fetch/receive.
+    const previousCheckpointId = ledger.committed?.set.scope.checkpointId ?? null;
     const { set, sourceReceiptDigest } = await verifyCheckpointReceipt(
       context, input.receipt,
       { planDigest: config.planDigest, previousCheckpointDigest: previousDigest },
@@ -277,6 +307,9 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
     const budget = new ReplicationBudget(config.rateBytesPerSecond);
     const summaries: Array<{ datasetId: string; summary: ManifestSummary }> = [];
     const staging = new Map<string, Awaited<ReturnType<typeof createCheckpointStaging>>>();
+    const totals: DatasetTransferStats = {
+      reusedFiles: 0, reusedBytes: 0, transferredFiles: 0, transferredBytes: 0,
+    };
     try {
       for (const { offer, endpoint } of input.offers) {
         const stagingParent = config.stagingRoots[offer.scope.datasetId];
@@ -289,6 +322,16 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
           expected: {
             planDigest: config.planDigest, previousCheckpointDigest: previousDigest,
             resumeReceiptDigest: sourceReceiptDigest,
+          },
+          ...(previousCheckpointId ? {
+            previousDirectory: await inspectManagedRoot(
+              join(stagingParent, previousCheckpointId)),
+          } : {}),
+          onStats: stats => {
+            totals.reusedFiles += stats.reusedFiles;
+            totals.reusedBytes += stats.reusedBytes;
+            totals.transferredFiles += stats.transferredFiles;
+            totals.transferredBytes += stats.transferredBytes;
           },
           checkCapacity: receiveCapacityCheck(directory.path, offer.summary, offer.maxSpoolBytes), signal: input.signal,
         });
@@ -366,7 +409,7 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       const pending = ledger.pending;
       if (!pending || pending.stage !== "verified") conflict();
       ledger = await journal.commit(ledger.revision, set.digest, pending.proof.digest);
-      return { setDigest: set.digest, ...evidence };
+      return { setDigest: set.digest, ...evidence, transfer: totals };
     } catch (error) {
       // Leave pending journal + staged bytes for explicit recovery; never
       // auto-discard evidence of a failed checkpoint.
@@ -391,8 +434,25 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
 export type QuiescedWorkloads = {
   stoppedApps?: string[]; tunnelWasActive?: boolean;
   appIds?: string[]; tunnelRunning?: boolean;
+  /** Docker restart policies were disabled (fenced) for every installed
+   * app, so a daemon/host reboot cannot resurrect them mid-capture or
+   * after role loss. Resume restores the recorded originals. */
+  restartPoliciesFenced?: boolean;
 };
 type QuiescedSnapshot = Required<QuiescedWorkloads>;
+
+/** Block sync/switchover before anything stops when app data lives
+ * outside the replicated roots. Roots come from the saved local HA
+ * config; without one the scan cannot prove coverage and fails closed. */
+async function assertNoExternalDependencyBlockers(): Promise<void> {
+  const stateDir = serverEnv.HOMEIO_HA_STATE_DIR;
+  if (!stateDir || !isAbsolute(stateDir)) conflict();
+  const config = await new HaConfigStore(join(stateDir, "config")).load();
+  if (!config) conflict();
+  const blockers = externalDependencyBlockers(
+    await collectExternalDependencies(config));
+  if (blockers.length) throw new HaExternalDependencyError(blockers);
+}
 
 export async function waitForStoreOperation(
   operationId: string,
@@ -450,6 +510,8 @@ export async function quiesceWorkloads(
       import("@/lib/server/modules/apps/service"),
       import("@/lib/server/modules/integrations/cloudflare-tunnel-service"),
     ]);
+  // External binds/DBs first: a blocked sync stops nothing.
+  await assertNoExternalDependencyBlockers();
   const apps = await listInstalledApps({ bypassCache: true });
   // Unknown/transitioning or paused applications cannot be safely copied.
   if (apps.some(app => app.activeOperation || app.status === "unknown" || app.status === "paused")) conflict();
@@ -485,6 +547,17 @@ export async function quiesceWorkloads(
   // Verify, don't trust the queue: nothing may still be running at capture.
   const remaining = await listInstalledApps({ bypassCache: true });
   if (remaining.some(app => app.status !== "stopped" || app.activeOperation)) conflict();
+  // Fence Docker restart policies for EVERY installed app (running or
+  // already stopped): "always"/"unless-stopped" would resurrect them on
+  // daemon/host reboot during capture or after this node loses the role.
+  // Originals are recorded durably; resume/activation restores them.
+  await fenceProtectedWorkloads({
+    projects: apps.map(app => app.stackName),
+    names: apps.map(app => app.containerName).filter(
+      (name): name is string => Boolean(name)),
+  });
+  target.restartPoliciesFenced = true;
+  noteWorkloadFenceHeld(true);
   return snapshot ? undefined : target as QuiescedSnapshot;
 }
 
@@ -501,13 +574,24 @@ export async function startWorkloads(
     : input.tunnelRunning ?? input.tunnelWasActive ?? false;
   const { listInstalledApps } = await import("@/lib/server/modules/apps/service");
   const apps = await listInstalledApps({ bypassCache: true });
+  let startedAny = false;
   for (const appId of appIds) {
     signal?.throwIfAborted();
     const app = apps.find(item => item.id === appId);
     if (!app || app.activeOperation || app.status === "unknown") conflict();
-    if (app.status === "running") continue;
+    if (app.status === "running") {
+      // Already running proves nothing about role; only a verified writer
+      // may restore policies without a lifecycle start asserting it.
+      if (haSharedWritesAllowed()) startedAny = true;
+      continue;
+    }
+    // Lifecycle start asserts the writer role; only after it succeeds may
+    // recorded restart policies be restored (never on an unverified node).
     await lifecycleAndWait(appId, "start", signal);
+    startedAny = true;
   }
+  if (startedAny) await restoreProtectedWorkloadRestartPolicies();
+  noteWorkloadFenceHeld(false);
   if (tunnelRunning) {
     const [{ getCloudflareTunnelConfig }, { activateCloudflareTunnel, getCloudflareTunnelStatus }] =
       await Promise.all([
@@ -619,15 +703,29 @@ export async function activateCheckpointAdapter(
   } finally { await maintenance.end().catch(() => undefined); }
   // 3. Ingress from staged desired state (token is node-local, re-encrypted).
   await activateIngress(meta.ingress);
-  // 4. Apps that should be running per restart policy.
+  // 4. Apps that should be running per their compose restart policy.
+  // Restore fenced Docker policies only now that ownership is verified
+  // (signed grant marked by the caller); an unverified node keeps "no".
+  const status = await refreshHaRuntime();
+  if (!status.sharedWrites) conflict();
+  await restoreProtectedWorkloadRestartPolicies();
+  noteWorkloadFenceHeld(false);
   const { listInstalledApps } = await import("@/lib/server/modules/apps/service");
+  const { parseComposeFile } = await import(
+    "@/lib/server/modules/docker/compose-parser");
   const apps = await listInstalledApps({ bypassCache: true }).catch(() => []);
-  const toStart = apps
-    .filter(app => app.status !== "running" &&
-      (app as { restartPolicy?: string }).restartPolicy &&
-      (app as { restartPolicy?: string }).restartPolicy !== "no")
-    .map(app => app.id);
-  if (toStart.length) await startWorkloads(toStart);
+  const toStart: string[] = [];
+  for (const app of apps) {
+    if (app.status === "running") continue;
+    if (!app.composePath) conflict();
+    const parsed = parseComposeFile(await readFile(app.composePath, "utf8"));
+    if (!parsed) conflict();
+    const wantsRunning = Object.values(parsed.services).some(service =>
+      service.restart === "always" || service.restart === "unless-stopped" ||
+      service.restart?.startsWith("on-failure"));
+    if (wantsRunning) toStart.push(app.id);
+  }
+  if (toStart.length) await startWorkloads(toStart, signal);
   await writeFile(donePath, JSON.stringify({ preservedDatabase }), { mode: 0o600 });
   return { checkpointId: scope.checkpointId, preservedDatabase };
 }

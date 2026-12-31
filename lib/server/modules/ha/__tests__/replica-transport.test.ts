@@ -121,4 +121,53 @@ describe("HA private authenticated dataset transport", () => {
     await expect(fetchReplicaDataset({ ...options, checkCapacity: async () => { throw new Error("space"); } })).rejects.toThrow();
     await expect(readFile(join(dst.path, "manifest.ndjson"))).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  it("reuses unchanged bytes from the previous checkpoint over mTLS", async () => {
+    const options = await setup();
+    // First checkpoint: full transfer into dst, which becomes the previous
+    // verified staging for the next fetch.
+    expect(await fetchReplicaDataset(options)).toEqual(offer.summary);
+    const nextPath = join(root, "target-next");
+    await mkdir(nextPath, { mode: 0o700 });
+    const next = await inspectManagedRoot(nextPath);
+    let stats: { reusedBytes: number; transferredBytes: number } | undefined;
+    expect(await fetchReplicaDataset({
+      ...options, directory: next, budget: budget(), signal: signal(),
+      previousDirectory: dst,
+      onStats: value => { stats = value; },
+    })).toEqual(offer.summary);
+    // Nothing changed, so no file bytes crossed the network again.
+    expect(stats?.reusedBytes).toBe(offer.summary.bytes);
+    expect(stats?.transferredBytes).toBe(0);
+    const actual = await consumeSourceInventory({
+      spool: next, scope: offer.scope, maxSpoolBytes: offer.maxSpoolBytes, signal: signal(),
+      onEntry: async (entry, descriptor) => {
+        if (!descriptor) return;
+        expect(await readFile(join(next.path, "file-" + descriptor.id)))
+          .toEqual(entry.path === "empty" ? Buffer.alloc(0) : data);
+      },
+    });
+    expect(actual).toEqual(offer.summary);
+  });
+
+  it("fails closed when a previous checkpoint object is corrupt", async () => {
+    const options = await setup();
+    expect(await fetchReplicaDataset(options)).toEqual(offer.summary);
+    // Tamper with the large staged object, same size.
+    const { readdir } = await import("node:fs/promises");
+    const objects = (await readdir(dst.path)).filter(name => name.startsWith("file-"));
+    for (const object of objects) {
+      const bytes = await readFile(join(dst.path, object));
+      if (bytes.length) await writeFile(join(dst.path, object), Buffer.alloc(bytes.length, 9));
+    }
+    const nextPath = join(root, "target-next");
+    await mkdir(nextPath, { mode: 0o700 });
+    const next = await inspectManagedRoot(nextPath);
+    await expect(fetchReplicaDataset({
+      ...options, directory: next, budget: budget(), signal: signal(),
+      previousDirectory: dst,
+    })).rejects.toThrow();
+    await expect(readFile(join(nextPath, "manifest.ndjson")))
+      .rejects.toMatchObject({ code: "ENOENT" });
+  });
 });

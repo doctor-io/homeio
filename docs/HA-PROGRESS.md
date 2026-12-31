@@ -415,3 +415,21 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   rerun); typecheck clean; targeted ESLint 132 files, 0 errors, 9
   complexity/max-lines warnings. No build run, nothing committed by the
   audit itself.
+
+## Phase 19 — audit blockers + stale-subnet auto-setup (2026-12-31)
+- WSL live: Approve & finish conflicted (haCode=conflict) with stale saved
+  peer 172.18.0.4 after DinD subnet moved to 172.28.0.5/.6, no UI reason.
+  Fix: step 2 always shows standby IP/port (prefilled from saved config,
+  editable even after consent); admin address wins, successful pinned
+  prepare rewrites pending record + saved config on both nodes; standby
+  join intent endpoint reconciles to primary's current endpoint after
+  pinned auth+consent; every auto-setup stage failure surfaces exact
+  stage+code+next step in UI (field-flagged peerHost).
+- Tour overlay suppressed while Settings visible (deferred, not dismissed);
+  HA field errors render inline+summary, preserved/cleared per action.
+- Checkpoint interval defaults to scheduled 15 min for new configs
+  (explicit manual opt-out preserved); incremental checkpoint economics.
+- Docker restart-policy resurrection fencing; external bind/DB
+  dependencies block admission/sync with plain reasons.
+- Verification: typecheck clean; HA+UI+API 255 passed/5 skipped.
+  GUI live, 10x, full regression, two-host/WSL/PR remain.
