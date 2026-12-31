@@ -976,7 +976,7 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
       `Switching finished: the other computer is now the main computer (generation ${result.generation}).`,
       { generation: result.generation });
     finishCopyProgress(true,
-      "Switching finished. The other computer is now the main computer.");
+      "Switching finished. The other computer is now the main computer. Log in there again with the same username and password.");
     return result;
   } catch (error) {
     // The progress card/toast must carry the exact plain reason, not a
