@@ -87,7 +87,7 @@ describe("HA enrollment service", () => {
       expect(await service.getHaEnrollmentStatus()).toEqual({ status: "claimed", autoSetup: false });
       // Pending-peer check on the standby explains the waiting state
       // instead of a generic state conflict.
-      await expect(service.pendingHaPeer()).rejects.toThrow(/active node only.*waiting for admission/);
+      await expect(service.pendingHaPeer()).rejects.toThrow(/main computer only.*waiting for approval/);
       // Consent recovery on the standby: needs a listen address, then the
       // grant is durable and visible in enrollment status.
       await expect(service.grantHaAutoSetupConsent()).rejects.toThrow(/HOMEIO_HA_LISTEN_HOST/);
@@ -136,7 +136,7 @@ describe("HA enrollment service", () => {
       const service = await import("../service");
       await service.provisionHaNode();
       await expect(service.issueHaJoinCode({ host: "127.0.0.1", port: 47821 }))
-        .rejects.toThrow(/Create the cluster on this node first/);
+        .rejects.toThrow(/Make this the main computer first/);
       const err = await service.buildAndSaveHaConfig({
         peerEndpoint: { host: "8.8.8.8", port: 47821 },
         localEndpoint: { host: "127.0.0.1", port: 47821 },
@@ -211,7 +211,7 @@ describe("HA enrollment service", () => {
       // Missing/invalid standby IP: plain field errors, nothing recorded.
       const missing = await service.runHaAutoSetup().catch((e: unknown) => e) as
         { message: string; fields?: { field: string }[] };
-      expect(missing.message).toMatch(/did not consent to automated setup/);
+      expect(missing.message).toMatch(/did not allow automatic setup/);
       expect(missing.fields?.map(f => f.field)).toContain("peerHost");
       const invalid = await service.runHaAutoSetup({ peerHost: "8.8.8.8" }).catch((e: unknown) => e) as
         { fields?: { field: string }[] };
@@ -230,7 +230,7 @@ describe("HA enrollment service", () => {
         },
       });
       await expect(service.runHaAutoSetup({ peerHost: "127.0.0.1", peerPort: 47963 }))
-        .rejects.toThrow(/has not allowed automated setup/);
+        .rejects.toThrow(/has not allowed automatic setup/);
       expect((await pairing.pending(scope))?.setup).toBeUndefined();
       expect(await service.getHaEnrollmentStatus()).toMatchObject({ status: "pending", autoSetup: false });
 
@@ -253,7 +253,7 @@ describe("HA enrollment service", () => {
     }
   });
 
-  it("reads the HA log while state/audit records are busy instead of failing", async () => {
+  it("reads the activity log while records are busy instead of failing", async () => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-logs-busy-"));
     try {
       vi.stubEnv("HOMEIO_HA_ENABLED", "true");

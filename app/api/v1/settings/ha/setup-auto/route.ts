@@ -1,22 +1,20 @@
 import { NextResponse } from "next/server";
 import { requireElevatedSession } from "@/lib/server/modules/auth/api";
-import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
+import { createRequestId } from "@/lib/server/logging/logger";
+import { haRouteError } from "@/lib/server/http/ha-route-error";
 import { runHaAutoSetup } from "@/lib/server/modules/ha/service";
-import { ClusterStateError } from "@/lib/server/modules/ha/state";
-import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
 /**
- * Automated setup (elevated): auto-configure both nodes, collect preflight
- * on both, and — only if the report allows — approve admission and exchange
- * the signed receipt/acknowledgment over the pinned setup channel. The
- * standby must have consented at join time or afterwards via
- * setup-consent; for a standby that paired without consent, the admin
- * passes its IP (peerHost, optional peerPort) and consent is recorded
- * only after the standby's listener proves the local grant. Blocked
- * preflight returns the report issues with no membership change. Manual
- * Advanced flow remains.
+ * Approve & finish setup (elevated): set up both computers, run the checks
+ * on both, and — only if the checks allow it — approve the backup computer
+ * and exchange the signed approval over the pinned setup channel. The
+ * backup computer must have allowed automatic setup when it joined or
+ * afterwards; for one that paired without consent, the admin passes its
+ * address and consent is recorded only after its listener proves the local
+ * grant. Blocked checks return the problems with no change. The manual
+ * expert flow remains.
  */
 export async function POST(request: Request) {
   const apiSession = await requireElevatedSession(request);
@@ -31,21 +29,9 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ data }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
-    if (err instanceof HaActionError) {
-      logServerAction({ level: "error", layer: "api", action: "settings.ha.setup-auto", status: "error", requestId, message: `Approve & finish setup: ${err.message}` });
-      return NextResponse.json(
-        { error: err.message, fields: err.fields, code: "ha_field_error", operation: "settings.ha.setup-auto" },
-        { status: err.status },
-      );
-    }
-    const conflict = err instanceof ClusterStateError;
-    logServerAction({ level: "error", layer: "api", action: "settings.ha.setup-auto", status: "error", requestId, message: "HA automated setup failed", meta: conflict ? { haCode: err.code } : undefined, error: conflict ? undefined : err });
-    return NextResponse.json(
-      { error: conflict
-          ? "Approve & finish setup could not run in the current state. Check the standby allowed automated setup (its step 2), both nodes are reachable, and refresh HA status — or use the manual steps in Advanced."
-          : "Approve & finish setup failed unexpectedly. Refresh HA status on both nodes before retrying; do not reset either node.",
-        code: conflict ? "ha_conflict" : "internal_error", operation: "settings.ha.setup-auto" },
-      { status: conflict ? 409 : 500 },
-    );
+    return haRouteError(err, {
+      action: "settings.ha.setup-auto",
+      operation: "Approving and finishing setup", requestId,
+    });
   }
 }

@@ -273,7 +273,9 @@ async function callHelper<T>(
         level: "warn",
         layer: "system",
         action: "dbus.network.call",
-        status: "error",
+        // Expected in Docker (no host network helper): a warning with a
+        // periodic summary, not an ERROR line on every poll.
+        status: "info",
         requestId,
         durationMs: Number((performance.now() - startedAt).toFixed(2)),
         message: mapped.message,

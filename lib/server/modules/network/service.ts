@@ -236,7 +236,7 @@ export async function getNetworkStatus(context?: RequestContext): Promise<Networ
           logFallbackNotice({
             action: "network.status.get.fallback",
             requestId: context?.requestId,
-            message: "DBus helper unavailable; using in-memory fallback cache",
+            message: "Network helper is not available on this computer (expected in Docker); using the last known network information",
           });
 
           return {
@@ -249,7 +249,7 @@ export async function getNetworkStatus(context?: RequestContext): Promise<Networ
           action: "network.status.get.fallback",
           requestId: context?.requestId,
           message:
-            "DBus helper unavailable; refreshing fallback cache from system metrics",
+            "Network helper is not available on this computer (expected in Docker); using system network information",
           error,
         });
 
@@ -295,7 +295,7 @@ export async function getWifiNetworks(
           logFallbackNotice({
             action: "network.networks.get.fallback",
             requestId: context?.requestId,
-            message: "DBus helper unavailable; using in-memory fallback cache",
+            message: "Network helper is not available on this computer (expected in Docker); using the last known network information",
           });
 
           return {
@@ -308,7 +308,7 @@ export async function getWifiNetworks(
           action: "network.networks.get.fallback",
           requestId: context?.requestId,
           message:
-            "DBus helper unavailable; refreshing fallback cache from system metrics",
+            "Network helper is not available on this computer (expected in Docker); using system network information",
           error,
         });
 

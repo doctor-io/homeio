@@ -6,7 +6,7 @@ import { serverEnv } from "@/lib/server/env";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import packageJson from "@/package.json";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { lstat, mkdir } from "node:fs/promises";
 import { DOCKER_SOCKET_MESSAGE, HaActionError } from "./action-error";
 import { collectHardwareCheck } from "./hardware-check";
@@ -41,7 +41,8 @@ import {
   buildPreflightEvidence, collectSourcePreflight, collectTargetPreflight, localCapabilities,
 } from "./preflight-collector";
 import {
-  HaConfigStore, parseHaConfig, resolveReplicationIntervalMinutes, type HaConfig,
+  HaConfigStore, loadReconciledHaConfig, parseHaConfig,
+  resolveReplicationIntervalMinutes, type HaConfig,
 } from "./config";
 import {
   acceptSwitchover, resumeManualSwitchover, runManualSwitchover, runReplication,
@@ -56,6 +57,12 @@ import { completeStandbyAdmission } from "./standby-admission";
 import {
   HaSetupRejectedError, sendHaSetupMessage, startHaSetupListener, type HaSetupMessage,
 } from "./setup-transport";
+import {
+  planDefaultHaDatasets, reconcileHaConfigDatasets, type HaDatasetRoots,
+} from "./dataset-plan";
+import {
+  resolveStoreAppDataRoot, resolveStoreStacksRoot,
+} from "@/lib/server/storage/data-root";
 
 /**
  * Native HA enrollment service: provision node-local records, create a
@@ -200,8 +207,8 @@ export async function issueHaJoinCode(endpointInput: unknown): Promise<{
   try {
     endpoint = assertLocalPrivateEndpoint(parsePrivateEndpoint(endpointInput));
   } catch {
-    throw new HaActionError("This node's HA address is not usable.", [
-      { field: "host", message: "Enter this node's own private LAN/Tailscale IP (an address this machine actually has), so the other node can reach it." },
+    throw new HaActionError("This computer's backup-computer address cannot be used.", [
+      { field: "host", message: "Enter this computer's own private LAN/Tailscale IP address, so the backup computer can reach it." },
     ]);
   }
   const node = await provisionHaNode();
@@ -209,8 +216,8 @@ export async function issueHaJoinCode(endpointInput: unknown): Promise<{
   if (state.role !== "primary") {
     throw new HaActionError(
       state.role === "standalone"
-        ? "Create the cluster on this node first, then issue a join code — or join the other node's cluster with its IP + code."
-        : "Join codes are issued on the active node only. Open HA settings on the active node to get a code for this one.",
+        ? "Make this the main computer first, then create a join code. Or join the main computer with its IP address and code."
+        : "Join codes are made on the main computer only. Open Backup computer settings on the main computer to get a code for this computer.",
       [], 409,
     );
   }
@@ -243,8 +250,8 @@ export async function claimHaJoinCode(
   if (peerHost) {
     try { parsePrivateEndpoint({ host: peerHost, port: 47821 }); }
     catch {
-      throw new HaActionError("That IP address cannot be used for HA.", [
-        { field: "peerHost", message: "Enter the other node's private LAN or Tailscale IP address (for example 192.168.1.10), not a public IP or hostname." },
+      throw new HaActionError("That IP address cannot be used for the backup computer.", [
+        { field: "peerHost", message: "Enter the main computer's private LAN or Tailscale IP address (for example 192.168.1.10), not a public IP address or hostname." },
       ]);
     }
   }
@@ -252,9 +259,9 @@ export async function claimHaJoinCode(
   const state = parseClusterState(await node.stateStore.load());
   if (state.role !== "standalone" || state.membership) {
     throw new HaActionError(
-      "This node is already in a cluster, so it cannot join another one. " +
-      "If this was pressed by accident on both nodes, keep one as the active node, " +
-      "use Leave / reset on this node, then join with the other node's IP + code.",
+      "This computer is already paired, so it cannot join another pair. " +
+      "If Join was pressed by accident on both computers, keep one as the main computer, " +
+      "use Leave / reset on this computer, then join with the main computer's IP address and code.",
       [], 409,
     );
   }
@@ -262,7 +269,7 @@ export async function claimHaJoinCode(
   if (!hardware.ok) {
     const failed = hardware.items.filter(item => !item.ok);
     throw new HaActionError(
-      "This machine does not meet the minimum spec for HA, so joining is blocked before anything changes: " +
+      "This computer is too weak to be the backup computer, so joining is blocked before anything changes: " +
       failed.map(item => `${item.label} needs ${item.required} (this machine: ${item.actual})`).join("; ") +
       ". Fix these first, then join again.",
       failed.map(item => ({ field: item.id, message: item.fix ?? item.label })),
@@ -272,7 +279,7 @@ export async function claimHaJoinCode(
   const autoSetup = options.autoSetup === true;
   if (autoSetup && !serverEnv.HOMEIO_HA_LISTEN_HOST) {
     throw new HaActionError(
-      "Automatic setup needs this node's HA listen address (HOMEIO_HA_LISTEN_HOST) set to its LAN/Tailscale IP. " +
+      "Automatic setup needs this computer's backup-computer address (HOMEIO_HA_LISTEN_HOST) set to its LAN/Tailscale IP address. " +
       "Set it and restart once, or uncheck automatic setup to join manually.",
       [], 409,
     );
@@ -287,14 +294,14 @@ export async function claimHaJoinCode(
     } catch (error) {
       if (error instanceof ClusterStateError && error.code === "invalid") {
         throw new HaActionError(
-          "That join code is incomplete, expired, or not a Homeio HA code. On the active node tap Copy join code, paste the whole code here within 10 minutes, then join again.",
-          [{ field: "code", message: "Paste the complete code copied from the active node." }], 409,
+          "That join code is incomplete, expired, or not a Homeio join code. On the main computer, tap Copy join code. Paste the whole code here within 10 minutes, then join again.",
+          [{ field: "code", message: "Paste the complete code copied from the main computer." }], 409,
         );
       }
       throw error;
     }
     await node.joinIntent.claim(code, node.identity, state, setup, peerHost);
-    if (autoSetup) await ensureHaSetupListener().catch((e) => { console.error("[ha] setup listener failed:", e); });
+    if (autoSetup) await ensureHaSetupListener().catch((e) => { console.error("[backup computer] setup connection failed:", e); });
     await node.audit.append({ code: "pairing", result: "succeeded" });
     return { status: "claimed" };
   } finally {
@@ -351,12 +358,12 @@ export async function pendingHaPeer(): Promise<{
     const intent = await node.joinIntent.load().catch(() => null);
     throw new HaActionError(
       intent?.status === "claimed"
-        ? "Checking the pending peer runs on the active node only. This node is already paired and is waiting for admission — nothing is wrong here. Open HA settings on the active node, step 2, and approve there."
+        ? "This check runs on the main computer only. This computer has joined and is waiting for approval. Nothing is wrong here. Open Backup computer settings on the main computer, step 2, and approve there."
         : intent?.status === "claiming"
-          ? "Checking the pending peer runs on the active node only. This node's join outcome is not confirmed yet — check the pending peer on the active node, step 2, and do not reset either node."
+          ? "This check runs on the main computer only. Joining is not confirmed yet. Check the waiting computer on the main computer, step 2. Do not reset either computer."
           : state.role === "standby"
-            ? "Checking the pending peer runs on the active node only. This node is already admitted as the standby, so there is no pending peer to check here."
-            : "Checking the pending peer runs on the active node only. This node has not joined a cluster yet — create a cluster here or join with the other node's IP + join code in step 1, then check the pending peer on the active node.",
+            ? "This check runs on the main computer only. This computer is already the approved backup computer, so there is no waiting computer to check here."
+            : "This check runs on the main computer only. This computer has not joined yet. Make it the main computer, or join with the main computer's IP address and join code in step 1. Then check on the main computer.",
       [], 409,
     );
   }
@@ -366,7 +373,7 @@ export async function pendingHaPeer(): Promise<{
   } catch (error) {
     if (error instanceof ClusterStateError) {
       throw new HaActionError(
-        "Checking the pending peer is not available while this node is mid-operation or its pairing record does not match the current cluster. Refresh HA status, wait for any running operation to finish, then check again — do not reset either node.",
+        "This check cannot run while switching is in progress or the joining record does not match. Refresh, wait for switching to finish, then check again. Do not reset either computer.",
         [], 409,
       );
     }
@@ -456,8 +463,39 @@ export async function acknowledgeHaAdmission(options: {
   }
 }
 
+/** The folders copied to the backup computer, from this computer's own
+ * settings: files, app stacks (compose files) and app data. */
+export function defaultHaDatasetRoots(filesRoot?: string): HaDatasetRoots {
+  return {
+    filesRoot: resolve(filesRoot ?? serverEnv.FILES_ROOT),
+    stacksRoot: resolveStoreStacksRoot(),
+    appDataRoot: resolveStoreAppDataRoot(),
+  };
+}
+
+async function ensureDatasetFolders(config: HaConfig): Promise<void> {
+  for (const root of [...Object.values(config.sourceRoots), ...Object.values(config.stagingRoots)]) {
+    await mkdir(root, { recursive: true }).catch(() => {
+      throw new HaActionError(
+        `Homeio could not create or open the folder ${root}, which it needs to copy ` +
+        "apps and files to the backup computer. Check the folder exists and belongs " +
+        "to Homeio, then try again.",
+        [], 409,
+      );
+    });
+  }
+}
+
+export async function loadHaConfigReconciled(
+  configDirectory: string,
+): Promise<HaConfig | null> {
+  return loadReconciledHaConfig(
+    new HaConfigStore(configDirectory), defaultHaDatasetRoots(),
+  );
+}
+
 async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter: HaAdapterConfig }> {
-  const config = await new HaConfigStore(node.paths.config).load();
+  const config = await loadHaConfigReconciled(node.paths.config);
   if (!config) conflict();
   const localEndpoint = config.localEndpoint ?? (serverEnv.HOMEIO_HA_LISTEN_HOST
     ? { host: serverEnv.HOMEIO_HA_LISTEN_HOST, port: config.peerEndpoint.port }
@@ -494,7 +532,7 @@ export async function getHaAuditLog(): Promise<HaAuditLog> {
   // still surface) degrades to an empty log with a notice, never an error.
   const busyNotice = {
     enabled: true, events: [], lost: 0,
-    notice: "The HA log is busy right now (another HA operation is writing). Nothing is wrong — refresh in a few seconds.",
+    notice: "The activity log is busy right now. Nothing is wrong — refresh in a few seconds.",
   } satisfies HaAuditLog;
   let state: ClusterState;
   try {
@@ -532,7 +570,7 @@ export async function getHaAuditLog(): Promise<HaAuditLog> {
 export async function getHaConfig(): Promise<HaConfig | null> {
   const paths = haPaths();
   if (!haEnabled() || !paths) return null;
-  return new HaConfigStore(paths.config).load();
+  return loadHaConfigReconciled(paths.config);
 }
 
 export async function saveHaConfig(input: unknown): Promise<HaConfig> {
@@ -540,8 +578,8 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
   const parsed = parseHaConfig(input);
   const state = parseClusterState(await node.stateStore.load());
   if (parsed.peerNodeId === state.nodeId) {
-    throw new HaActionError("A node cannot be its own peer.", [
-      { field: "peerNodeId", message: "That is this node's own ID. Enter the other node's ID." },
+    throw new HaActionError("A computer cannot pair with itself.", [
+      { field: "peerNodeId", message: "That is this computer's own ID. Enter the other computer's ID." },
     ]);
   }
   if (!state.membership?.members.includes(parsed.peerNodeId)) {
@@ -551,12 +589,17 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
       ? await node.pairing.pending(pairingScope(node, state)).catch(() => null) : null;
     const intent = await node.joinIntent.load().catch(() => null);
     if (pending?.nodeId !== parsed.peerNodeId && intent?.primaryNodeId !== parsed.peerNodeId) {
-      throw new HaActionError("That peer is not part of this cluster yet.", [
-        { field: "peerNodeId", message: "The peer node ID does not match the pending peer or the node this one joined. Pair the nodes first (IP + join code), then save." },
+      throw new HaActionError("That computer is not part of this pair yet.", [
+        { field: "peerNodeId", message: "That ID does not match the waiting computer or the computer this one joined. Join the computers first with an IP address and join code, then save." },
       ], 409);
     }
   }
-  const saved = await new HaConfigStore(node.paths.config).save(parsed);
+  // Even an expert-saved setup always copies the app stacks and app data
+  // folders; add them now so both computers converge on the same set.
+  const reconciled = reconcileHaConfigDatasets(parsed, defaultHaDatasetRoots());
+  const toSave = reconciled?.config ?? parsed;
+  if (reconciled) await ensureDatasetFolders(toSave);
+  const saved = await new HaConfigStore(node.paths.config).save(toSave);
   await node.audit.append({ code: "membership", result: "succeeded",
     peerId: parsed.peerNodeId, generation: state.membership?.generation });
   // Eliminate the restart: (re)start the control listener with the fresh
@@ -649,8 +692,10 @@ function dbDatasetId(config: HaConfig): string {
  * activation adapter to act on. A configured node runs the full
  * quiesce -> checkpoint -> grant -> activation flow below. */
 export class HaActivationUnavailableError extends Error {
+  readonly code = "ha_activation_unavailable";
+  readonly statusCode = 503;
   constructor() {
-    super("HA promotion is unavailable until staged data activation is configured on this node");
+    super("Switching is not ready on this computer because backup-computer setup is not saved here yet. Finish steps 1 and 2 in Settings on both computers, copy the latest data once, then switch.");
     this.name = "HaActivationUnavailableError";
   }
 }
@@ -708,8 +753,8 @@ export async function runHaSyncNow() {
   }
   if (!haSharedWritesAllowed()) {
     throw new HaActionError(
-      "Sync cannot start yet: this node could not verify ownership with the standby. " +
-      "Check the standby is on and reachable at its HA address, wait a few seconds, then press Sync now again. Nothing was copied or stopped.",
+      "Copying cannot start yet. This computer could not check with the backup computer which computer is main. " +
+      "Check the backup computer is on and reachable, wait a few seconds, then press Copy latest data now again. Nothing was copied or stopped.",
       [], 409,
     );
   }
@@ -890,7 +935,7 @@ export type HaListenerAfterSave = {
 };
 let lastListenerAfterSave: HaListenerAfterSave = {
   listenerStarted: false, restartRequired: false,
-  message: "HA listener will start when configuration is saved.",
+  message: "The backup-computer connection will start when setup is saved.",
 };
 
 /** Restart the control listener with fresh config after a save, so no
@@ -900,7 +945,7 @@ export async function restartHaControlListenerAfterConfigSave(): Promise<HaListe
   if (!serverEnv.HOMEIO_HA_LISTEN_HOST) {
     lastListenerAfterSave = {
       listenerStarted: false, restartRequired: true,
-      message: "Configuration saved, but HOMEIO_HA_LISTEN_HOST is not set, so the HA listener cannot start. Set it to this node's LAN/Tailscale IP and restart Homeio once (Docker: docker compose restart; native: restart the Homeio service), then Approve.",
+      message: "Setup saved, but HOMEIO_HA_LISTEN_HOST is not set, so the backup-computer connection cannot start. Set it to this computer's LAN/Tailscale IP address and restart Homeio once (Docker: docker compose restart; native: restart the Homeio service), then Approve.",
     };
     return lastListenerAfterSave;
   }
@@ -915,24 +960,24 @@ export async function restartHaControlListenerAfterConfigSave(): Promise<HaListe
     if (await ensureHaSetupListener().catch(() => false)) {
       lastListenerAfterSave = {
         listenerStarted: true, restartRequired: false,
-        message: "Configuration saved and the setup listener is running — no Homeio restart needed. Approve on the active node.",
+        message: "Setup saved and the setup connection is running. No Homeio restart is needed. Approve on the main computer.",
       };
       return lastListenerAfterSave;
     }
     await startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
     lastListenerAfterSave = {
       listenerStarted: true, restartRequired: false,
-      message: "Configuration saved and the HA listener restarted automatically — no Homeio restart needed. Save the mirror image on the other node too.",
+      message: "Setup saved and the backup-computer connection restarted automatically. No Homeio restart is needed. Save the matching setup on the other computer too.",
     };
   } catch {
     lastListenerAfterSave = setupListener
       ? {
           listenerStarted: false, restartRequired: false,
-          message: "Configuration saved. The setup listener is serving pairing on this node; the control listener starts automatically after admission — no Homeio restart needed.",
+          message: "Setup saved. This computer is ready for joining. The main connection starts automatically after approval. No Homeio restart is needed.",
         }
       : {
           listenerStarted: false, restartRequired: true,
-          message: "Configuration saved, but the HA listener could not restart automatically. Restart Homeio now before Approve (Docker: docker compose restart; native: restart the Homeio service), then return to step 2.",
+          message: "Setup saved, but the backup-computer connection could not restart automatically. Restart Homeio now before Approve (Docker: docker compose restart; native: restart the Homeio service), then return to step 2.",
         };
   }
   return lastListenerAfterSave;
@@ -1143,7 +1188,7 @@ export async function ensureHaSetupListener(): Promise<boolean> {
 export async function grantHaAutoSetupConsent(): Promise<{ status: "consented" }> {
   if (!serverEnv.HOMEIO_HA_LISTEN_HOST) {
     throw new HaActionError(
-      "Automated setup needs this node's HA listen address (HOMEIO_HA_LISTEN_HOST) set to its LAN/Tailscale IP so the active node can reach it. Set it and restart Homeio once, then press Allow automated setup again.",
+      "Automatic setup needs this computer's backup-computer address (HOMEIO_HA_LISTEN_HOST) set to its LAN/Tailscale IP address so the main computer can reach it. Set it and restart Homeio once, then press Allow automated setup again.",
       [], 409,
     );
   }
@@ -1153,10 +1198,10 @@ export async function grantHaAutoSetupConsent(): Promise<{ status: "consented" }
   if (state.role !== "standalone" || intent?.status !== "claimed") {
     throw new HaActionError(
       intent?.status === "claiming"
-        ? "This node's join outcome is not confirmed yet, so automated setup cannot be allowed here yet. Check the pending peer on the active node first, and do not reset either node."
+        ? "Joining is not confirmed yet, so automatic setup cannot be allowed here yet. Check the waiting computer on the main computer first. Do not reset either computer."
         : state.role === "primary"
-          ? "Automated setup is allowed on the standby, not on the active node. Open HA settings on the standby, step 2, and press Allow automated setup there — then approve here."
-          : "There is no paired-but-not-admitted join on this node to allow automated setup for. Join the cluster in step 1 first (with the consent box checked), or finish admission with the manual steps.",
+          ? "Automatic setup is allowed on the backup computer, not on the main computer. Open Backup computer settings on the backup computer, step 2, and press Allow automated setup there. Then approve here."
+          : "This computer has not joined and is not waiting for approval, so there is nothing to allow automatic setup for. Join in step 1 first, or finish approval with the expert steps.",
       [], 409,
     );
   }
@@ -1164,7 +1209,7 @@ export async function grantHaAutoSetupConsent(): Promise<{ status: "consented" }
   const listening = await ensureHaSetupListener().catch(() => false);
   if (!listening) {
     throw new HaActionError(
-      "Automated setup is allowed on this node and saved, but its setup listener could not start. Check HOMEIO_HA_LISTEN_HOST is this node's own LAN/Tailscale IP and the HA port is free, restart Homeio, then press Allow automated setup again.",
+      "Automatic setup is allowed on this computer and saved, but its setup connection could not start. Check HOMEIO_HA_LISTEN_HOST is this computer's own LAN/Tailscale IP address and the port is free. Restart Homeio, then press Allow automated setup again.",
       [], 409,
     );
   }
@@ -1182,15 +1227,15 @@ function validateAutoSetupPeerInput(options: { peerHost?: string; peerPort?: num
   if (peerHost) {
     try { parsePrivateEndpoint({ host: peerHost, port: 47821 }); }
     catch {
-      throw new HaActionError("That standby IP address cannot be used for HA.", [
-        { field: "peerHost", message: "Enter the standby's private LAN or Tailscale IP address (for example 192.168.1.11), not a public IP or hostname." },
+      throw new HaActionError("That backup computer IP address cannot be used.", [
+        { field: "peerHost", message: "Enter the backup computer's private LAN or Tailscale IP address (for example 192.168.1.11), not a public IP address or hostname." },
       ]);
     }
   }
   if (options.peerPort !== undefined &&
       (!Number.isInteger(options.peerPort) || options.peerPort < 1024 || options.peerPort > 65535)) {
-    throw new HaActionError("That standby port cannot be used for HA.", [
-      { field: "peerPort", message: "Enter the standby's HA port, a whole number between 1024 and 65535 (default 47821)." },
+    throw new HaActionError("That backup computer port cannot be used.", [
+      { field: "peerPort", message: "Enter the backup computer port, a whole number between 1024 and 65535 (default 47821)." },
     ]);
   }
   return peerHost;
@@ -1203,15 +1248,15 @@ function haSetupPrepareFailure(
 ): HaActionError {
   const message =
     error.reason === "consent-required"
-      ? "The standby has not allowed automated setup, so nothing was configured or admitted. On the standby, open HA settings step 2 and press Allow automated setup, then press Approve & finish here again."
+      ? "The backup computer has not allowed automatic setup, so nothing was set up or approved. On the backup computer, open Backup computer settings, step 2, and press Allow automated setup. Then press Approve & finish here again."
       : error.reason === "invitation-mismatch"
-        ? "The standby answered, but for a different pairing invitation, so nothing was configured or admitted. Check both nodes show the same pairing in step 2; if they disagree, cancel the pending peer and pair again with a fresh join code."
+        ? "The backup computer answered for a different invitation, so nothing was set up or approved. Check both computers show the same joining step. If they disagree, cancel the waiting invitation and join again with a fresh code."
         : error.reason === "unreachable"
-          ? `Could not reach the standby's setup listener at ${peerEndpoint.host}:${peerEndpoint.port}, or the node answering there is not the paired standby. Check the standby IP address, that Allow automated setup was pressed on the standby (step 2), and that both nodes are on the same LAN/Tailscale network, then retry.`
-          : "The standby rejected automated setup, so nothing was admitted. Check HA status on both nodes, then retry — or use the manual steps in Advanced.";
+          ? `Could not reach the backup computer at ${peerEndpoint.host}:${peerEndpoint.port}, or the computer answering there is not the paired backup computer. Check the backup computer IP address, that Allow automated setup was pressed on the backup computer (step 2), and that both computers are on the same home or Tailscale network, then try again.`
+          : "The backup computer refused automatic setup, so nothing was approved. Check Backup computer settings on both computers, then try again — or use the expert steps.";
   return new HaActionError(
     message,
-    peerHost ? [{ field: "peerHost", message: "Check this is the paired standby's LAN/Tailscale IP address." }] : [],
+    peerHost ? [{ field: "peerHost", message: "Check this is the backup computer's LAN/Tailscale IP address." }] : [],
     409,
   );
 }
@@ -1243,8 +1288,8 @@ export async function runHaAutoSetup(
   if (state.role !== "primary" || !state.membership || state.operation) {
     throw new HaActionError(
       state.role === "standalone"
-        ? "Approve & finish setup runs on the active node, and this node has not created a cluster yet. Create the cluster in step 1 here, or open HA settings on the active node."
-        : "Approve & finish setup runs on the active node only. Open HA settings on the active node, step 2, and approve there.",
+        ? "Approve & finish runs on the main computer. This computer is not main yet. Make it main in step 1, or open Backup computer settings on the main computer."
+        : "Approve & finish runs on the main computer only. Open Backup computer settings on the main computer, step 2, and approve there.",
       [], 409,
     );
   }
@@ -1252,21 +1297,21 @@ export async function runHaAutoSetup(
   const pending = await node.pairing.pending(scope);
   if (!pending) {
     throw new HaActionError(
-      "There is no paired standby waiting for admission on this node. Create a join code in step 1 and join from the standby first, then approve here.",
+      "No backup computer is waiting for approval. Create a join code in step 1 and join from the backup computer first, then approve here.",
       [], 409,
     );
   }
   if (!pending.certificate) {
     throw new HaActionError(
-      "The paired standby did not present a certificate when it joined, so its identity cannot be pinned for automated setup. Use the manual steps in Advanced, or cancel the pending peer and pair again with a fresh join code.",
+      "The backup computer did not prove its identity when it joined, so automatic setup cannot safely continue. Use the expert steps, or cancel the waiting invitation and join again with a fresh code.",
       [], 409,
     );
   }
   const consented = pending.setup?.autoSetup === true;
   if (!consented && !peerHost) {
     throw new HaActionError(
-      "The standby did not consent to automated setup when it joined (it may have paired on an older build). On the standby, open HA settings step 2 and press Allow automated setup; then enter the standby's IP address here and press Approve & finish again.",
-      [{ field: "peerHost", message: "Enter the standby's LAN/Tailscale IP address so this node can reach its setup listener." }],
+      "The backup computer did not allow automatic setup when it joined. On the backup computer, open Backup computer settings, step 2, and press Allow automated setup. Then enter its IP address here and press Approve & finish again.",
+      [{ field: "peerHost", message: "Enter the backup computer's LAN/Tailscale IP address so this computer can reach it." }],
       409,
     );
   }
@@ -1281,23 +1326,23 @@ export async function runHaAutoSetup(
     port: options.peerPort ?? pending.setup?.endpoint.port ??
       savedConfig?.peerEndpoint.port ?? serverEnv.HOMEIO_HA_LISTEN_PORT,
   });
-  let stage = "reaching the standby (prepare)";
+  let stage = "reaching the backup computer";
   const stageFailure = (error: unknown): never => {
     if (error instanceof HaActionError) throw error;
     if (error instanceof HaSetupRejectedError) {
       throw haSetupPrepareFailure(error, peerEndpoint, peerHost);
     }
     const code = error instanceof ClusterStateError ? error.code : "unexpected";
-    console.error(`[ha] setup-auto stage failed: ${stage} code=${code}`,
+    console.error(`[backup computer] automatic setup stopped while ${stage} code=${code}`,
       error instanceof Error ? error.stack : error);
     throw new HaActionError(
-      `Approve & finish setup stopped while ${stage} (${code}). Nothing was admitted. ` +
-      `Check the standby IP address above is its current LAN/Tailscale address ` +
+      `Approve & finish stopped while ${stage}. The backup computer was not approved. ` +
+      `Check the backup computer IP address above is its current LAN/Tailscale address ` +
       `(currently trying ${peerEndpoint.host}:${peerEndpoint.port}), that Allow automated ` +
-      `setup was pressed on the standby (step 2), then press Approve & finish again — ` +
-      `saved addresses on both nodes update automatically. If it keeps failing, ` +
-      `cancel the pending peer and pair again with a fresh join code.`,
-      [{ field: "peerHost", message: "Check this is the paired standby's current LAN/Tailscale IP address." }],
+      `setup was pressed on the backup computer (step 2), then press Approve & finish again. ` +
+      `Saved addresses on both computers update automatically. If it keeps failing, ` +
+      `cancel the waiting invitation and join again with a fresh code.`,
+      [{ field: "peerHost", message: "Check this is the backup computer's current LAN/Tailscale IP address." }],
       409,
     );
   };
@@ -1314,7 +1359,7 @@ export async function runHaAutoSetup(
   try {
   prepared = await send("prepare", { primaryEndpoint: local.localEndpoint }) as typeof prepared;
   if (prepared.kind !== "target") conflict();
-  stage = "recording the standby address";
+  stage = "saving the backup computer address";
   if (!consented || pending.setup?.endpoint.host !== peerEndpoint.host ||
       pending.setup?.endpoint.port !== peerEndpoint.port) {
     // Successful prepare over the pinned channel is the proof of the
@@ -1324,16 +1369,16 @@ export async function runHaAutoSetup(
     await node.audit.append({ code: "pairing", result: "succeeded", peerId: pending.nodeId,
       generation: state.membership.generation }).catch(() => undefined);
   }
-  stage = "saving this node's configuration";
+  stage = "saving this computer's setup";
   await buildAndSaveHaConfig({
     peerEndpoint, localEndpoint: local.localEndpoint,
     peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
     stagingRoot: local.stagingRoot, planDigest: "0".repeat(64),
   });
-  stage = "collecting this node's preflight";
+  stage = "running checks on this computer";
   const collected = await collectHaPreflight();
   if (collected.kind !== "source") conflict();
-  stage = "assessing preflight evidence";
+  stage = "checking the results";
   const built = buildHaEvidence({
     source: collected.preflight, target: prepared.preflight,
     invitationId: pending.invitationId,
@@ -1349,25 +1394,25 @@ export async function runHaAutoSetup(
   });
   if (!report.allowed) return { allowed: false, issues: report.issues };
 
-  stage = "saving the approved configuration";
+  stage = "saving the approved setup";
   await buildAndSaveHaConfig({
     peerEndpoint, localEndpoint: local.localEndpoint,
     peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
     stagingRoot: local.stagingRoot, planDigest: evidence.approvedPlanDigest,
   });
-  stage = "configuring the standby";
+  stage = "setting up the backup computer";
   await send("configure", {
     primaryEndpoint: local.localEndpoint, planDigest: evidence.approvedPlanDigest,
   });
-  stage = "approving admission";
+  stage = "approving the backup computer";
   receipt = await approveHaPeer({
     invitationId: pending.invitationId, certificate: pending.certificate, evidence,
   });
-  stage = "delivering admission to the standby";
+  stage = "sending approval to the backup computer";
   const admitted = await send("admission", { receipt, evidence }) as {
     acknowledgment: unknown;
   };
-  stage = "recording the standby acknowledgment";
+  stage = "saving the backup computer's confirmation";
   await acknowledgeHaAdmission({
     receipt, acknowledgment: admitted.acknowledgment,
     invitationId: pending.invitationId,
@@ -1399,15 +1444,17 @@ export async function runHaAutoSetup(
   };
 }
 
-/** Build + save a standard two-dataset config (database + files) from the
- * simple operator form; digests are computed here, never typed by hand.
- * planDigest comes from the approved preflight evidence and must match on
- * both nodes. Advanced layouts can still PUT a full config.
- * Checkpoint cadence: an explicit `replicationIntervalMinutes` (including
+/** Build + save the standard setup from the simple form. The copied
+ * folders are worked out automatically (database, files, app stacks and
+ * app data — see dataset-plan.ts) and expert values are computed here,
+ * never typed by hand. The plan digest comes from the approved checks and
+ * must match on both computers. Expert layouts can still PUT a full
+ * config, which is upgraded to include the app folders on save.
+ * Copy cadence: an explicit `replicationIntervalMinutes` (including
  * `null` = manual-only opt-out) is saved as given; when omitted, an
- * interval already saved on this node is preserved, and a first-time
- * configuration gets the scheduled default (see config.ts) instead of
- * manual-only. The scheduler itself starts at boot from the saved config
+ * interval already saved on this computer is preserved, and a first-time
+ * setup gets the scheduled default (see config.ts) instead of
+ * manual-only. The scheduler itself starts at boot from the saved setup
  * (instrumentation), so a newly saved interval takes effect on restart. */
 export async function buildAndSaveHaConfig(input: {
   peerEndpoint: unknown; localEndpoint: unknown; peerNodeId: string;
@@ -1418,34 +1465,51 @@ export async function buildAndSaveHaConfig(input: {
   const fields: { field: string; message: string }[] = [];
   const endpointField = (field: string, value: unknown, label: string) => {
     try { parsePrivateEndpoint(value); }
-    catch { fields.push({ field, message: `${label} must be a private LAN/Tailscale IP with a port between 1024 and 65535.` }); }
+    catch { fields.push({ field, message: `${label} must be a private home or Tailscale address with a port between 1024 and 65535.` }); }
   };
-  endpointField("peerEndpoint", input.peerEndpoint, "Peer endpoint");
-  endpointField("localEndpoint", input.localEndpoint, "This node's endpoint");
+  endpointField("peerEndpoint", input.peerEndpoint, "Other computer's address");
+  endpointField("localEndpoint", input.localEndpoint, "This computer's address");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.peerNodeId ?? "")) {
-    fields.push({ field: "peerNodeId", message: "Peer node ID must be the other node's UUID (shown on its HA page)." });
+    fields.push({ field: "peerNodeId", message: "This must be the other computer's ID (shown on its Backup computer page)." });
   }
   if (!/^[a-f0-9]{64}$/.test(input.planDigest ?? "")) {
-    fields.push({ field: "planDigest", message: "Plan digest is missing or malformed — run the precheck again so it can be computed automatically." });
+    fields.push({ field: "planDigest", message: "This expert value is missing or wrong. Run the checks again so Homeio can work it out automatically." });
   }
   if (!input.filesRoot?.startsWith("/")) {
-    fields.push({ field: "filesRoot", message: "Files folder must be an absolute path on this node." });
+    fields.push({ field: "filesRoot", message: "Files folder must be a full path on this computer." });
   }
   if (!input.stagingRoot?.startsWith("/")) {
-    fields.push({ field: "stagingRoot", message: "Staging folder must be an absolute path on this node." });
+    fields.push({ field: "stagingRoot", message: "Holding folder must be a full path on this computer." });
   }
-  if (fields.length) throw new HaActionError("Some HA settings need fixing.", fields);
+  if (fields.length) throw new HaActionError("Some backup-computer settings need fixing.", fields);
   const { createHash } = await import("node:crypto");
   const { access } = await import("node:fs/promises");
   await access(input.filesRoot).catch(() => {
-    throw new HaActionError("The files folder does not exist on this node.", [
-      { field: "filesRoot", message: "This folder was not found on this node. Check the path or create the folder, then save again." },
+    throw new HaActionError("The files folder does not exist on this computer.", [
+      { field: "filesRoot", message: "This folder was not found on this computer. Check the path or create the folder, then save again." },
     ]);
   });
-  await ensurePrivateDirectory(`${input.stagingRoot}/homeio-db`);
-  await ensurePrivateDirectory(`${input.stagingRoot}/files`);
+  const plan = planDefaultHaDatasets({
+    ...defaultHaDatasetRoots(input.filesRoot),
+    stagingRoot: input.stagingRoot,
+  });
+  // App stacks / app data folders may not exist yet on a fresh computer;
+  // create them so the checks and the first copy can measure them.
+  for (const root of Object.values(plan.sourceRoots)) {
+    await mkdir(root, { recursive: true }).catch(() => {
+      throw new HaActionError(
+        `Homeio could not create or open the folder ${root}, which it needs to copy ` +
+        "apps and files to the backup computer. Check the folder belongs to Homeio, then save again.",
+        [], 409,
+      );
+    });
+  }
+  for (const root of Object.values(plan.stagingRoots)) {
+    await ensurePrivateDirectory(root);
+  }
   const layoutDigest = createHash("sha256").update(JSON.stringify([
-    "homeio-ha-layout-v1", input.planDigest, input.filesRoot, input.stagingRoot,
+    "homeio-ha-layout-v2", input.planDigest, plan.datasets.map((d) => d.datasetId),
+    plan.sourceRoots, plan.stagingRoots,
   ])).digest("hex");
   const existing = await getHaConfig();
   return saveHaConfig({
@@ -1453,17 +1517,9 @@ export async function buildAndSaveHaConfig(input: {
     peerEndpoint: input.peerEndpoint,
     localEndpoint: input.localEndpoint,
     peerNodeId: input.peerNodeId,
-    datasets: [
-      { datasetId: "homeio-db", kind: "database-checkpoint",
-        consistency: "logical-dump", maxSpoolBytes: 256 * 1024 * 1024 },
-      { datasetId: "files", kind: "files",
-        consistency: "quiesced", maxSpoolBytes: 256 * 1024 * 1024 },
-    ],
-    sourceRoots: { files: input.filesRoot },
-    stagingRoots: {
-      "homeio-db": `${input.stagingRoot}/homeio-db`,
-      files: `${input.stagingRoot}/files`,
-    },
+    datasets: plan.datasets,
+    sourceRoots: plan.sourceRoots,
+    stagingRoots: plan.stagingRoots,
     planDigest: input.planDigest,
     layoutDigest,
     maxBundleBytes: 8 * 1024 * 1024 * 1024,
@@ -1508,13 +1564,13 @@ export async function resetHaEnrollment(): Promise<
   const node = await provisionHaNode();
   const state = node.state;
   if (state.operation && state.operation.stage !== "committed") {
-    return { reset: false, reason: "A failover is in progress. Wait for it to finish, then leave." };
+    return { reset: false, reason: "Switching computers is in progress. Wait for it to finish, then leave." };
   }
   if (state.role === "primary" && (state.membership?.members.length ?? 1) > 1) {
     return {
       reset: false,
-      reason: "This node is the active writer for a cluster with another member. " +
-        "Fail over to the other node first, or remove that member, then dissolve.",
+      reason: "This is the main computer and another computer is paired with it. " +
+        "Switch to the other computer first, or remove it, then leave.",
     };
   }
   await node.audit.append({
@@ -1545,16 +1601,16 @@ export async function removeHaMember(peerNodeId: string): Promise<
   const node = await provisionHaNode();
   const state = node.state;
   if (state.role !== "primary" || !state.membership) {
-    return { removed: false, reason: "Only the active node can remove a member." };
+    return { removed: false, reason: "Only the main computer can remove the other computer." };
   }
   if (peerNodeId === state.nodeId) {
-    return { removed: false, reason: "Use Leave / dissolve to remove this node itself." };
+    return { removed: false, reason: "Use Leave / reset to remove this computer itself." };
   }
   if (!state.membership.members.includes(peerNodeId)) {
-    return { removed: false, reason: "That node is not a member of this cluster." };
+    return { removed: false, reason: "That computer is not part of this pair." };
   }
   if (state.operation) {
-    return { removed: false, reason: "A failover is in progress. Wait for it to finish." };
+    return { removed: false, reason: "Switching computers is in progress. Wait for it to finish." };
   }
   await node.pairing.revokeMember(state, peerNodeId).catch(() => false);
   const next = {
@@ -1580,13 +1636,13 @@ export async function cancelHaPendingPeer(): Promise<{ cancelled: boolean; reaso
   const node = await provisionHaNode();
   const state = node.state;
   if (state.role !== "primary") {
-    return { cancelled: false, reason: "Only the active node can cancel a pending peer. Use Leave on this node instead." };
+    return { cancelled: false, reason: "Only the main computer can cancel a waiting invitation. Use Leave on this computer instead." };
   }
   const pending = await node.pairing.pending(state).catch(() => null);
   const enrollment = await node.pairing.enrollmentStatus(state).catch(() => null);
   if (pending) await node.pairing.cancel(state, pending.invitationId);
   else if (enrollment?.status === "issued") await node.pairing.cancelUnclaimed(state, enrollment.invitationId);
-  else return { cancelled: false, reason: "There is no pending peer or invitation to cancel." };
+  else return { cancelled: false, reason: "There is no waiting invitation to cancel." };
   await node.audit.append({ code: "pairing", result: "cancelled", reason: "cancelled" }).catch(() => undefined);
   return { cancelled: true };
 }

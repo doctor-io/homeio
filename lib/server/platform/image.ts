@@ -15,7 +15,8 @@ const OPTIONS = { failOn: "none", limitInputPixels: 200_000_000 } as const;
 let heicTool = false;
 /** Whether this host can decode HEIC. A "no" is asked again: an update installs the tool after Homeio has started. */
 export async function hasHeicTool() {
-  heicTool ||= await run("which", ["heif-convert"]).then(() => true, () => false);
+  heicTool ||= await run("which", ["heif-convert"], { quiet: true, allowedExitCodes: [1] })
+    .then(({ stdout }) => stdout.trim().length > 0, () => false);
   return heicTool;
 }
 

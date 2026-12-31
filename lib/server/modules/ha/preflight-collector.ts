@@ -134,13 +134,13 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
     const composeDir = dirname(app.composePath);
     if (!inside(resolve(app.composePath))) {
       findings.push(dep(app, app.appId, "composePath", "config-file", "block",
-        `${app.appId}'s compose file ${app.composePath} is outside the replicated folders, ` +
-        "so the standby would not have it after failover. Include its folder in replication or move the app."));
+        `${app.appId}'s compose file ${app.composePath} is outside the folders Homeio copies to the backup computer, ` +
+        "so the backup computer would not have it. Move the app into the copied folders, then try again."));
     }
     if (app.composeContent === null) {
       findings.push(dep(app, app.appId, "composePath", "unreadable-compose", "block",
         `${app.appId}'s compose file could not be read, so its mounts and database ` +
-        "connections cannot be checked. Fix the file, then run preflight again."));
+        "connections cannot be checked. Fix the file, then try again."));
       continue;
     }
     let parsed: Record<string, unknown> | null = null;
@@ -154,7 +154,7 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
     if (!parsed || !services || typeof services !== "object" || Array.isArray(services)) {
       findings.push(dep(app, app.appId, "composePath", "unreadable-compose", "block",
         `${app.appId}'s compose file could not be parsed, so its mounts and database ` +
-        "connections cannot be checked. Fix the file, then run preflight again."));
+        "connections cannot be checked. Fix the file, then try again."));
       continue;
     }
     const serviceNames = new Set(Object.keys(services as Record<string, unknown>));
@@ -174,8 +174,8 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
       if (!clean || serviceNames.has(clean)) return;
       findings.push(dep(app, service, field, "external-database", "block",
         `${app.appId} service ${service} connects to ${what} at ${clean}, which is not a ` +
-        "service in its own stack. That data is not replicated and would not follow " +
-        "failover; move the database into the stack or accept it stays behind."));
+        "service in its own app. That data is not copied and would not be on the backup computer; " +
+        "move the database into the app, or accept it stays on this computer."));
     };
     const checkEnvValue = (service: string, key: string, rawValue: string) => {
       const field = `environment.${key}`;
@@ -184,8 +184,8 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
         if (DATABASE_URL_KEY.test(key) || DATABASE_HOST_KEY.test(key)) {
           findings.push(dep(app, service, field, "unresolved", "block",
             `${app.appId} service ${service} sets ${key} from $${interpolated.unresolved}, ` +
-            "which preflight cannot resolve, so it cannot tell whether the database " +
-            "would follow failover."));
+            "which Homeio cannot work out, so it cannot tell whether the database " +
+            "would be copied to the backup computer."));
         }
         return;
       }
@@ -236,16 +236,16 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
         if (source === null || source === "") {
           findings.push(dep(app, service, field, "named-volume", "block",
             `${app.appId} service ${service} keeps data in an anonymous Docker volume at ` +
-            `${target || "an unnamed path"}, which is not replicated and would not ` +
-            "follow failover. Use a folder inside the replicated folders instead."));
+            `${target || "an unnamed path"}, which is not copied and would not ` +
+            "be on the backup computer. Use a folder inside the copied folders instead."));
           return;
         }
         const interpolated = interpolate(source, env);
         if ("unresolved" in interpolated) {
           findings.push(dep(app, service, field, "unresolved", "block",
             `${app.appId} service ${service} mounts $${interpolated.unresolved} at ${target}, ` +
-            "which preflight cannot resolve, so it cannot tell whether that data " +
-            "would follow failover."));
+            "which Homeio cannot work out, so it cannot tell whether that data " +
+            "would be copied to the backup computer."));
           return;
         }
         const resolvedSource = interpolated.value;
@@ -259,9 +259,9 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
           findings.push(dep(app, service, field,
             external ? "external-volume" : "named-volume", "block",
             `${app.appId} service ${service} keeps data in the Docker volume ` +
-            `"${resolvedSource}" at ${target}, which lives outside the replicated ` +
-            "folders and would not follow failover. Use a folder inside the " +
-            "replicated folders instead."));
+            `"${resolvedSource}" at ${target}, which lives outside the copied ` +
+            "folders and would not be on the backup computer. Use a folder inside the " +
+            "copied folders instead."));
           return;
         }
         const absolute = resolvedSource.startsWith("~/")
@@ -271,14 +271,14 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
         if (readOnly && STATELESS_SYSTEM_FILES.has(absolute)) {
           findings.push(dep(app, service, field, "bind-mount", "warning",
             `${app.appId} service ${service} reads ${absolute} at ${target}; it is not ` +
-            "replicated, so the standby's own copy will be used after failover."));
+            "copied, so the backup computer's own copy will be used after switching."));
           return;
         }
         findings.push(dep(app, service, field, "bind-mount", "block",
           `${app.appId} service ${service} mounts ${absolute} at ${target}, which is ` +
-          "outside the replicated folders, so that data would not be on the standby " +
-          "after failover. Move it inside the replicated folders or include its " +
-          "folder in replication."));
+          "outside the folders Homeio copies to the backup computer, so that data would not be on the backup computer " +
+          "after switching. Move it inside the copied folders, or move the app so its " +
+          "folder is copied."));
       });
       // env_file: config/secrets must follow; contents are scanned for DB hosts.
       const envFiles = config.env_file === undefined ? []
@@ -294,15 +294,15 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
         if ("unresolved" in interpolated) {
           findings.push(dep(app, service, field, "unresolved", "block",
             `${app.appId} service ${service} loads an env file from ` +
-            `$${interpolated.unresolved}, which preflight cannot resolve.`));
+            `$${interpolated.unresolved}, which Homeio cannot work out.`));
           return;
         }
         const absolute = resolve(composeDir, interpolated.value);
         if (!inside(absolute)) {
           findings.push(dep(app, service, field, "env-file", "block",
             `${app.appId} service ${service} loads settings from ${absolute}, which is ` +
-            "outside the replicated folders, so the standby would not have them " +
-            "after failover."));
+            "outside the folders Homeio copies to the backup computer, so the backup computer would not have them " +
+            "after switching."));
           return;
         }
         const content = options.readTextFile?.(absolute);
@@ -332,7 +332,7 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
         if (typeof entry !== "string") return;
         findings.push(dep(app, service, `devices[${index}]`, "device", "warning",
           `${app.appId} service ${service} uses host device ${entry.split(":")[0]}, ` +
-          "which the standby may not have after failover."));
+          "which the backup computer may not have after switching."));
       });
       const networks = config.networks;
       const networkNames = Array.isArray(networks) ? networks
@@ -344,7 +344,7 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
             (declared as Record<string, unknown>).external) {
           findings.push(dep(app, service, "networks", "external-network", "warning",
             `${app.appId} service ${service} joins the external Docker network ` +
-            `"${name}", which the standby will not have after failover.`));
+            `"${name}", which the backup computer will not have after switching.`));
         }
       }
       // Build context outside replication: the standby may be unable to rebuild.
@@ -360,7 +360,7 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
           if (!inside(absolute)) {
             findings.push(dep(app, service, "build.context", "build-context", "warning",
               `${app.appId} service ${service} builds from ${absolute}, which is outside ` +
-              "the replicated folders; the standby may be unable to rebuild it."));
+              "the copied folders; the backup computer may be unable to rebuild it."));
           }
         }
       }
@@ -379,8 +379,8 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
         if (!inside(absolute)) {
           findings.push(dep(app, app.appId, `${section}.${name}.file`, "config-file", "block",
             `${app.appId} reads ${section.slice(0, -1)} "${name}" from ${absolute}, which ` +
-            "is outside the replicated folders, so the standby would not have it " +
-            "after failover."));
+            "is outside the folders Homeio copies to the backup computer, so the backup computer would not have it " +
+            "after switching."));
         }
       }
     }
@@ -553,10 +553,14 @@ export function buildPreflightEvidence(options: {
 export class HaExternalDependencyError extends Error {
   readonly code = "ha_external_dependencies";
   readonly status = 409;
+  readonly statusCode = 409;
   constructor(readonly dependencies: ExternalDependency[]) {
-    super("Some app data would not follow failover: " +
-      dependencies.map(dep =>
-        `${dep.appId}.${dep.service}.${dep.field}: ${dep.reason}`).join(" "));
+    const shown = dependencies.slice(0, 3).map(dep => dep.reason).join(" ");
+    const more = dependencies.length > 3
+      ? ` There are ${dependencies.length - 3} more problems like this.`
+      : "";
+    super("Copying stopped before anything changed, because some app data would " +
+      `not be on the backup computer. ${shown}${more}`);
     this.name = "HaExternalDependencyError";
   }
 }

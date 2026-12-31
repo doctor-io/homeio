@@ -11,6 +11,9 @@ const LOCAL_FILESYSTEMS = new Set([
   "tmpfs", "overlay", "jfs", "reiserfs", "bcachefs",
 ]);
 const SHARED_VIEWS = new Set([".Shared", ".Network"]);
+// Kept-aside trees from a switch into a mounted folder (publish-dataset.ts):
+// reserved names at a copied folder's root, never copied back.
+const HA_RESERVED_ROOT_ENTRY = /^\.ha-(?:new|pre)-[0-9a-f]{12}(?:-\d+)?$/;
 const MAX_DEPTH = 32;
 const MAX_FOLDERS = 100;
 const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -183,6 +186,10 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
         result.entriesScanned++;
         options.onProgress?.(result.entriesScanned);
         const entryPath = path.join(logical, entry.name);
+        if (logical === root && options.accounting === "replication" &&
+            HA_RESERVED_ROOT_ENTRY.test(entry.name)) {
+          continue;
+        }
         if (logical === root && SHARED_VIEWS.has(entry.name)) {
           // .Shared/.Network are views onto other data, recreated by
           // Homeio on each node. Storage analysis reports them as

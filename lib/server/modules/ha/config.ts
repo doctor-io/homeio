@@ -1,7 +1,11 @@
 import "server-only";
 
+import { mkdir } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
+import { logServerAction } from "@/lib/server/logging/logger";
+import { reconcileHaConfigDatasets, type HaDatasetRoots } from "./dataset-plan";
+import { HaActionError } from "./action-error";
 import { LocalRecordStore } from "./local-record";
 import { parsePrivateEndpoint } from "./private-endpoint";
 import { ClusterStateError } from "./state";
@@ -139,4 +143,42 @@ export class HaConfigStore {
       return this.record.initialize(() => parsed);
     }
   }
+}
+
+/**
+ * Load the saved setup, upgrading it in place first when it predates
+ * automatic app folders: an already-approved pair gains the app stacks
+ * and app data folders on both computers (each upgrades its own saved
+ * setup the same way) without joining again. See dataset-plan.ts.
+ */
+export async function loadReconciledHaConfig(
+  store: HaConfigStore,
+  roots: HaDatasetRoots,
+): Promise<HaConfig | null> {
+  const config = await store.load();
+  if (!config) return null;
+  const reconciled = reconcileHaConfigDatasets(config, roots);
+  if (!reconciled) return config;
+  for (const root of [
+    ...Object.values(reconciled.config.sourceRoots),
+    ...Object.values(reconciled.config.stagingRoots),
+  ]) {
+    await mkdir(root, { recursive: true }).catch(() => {
+      throw new HaActionError(
+        `Homeio could not create or open the folder ${root}, which it needs to copy ` +
+        "apps and files to the backup computer. Check the folder exists and belongs " +
+        "to Homeio, then try again.",
+        [], 409,
+      );
+    });
+  }
+  const saved = await store.save(reconciled.config);
+  logServerAction({
+    level: "info", layer: "service", action: "settings.ha.config.upgrade",
+    status: "success",
+    message: "Saved backup-computer setup upgraded: app stacks and app data " +
+      "folders are now copied to the backup computer too.",
+    meta: { added: reconciled.added.join(",") },
+  });
+  return saved;
 }

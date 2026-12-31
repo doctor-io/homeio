@@ -5,6 +5,7 @@ regular, single-linked files/directories without xattrs/ACL/special modes.
 The native coordinator must hold a consistent source snapshot/barrier,
 validate root layout and reserve space for the private manifest spool.
 """
+import re
 import hashlib
 import json
 import os
@@ -148,7 +149,10 @@ class Collector:
         for _, name in names:
             # .Shared/.Network at the files root are views onto other
             # data, recreated by Homeio on each node; never replicated.
-            if not relative and name in (".Shared", ".Network"):
+            # .ha-new-*/.ha-pre-* at a copied folder's root are reserved
+            # kept-aside trees from a switch; never copied back.
+            if not relative and (name in (".Shared", ".Network") or
+                    re.fullmatch(r"\.ha-(?:new|pre)-[0-9a-f]{12}(?:-\d+)?", name)):
                 continue
             child_path = relative + "/" + name if relative else name
             self.visit(fd, name, child_path, depth + 1)

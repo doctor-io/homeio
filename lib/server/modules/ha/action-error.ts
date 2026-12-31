@@ -5,6 +5,7 @@ import "server-only";
  * secrets, tokens, join codes, or private paths beyond what the operator
  * themselves typed. */
 export class HaActionError extends Error {
+  readonly statusCode: 400 | 409;
   constructor(
     message: string,
     readonly fields: { field: string; message: string }[] = [],
@@ -12,13 +13,13 @@ export class HaActionError extends Error {
   ) {
     super(message);
     this.name = "HaActionError";
+    this.statusCode = status;
   }
 }
 
 export const DOCKER_SOCKET_MESSAGE =
-  "Docker is not reachable on this node (no Docker socket). HA needs each " +
-  "node to control its own Docker daemon so workloads can be fenced during " +
-  "failover — do not share one host socket between both nodes, that breaks " +
-  "fencing. In the test lab use compose.ha-test.yml, which gives each node " +
-  "its own Docker-in-Docker sidecar; on real machines run Homeio where it " +
-  "can reach that machine's Docker socket.";
+  "Docker is not reachable on this computer, so backup-computer setup cannot continue. " +
+  "Each computer must control its own Docker. Do not share one Docker socket between " +
+  "both computers: either computer could then restart the other computer's apps. " +
+  "In the test lab, use compose.ha-test.yml, which gives each computer its own Docker. " +
+  "On real computers, run Homeio where it can reach that computer's Docker.";

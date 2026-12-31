@@ -1,7 +1,7 @@
 import "server-only";
 
 import { request } from "node:http";
-import { serverEnv } from "@/lib/server/env";
+import { dockerRequestOptions } from "@/lib/server/modules/docker/endpoint";
 import type { DockerPullProgressDetail } from "@/lib/shared/contracts/apps";
 
 type DockerProgressDetailRaw = {
@@ -84,7 +84,7 @@ export async function pullDockerImage(
   await new Promise<void>((resolve, reject) => {
     const req = request(
       {
-        socketPath: serverEnv.DOCKER_SOCKET_PATH,
+        ...dockerRequestOptions(),
         path,
         method: "POST",
         headers: {

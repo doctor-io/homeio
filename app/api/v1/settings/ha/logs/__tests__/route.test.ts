@@ -11,7 +11,7 @@ const entry = {
   result: "failed", reason: "interrupted", generation: 2, bytes: 313860,
 };
 
-describe("HA logs route", () => {
+describe("backup-computer activity logs route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     auth.mockResolvedValue({});
@@ -54,6 +54,6 @@ describe("HA logs route", () => {
     expect(response.status).toBe(500);
     const body = await response.text();
     expect(body).not.toContain("/var/lib");
-    expect(JSON.parse(body)).toEqual({ error: "Failed to read HA log", code: "internal_error" });
+    expect(JSON.parse(body)).toEqual({ error: "Could not read the activity log. Nothing has been changed. Refresh and try again.", code: "internal_error" });
   });
 });

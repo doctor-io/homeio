@@ -28,19 +28,19 @@ describe("HA invitation cancellation", () => {
   });
 });
 
-describe("HA pending-peer check errors", () => {
+describe("waiting-computer check errors", () => {
   beforeEach(() => { vi.clearAllMocks(); auth.mockResolvedValue({}); });
 
-  it("explains the primary-only waiting state on the standby, not a generic failure", async () => {
+  it("explains the main-computer-only waiting state on the backup computer", async () => {
     pending.mockRejectedValue(new HaActionError(
-      "Checking the pending peer runs on the active node only. This node is already paired and is waiting for admission — nothing is wrong here. Open HA settings on the active node, step 2, and approve there.",
+      "This check runs on the main computer only. This computer has joined and is waiting for approval. Nothing is wrong here. Open Backup computer settings on the main computer, step 2, and approve there.",
       [], 409,
     ));
     const response = await GET(new Request("http://localhost/api/v1/settings/ha/join-code"));
     expect(response.status).toBe(409);
     const body = await response.json() as { error: string; code: string; operation: string };
-    expect(body.error).toMatch(/active node only/);
-    expect(body.error).toMatch(/waiting for admission/);
+    expect(body.error).toMatch(/main computer only/);
+    expect(body.error).toMatch(/waiting for approval/);
     expect(body.error).not.toMatch(/not available in the current state/);
     expect(body.operation).toBe("settings.ha.join-code.pending");
   });
@@ -50,8 +50,8 @@ describe("HA pending-peer check errors", () => {
     const response = await GET(new Request("http://localhost/api/v1/settings/ha/join-code"));
     expect(response.status).toBe(409);
     const body = await response.json() as { error: string; code: string; operation: string };
-    expect(body.error).toMatch(/^Checking the pending peer is not available in the current HA state\./);
-    expect(body.error).toMatch(/active node/);
+    expect(body.error).toMatch(/^Checking for the waiting computer cannot run right now/);
+    expect(body.error).toMatch(/both computers are on/);
     expect(body.code).toBe("ha_conflict");
     expect(body.operation).toBe("settings.ha.join-code.pending");
   });

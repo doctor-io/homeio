@@ -8,6 +8,7 @@ import {
 import { saveAppSettings } from "@/lib/server/modules/store/service";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { StoreOperationError } from "@/lib/server/modules/apps/operations";
+import { HaRoleError } from "@/lib/server/modules/ha/runtime";
 
 export const runtime = "nodejs";
 
@@ -96,6 +97,13 @@ export async function PATCH(request: Request, context: Context) {
       },
     );
   } catch (error) {
+    if (error instanceof HaRoleError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: error.statusCode },
+      );
+    }
+
     if (error instanceof StoreOperationError) {
       return NextResponse.json(
         {

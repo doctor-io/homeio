@@ -3,6 +3,7 @@ import "server-only";
 import { request } from "node:http";
 import { serverEnv } from "@/lib/server/env";
 import { logServerAction } from "@/lib/server/logging/logger";
+import { dockerRequestOptions } from "@/lib/server/modules/docker/endpoint";
 import type { AppHealthState } from "@/lib/shared/contracts/app-health";
 
 export type ContainerEvent = {
@@ -192,7 +193,9 @@ export function startHealthWatchdog(options: {
 
     const req = request(
       {
-        socketPath: options.socketPath ?? serverEnv.DOCKER_SOCKET_PATH,
+        ...(options.socketPath
+          ? { socketPath: options.socketPath }
+          : dockerRequestOptions()),
         path: "/events?filters=" + encodeURIComponent(JSON.stringify({ type: ["container"] })),
         method: "GET",
         headers: { Host: "docker" },

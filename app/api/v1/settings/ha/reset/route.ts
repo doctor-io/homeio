@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireElevatedSession } from "@/lib/server/modules/auth/api";
-import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
+import { createRequestId } from "@/lib/server/logging/logger";
+import { haRouteError } from "@/lib/server/http/ha-route-error";
 import { resetHaEnrollment } from "@/lib/server/modules/ha/service";
 
 export const runtime = "nodejs";
 
-/** Leave / reset HA on this node (elevated). Archives HA records, never
- * deletes app data. Blocked states return a plain-language reason. */
+/** Leave / reset the backup-computer setup on this computer (elevated).
+ * Archives the setup records, never deletes app data. */
 export async function POST(request: Request) {
   const apiSession = await requireElevatedSession(request);
   if (apiSession.response) return apiSession.response;
@@ -17,10 +18,9 @@ export async function POST(request: Request) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (err) {
-    logServerAction({ level: "error", layer: "api", action: "settings.ha.reset", status: "error", requestId, message: "HA reset failed", error: err });
-    return NextResponse.json(
-      { error: "Leave/reset failed. No changes were made to your data; check the HA logs and try again.", code: "internal_error" },
-      { status: 500 },
-    );
+    return haRouteError(err, {
+      action: "settings.ha.reset",
+      operation: "Leaving the backup-computer setup", requestId,
+    });
   }
 }

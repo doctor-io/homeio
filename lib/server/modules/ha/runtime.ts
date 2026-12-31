@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -18,13 +19,64 @@ import { parseClusterState, type ClusterState } from "./state";
  * against a peer (or a single-member cluster) before shared writes open;
  * local files alone never grant ownership after a reboot/restore.
  */
+/** Plain words for "you cannot change apps here", by role. The main
+ * computer's address is included only when it is known from saved setup
+ * (on the backup computer the saved peer is the main computer); it is
+ * never guessed. */
+export function haRoleMessage(options: {
+  role?: string | null; reason?: string | null; peerHost?: string | null;
+}): string {
+  const main = options.peerHost ? `the main computer (${options.peerHost})` : "the main computer";
+  if (options.role === "standby" || options.reason === "standby") {
+    return "This is the backup computer, so it cannot install or change apps. " +
+      `Install or change apps on ${main} instead. ` +
+      "The backup computer will get the change when the latest data is copied to it.";
+  }
+  if (options.role === "quarantined" || options.reason === "quarantined") {
+    return "This computer is paused for safety after switching, so it cannot install or change apps yet. " +
+      `Use ${main} instead. ` +
+      "This computer can be used again after the latest data has been copied back to it.";
+  }
+  if (options.reason === "operation-in-progress") {
+    return "A switch between computers is running, so apps cannot be changed right now. " +
+      "Wait for the switch to finish, then try again on the main computer.";
+  }
+  if (options.role === "primary" || options.reason === "ownership-required") {
+    return "This computer cannot install or change apps right now because it could not " +
+      "confirm with the other computer that it is the main computer. Check both computers " +
+      "are on and can reach each other, wait a few seconds, then try again.";
+  }
+  return "Backup-computer setup is not finished on this computer, so apps cannot be " +
+    "changed here yet. Finish setup in Settings, or use the main computer.";
+}
+
 export class HaRoleError extends Error {
   readonly code = "ha_not_primary";
   readonly status = 409;
-  constructor(readonly reason: string) {
-    super(`High availability: this node is not the active writer (${reason})`);
+  readonly statusCode = 409;
+  constructor(
+    readonly reason: string,
+    options: { role?: string | null; peerHost?: string | null } = {},
+  ) {
+    super(haRoleMessage({ role: options.role, reason, peerHost: options.peerHost }));
     this.name = "HaRoleError";
   }
+}
+
+/** The other computer's saved address, read synchronously for the guard
+ * message. Best effort only: a missing or odd-looking value means the
+ * message simply does not name an address. */
+function savedPeerHost(): string | null {
+  try {
+    const paths = haPaths();
+    if (!paths) return null;
+    const parsed = JSON.parse(
+      readFileSync(join(paths.config, "config.json"), "utf8"),
+    ) as { peerEndpoint?: { host?: unknown } };
+    const host = parsed.peerEndpoint?.host;
+    return typeof host === "string" && /^[A-Za-z0-9][A-Za-z0-9.:-]{0,63}$/.test(host)
+      ? host : null;
+  } catch { return null; }
 }
 
 type Cached = {
@@ -541,7 +593,12 @@ export function haSharedWritesAllowed(): boolean {
 
 export function assertHaSharedWriter(): void {
   if (!haSharedWritesAllowed()) {
-    throw new HaRoleError(store.cached?.status.reason ?? "not-initialized");
+    const status = store.cached?.status;
+    const role = status?.role ?? null;
+    // The saved peer is the main computer only when this computer is the
+    // backup (or paused after switching away from it).
+    const peerHost = role === "standby" || role === "quarantined" ? savedPeerHost() : null;
+    throw new HaRoleError(status?.reason ?? "not-initialized", { role, peerHost });
   }
 }
 

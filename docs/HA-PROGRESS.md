@@ -465,3 +465,43 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   every HA step was GUI.
 - Remaining: Albin WSL DinD retest, two-host LAN/Tailscale hardware,
   maintainer mockup/PR. Not production-ready until those pass.
+
+## Phase 21 — backup-computer fixes after WSL Approve (2026-12-31)
+- App changes on the backup computer no longer fail generically.
+  `HaRoleError` carries `statusCode`; install/redeploy/uninstall/update,
+  custom install, start/restart, settings and check-updates surface the
+  exact plain message, including the saved main-computer address when
+  known and never inventing one.
+- Automatic copied folders: fresh setup copies database, files, app
+  stacks (compose + `.env`) and app data with no manual folder config.
+  Nested folders are covered by the outer dataset (lab app data inside
+  files; stacks separate at `/stacks`), so Memos compose is inside the
+  copied set. An already-approved database+files pair upgrades its saved
+  setup in place on load/save on both computers without re-join; approval
+  plan/layout digests are unchanged and the receiver checks the copied
+  set against its upgraded set. Checks/admission use the same roots.
+- Switching into mounted folders (`/DATA`, `/stacks`) now swaps contents
+  in place under reserved names instead of renaming a mount point;
+  kept-aside trees are excluded from inventory/storage accounting.
+- HA API routes return exact plain reasons for known/safe failures; the
+  bottom toast shows the server message verbatim. Unknown failures stay
+  operation-specific without leaking raw paths/secrets.
+- One Docker endpoint resolver (`DOCKER_HOST` tcp/unix, then socket) is
+  used by engine, list/stats/info, logs, image pulls and watchdog.
+  Docker-unreachable polling and absent host tools (`pg_dump`, `psql`,
+  `systemd-run`, network helper) warn once with periodic summaries or
+  quiet cached probes instead of per-poll ERROR spam.
+- Plain language everywhere user-visible: Settings → Backup computer,
+  main/backup computer, joining/approval, checks, saved copy, copy latest
+  data, switch/switch back, paused for safety, setup version. Expert plan
+  code remains behind Expert with an explanation. Internal APIs unchanged.
+- Real-app dataset simulation (not live containers): Immich, Nextcloud,
+  Vaultwarden, Jellyfin, Open WebUI, MySpeed, AnythingLLM and Memos
+  layouts through inventory, incremental transfer and materialize;
+  compose/settings/data/files included, unchanged reused, changed
+  recopied, deletions dropped.
+- Verification: targeted HA/API/UI/Docker/logging/platform/install suite
+  67 files passed, 3 skipped; 310 tests passed, 5 skipped. Typecheck and
+  changed-file lint are run before handoff. Parent still owns GUI replica,
+  screenshots and push; Albin WSL retest and two-host hardware remain.
+  Not production-ready.

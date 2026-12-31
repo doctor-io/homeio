@@ -26,13 +26,13 @@ export async function GET(request: Request) {
       // A busy record is transient, not a log failure: serve an empty log
       // with a notice (the service snapshot read should already prevent
       // this; never spam ERROR for it).
-      logServerAction({ level: "warn", layer: "api", action: "settings.ha.logs.get", status: "error", requestId, message: "HA log busy; served empty log with notice" });
+      logServerAction({ level: "warn", layer: "api", action: "settings.ha.logs.get", status: "error", requestId, message: "Backup-computer activity log busy; served empty log with notice" });
       return NextResponse.json(
-        { data: { enabled: true, events: [], lost: 0, notice: "The HA log is busy right now (another HA operation is writing). Nothing is wrong — refresh in a few seconds." } },
+        { data: { enabled: true, events: [], lost: 0, notice: "The activity log is busy right now. Nothing is wrong — refresh in a few seconds." } },
         { headers: { "Cache-Control": "no-store" } },
       );
     }
-    logServerAction({ level: "error", layer: "api", action: "settings.ha.logs.get", status: "error", requestId, message: "Failed to read HA log", error: err });
-    return NextResponse.json({ error: "Failed to read HA log", code: "internal_error" }, { status: 500 });
+    logServerAction({ level: "error", layer: "api", action: "settings.ha.logs.get", status: "error", requestId, message: "Failed to read backup-computer activity log", error: err });
+    return NextResponse.json({ error: "Could not read the activity log. Nothing has been changed. Refresh and try again.", code: "internal_error" }, { status: 500 });
   }
 }

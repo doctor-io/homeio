@@ -16,7 +16,11 @@ import { collectSourcePreflight, collectTargetPreflight, localCapabilities } fro
 import { inspectSignedAdmissionEvidence, signPreflightMeasurement, type AdmissionScope } from "./preflight-signature";
 import type { PreflightReport } from "./preflight";
 import { parsePrivateEndpoint } from "./private-endpoint";
-import { provisionHaNode, type HaNode } from "./service";
+import { defaultHaDatasetRoots, provisionHaNode, type HaNode } from "./service";
+import { reconcileHaConfigDatasets, withinHaRoot } from "./dataset-plan";
+import {
+  resolveStoreAppDataRoot, resolveStoreStacksRoot,
+} from "@/lib/server/storage/data-root";
 import { ClusterStateError } from "./state";
 
 function conflict(): never { throw new ClusterStateError("conflict"); }
@@ -29,13 +33,19 @@ function containedBy(parent: string, child: string) {
 /** The probe may only read managed source paths and write tiny probes in
  * locally configured private staging children. No remote paths are opened. */
 export function validateAdmissionProbeConfig(config: HaConfig, node: Pick<HaNode, "paths">) {
-  const managed = [serverEnv.FILES_ROOT, serverEnv.STORE_STACKS_ROOT, serverEnv.STORE_APP_DATA_ROOT].map(root => resolve(root));
+  // Automatic copied folders are the managed roots themselves (files, app
+  // stacks, app data), so equal is allowed; anything outside them is not.
+  const managed = [
+    resolve(serverEnv.FILES_ROOT), resolveStoreStacksRoot(), resolveStoreAppDataRoot(),
+  ];
   for (const root of Object.values(config.sourceRoots)) {
-    if (resolve(root) !== root || !managed.some(parent => containedBy(parent, root)) ||
-        containedBy(node.paths.root, root) || containedBy(root, node.paths.root)) conflict();
+    if (resolve(root) !== root || !managed.some(parent => withinHaRoot(parent, root)) ||
+        containedBy(node.paths.root, root) || containedBy(root, node.paths.root) ||
+        resolve(root) === resolve(node.paths.root)) conflict();
   }
   for (const root of Object.values(config.stagingRoots)) {
-    if (resolve(root) !== root || !containedBy(node.paths.stage, root)) conflict();
+    // Holding folders live inside this computer's private backup folder.
+    if (resolve(root) !== root || !containedBy(node.paths.root, root)) conflict();
   }
 }
 
@@ -123,7 +133,10 @@ export async function startHaAdmissionPreflight(configInput: unknown, endpointIn
   if (starting) conflict();
   starting = true;
   try {
-    const node = await provisionHaNode(), config = parseHaConfig(configInput);
+    const node = await provisionHaNode();
+    const config = reconcileHaConfigDatasets(
+      parseHaConfig(configInput), defaultHaDatasetRoots())?.config
+      ?? parseHaConfig(configInput);
     validateAdmissionProbeConfig(config, node);
     const context = await primaryContext(node, config);
     const measurement = await collectSourcePreflight({
@@ -151,7 +164,10 @@ export async function startHaAdmissionPreflight(configInput: unknown, endpointIn
 /** Target administrators initiate the exchange from the claimed join intent.
  * Neither node accepts a UI-supplied measurement or admission approval. */
 export async function runHaAdmissionPreflight(configInput: unknown, signal: AbortSignal) {
-  const node = await provisionHaNode(), config = parseHaConfig(configInput);
+  const node = await provisionHaNode();
+  const config = reconcileHaConfigDatasets(
+    parseHaConfig(configInput), defaultHaDatasetRoots())?.config
+    ?? parseHaConfig(configInput);
   validateAdmissionProbeConfig(config, node);
   const context = await targetContext(node, config);
   const measurement = await collectTargetPreflight({ nodeId: context.local.nodeId,

@@ -2,8 +2,8 @@ import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { access, mkdir, rename, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { pgPool } from "@/lib/server/db/postgres";
 import { createCheckpointStaging } from "./checkpoint-staging";
@@ -18,6 +18,9 @@ import {
 } from "./database-bundle";
 import type { DatasetOffer, DatasetTransferStats } from "./dataset-stream";
 import { materializeDataset } from "./materialize";
+import {
+  clearFreshDatasetTree, datasetPublishPaths, publishMaterializedDataset,
+} from "./publish-dataset";
 import type { OperationalStatusContext } from "./operational-status";
 import type { PhotoCompatibilityCheck, StackCompatibilityCheck } from "./portable-table-adapter";
 import type { CheckpointScope, ManifestSummary } from "./replica-manifest";
@@ -33,7 +36,10 @@ import {
   assertLocalPrivateEndpoint, localDatasetEndpoint, parsePrivateEndpoint,
   type PrivateEndpoint,
 } from "./private-endpoint";
-import { HaConfigStore } from "./config";
+import { HaConfigStore, loadReconciledHaConfig } from "./config";
+import {
+  resolveStoreAppDataRoot, resolveStoreStacksRoot,
+} from "@/lib/server/storage/data-root";
 import {
   collectExternalDependencies, externalDependencyBlockers,
   HaExternalDependencyError,
@@ -225,11 +231,11 @@ function withinRoot(root: string, path: string): boolean {
 
 export function stackCompatibility(config: HaAdapterConfig): StackCompatibilityCheck {
   return async (stack) => {
-    const stacksRoot = serverEnv.STORE_STACKS_ROOT;
+    const stacksRoot = resolveStoreStacksRoot();
     if (!isAbsolute(stack.composePath) || !withinRoot(stacksRoot, stack.composePath)) conflict();
     await access(stack.composePath);
     if (stack.appDataRoot !== null &&
-        (!isAbsolute(stack.appDataRoot) || !withinRoot(serverEnv.STORE_APP_DATA_ROOT, stack.appDataRoot))) {
+        (!isAbsolute(stack.appDataRoot) || !withinRoot(resolveStoreAppDataRoot(), stack.appDataRoot))) {
       conflict();
     }
     void config;
@@ -243,7 +249,7 @@ export function photoCompatibility(config: HaAdapterConfig): PhotoCompatibilityC
       if (!expected || expected !== request.dimensions) conflict();
       return;
     }
-    if (!isAbsolute(request.path) || !withinRoot(serverEnv.FILES_ROOT, request.path)) conflict();
+    if (!isAbsolute(request.path) || !withinRoot(resolve(serverEnv.FILES_ROOT), request.path)) conflict();
     if (!request.missing) await access(request.path);
   };
 }
@@ -448,7 +454,16 @@ type QuiescedSnapshot = Required<QuiescedWorkloads>;
 async function assertNoExternalDependencyBlockers(): Promise<void> {
   const stateDir = serverEnv.HOMEIO_HA_STATE_DIR;
   if (!stateDir || !isAbsolute(stateDir)) conflict();
-  const config = await new HaConfigStore(join(stateDir, "config")).load();
+  // Upgrade a pre-app-folders saved setup first, so an app compose file
+  // in the stacks folder is inside the copied folders, not a blocker.
+  const config = await loadReconciledHaConfig(
+    new HaConfigStore(join(stateDir, "config")),
+    {
+      filesRoot: resolve(serverEnv.FILES_ROOT),
+      stacksRoot: resolveStoreStacksRoot(),
+      appDataRoot: resolveStoreAppDataRoot(),
+    },
+  );
   if (!config) conflict();
   const blockers = externalDependencyBlockers(
     await collectExternalDependencies(config));
@@ -645,33 +660,27 @@ export async function activateCheckpointAdapter(
   };
   const budget = new ReplicationBudget(config.rateBytesPerSecond);
   const prefix = scope.checkpointId.replaceAll("-", "").slice(0, 12);
-  // 1. File datasets: materialize beside the live root, swap by rename.
+  // 1. File datasets: materialize the verified tree, then publish it.
+  // Mounted folders (/DATA, /stacks in Docker) cannot be renamed, so
+  // those swap in place; see publish-dataset.ts.
   for (const dataset of datasets) {
     if (dataset.kind === "database-checkpoint") continue;
     const live = config.sourceRoots[dataset.datasetId];
     const staging = join(config.stagingRoots[dataset.datasetId], scope.checkpointId);
     const summary = meta.summaries.find(item => item.datasetId === dataset.datasetId)?.summary;
     if (!live || !summary) conflict();
-    const fresh = `${live}.ha-new-${prefix}`;
-    const preserved = `${live}.pre-ha-${prefix}`;
-    await privateDir(fresh);
+    const paths = await datasetPublishPaths(live, prefix);
+    await clearFreshDatasetTree(paths.fresh);
+    await privateDir(paths.fresh);
     await budget.run(signal, async () => undefined, async gate =>
       materializeDataset({
         staging: await inspectManagedRoot(staging),
-        destination: await inspectManagedRoot(fresh),
+        destination: await inspectManagedRoot(paths.fresh),
         scope: { ...scope, datasetId: dataset.datasetId },
         expectedSummary: summary, maxSpoolBytes: dataset.maxSpoolBytes,
         gate, signal, ownership: "current-user",
       }));
-    let movedAside = false;
-    try {
-      await rename(live, preserved).then(() => { movedAside = true; },
-        (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
-      await rename(fresh, live);
-    } catch (error) {
-      if (movedAside) await rename(preserved, live).catch(() => undefined);
-      throw error;
-    }
+    await publishMaterializedDataset({ live, paths });
   }
   // 2. Database swap via a maintenance connection; marker read from stage.
   const { activateStagedDatabase, activateIngress } = await import("./activation");

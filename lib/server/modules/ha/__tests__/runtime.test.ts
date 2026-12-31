@@ -29,7 +29,7 @@ describe("HA runtime guard", () => {
     const runtime = await loadRuntime({ HOMEIO_HA_ENABLED: "true", HOMEIO_HA_STATE_DIR: "" });
     const status = await runtime.refreshHaRuntime();
     expect(status).toMatchObject({ enabled: true, configured: false, sharedWrites: false, reason: "not-configured" });
-    expect(() => runtime.assertHaSharedWriter()).toThrow("not the active writer");
+    expect(() => runtime.assertHaSharedWriter()).toThrow(/setup is not finished/);
     runtime.stopHaRuntimeForTests();
   });
 
@@ -86,6 +86,22 @@ describe("HA runtime guard", () => {
         role: "standby", sharedWrites: false, reason: "standby",
       });
       expect(runtime.haSharedWritesAllowed()).toBe(false);
+      // Plain backup-computer message, naming the main computer from the
+      // saved setup; statusCode is what API routes answer with.
+      await mkdir(join(root, "config"), { recursive: true, mode: 0o700 });
+      await writeFile(join(root, "config", "config.json"), JSON.stringify({
+        peerEndpoint: { host: "172.28.0.5", port: 47821 },
+      }));
+      try {
+        runtime.assertHaSharedWriter();
+        expect.unreachable();
+      } catch (error) {
+        const roleError = error as InstanceType<typeof runtime.HaRoleError>;
+        expect(roleError.statusCode).toBe(409);
+        expect(roleError.code).toBe("ha_not_primary");
+        expect(roleError.message).toContain("This is the backup computer");
+        expect(roleError.message).toContain("main computer (172.28.0.5)");
+      }
       await writeState("primary", [nodeId], nodeId);
       expect(await runtime.refreshHaRuntime()).toMatchObject({
         role: "primary", sharedWrites: true, reason: "primary-verified",

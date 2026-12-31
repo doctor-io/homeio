@@ -60,8 +60,8 @@ function connectHelperStream() {
           level: "warn",
           layer: "service",
           action: "network.events.bridge",
-          status: "error",
-          message: "DBus helper event stream disconnected; retrying",
+          status: "info",
+          message: "Network helper is not available on this computer (expected in Docker); retrying with backoff",
           error: helperError,
         });
 

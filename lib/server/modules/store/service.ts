@@ -38,6 +38,7 @@ import type {
 } from "@/lib/shared/contracts/apps";
 import { applyWebUiPortOverride } from "@/lib/server/modules/docker/compose-runner";
 import { resolveStoreComposeSource, StoreOperationError, startStoreOperation } from "@/lib/server/modules/apps/operations";
+import { assertHaSharedWriter } from "@/lib/server/modules/ha/runtime";
 import { patchInstalledStackMeta } from "@/lib/server/modules/apps/stacks-repository";
 
 function includesSearch(text: string, search: string) {
@@ -366,6 +367,9 @@ export async function startAppLifecycleAction(input: {
       },
     },
     async () => {
+      // Backup computer: say so plainly before any Docker/port work.
+      // Stopping stays allowed so a computer can always pause its apps.
+      if (input.action !== "stop") assertHaSharedWriter();
       if (input.action === "install") {
         await assertInstallPortsFree(input.appId, input.composeSource, input.webUiPort);
       }
@@ -411,6 +415,7 @@ export async function saveAppSettings(input: {
       }),
     },
     async () => {
+      assertHaSharedWriter();
       const { appId, displayName, iconUrl, env, webUiPort, webUiUrl, composeSource } =
         input;
 
@@ -439,6 +444,8 @@ export async function saveAppSettings(input: {
 }
 
 export async function checkAllAppsForUpdates() {
+  // Writes update status, so it is a shared write: main computer only.
+  assertHaSharedWriter();
   return withServerTiming(
     {
       layer: "service",

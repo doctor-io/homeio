@@ -38,40 +38,38 @@ import {
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
 
 /**
- * Settings → High availability. A guided four-step flow over the manual
- * active/passive cluster: create or join, precheck and approve admission,
- * configure endpoints, then sync / fail over. Raw evidence, receipts and the
- * plan digest live behind Advanced disclosures; nothing is hidden from the
- * operator, it is just not the first thing they have to read.
+ * Settings → Backup computer. Three plain steps: create or join, approve,
+ * then copy the latest data or switch computers. Expert details stay
+ * behind disclosures; nothing is hidden, it is just not read first.
  */
 
 const REASON_TEXT: Record<string, string> = {
-  standalone: "Single-node installation. High availability is off.",
-  "primary-verified": "This node is the verified active writer.",
-  standby: "Standby node. Protected apps and shared jobs stay stopped here.",
+  standalone: "Only this computer. Backup computer is off.",
+  "primary-verified": "This is the main computer. Apps can change data here.",
+  standby: "This is the backup computer. Apps stay stopped here until you switch to it.",
   quarantined:
-    "Quarantined after handoff. Reverse replication must complete before this node can serve again.",
+    "This computer is paused for safety after switching. Copy the latest data back to it before it can be used again.",
   "ownership-required":
-    "Ownership could not be verified against a peer, so shared writers stay blocked. Check the other node is reachable, then refresh.",
+    "Homeio could not check which computer is main, so apps cannot change data here. Check the other computer is reachable, then refresh.",
   "operation-in-progress":
-    "A handoff operation is in progress or was interrupted. Shared writers stay blocked until it completes or is recovered — do not delete any HA state.",
+    "Switching computers is running or was interrupted. Apps cannot change data until it finishes. Do not delete any backup-computer records.",
   "enrollment-mismatch":
-    "Cluster state and the enrollment marker disagree. Shared writers stay blocked; do not delete either record.",
+    "Two joining records disagree, so apps cannot change data here. Do not delete either record.",
   "missing-or-invalid":
-    "HA state is missing or unreadable. Shared writers stay blocked. Check HOMEIO_HA_STATE_DIR points at this node's private HA directory.",
+    "Backup-computer records are missing or unreadable, so apps cannot change data here. Check HOMEIO_HA_STATE_DIR points at this computer's private folder.",
   "not-configured":
-    "HA is enabled but HOMEIO_HA_STATE_DIR is not set to a private node-local directory. Set it and restart Homeio.",
+    "Backup computer is on, but HOMEIO_HA_STATE_DIR is not set to a private folder on this computer. Set it and restart Homeio.",
 };
 
-/** Durable enrollment progress, in plain language. Display only, no secrets. */
+/** Joining progress, in plain language. Display only, no secrets. */
 const ENROLLMENT_TEXT: Record<Exclude<HaEnrollmentStatus["status"], "none">, string> = {
-  unavailable: "Unavailable — refresh before retrying",
-  issued: "Waiting for join code claim",
-  pending: "Peer paired — admission required",
-  prepared: "Join prepared",
-  claiming: "Claim outcome unknown — check active node",
-  claimed: "Paired — awaiting admission",
-  "admission-received": "Admission receipt recorded",
+  unavailable: "Could not be read — refresh before trying again",
+  issued: "Waiting for the backup computer to join",
+  pending: "Backup computer joined — approval needed",
+  prepared: "Joining prepared",
+  claiming: "Joining not confirmed — check the main computer",
+  claimed: "Joined — waiting for approval",
+  "admission-received": "Approval received",
 };
 
 const CONFIG_QUERY_KEY = ["settings", "ha", "config"] as const;
@@ -209,25 +207,25 @@ async function haApiJson<T>(
 /** Plain-language name of a flagged field, for the summary list. */
 const HA_FIELD_LABELS: Record<string, string> = {
   port: "Port",
-  localHost: "This node's LAN/Tailscale address",
-  localPort: "This node's port",
-  peerEndpoint: "Peer endpoint (address and port)",
-  localEndpoint: "This node's endpoint (address and port)",
-  peerNodeId: "Peer node ID",
-  planDigest: "Plan digest",
-  filesRoot: "Files root on this node",
-  stagingRoot: "Staging root on this node",
+  localHost: "This computer's LAN/Tailscale address",
+  localPort: "This computer's port",
+  peerEndpoint: "Other computer address and port",
+  localEndpoint: "This computer address and port",
+  peerNodeId: "Other computer ID",
+  planDigest: "Expert plan code",
+  filesRoot: "Files folder on this computer",
+  stagingRoot: "Temporary copy folder on this computer",
   code: "Join code",
   joinCode: "Join code",
-  autoSetup: "Automated setup consent",
-  transfer: "Pasted JSON from the other node",
-  evidence: "Pasted JSON from the other node",
-  receipt: "Pasted JSON from the other node",
-  acknowledgment: "Pasted JSON from the other node",
+  autoSetup: "Automatic setup permission",
+  transfer: "Pasted text from the other computer",
+  evidence: "Pasted text from the other computer",
+  receipt: "Pasted text from the other computer",
+  acknowledgment: "Pasted text from the other computer",
   cpu: "CPU cores",
   ram: "Memory (RAM)",
   storage: "Free storage",
-  inodes: "Free inodes",
+  inodes: "Free file slots",
   arch: "CPU architecture",
   platform: "Operating system",
   docker: "Docker engine",
@@ -238,18 +236,18 @@ function haFieldLabel(context: HaFieldErrorContext, field: string): string {
   // A few names mean different inputs depending on the action that flagged them.
   if (field === "host") {
     return context === "config"
-      ? "This node's LAN/Tailscale address"
-      : "LAN/Tailscale address of this node";
+      ? "This computer's LAN/Tailscale address"
+      : "This computer's LAN/Tailscale address";
   }
   if (field === "peerHost") {
     return context === "setup-auto"
-      ? "Standby node's IP address"
+      ? "Backup computer's IP address"
       : context === "config"
-        ? "Peer LAN/Tailscale address"
-        : "Other node's IP address";
+        ? "Other computer LAN/Tailscale address"
+        : "Main computer's IP address";
   }
   if (field === "peerPort") {
-    return context === "setup-auto" ? "Standby HA port" : "Peer port";
+    return context === "setup-auto" ? "Backup computer port" : "Other computer port";
   }
   // Unknown fields are summarised under their API name, never dropped.
   return HA_FIELD_LABELS[field] ?? field;
@@ -263,35 +261,35 @@ function roleTone(status: HaStatus): Tone {
 }
 
 function roleLabel(status: HaStatus): string {
-  if (!status.enabled) return "HA off";
+  if (!status.enabled) return "Backup computer off";
   switch (status.role) {
     case "primary":
-      return "Active node";
+      return "Main computer";
     case "standby":
-      return "Standby node";
+      return "Backup computer";
     case "quarantined":
-      return "Quarantined";
+      return "Paused for safety";
     case "standalone":
-      return "Not clustered yet";
+      return "Not paired yet";
     default:
-      return "HA blocked";
+      return "Needs attention";
   }
 }
 
 function healthLabel(status: HaStatus): { text: string; tone: Tone } {
-  if (!status.enabled) return { text: "Single node", tone: "off" };
-  if (status.sharedWrites) return { text: "Healthy · writing", tone: "ok" };
-  if (status.role === "standby") return { text: "Protected · not writing", tone: "info" };
-  if (status.role === "standalone") return { text: "Waiting to cluster", tone: "warn" };
-  return { text: "Blocked · not writing", tone: "bad" };
+  if (!status.enabled) return { text: "Single computer", tone: "off" };
+  if (status.sharedWrites) return { text: "Ready · apps can change data", tone: "ok" };
+  if (status.role === "standby") return { text: "Backup · apps stay off", tone: "info" };
+  if (status.role === "standalone") return { text: "Waiting to pair", tone: "warn" };
+  return { text: "Paused · apps cannot change data", tone: "bad" };
 }
 
 type StepState = "done" | "current" | "waiting" | "blocked";
 
 const STEPS = [
-  { title: "Create or join", hint: "Create here, or pick the other server and paste its code" },
+  { title: "Create or join", hint: "Start here, or join the main computer with its code" },
   { title: "Approve", hint: "One click — checks and setup run automatically" },
-  { title: "Sync & failover", hint: "Sync now, or hand over manually" },
+  { title: "Copy & switch", hint: "Copy the latest data, or switch computers by hand" },
 ] as const;
 
 /**
@@ -334,7 +332,14 @@ function Spinner() {
   );
 }
 
-/** Indeterminate progress while an operation runs; the backend reports stages, not percentages. */
+const STAGE_TEXT: Record<string, string> = {
+  prepared: "Getting ready",
+  isolated: "Apps paused",
+  checkpointed: "Latest data copied",
+  committed: "Finishing",
+};
+
+/** Progress while switching runs; the backend reports stages, not percentages. */
 function OperationProgress({ label, stage }: { label: string; stage?: string }) {
   const stages = ["prepared", "isolated", "checkpointed", "committed"] as const;
   const stageIndex = stage ? stages.indexOf(stage as (typeof stages)[number]) : -1;
@@ -347,7 +352,7 @@ function OperationProgress({ label, stage }: { label: string; stage?: string }) 
       <div className="flex flex-wrap items-center gap-2 text-sm font-extrabold">
         <Spinner />
         <span className="min-w-0">{label}</span>
-        {stage ? <Chip tone="info">{stage}</Chip> : null}
+        {stage ? <Chip tone="info">{STAGE_TEXT[stage] ?? stage}</Chip> : null}
       </div>
       <div
         role="progressbar"
@@ -370,7 +375,7 @@ function OperationProgress({ label, stage }: { label: string; stage?: string }) 
               )}
             >
               {index < stageIndex ? "✓ " : ""}
-              {name}
+              {STAGE_TEXT[name] ?? name}
             </li>
           ))}
         </ol>
@@ -382,7 +387,7 @@ function OperationProgress({ label, stage }: { label: string; stage?: string }) 
 function Stepper({ states }: { states: StepState[] }) {
   return (
     <ol
-      aria-label="High availability setup progress"
+      aria-label="Backup computer setup progress"
       className="grid grid-cols-3 gap-2"
     >
       {STEPS.map((step, index) => {
@@ -624,7 +629,7 @@ function IssuedInvitation({
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3 motion-safe:animate-homeio-in">
-      <p className="text-sm font-bold text-fg-2">Waiting for the standby to connect.</p>
+      <p className="text-sm font-bold text-fg-2">Waiting for the backup computer to connect.</p>
       {code ? (
         <>
           <JsonBox
@@ -668,29 +673,29 @@ const CONFIRMS: Record<
   { title: string; body: string; action: string }
 > = {
   switchover: {
-    title: "Fail over to the standby?",
-    body: "Protected apps and shared jobs on this node stop, a final verified checkpoint is sent to the standby, and only then does the standby become the active node. Expect a short interruption. This node is then quarantined until reverse replication from the new active node completes. You'll need your password again.",
-    action: "Fail over now",
+    title: "Switch to the backup computer?",
+    body: "Apps on this computer pause. Homeio copies the latest data to the backup computer and checks it. Only then does the backup computer become the main computer. Expect a short interruption. This computer is then paused for safety until the latest data is copied back to it. You'll need your password again.",
+    action: "Switch now",
   },
   failback: {
-    title: "Fail back to the other node?",
-    body: "The same signed handoff runs in reverse: this node quiesces, sends a final verified checkpoint, and the other node becomes active again. Stale data never overwrites newer data. Expect a short interruption, and this node stays quarantined until reverse replication completes. You'll need your password again.",
-    action: "Fail back now",
+    title: "Switch back to the other computer?",
+    body: "Apps on this computer pause. Homeio copies the latest data to the other computer and checks it. Only then does the other computer become the main computer again. Older data never replaces newer data. Expect a short interruption. This computer is then paused for safety until the latest data is copied back to it. You'll need your password again.",
+    action: "Switch back now",
   },
   leave: {
-    title: "Leave HA / reset this node?",
-    body: "This node leaves the cluster and returns to standalone with a fresh HA identity, so it can rejoin with IP + join code. Your app data, files and database are NOT deleted — only HA records are archived on this node. If both nodes think they are the active node, keep one, reset the other here, then rejoin. You'll need your password again.",
-    action: "Leave / reset this node",
+    title: "Leave the pair / reset this computer?",
+    body: "This computer leaves the pair and can join again with an IP address and join code. Your app data, files and database are NOT deleted. Only the pairing records on this computer are put aside. If both computers think they are main, keep one, reset the other here, then join again. You'll need your password again.",
+    action: "Leave / reset this computer",
   },
   "remove-member": {
-    title: "Remove the other member?",
-    body: "The other node is removed from the cluster and its trust is revoked, so it can no longer sync or receive a failover. Its data is not deleted. It should also use Leave / reset before rejoining. You'll need your password again.",
-    action: "Remove member",
+    title: "Remove the other computer?",
+    body: "The other computer is removed from the pair. It can no longer receive copied data or become the main computer. Its data is not deleted. It should also leave / reset before joining again. You'll need your password again.",
+    action: "Remove other computer",
   },
   "discard-pending": {
-    title: "Discard the pending checkpoint?",
-    body: "The staged, uncommitted checkpoint on this node is thrown away so a fresh sync can start. Committed history and live data are not touched. You'll need your password again.",
-    action: "Discard pending checkpoint",
+    title: "Discard the unfinished saved copy?",
+    body: "The unfinished saved copy on this computer is thrown away so copying can start again. Finished saved copies and live data are not touched. You'll need your password again.",
+    action: "Discard unfinished saved copy",
   },
 };
 
@@ -709,17 +714,17 @@ function HardwarePanel({
   loading: boolean;
 }) {
   if (loading) {
-    return <p className="text-xs font-semibold text-fg-2">Checking this machine meets the HA minimum spec…</p>;
+    return <p className="text-xs font-semibold text-fg-2">Checking this computer is strong enough…</p>;
   }
   if (!hardware || !Array.isArray(hardware.items)) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 rounded-2xl bg-bg px-4 py-3" aria-label="Hardware check">
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-2xl bg-bg px-4 py-3" aria-label="Computer check">
       <p className="text-sm font-extrabold text-fg">
-        Hardware check: {hardware.ok ? "this machine can join" : "below minimum spec — joining is blocked"}
+        Computer check: {hardware.ok ? "this computer can join" : "too weak — joining is blocked"}
       </p>
       {hardware.items.map((item) => (
         <p key={item.id} className="text-xs font-semibold text-fg-2">
-          {item.ok ? "✓" : "✗"} {item.label}: needs {item.required}; this machine has {item.actual}.
+          {item.ok ? "✓" : "✗"} {item.label}: needs {item.required}; this computer has {item.actual}.
           {!item.ok && item.fix ? ` ${item.fix}` : ""}
         </p>
       ))}
@@ -736,7 +741,7 @@ function HaToast({ error, fieldGroups, done, dismissed, onDismiss }: {
   dismissed: string | null;
   onDismiss: (key: string) => void;
 }) {
-  const fieldText = fieldGroups.map((g) => `${g.summary} ${g.fields.map((f) => `${haFieldLabel(g.context, f.field)}: ${f.message}`).join(" ")} Fix the flagged fields, then try again.`).join(" ");
+  const fieldText = fieldGroups.map((g) => `${g.summary} ${g.fields.map((f) => `${haFieldLabel(g.context, f.field)}: ${f.message}`).join(" ")} Fix the highlighted boxes, then try again.`).join(" ");
   const message = error ?? (fieldText || null) ?? done;
   const isError = Boolean(error || fieldText);
   useEffect(() => {
@@ -1040,17 +1045,17 @@ function HaWorkspace({
 
   const states = stepStates(status, configured);
   const pendingLabel = status.operation
-    ? `${status.operation.kind === "failback" ? "Failing back" : "Failing over"} — shared writers stay blocked until the handoff finishes.`
+    ? `${status.operation.kind === "failback" ? "Switching back" : "Switching to the backup computer"} — apps stay paused until switching finishes.`
     : syncNow.isPending
-      ? "Syncing a verified checkpoint to the standby…"
+      ? "Copying the latest data to the backup computer…"
       : switchover.isPending
-        ? "Handing over — quiescing, checkpointing, then signing the grant…"
+        ? "Switching — pausing apps, copying the latest data, then finishing…"
         : createCluster.isPending
-          ? "Creating the cluster on this node…"
+          ? "Making this the main computer…"
           : claimCode.isPending
-            ? "Joining the cluster…"
+            ? "Joining as the backup computer…"
             : setupAction.isPending
-              ? "Working — this step re-verifies everything locally…"
+              ? "Working — checking everything on this computer…"
               : issueCode.isPending
                 ? "Creating a single-use join code…"
                 : cancelCode.isPending
@@ -1060,16 +1065,16 @@ function HaWorkspace({
   const operationsBlocked =
     status.role !== "primary"
       ? status.enabled
-        ? "Sync and failover run from the active node. This node is not active, so these stay off here."
-        : "Turn HA on first (step 1), then these controls wake up on the active node."
+        ? "Copying and switching run from the main computer. This is not the main computer, so these stay off here."
+        : "Turn Backup computer on first (step 1). These controls then work on the main computer."
       : status.operation
-        ? "A handoff is already running. Wait for it to finish before starting another."
+        ? "Switching is already running. Wait for it to finish before starting another."
         : !status.sharedWrites
-          ? "This node is not the verified writer right now, so sync and failover stay off. Check the other node is reachable, then refresh."
+          ? "This computer is not confirmed as the main computer, so copying and switching stay off. Check the other computer is reachable, then refresh."
           : status.members.length < 2
-            ? "There is no second member yet — add the standby in steps 1–2 before syncing or failing over."
+            ? "There is no backup computer yet. Add one in steps 1–2 before copying or switching."
             : !configured
-              ? "Finish Approve in step 2 first — setup saves the peer configuration automatically."
+              ? "Finish Approve in step 2 first. Setup is then saved automatically."
               : null;
   const operationsDisabled = operationsBlocked !== null;
 
@@ -1104,25 +1109,25 @@ function HaWorkspace({
     if (kind === "switchover" || kind === "failback") {
       void run(
         () => switchover.mutateAsync(kind),
-        kind === "failback" ? "Failback finished." : "Failover finished.",
+        kind === "failback" ? "Switched back." : "Switched to the backup computer.",
         "switchover",
       );
     } else if (kind === "leave") {
       void run(async () => {
         const result = await leaveReset.mutateAsync();
-        if (!result.reset) throw new Error(result.reason ?? "Leave is blocked in the current state.");
+        if (!result.reset) throw new Error(result.reason ?? "Leaving is not possible right now.");
         setIssuedCode(null);
         setJoinCode("");
-      }, "This node left HA and is standalone again. App data was not deleted. Rejoin any time with the other node's IP + join code.", "leave");
+      }, "This computer left the pair. App data was not deleted. Join again any time with the main computer's IP address and a join code.", "leave");
     } else if (kind === "remove-member" && otherMember) {
       void run(async () => {
         const result = await removeMember.mutateAsync(otherMember);
-        if (!result.removed) throw new Error(result.reason ?? "Member removal is blocked.");
-      }, "Member removed and its trust revoked.", "remove-member");
+        if (!result.removed) throw new Error(result.reason ?? "The other computer cannot be removed right now.");
+      }, "Other computer removed from the pair.", "remove-member");
     } else if (kind === "discard-pending") {
       runSetup(
         { url: "/api/v1/settings/ha/admission", body: { action: "discard-pending" } },
-        "Pending checkpoint discarded.",
+        "Unfinished saved copy discarded.",
       );
     }
   };
@@ -1158,7 +1163,7 @@ function HaWorkspace({
               </ul>
             </div>
           ))}
-          <p className="mt-1">Fix the flagged fields below, then try again.</p>
+          <p className="mt-1">Fix the highlighted boxes below, then try again.</p>
         </div>
       ) : null}
       {actionDone && !pendingLabel ? <Notice tone="info">{actionDone}</Notice> : null}
@@ -1171,7 +1176,7 @@ function HaWorkspace({
       />
       {status.enabled ? (
         <Notice tone="info">
-          Experimental: pairing alone does not approve a standby or replicate data.
+          Experimental: joining alone does not approve the backup computer or copy data.
         </Notice>
       ) : null}
 
@@ -1182,34 +1187,33 @@ function HaWorkspace({
         {!status.enabled ? (
           <>
             <p className="text-sm font-semibold text-fg-2">
-              High availability is off on this node. To turn it on, set{" "}
+              Backup computer is off on this computer. To turn it on, set{" "}
               <code className="font-mono text-[13px] font-bold text-fg">HOMEIO_HA_ENABLED=true</code>{" "}
               and{" "}
               <code className="font-mono text-[13px] font-bold text-fg">HOMEIO_HA_STATE_DIR</code>{" "}
-              to a private, node-local directory on each node, then restart Homeio. Creating or
-              joining a cluster appears here once HA is enabled.
+              to a private folder on each computer, then restart Homeio. Create or join
+              appears here once it is on.
             </p>
             <Notice>
-              Heads up: enabling HA blocks shared writers on a node until it is a verified active
-              node (or you turn HA off again). Enable it when you are ready to create or join.
+              Heads up: turning this on stops apps changing data on a computer until it is the main
+              computer (or you turn it off again). Turn it on when you are ready to create or join.
             </Notice>
           </>
         ) : status.role === "standalone" && joining ? (
           <>
             <p className="text-sm font-semibold text-fg-2">
-              An enrollment is already in progress on this node, so creating a new cluster or
-              joining again is off — either would orphan the pairing record. Finish precheck and
-              admission in step 2 to become a real standby; the enrollment state is shown in
-              Cluster details above.
+              Joining is already in progress on this computer, so creating or joining again is off.
+              Finish approval in step 2 to become the backup computer. Joining progress is shown
+              in Pair details above.
             </p>
             {enrollment === "claiming" ? (
               <Notice>
-                The claim outcome is unknown. Check the active node before retrying, and do not
-                reset either node — the pairing may already be recorded there.
+                Joining is not confirmed yet. Check the main computer before trying again. Do not
+                reset either computer — joining may already be recorded there.
               </Notice>
             ) : enrollment === "unavailable" ? (
               <Notice>
-                Enrollment status could not be read. Refresh before retrying anything; do not
+                Joining progress could not be read. Refresh before trying anything. Do not
                 create or join over the top of it.
               </Notice>
             ) : null}
@@ -1217,9 +1221,8 @@ function HaWorkspace({
         ) : status.role === "standalone" ? (
           <>
             <p className="text-sm font-semibold text-fg-2">
-              This node is ready. Either start a new cluster here — this node becomes the active
-              writer — or join the cluster your other node already started. You&apos;ll need your
-              password again.
+              This computer is ready. Either make it the main computer, or join the main
+              computer you already started. You&apos;ll need your password again.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -1229,13 +1232,13 @@ function HaWorkspace({
                 onClick={() =>
                   void run(
                     () => createCluster.mutateAsync(),
-                    "Cluster created. Next, make a join code for the standby.",
+                    "This is now the main computer. Next, make a join code for the backup computer.",
                     "cluster",
                   )
                 }
               >
                 {createCluster.isPending ? <Spinner /> : null}
-                {createCluster.isPending ? "Creating…" : "Create cluster on this node"}
+                {createCluster.isPending ? "Creating…" : "Make this the main computer"}
               </button>
             </div>
             <div className="flex items-center gap-3" aria-hidden>
@@ -1274,22 +1277,22 @@ function HaWorkspace({
                 </button>
               ))}
               {discovered !== null && discovered.length === 0 ? (
-                <span className="text-xs font-semibold text-fg-2">None found on this network — enter its IP below. Discovery only finds servers with HA on; the join code still proves identity.</span>
+                <span className="text-xs font-semibold text-fg-2">None found on this network — enter its IP address below. Search only finds computers with Backup computer on. The join code still proves it is the right computer.</span>
               ) : null}
             </div>
             <TextField
-              label="Other node's IP address"
+              label="Main computer's IP address"
               value={peerIp}
               onChange={editField(setPeerIp, "join", "peerHost")}
               placeholder="192.168.1.10"
-              hint="The active node's LAN or Tailscale IP. Everything else is set up automatically."
+              hint="The main computer's LAN or Tailscale IP address. Everything else is set up automatically."
               errors={fieldErrorsFor("join", "peerHost")}
             />
             <JsonBox
-              label="Paste a join code from the active node"
+              label="Paste a join code from the main computer"
               value={joinCode}
               onChange={editField(setJoinCode, "join", "code", "joinCode")}
-              placeholder="The single-use code from the other node's step 1"
+              placeholder="The single-use code from the main computer's step 1"
               errors={fieldErrorsFor("join", "code", "joinCode")}
             />
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -1308,9 +1311,9 @@ function HaWorkspace({
                   className="mt-0.5 size-4 shrink-0 accent-accent-fill"
                 />
                 <span>
-                  Let the active node finish setup automatically (precheck, configuration and
-                  admission over the pinned connection). Safety checks still run and setup stops
-                  if precheck blocks. Uncheck to do every step manually.
+                  Let the main computer finish setup automatically (checks, settings and approval
+                  over the private connection). Safety checks still run. Setup stops if checks
+                  find a problem. Uncheck to do every step by hand.
                 </span>
               </label>
               <FieldErrors
@@ -1329,22 +1332,21 @@ function HaWorkspace({
                       await claimCode.mutateAsync();
                       setJoinCode("");
                     },
-                    "Joined provisionally. Finish precheck and admission (step 2) to become a real standby.",
+                    "Joined. Finish approval in step 2 to become the backup computer.",
                     "join",
                   )
                 }
               >
                 {claimCode.isPending ? <Spinner /> : null}
-                {claimCode.isPending ? "Joining…" : "Join cluster"}
+                {claimCode.isPending ? "Joining…" : "Join as backup computer"}
               </button>
               {hardware.data?.ok === false ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  This machine is below the minimum spec above, so joining is blocked. Fix the
-                  failed items first.
+                  This computer is too weak, so joining is blocked. Fix the failed items first.
                 </span>
               ) : !peerIp.trim() || !joinCode.trim() ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  Enter the other node&apos;s IP and paste its join code to enable joining.
+                  Enter the main computer&apos;s IP address and paste its join code to join.
                 </span>
               ) : null}
             </div>
@@ -1352,13 +1354,13 @@ function HaWorkspace({
         ) : status.role === "primary" ? (
           <>
             <p className="text-sm font-semibold text-fg-2">
-              This node started the cluster and is the active writer. To add the standby, enter
-              this node&apos;s LAN or Tailscale address and create a join code, then paste it into
-              step 1 on the other node.
+              This is the main computer. To add a backup computer, enter this computer&apos;s
+              LAN or Tailscale address and create a join code. Paste the code into step 1
+              on the backup computer.
             </p>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
               <TextField
-                label="LAN/Tailscale address of this node"
+                label="This computer's address for the backup computer"
                 value={host}
                 onChange={editField(setHost, "join-code", "host")}
                 placeholder="192.168.1.10"
@@ -1397,12 +1399,12 @@ function HaWorkspace({
               </button>
               {!host.trim() ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  Enter this node&apos;s address first — the standby uses it to reach back.
+                  Enter this computer&apos;s address first — the backup computer uses it to reach back.
                 </span>
               ) : invitationActive ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  An invitation is already active — cancel it below or finish admission
-                  before creating another code.
+                  An invitation is already open. Cancel it below or finish approval before
+                  creating another code.
                 </span>
               ) : !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535 ? (
                 <span className="text-xs font-semibold text-fg-2">
@@ -1412,13 +1414,13 @@ function HaWorkspace({
             </div>
             {enrollment === "pending" ? (
               <Notice tone="info">
-                The standby has paired. Approve its admission in step 2 — a new join code cannot
+                The backup computer has joined. Approve it in step 2. A new join code cannot
                 be created until that finishes.
               </Notice>
             ) : enrollment === "unavailable" ? (
               <Notice>
-                Enrollment status could not be read, so creating a join code is paused. Refresh
-                before retrying.
+                Joining progress could not be read, so creating a join code is paused. Refresh
+                before trying again.
               </Notice>
             ) : null}
             {status.enrollment?.status === "issued" ? (
@@ -1447,7 +1449,7 @@ function HaWorkspace({
         ) : (
           <p className="text-sm font-semibold text-fg-2">
             {status.role === "standby"
-              ? "This node joined the cluster as the standby. Finish precheck and admission below so it can receive verified checkpoints."
+              ? "This computer joined as the backup computer. Finish approval below so it can receive saved copies."
               : REASON_TEXT[status.reason] ?? status.reason}
           </p>
         )}
@@ -1456,10 +1458,9 @@ function HaWorkspace({
       {/* Step 2 — precheck & approve */}
       <StepCard index={1} state={states[1]}>
         <p className="text-sm font-semibold text-fg-2">
-          Before the standby is trusted, both nodes check themselves and you approve the result.
-          With automated setup this is one click here: both nodes are configured, preflight is
-          collected on each, and admission is exchanged over the pinned connection — no JSON to
-          carry across. Every check still runs, and it needs your password again.
+          Before the backup computer is trusted, both computers run checks and you approve
+          the result. Automatic setup does this in one click. No text has to be carried
+          between computers. Every check still runs. You&apos;ll need your password again.
         </p>
         {status.role === "primary" && enrollment === "pending" ? (
           <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3">
@@ -1468,33 +1469,31 @@ function HaWorkspace({
                 <p className="text-sm font-semibold text-fg-2">
                   {status.enrollment.autoSetup ? (
                     <>
-                      Confirm the standby&apos;s current IP address below — if its network
-                      changed since pairing (for example a new subnet), correct it here and
-                      Approve &amp; finish will update the saved configuration on both nodes
-                      automatically.
+                      Confirm the backup computer&apos;s current IP address below. If its network
+                      changed since joining, correct it here. Approve &amp; finish will update
+                      the saved setup on both computers automatically.
                     </>
                   ) : (
                     <>
-                      The standby paired without consenting to automated setup (for example it
-                      joined on an older build), so this node does not know where to reach it.
-                      That is recoverable: on the standby, open HA settings step 2 and press{" "}
-                      <strong>Allow automated setup</strong>, then enter the standby&apos;s IP
-                      address here and approve. Setup only proceeds if the standby actually
-                      allowed it — consent is never assumed.
+                      The backup computer joined without allowing automatic setup, so this computer
+                      does not know where to reach it. On the backup computer, open Backup
+                      computer settings, step 2, and press <strong>Allow automated setup</strong>.
+                      Then enter the backup computer&apos;s IP address here and approve. Setup
+                      only continues if the backup computer actually allowed it.
                     </>
                   )}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
                   <TextField
-                    label="Standby node's IP address"
+                    label="Backup computer's IP address"
                     value={standbyIp}
                     onChange={editField(setStandbyIp, "setup-auto", "peerHost")}
                     placeholder="192.168.1.11"
-                    hint="The standby's LAN or Tailscale IP."
+                    hint="The backup computer's LAN or Tailscale IP address."
                     errors={fieldErrorsFor("setup-auto", "peerHost")}
                   />
                   <TextField
-                    label="Standby HA port"
+                    label="Backup computer port"
                     value={standbyPort}
                     onChange={editField(setStandbyPort, "setup-auto", "peerPort")}
                     placeholder="47821"
@@ -1534,36 +1533,36 @@ function HaWorkspace({
                         ),
                       );
                       throw new Error(
-                        "Precheck blocked automated setup — nothing was admitted. See the issues below, fix them, then retry.",
+                        "Checks stopped automatic setup. The backup computer was not approved. See the problems below, fix them, then try again.",
                       );
                     }
-                  }, "Setup finished automatically. The standby is admitted — run Sync now in step 3 for the first checkpoint.", "setup-auto")
+                  }, "Setup finished automatically. The backup computer is approved. Copy the latest data in step 3 for the first saved copy.", "setup-auto")
                 }
               >
                 {autoSetup.isPending ? <Spinner /> : null}
                 {autoSetup.isPending
-                  ? "Setting up both nodes…"
+                  ? "Setting up both computers…"
                   : "Approve & finish setup automatically"}
               </button>
               {status.enrollment?.status === "pending" &&
               !status.enrollment.autoSetup &&
               !standbyIp.trim() ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  Enter the standby&apos;s IP address to enable approving.
+                  Enter the backup computer&apos;s IP address to approve.
                 </span>
               ) : standbyPort.trim() !== "" &&
                 (!Number.isInteger(Number(standbyPort)) ||
                   Number(standbyPort) < 1024 ||
                   Number(standbyPort) > 65535) ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  Standby HA port must be a whole number between 1024 and 65535.
+                  Backup computer port must be a whole number between 1024 and 65535.
                 </span>
               ) : null}
             </div>
             {autoIssues && autoIssues.length > 0 ? (
               <Notice tone="bad">
-                Precheck issues: {autoIssues.join(", ")}. Fix these on the nodes, then retry —
-                or use the manual steps below.
+                Check problems: {autoIssues.join(", ")}. Fix these on the computers, then try
+                again — or use the expert steps below.
               </Notice>
             ) : null}
           </div>
@@ -1572,19 +1571,18 @@ function HaWorkspace({
           <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3">
             {status.enrollment?.status === "claimed" && status.enrollment.autoSetup ? (
               <Notice tone="info">
-                Automated setup is allowed on this node. Now open HA settings on the active
-                node, step 2, and press Approve &amp; finish setup automatically there — if
-                it asks, enter this node&apos;s IP address. This node is paired and waiting
-                for admission; nothing else is needed here.
+                Automatic setup is allowed on this computer. Now open Backup computer settings
+                on the main computer, step 2, and press Approve &amp; finish setup automatically.
+                If it asks, enter this computer&apos;s IP address. This computer is waiting for
+                approval. Nothing else is needed here.
               </Notice>
             ) : (
               <>
                 <p className="text-sm font-semibold text-fg-2">
-                  This node is paired and waiting for admission. It joined without
-                  consenting to automated setup (for example on an older build), so the
-                  active node cannot finish setup by itself yet. Allow it here, then approve
-                  on the active node — every safety check still runs, and setup stops if
-                  precheck blocks. You&apos;ll need your password again.
+                  This computer is waiting for approval. It joined without allowing automatic
+                  setup, so the main computer cannot finish setup by itself yet. Allow it here,
+                  then approve on the main computer. Every safety check still runs. Setup stops
+                  if checks find a problem. You&apos;ll need your password again.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1594,7 +1592,7 @@ function HaWorkspace({
                     onClick={() =>
                       void run(
                         () => grantConsent.mutateAsync(),
-                        "Automated setup allowed on this node. Now open HA settings on the active node, step 2, enter this node's IP address, and press Approve & finish setup automatically.",
+                        "Automatic setup allowed on this computer. Now open Backup computer settings on the main computer, step 2, enter this computer's IP address, and press Approve & finish setup automatically.",
                         "setup-consent",
                       )
                     }
@@ -1609,14 +1607,14 @@ function HaWorkspace({
         ) : null}
         {status.role === "standalone" && enrollment === "claiming" ? (
           <Notice>
-            This node&apos;s join outcome is not confirmed yet, so automated setup cannot be
-            allowed here yet. Check the pending peer on the active node (its step 2) first,
-            and do not reset either node.
+            Joining is not confirmed yet, so automatic setup cannot be allowed here yet.
+            Check the waiting computer on the main computer (step 2) first. Do not reset
+            either computer.
           </Notice>
         ) : null}
         <p className="text-xs font-semibold text-fg-2">
-          Manual fallback: save endpoints in Expert below, collect preflight on each node, carry the
-          JSON across, and approve admission by hand.
+          Expert fallback: save addresses below, run checks on each computer, carry the
+          text across, and approve by hand.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1626,11 +1624,11 @@ function HaWorkspace({
             onClick={() =>
               runSetup(
                 { url: "/api/v1/settings/ha/preflight", body: {} },
-                "Preflight collected — carry the result (Advanced, below) to the other node.",
+                "Checks finished. Carry the result (in Expert below) to the other computer.",
               )
             }
           >
-            Collect preflight
+            Run checks
           </button>
           {status.role === "primary" ? (
             <button
@@ -1647,27 +1645,27 @@ function HaWorkspace({
                 )
               }
             >
-              Show pending peer
+              Show waiting computer
             </button>
           ) : null}
         </div>
         {status.enabled && status.role !== "primary" ? (
           <p className="text-xs font-semibold text-fg-2">
-            The pending-peer check runs on the active node only.
+            This check runs on the main computer only.
             {enrollment === "claimed"
-              ? " This node is paired and waiting for admission — approve on the active node, step 2."
+              ? " This computer is waiting for approval — approve on the main computer, step 2."
               : enrollment === "claiming"
-                ? " This node's join outcome is not confirmed yet — check on the active node, step 2."
-                : " Join in step 1 first, then check the pending peer on the active node."}
+                ? " Joining is not confirmed yet — check on the main computer, step 2."
+                : " Join in step 1 first, then check on the main computer."}
           </p>
         ) : null}
         {!status.enabled ? (
           <p className="text-xs font-semibold text-fg-2">
-            Available once HA is enabled and this node has created or joined a cluster.
+            Available once Backup computer is on and this computer has created or joined a pair.
           </p>
         ) : null}
         <Advanced
-          title="Advanced — evidence, receipts & admission"
+          title="Expert — approval details (manual only)"
           openWhen={Boolean(
             fieldErrorsFor(
               "admission",
@@ -1679,12 +1677,12 @@ function HaWorkspace({
           )}
         >
           <p className="text-sm font-semibold text-fg-2">
-            The signed JSON you carry between nodes. Build evidence from the other node&apos;s
-            preflight, approve it on the active node, accept the receipt on the standby, then
-            acknowledge back on the active node.
+            The signed text you carry between computers. Build approval details from the
+            other computer&apos;s checks. Approve on the main computer. Accept the receipt
+            on the backup computer. Confirm back on the main computer.
           </p>
           <JsonBox
-            label="Paste JSON from the other node (evidence / receipt / acknowledgment)"
+            label="Paste text from the other computer (approval details / receipt / confirmation)"
             value={transfer}
             onChange={editField(
               setTransfer,
@@ -1705,10 +1703,10 @@ function HaWorkspace({
           <div className="flex flex-wrap gap-2">
             {(
               [
-                ["build-evidence", "Build evidence", "Evidence built — check it has no blocking issues, then re-save configuration with its plan digest."],
-                ["approve", "Approve admission (primary)", "Admission approved — carry the signed receipt to the standby."],
-                ["accept", "Accept admission (standby)", "Admission accepted — carry the signed acknowledgment back to the active node."],
-                ["acknowledge", "Acknowledge (primary)", "Admission acknowledged. Restart Homeio on both nodes, then run the first sync."],
+                ["build-evidence", "Build approval details", "Approval details built. Check there are no blocking problems, then save setup again with its expert plan code."],
+                ["approve", "Approve backup computer (main computer)", "Approved. Carry the signed receipt to the backup computer."],
+                ["accept", "Accept approval (backup computer)", "Approval accepted. Carry the signed confirmation back to the main computer."],
+                ["acknowledge", "Confirm approval (main computer)", "Approval confirmed. Restart Homeio on both computers, then copy the latest data."],
               ] as const
             ).map(([action, label, doneText]) => (
               <button
@@ -1736,99 +1734,100 @@ function HaWorkspace({
               disabled={busy || setupAction.isPending}
               onClick={() => setConfirm("discard-pending")}
             >
-              Discard pending checkpoint
+              Discard unfinished saved copy
             </button>
           </div>
           {!transfer.trim() ? (
             <p className="text-xs font-semibold text-fg-2">
-              Paste the JSON from the other node to enable these actions.
+              Paste the text from the other computer to use these buttons.
             </p>
           ) : null}
           {output ? (
             <div className="motion-safe:animate-homeio-in">
-              <JsonBox label="Result — carry this JSON to the other node" value={output} readOnly />
+              <JsonBox label="Result — carry this text to the other computer" value={output} readOnly />
             </div>
           ) : null}
         </Advanced>
       </StepCard>
 
       {/* Expert only — happy path never needs manual configuration. */}
-      <Advanced title="Expert — manual configuration (not needed for normal setup)">
+      <Advanced title="Expert — manual setup (not needed normally)">
         <p className="text-sm font-semibold text-fg-2">
-          Normal setup fills this in automatically when you approve. Only use this to repair or
-          inspect a setup by hand.
+          Normal setup fills this in automatically when you approve. App folders, app data,
+          files and the database are copied automatically. Only use this to repair or
+          inspect setup by hand.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField
-            label="Peer LAN/Tailscale address"
+            label="Other computer LAN/Tailscale address"
             value={peerHost}
             onChange={editField(setPeerHost, "config", "peerEndpoint", "peerHost")}
             placeholder="192.168.1.11"
             errors={fieldErrorsFor("config", "peerEndpoint", "peerHost")}
           />
           <TextField
-            label="Peer port"
+            label="Other computer port"
             value={peerPort}
             onChange={editField(setPeerPort, "config", "peerEndpoint", "peerPort")}
             inputMode="numeric"
             errors={fieldErrorsFor("config", "peerEndpoint", "peerPort")}
           />
           <TextField
-            label="This node's LAN/Tailscale address"
+            label="This computer's LAN/Tailscale address"
             value={localHost}
             onChange={editField(setLocalHost, "config", "localEndpoint", "localHost", "host")}
             placeholder="192.168.1.10"
             errors={fieldErrorsFor("config", "localEndpoint", "localHost", "host")}
           />
           <TextField
-            label="This node's port"
+            label="This computer's port"
             value={localPort}
             onChange={editField(setLocalPort, "config", "localEndpoint", "localPort", "port")}
             inputMode="numeric"
             errors={fieldErrorsFor("config", "localEndpoint", "localPort", "port")}
           />
           <TextField
-            label="Peer node ID"
+            label="Other computer ID"
             value={peerNodeId}
             onChange={editField(
               setPeerNodeId,
               ["config", "admission", "preflight"],
               "peerNodeId",
             )}
-            hint="Shown in Cluster details on the other node."
+            hint="Shown in Pair details on the other computer."
             errors={fieldErrorsFor(["config", "admission", "preflight"], "peerNodeId")}
           />
           <TextField
-            label="Files root on this node"
+            label="Files folder on this computer"
             value={filesRoot}
             onChange={editField(setFilesRoot, "config", "filesRoot")}
             placeholder="/srv/homeio/files"
             errors={fieldErrorsFor("config", "filesRoot")}
           />
           <TextField
-            label="Staging root on this node"
+            label="Temporary copy folder on this computer"
             value={stagingRoot}
             onChange={editField(setStagingRoot, "config", "stagingRoot")}
             placeholder="/srv/homeio/ha-staging"
-            hint="Where incoming checkpoints land before they are verified."
+            hint="Where incoming saved copies wait before they are checked."
             errors={fieldErrorsFor("config", "stagingRoot")}
           />
         </div>
         <Advanced
-          title="Advanced — plan digest"
+          title="Expert — plan code (digest)"
           openWhen={Boolean(
             fieldErrorsFor(["config", "admission", "preflight"], "planDigest"),
           )}
         >
           <TextField
-            label="Plan digest (from approved preflight)"
+            label="Expert plan code (digest from approved checks)"
             value={planDigest}
             onChange={editField(
               setPlanDigest,
               ["config", "admission", "preflight"],
               "planDigest",
             )}
-            hint="Start with all zeros, then re-save with the digest from the approved evidence so both nodes agree on exactly what replicates."
+            hint="Normal setup fills this automatically. The code proves both computers agree exactly which folders are copied. Only change it by hand when repairing setup."
             errors={fieldErrorsFor(["config", "admission", "preflight"], "planDigest")}
           />
         </Advanced>
@@ -1850,18 +1849,18 @@ function HaWorkspace({
                     planDigest,
                   },
                 },
-                "Configuration saved on this node. Save the mirror image on the other node too.",
+                "Setup saved on this computer. Save the matching setup on the other computer too.",
               )
             }
           >
             {setupAction.isPending ? <Spinner /> : null}
-            Save configuration
+            Save setup
           </button>
           {configured ? (
-            <Chip tone="ok">Configuration saved</Chip>
+            <Chip tone="ok">Setup saved</Chip>
           ) : status.enabled ? (
             <span className="text-xs font-semibold text-fg-2">
-              Nothing saved yet — sync stays off until this is done on both nodes.
+              Nothing saved yet — copying stays off until setup is saved on both computers.
             </span>
           ) : null}
         </div>
@@ -1880,9 +1879,10 @@ function HaWorkspace({
       {/* Step 3 — sync & failover */}
       <StepCard index={2} state={states[2]}>
         <p className="text-sm font-semibold text-fg-2">
-          Failover is manual and signed: the active node quiesces, sends a final verified
-          checkpoint, and only then hands over. A missing heartbeat never promotes a standby —
-          automatic failover stays off until safe fencing or quorum exists.
+          Switching is by hand. Apps pause, the latest data is copied and checked, and only
+          then does the other computer become main. If the main computer stops answering,
+          Homeio does not switch by itself. Automatic switching is off because there is no
+          safety lock yet to stop both computers running apps at once.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1890,11 +1890,11 @@ function HaWorkspace({
             className={BTN_SECONDARY}
             disabled={busy || operationsDisabled || syncNow.isPending}
             onClick={() =>
-              void run(() => syncNow.mutateAsync(), "Sync finished — the standby holds a verified checkpoint.", "sync")
+              void run(() => syncNow.mutateAsync(), "Copy finished. The backup computer has the latest checked saved copy.", "sync")
             }
           >
             {syncNow.isPending ? <Spinner /> : null}
-            {syncNow.isPending ? "Syncing…" : "Sync now"}
+            {syncNow.isPending ? "Copying…" : "Copy latest data now"}
           </button>
           <button
             type="button"
@@ -1903,7 +1903,7 @@ function HaWorkspace({
             onClick={() => setConfirm("switchover")}
           >
             {switchover.isPending ? <Spinner /> : null}
-            {switchover.isPending ? "Handing over…" : "Fail over…"}
+            {switchover.isPending ? "Switching…" : "Switch to backup computer…"}
           </button>
           <button
             type="button"
@@ -1911,7 +1911,7 @@ function HaWorkspace({
             disabled={busy || operationsDisabled || switchover.isPending}
             onClick={() => setConfirm("failback")}
           >
-            Fail back…
+            Switch back…
           </button>
           <button
             type="button"
@@ -1927,23 +1927,23 @@ function HaWorkspace({
           <p className="text-xs font-semibold text-fg-2">{operationsBlocked}</p>
         ) : (
           <p className="text-xs font-semibold text-fg-2">
-            Ready. Sync any time; fail over only when you mean it — it interrupts protected apps
-            briefly and quarantines this node until reverse replication completes.
+            Ready. Copy the latest data any time. Switch only when you mean it. Apps pause
+            briefly, and this computer is then paused for safety until data is copied back.
           </p>
         )}
       </StepCard>
 
       {status.enabled ? (
-        <section aria-label="Leave or reset HA" className={cn(CARD, "flex min-w-0 flex-col gap-3 motion-safe:animate-homeio-in")}>
+        <section aria-label="Leave or reset backup computer" className={cn(CARD, "flex min-w-0 flex-col gap-3 motion-safe:animate-homeio-in")}>
           <h3 className="text-base font-extrabold text-fg">Leave / reset</h3>
           <p className="text-sm font-semibold text-fg-2">
-            Pressed join on both nodes, or want out? Leave here — one flow, password confirm,
-            and your app data is never deleted. If both nodes think they are active, keep one,
-            reset the other, then rejoin with IP + join code.
+            Pressed join on both computers, or want out? Leave here. Your app data is never
+            deleted. If both computers think they are main, keep one, reset the other, then
+            join again with an IP address and join code.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => setConfirm("leave")}>
-              Leave / reset this node
+              Leave / reset this computer
             </button>
             {status.role === "primary" && (enrollment === "issued" || enrollment === "pending") ? (
               <button
@@ -1955,15 +1955,15 @@ function HaWorkspace({
                     const result = await cancelPending.mutateAsync();
                     if (!result.cancelled) throw new Error(result.reason ?? "Nothing to cancel.");
                     setIssuedCode(null);
-                  }, "Pending peer / invitation cancelled.", "cancel-pending")
+                  }, "Waiting invitation cancelled.", "cancel-pending")
                 }
               >
-                Cancel pending peer
+                Cancel waiting invitation
               </button>
             ) : null}
             {status.role === "primary" && otherMember ? (
               <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => setConfirm("remove-member")}>
-                Remove other member
+                Remove other computer
               </button>
             ) : null}
             <button
@@ -1995,16 +1995,17 @@ function HaWorkspace({
                   link.download = "homeio-ha-diagnostics.json";
                   link.click();
                   URL.revokeObjectURL(url);
-                }, "Diagnostics exported (no secrets, codes or file paths).", "diagnostics")
+                }, "Details exported (no secrets, codes or file paths).", "diagnostics")
               }
             >
-              Export diagnostics
+              Export details
             </button>
           </div>
           {status.role === "primary" && status.members.length > 1 ? (
             <p className="text-xs font-semibold text-fg-2">
-              This node is the active writer with another member: fail over first or remove the
-              other member, then dissolve. Automatic failover stays off until fencing/quorum exists.
+              This is the main computer and another computer is paired with it. Switch first or
+              remove the other computer before leaving. Automatic switching is off because
+              there is no safety lock yet.
             </p>
           ) : null}
         </section>
@@ -2031,33 +2032,33 @@ function HaWorkspace({
 /** Plain-language labels for audit codes; raw codes stay available as titles. */
 const LOG_CODE_TEXT: Record<HaAuditLogEntry["code"], string> = {
   pairing: "Pairing (join code)",
-  preflight: "Precheck",
-  admission: "Admission",
-  membership: "Cluster membership",
-  connection: "Peer connection",
-  replication: "Sync (replication)",
-  capacity: "Capacity check",
-  isolation: "Isolation (quarantine)",
-  handoff: "Failover handoff",
-  activation: "Activation",
-  ingress: "Ingress (tunnel)",
+  preflight: "Checks",
+  admission: "Approval",
+  membership: "Pair membership",
+  connection: "Connection to other computer",
+  replication: "Copying latest data",
+  capacity: "Space check",
+  isolation: "Paused for safety",
+  handoff: "Switching computers",
+  activation: "Becoming main computer",
+  ingress: "Internet tunnel",
   recovery: "Recovery",
 };
 
 const LOG_REASON_TEXT: Record<NonNullable<HaAuditLogEntry["reason"]>, string> = {
-  identity: "node identity did not match",
-  generation: "cluster generation moved on",
-  incompatible: "nodes are not compatible",
-  capacity: "not enough space or capacity",
-  unreachable: "the other node was unreachable",
+  identity: "the other computer did not match",
+  generation: "the setup version moved on",
+  incompatible: "the computers are not compatible",
+  capacity: "not enough space",
+  unreachable: "the other computer could not be reached",
   timeout: "timed out",
-  integrity: "integrity check failed",
+  integrity: "the safety check failed",
   interrupted: "interrupted before it finished",
-  ownership: "ownership could not be verified",
-  unsupported: "not supported on this node",
-  io: "storage read/write problem",
-  busy: "another HA operation was running",
-  stale: "the information was stale",
+  ownership: "which computer is main could not be checked",
+  unsupported: "not supported on this computer",
+  io: "storage problem",
+  busy: "another backup-computer job was running",
+  stale: "the information was out of date",
   cancelled: "cancelled",
 };
 
@@ -2101,7 +2102,7 @@ export function filterHaLogEntries(
       entry.result,
       entry.reason ?? "",
       entry.peerId ?? "",
-      entry.generation ? `generation ${entry.generation}` : "",
+      entry.generation ? `setup version ${entry.generation}` : "",
     ]
       .join(" ")
       .toLowerCase();
@@ -2139,13 +2140,13 @@ function HaLogs() {
   const visible = filterHaLogEntries(events, filter, search);
   const filters: { id: HaLogFilter; label: string }[] = [
     { id: "all", label: "All" },
-    { id: "sync", label: "Sync" },
-    { id: "failover", label: "Failover" },
+    { id: "sync", label: "Copying" },
+    { id: "failover", label: "Switching" },
     { id: "admission", label: "Setup" },
     { id: "problems", label: "Problems" },
   ];
   return (
-    <section aria-label="High availability logs" className={cn(CARD, "motion-safe:animate-homeio-in")}>
+    <section aria-label="Backup computer activity logs" className={cn(CARD, "motion-safe:animate-homeio-in")}>
       <div className="flex flex-wrap items-center gap-2.5">
         <h3 className="min-w-0 flex-1 text-base font-extrabold">Logs</h3>
         <Chip tone="off">{events.length} events</Chip>
@@ -2159,8 +2160,8 @@ function HaLogs() {
         </button>
       </div>
       <p className="mt-2 text-sm font-semibold text-fg-2">
-        Recent HA activity on this node — setup, sync, failover and problems, newest first. Only
-        the last 128 events are kept.
+        Recent backup-computer activity on this computer — setup, copying, switching and
+        problems, newest first. Only the last 128 events are kept.
       </p>
       <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter logs">
@@ -2201,12 +2202,12 @@ function HaLogs() {
         </p>
       ) : query.isError ? (
         <div className="mt-4">
-          <Notice tone="bad">Could not read the HA log. Nothing has been changed — try Refresh.</Notice>
+          <Notice tone="bad">Could not read the activity log. Nothing has been changed — try Refresh.</Notice>
         </div>
       ) : visible.length === 0 ? (
         <p className="mt-4 rounded-2xl bg-bg px-4 py-3 text-sm font-semibold text-fg-2">
           {events.length === 0
-            ? "No HA events yet. Create or join a cluster and activity will appear here."
+            ? "No activity yet. Create or join a pair and activity will appear here."
             : "No log entries match this filter."}
         </p>
       ) : (
@@ -2223,12 +2224,12 @@ function HaLogs() {
                   second: "2-digit",
                 });
             const detail = [
-              entry.generation ? `generation ${entry.generation}` : null,
+              entry.generation ? `setup version ${entry.generation}` : null,
               entry.bytes !== undefined ? formatLogBytes(entry.bytes) : null,
               entry.durationMs !== undefined
                 ? `${(entry.durationMs / 1000).toFixed(1)}s`
                 : null,
-              entry.peerId ? `peer ${entry.peerId.slice(0, 8)}` : null,
+              entry.peerId ? `other computer ${entry.peerId.slice(0, 8)}` : null,
             ]
               .filter(Boolean)
               .join(" · ");
@@ -2276,7 +2277,7 @@ export function HaSection() {
 
   if (query.isPending) {
     return (
-      <div aria-label="Loading high availability status" className="flex flex-col gap-3.5">
+      <div aria-label="Loading backup computer status" className="flex flex-col gap-3.5">
         <div className="h-[168px] rounded-[26px] bg-surface shadow-[var(--shadow-hairline)] motion-safe:animate-pulse" />
         <div className="grid grid-cols-3 gap-2">
           {[0, 1, 2, 3].map((index) => (
@@ -2288,7 +2289,7 @@ export function HaSection() {
           ))}
         </div>
         <p role="status" className="text-sm font-bold text-fg-2">
-          Loading high availability status…
+          Loading backup computer status…
         </p>
       </div>
     );
@@ -2297,7 +2298,7 @@ export function HaSection() {
     return (
       <div className="flex flex-col items-start gap-3 motion-safe:animate-homeio-in">
         <Notice tone="bad">
-          Could not read HA status. Nothing has been changed — check Homeio is running, then try
+          Could not read backup-computer status. Nothing has been changed — check Homeio is running, then try
           again.
         </Notice>
         <button type="button" className={BTN_SECONDARY} onClick={() => void query.refetch()}>
@@ -2316,17 +2317,17 @@ export function HaSection() {
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
       <Hero
-        label="High availability"
+        label="Backup computer"
         icon="auto-heal"
-        title={status.enabled ? roleLabel(status) : "Single node"}
+        title={status.enabled ? roleLabel(status) : "Single computer"}
         sub={
           status.enabled &&
           status.role === "standalone" &&
           status.enrollment &&
           status.enrollment.status !== "none"
-            ? "Enrollment is already in progress on this node. Finish precheck and admission below — do not create or join again."
+            ? "Joining is already in progress on this computer. Finish approval below. Do not create or join again."
             : status.enabled && status.role === "standalone"
-              ? "This node is not in a cluster yet. Create one here, or join the cluster your other node started."
+              ? "This computer is not paired yet. Make it the main computer, or join the main computer you already started."
               : (REASON_TEXT[status.reason] ?? status.reason)
         }
         chips={[
@@ -2334,38 +2335,38 @@ export function HaSection() {
           { text: health.text, tone: health.tone },
           status.operation
             ? {
-                text: `${status.operation.kind === "failback" ? "Failing back" : "Failing over"} · ${status.operation.stage}`,
+                text: `${status.operation.kind === "failback" ? "Switching back" : "Switching to backup computer"} · ${STAGE_TEXT[status.operation.stage] ?? status.operation.stage}`,
                 tone: "warn" as Tone,
               }
-            : { text: "Manual failover", tone: "info" as Tone },
+            : { text: "You switch by hand", tone: "info" as Tone },
         ]}
         stats={[
-          { label: "Members", value: String(status.members.length || 1) },
+          { label: "Computers", value: String(status.members.length || 1) },
           {
-            label: "Generation",
+            label: "Setup version",
             value: status.generation === null ? "—" : String(status.generation),
           },
         ]}
       />
-      <section aria-label="Cluster details" className={cn(CARD, "py-3 motion-safe:animate-homeio-in")}>
+      <section aria-label="Pair details" className={cn(CARD, "py-3 motion-safe:animate-homeio-in")}>
         <div className="grid gap-x-8 sm:grid-cols-2">
-          <Row label="Role" value={status.role} />
+          <Row label="This computer" value={roleLabel(status)} />
           <Row
-            label="Operation"
+            label="Switching"
             value={
-              status.operation ? `${status.operation.kind} · ${status.operation.stage}` : "None running"
+              status.operation ? `${status.operation.kind === "failback" ? "Switching back" : "Switching to backup computer"} · ${STAGE_TEXT[status.operation.stage] ?? status.operation.stage}` : "None running"
             }
           />
-          <Row label="This node" value={status.nodeId ?? "—"} />
-          <Row label="Active node" value={status.primaryNodeId ?? "—"} />
-          <Row label="Cluster" value={status.clusterId ?? "—"} />
+          <Row label="This computer ID" value={status.nodeId ?? "—"} />
+          <Row label="Main computer ID" value={status.primaryNodeId ?? "—"} />
+          <Row label="Pair ID" value={status.clusterId ?? "—"} />
           {status.enrollment && status.enrollment.status !== "none" ? (
-            <Row label="Enrollment" value={ENROLLMENT_TEXT[status.enrollment.status]} />
+            <Row label="Joining" value={ENROLLMENT_TEXT[status.enrollment.status]} />
           ) : null}
           {/* The status contract carries no last-sync timestamp yet; say so
               rather than dressing the status-check time up as one. */}
-          <Row label="Last sync" value="Not reported by this build" />
-          <Row label="Automatic failover" value="Off — needs fencing or quorum" />
+          <Row label="Latest copy" value="Not reported by this build" />
+          <Row label="Automatic switching" value="Off — you switch by hand" />
           <Row label="Status checked" value={checkedText} />
         </div>
         {status.members.length > 0 ? (
@@ -2381,8 +2382,8 @@ export function HaSection() {
                       : "off"
                 }
               >
-                {member === status.nodeId ? "This node" : member.slice(0, 8)}
-                {member === status.primaryNodeId ? " · active" : ""}
+                {member === status.nodeId ? "This computer" : member.slice(0, 8)}
+                {member === status.primaryNodeId ? " · main computer" : ""}
               </Chip>
             ))}
           </div>

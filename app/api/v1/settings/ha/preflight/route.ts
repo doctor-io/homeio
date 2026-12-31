@@ -1,22 +1,20 @@
 import { NextResponse } from "next/server";
 import { requireElevatedSession } from "@/lib/server/modules/auth/api";
-import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
+import { createRequestId } from "@/lib/server/logging/logger";
+import { haRouteError } from "@/lib/server/http/ha-route-error";
 import {
   getHaAdmissionPreflight, runHaAdmissionPreflight, startHaAdmissionPreflight,
 } from "@/lib/server/modules/ha/admission-preflight-service";
 import { collectHaPreflight } from "@/lib/server/modules/ha/service";
-import { ClusterStateError } from "@/lib/server/modules/ha/state";
-import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store" };
 
 /**
- * HA preflight, elevated. Two flows share this route:
- * - no action (or "collect"): collect this node's fresh preflight
- *   measurement for the guided setup; the admin carries it to the peer.
- * - "start" / "exchange" / "status": read-only admission compatibility
- *   exchange; results never approve membership by themselves.
+ * Backup-computer checks, elevated. Two flows share this route:
+ * - no action (or "collect"): run this computer's checks for guided setup;
+ * - "start" / "exchange" / "status": read-only compatibility exchange;
+ *   results never approve a computer by themselves.
  */
 export async function POST(request: Request) {
   const apiSession = await requireElevatedSession(request);
@@ -42,21 +40,15 @@ export async function POST(request: Request) {
     }
     if (body?.action !== undefined && body?.action !== "collect") {
       return NextResponse.json(
-        { error: "Unknown preflight action", code: "validation_error" },
+        { error: "That check step is not known.", code: "validation_error" },
         { status: 400, headers },
       );
     }
     return NextResponse.json({ data: await collectHaPreflight() }, { headers });
   } catch (err) {
-    if (err instanceof HaActionError) {
-      logServerAction({ level: "error", layer: "api", action: "settings.ha.preflight", status: "error", requestId, message: err.message });
-      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status, headers });
-    }
-    const conflict = err instanceof ClusterStateError;
-    logServerAction({ level: "error", layer: "api", action: "settings.ha.preflight", status: "error", requestId, message: "HA preflight collection failed", error: conflict ? undefined : err });
-    return NextResponse.json(
-      { error: conflict ? "Preflight is not available in the current state" : "HA operation failed", code: conflict ? "ha_conflict" : "internal_error" },
-      { status: conflict ? 409 : 500, headers },
-    );
+    return haRouteError(err, {
+      action: "settings.ha.preflight",
+      operation: "Running the backup-computer checks", requestId, headers,
+    });
   }
 }

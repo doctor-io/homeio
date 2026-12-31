@@ -151,9 +151,8 @@ function checkExternalDependencies(source: SourcePreflight, block: IssueAdder, w
   if (!source.externalDependencies) {
     block("external-dependencies-unchecked", {
       field: "externalDependencies",
-      message: "Apps were not checked for data outside the replicated folders " +
-        "(external mounts, Docker volumes, external databases), so admission is blocked " +
-        "until preflight is collected again.",
+      message: "Apps were not checked for data outside the copied folders, " +
+        "so approval is blocked until the checks run again.",
     });
     return;
   }

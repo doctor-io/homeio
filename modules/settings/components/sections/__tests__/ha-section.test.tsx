@@ -62,16 +62,16 @@ function renderSection() {
   render(<HaSection />, { wrapper: createWrapper(createTestQueryClient()) });
 }
 
-it("shows standby role, blocked writers and disabled failover without config", async () => {
+it("shows backup-computer role and disabled copying/switching without setup", async () => {
   stubApi(status());
   renderSection();
-  expect(await screen.findByRole("heading", { name: "Standby node" })).toBeTruthy();
-  expect(screen.getByText(/missing heartbeat never promotes/i)).toBeTruthy();
-  expect(screen.getByText(/pairing alone does not approve a standby/i)).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Fail over…" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(await screen.findByRole("heading", { name: "Backup computer" })).toBeTruthy();
+  expect(screen.getByText(/does not switch by itself/i)).toBeTruthy();
+  expect(screen.getByText(/joining alone does not approve the backup computer/i)).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Switch to backup computer…" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Copy latest data now" }) as HTMLButtonElement).disabled).toBe(true);
   // Plain-language reason the controls are off, not just a grey button.
-  expect(screen.getByText(/Sync and failover run from the active node/i)).toBeTruthy();
+  expect(screen.getByText(/Copying and switching run from the main computer/i)).toBeTruthy();
   // The contract has no last-sync timestamp; the UI says so instead of faking one.
   expect(screen.getByText("Not reported by this build")).toBeTruthy();
 });
@@ -89,17 +89,17 @@ it("guides a standalone node through create-or-join as step 1", async () => {
     }),
   );
   renderSection();
-  expect(await screen.findByRole("heading", { name: "Not clustered yet" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Not paired yet" })).toBeTruthy();
   const stepper = screen.getByRole("list", { name: /setup progress/i });
   expect(stepper.querySelector('[aria-current="step"]')?.textContent).toContain("Create or join");
-  expect(screen.getByRole("button", { name: "Create cluster on this node" })).toBeTruthy();
-  const join = screen.getByRole("button", { name: "Join cluster" }) as HTMLButtonElement;
+  expect(screen.getByRole("button", { name: "Make this the main computer" })).toBeTruthy();
+  const join = screen.getByRole("button", { name: "Join as backup computer" }) as HTMLButtonElement;
   expect(join.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText(/Paste a join code/i), {
     target: { value: "  some-code  " },
   });
   expect(join.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText(/Other node's IP address/i), {
+  fireEvent.change(screen.getByLabelText(/Main computer's IP address/i), {
     target: { value: "192.168.1.10" },
   });
   expect(join.disabled).toBe(false);
@@ -120,40 +120,40 @@ it("explains how to enable HA when it is off, with step 1 blocked", async () => 
     }),
   );
   renderSection();
-  expect(await screen.findByRole("heading", { name: "Single node" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Single computer" })).toBeTruthy();
   expect(screen.getByText("HOMEIO_HA_ENABLED=true")).toBeTruthy();
   expect(screen.getByText("Needs setup")).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Copy latest data now" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("keeps raw JSON and the plan digest behind Advanced disclosures", async () => {
+it("keeps expert text and plan code behind disclosures", async () => {
   stubApi(status({ role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE }));
   renderSection();
-  expect(await screen.findByRole("heading", { name: "Active node" })).toBeTruthy();
-  const digest = screen.getByLabelText(/Plan digest/i);
+  expect(await screen.findByRole("heading", { name: "Main computer" })).toBeTruthy();
+  const digest = screen.getByLabelText(/Expert plan code/i);
   expect(digest.closest("details")?.open).toBe(false);
-  const transfer = screen.getByLabelText(/Paste JSON from the other node/i);
+  const transfer = screen.getByLabelText(/Paste text from the other computer/i);
   expect(transfer.closest("details")?.open).toBe(false);
   // Still reachable: opening the disclosure exposes the admission actions.
-  const summary = screen.getByText(/Advanced — evidence, receipts & admission/i);
+  const summary = screen.getByText(/Expert — approval details/i);
   fireEvent.click(summary);
   expect(transfer.closest("details")?.open).toBe(true);
-  expect(screen.getByRole("button", { name: /Approve admission/i })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Approve backup computer/i })).toBeTruthy();
 });
 
-it("asks for confirmation, with consequences, before failing over", async () => {
+it("asks for confirmation, with consequences, before switching", async () => {
   const posts = stubApi(
     status({ role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE }),
     { peerEndpoint: { host: "192.168.1.11", port: 47821 } },
   );
   renderSection();
-  const failOver = await screen.findByRole("button", { name: "Fail over…" });
+  const failOver = await screen.findByRole("button", { name: "Switch to backup computer…" });
   await waitFor(() => expect((failOver as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(failOver);
   expect(await screen.findByRole("alertdialog")).toBeTruthy();
-  expect(screen.getByText(/quarantined until reverse replication/i)).toBeTruthy();
+  expect(screen.getByText(/paused for safety until the latest data is copied back/i)).toBeTruthy();
   expect(posts).toHaveLength(0);
-  fireEvent.click(screen.getByRole("button", { name: "Fail over now" }));
+  fireEvent.click(screen.getByRole("button", { name: "Switch now" }));
   await waitFor(() =>
     expect(posts).toContainEqual({
       url: "/api/v1/settings/ha/switchover",
@@ -162,7 +162,7 @@ it("asks for confirmation, with consequences, before failing over", async () => 
   );
 });
 
-it("shows staged progress while a handoff operation runs", async () => {
+it("shows plain staged progress while switching runs", async () => {
   stubApi(
     status({
       role: "primary",
@@ -175,13 +175,13 @@ it("shows staged progress while a handoff operation runs", async () => {
   );
   renderSection();
   expect(await screen.findByRole("progressbar")).toBeTruthy();
-  expect(screen.getByText(/Failing over · checkpointed/i)).toBeTruthy();
-  expect(screen.getByText(/handoff is already running/i)).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getAllByText(/Switching to backup computer · Latest data copied/i).length).toBeGreaterThan(0);
+  expect(screen.getByText(/Switching is already running/i)).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Copy latest data now" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 
-it("prompts for password and retries cluster creation only after elevation", async () => {
+it("prompts for password and retries making this main only after elevation", async () => {
   let elevated = false;
   let attempts = 0;
   let created = false;
@@ -206,21 +206,21 @@ it("prompts for password and retries cluster creation only after elevation", asy
     } });
   }));
   render(<ElevationProvider><HaSection /></ElevationProvider>, { wrapper: createWrapper(createTestQueryClient()) });
-  fireEvent.click(await screen.findByRole("button", { name: "Create cluster on this node" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Make this the main computer" }));
   await screen.findByRole("dialog");
   expect(attempts).toBe(1);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(created).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Create cluster on this node" }));
+  fireEvent.click(screen.getByRole("button", { name: "Make this the main computer" }));
   fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "test-only-input" } });
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-  expect(await screen.findByRole("heading", { name: "Active node" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Main computer" })).toBeTruthy();
   expect(attempts).toBe(3);
 });
 
 
-it("shows a claimed standby after reload and prevents another join or cluster creation", async () => {
+it("shows a joined backup computer after reload and prevents another join", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/ha/config")) return Response.json({ data: null });
     return Response.json({ data: {
@@ -231,13 +231,13 @@ it("shows a claimed standby after reload and prevents another join or cluster cr
     } });
   }));
   render(<HaSection />, { wrapper: createWrapper(createTestQueryClient()) });
-  expect(await screen.findByText("Paired — awaiting admission")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Join cluster" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Create cluster on this node" })).toBeNull();
+  expect(await screen.findByText("Joined — waiting for approval")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Join as backup computer" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Make this the main computer" })).toBeNull();
 });
 
 
-it("offers Allow automated setup on a paired standby that joined without consent", async () => {
+it("offers Allow automated setup on a joined backup computer without permission", async () => {
   const posts = stubApi(status({
     role: "standalone", reason: "missing-or-invalid", clusterId: null, generation: null,
     primaryNodeId: null, members: [], enrollment: { status: "claimed", autoSetup: false },
@@ -245,10 +245,10 @@ it("offers Allow automated setup on a paired standby that joined without consent
   renderSection();
   const allow = await screen.findByRole("button", { name: "Allow automated setup" }) as HTMLButtonElement;
   expect(allow.disabled).toBe(false);
-  expect(screen.getByText(/joined without consenting to automated setup/i)).toBeTruthy();
+  expect(screen.getByText(/joined without allowing automatic setup/i)).toBeTruthy();
   // No primary-only pending-peer check (and no generic error banner) here.
-  expect(screen.queryByRole("button", { name: "Show pending peer" })).toBeNull();
-  expect(screen.getByText(/pending-peer check runs on the active node only/i)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show waiting computer" })).toBeNull();
+  expect(screen.getByText(/This check runs on the main computer only/i)).toBeTruthy();
   expect(screen.queryByText(/not available in the current state/i)).toBeNull();
   fireEvent.click(allow);
   await waitFor(() =>
@@ -256,18 +256,18 @@ it("offers Allow automated setup on a paired standby that joined without consent
   );
 });
 
-it("shows automated setup as allowed on a consented standby, with no grant button", async () => {
+it("shows automatic setup as allowed on a backup computer, with no grant button", async () => {
   stubApi(status({
     role: "standalone", reason: "missing-or-invalid", clusterId: null, generation: null,
     primaryNodeId: null, members: [], enrollment: { status: "claimed", autoSetup: true },
   }));
   renderSection();
-  expect(await screen.findByText(/Automated setup is allowed on this node/i)).toBeTruthy();
+  expect(await screen.findByText(/Automatic setup is allowed on this computer/i)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Allow automated setup" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Show pending peer" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show waiting computer" })).toBeNull();
 });
 
-it("lets the primary recover consent by entering the standby IP", async () => {
+it("lets the main computer recover permission by entering the backup IP", async () => {
   const posts: { url: string; body: unknown }[] = [];
   const primary = status({
     role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
@@ -289,13 +289,13 @@ it("lets the primary recover consent by entering the standby IP", async () => {
     return Response.json({ data: primary });
   }));
   renderSection();
-  expect(await screen.findByText(/paired without consenting to automated setup/i)).toBeTruthy();
+  expect(await screen.findByText(/joined without allowing automatic setup/i)).toBeTruthy();
   const approve = screen.getByRole("button", {
     name: "Approve & finish setup automatically",
   }) as HTMLButtonElement;
   // Disabled only until the standby IP is entered — not a dead end.
   expect(approve.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText(/Standby node's IP address/i), {
+  fireEvent.change(screen.getByLabelText(/Backup computer's IP address/i), {
     target: { value: "192.168.1.11" },
   });
   expect(approve.disabled).toBe(false);
@@ -308,7 +308,7 @@ it("lets the primary recover consent by entering the standby IP", async () => {
   );
 });
 
-it("enables Approve immediately when the standby already consented", async () => {
+it("enables Approve immediately when the backup computer already allowed setup", async () => {
   stubApi(status({
     role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
     members: [NODE], generation: 1,
@@ -321,9 +321,9 @@ it("enables Approve immediately when the standby already consented", async () =>
   expect(approve.disabled).toBe(false);
   // Standby address stays visible/editable even after consent so a subnet
   // change since pairing can be corrected before Approve & finish.
-  expect(screen.getByLabelText(/Standby node's IP address/i)).toBeTruthy();
-  expect(screen.getByText(/Confirm the standby's current IP address/i)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show pending peer" })).toBeTruthy();
+  expect(screen.getByLabelText(/Backup computer's IP address/i)).toBeTruthy();
+  expect(screen.getByText(/Confirm the backup computer's current IP address/i)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show waiting computer" })).toBeTruthy();
 });
 
 it("cancels an unused invitation after refresh and enables a new code", async () => {
@@ -345,7 +345,7 @@ it("cancels an unused invitation after refresh and enables a new code", async ()
     } });
   }));
   render(<ElevationProvider><HaSection /></ElevationProvider>, { wrapper: createWrapper(createTestQueryClient()) });
-  const host = await screen.findByLabelText("LAN/Tailscale address of this node");
+  const host = await screen.findByLabelText("This computer's address for the backup computer");
   fireEvent.change(host, { target: { value: "172.20.0.4" } });
   expect((screen.getByRole("button", { name: "Create join code" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
@@ -367,33 +367,33 @@ it("shows the logs menu in plain language with filter and search", async () => {
   stubApi(status(), null, LOG_EVENTS);
   renderSection();
   expect(await screen.findByRole("heading", { name: "Logs" })).toBeTruthy();
-  expect(await screen.findByText(/Failover handoff finished/)).toBeTruthy();
-  expect(screen.getByText(/Sync \(replication\) failed — the other node was unreachable/)).toBeTruthy();
-  expect(screen.getByText(/Admission finished/)).toBeTruthy();
+  expect(await screen.findByText(/Switching computers finished/)).toBeTruthy();
+  expect(screen.getByText(/Copying latest data failed — the other computer could not be reached/)).toBeTruthy();
+  expect(screen.getByText(/Approval finished/)).toBeTruthy();
   expect(screen.getByText(/2 older events rotated out/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Problems" }));
-  expect(screen.queryByText(/Failover handoff finished/)).toBeNull();
-  expect(screen.getByText(/Sync \(replication\) failed/)).toBeTruthy();
+  expect(screen.queryByText(/Switching computers finished/)).toBeNull();
+  expect(screen.getByText(/Copying latest data failed/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "All" }));
-  fireEvent.change(screen.getByLabelText("Search logs"), { target: { value: "admission" } });
-  expect(screen.getByText(/Admission finished/)).toBeTruthy();
-  expect(screen.queryByText(/Failover handoff finished/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search logs"), { target: { value: "approval" } });
+  expect(screen.getByText(/Approval finished/)).toBeTruthy();
+  expect(screen.queryByText(/Switching computers finished/)).toBeNull();
 });
 
 it("shows a busy notice instead of an error when the HA log is busy", async () => {
   stubApi(status(), null, {
     enabled: true, events: [], lost: 0,
-    notice: "The HA log is busy right now (another HA operation is writing). Nothing is wrong — refresh in a few seconds.",
+    notice: "The activity log is busy right now. Nothing is wrong — refresh in a few seconds.",
   });
   renderSection();
-  expect(await screen.findByText(/HA log is busy right now/i)).toBeTruthy();
-  expect(screen.queryByText(/Could not read the HA log/i)).toBeNull();
+  expect(await screen.findByText(/activity log is busy right now/i)).toBeTruthy();
+  expect(screen.queryByText(/Could not read the activity log/i)).toBeNull();
 });
 
 it("shows an empty logs state before any HA activity", async () => {
   stubApi(status({ role: "standalone", reason: "standalone", members: [], clusterId: null, generation: null, primaryNodeId: null }));
   renderSection();
-  expect(await screen.findByText(/No HA events yet/)).toBeTruthy();
+  expect(await screen.findByText(/No activity yet/)).toBeTruthy();
 });
 
 it("log descriptions never render unsanitized extra fields", () => {
@@ -402,12 +402,12 @@ it("log descriptions never render unsanitized extra fields", () => {
     reason: "io", path: "/var/lib/homeio/ha", token: "join-secret",
   } as never;
   const text = describeHaLogEntry(dirty);
-  expect(text).toContain("storage read/write problem");
+  expect(text).toContain("storage problem");
   expect(text).not.toContain("/var/lib");
   expect(text).not.toContain("join-secret");
   expect(filterHaLogEntries(LOG_EVENTS.events, "failover", "")).toHaveLength(1);
   expect(filterHaLogEntries(LOG_EVENTS.events, "sync", "")).toHaveLength(1);
-  expect(filterHaLogEntries(LOG_EVENTS.events, "admission", "generation 2")).toHaveLength(1);
+  expect(filterHaLogEntries(LOG_EVENTS.events, "admission", "setup version 2")).toHaveLength(1);
 });
 
 /** The API's field-error shape: { error, fields: [{ field, message }], code }. */
@@ -442,8 +442,8 @@ it("shows setup-auto field errors inline and in a summary, preserving them acros
     const path = String(url);
     if (init?.method === "POST" && path.includes("/setup-auto")) {
       return setupAutoFails
-        ? fieldError("That standby IP address cannot be used for HA.", [
-            { field: "peerHost", message: "Enter the standby's private LAN or Tailscale IP address." },
+        ? fieldError("That backup computer IP address cannot be used.", [
+            { field: "peerHost", message: "Enter the backup computer's private LAN or Tailscale IP address." },
           ])
         : Response.json({ data: { allowed: true, generation: 2, peerNodeId: PEER } });
     }
@@ -454,23 +454,23 @@ it("shows setup-auto field errors inline and in a summary, preserving them acros
     return Response.json({ data: primary });
   }));
   renderSection();
-  const standbyIp = await screen.findByLabelText(/Standby node's IP address/i);
+  const standbyIp = await screen.findByLabelText(/Backup computer's IP address/i);
   fireEvent.change(standbyIp, { target: { value: "8.8.8.8" } });
   fireEvent.click(screen.getByRole("button", { name: "Approve & finish setup automatically" }));
 
   const summary = await screen.findByTestId("ha-field-error-summary");
-  expect(summary.textContent).toContain("That standby IP address cannot be used for HA.");
-  expect(summary.textContent).toContain("Standby node's IP address");
-  expect(summary.textContent).toContain("Enter the standby's private LAN or Tailscale IP address.");
-  expectInlineError(standbyIp, "Enter the standby's private LAN or Tailscale IP address.");
+  expect(summary.textContent).toContain("That backup computer IP address cannot be used.");
+  expect(summary.textContent).toContain("Backup computer's IP address");
+  expect(summary.textContent).toContain("Enter the backup computer's private LAN or Tailscale IP address.");
+  expectInlineError(standbyIp, "Enter the backup computer's private LAN or Tailscale IP address.");
 
   // An unrelated action succeeding must not wipe the still-unfixed field error.
-  fireEvent.click(screen.getByRole("button", { name: "Collect preflight" }));
-  expect(await screen.findByText(/Preflight collected/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Run checks" }));
+  expect(await screen.findByText(/Checks finished/)).toBeTruthy();
   expect(screen.getByTestId("ha-field-error-summary").textContent).toContain(
-    "Enter the standby's private LAN or Tailscale IP address.",
+    "Enter the backup computer's private LAN or Tailscale IP address.",
   );
-  expectInlineError(standbyIp, "Enter the standby's private LAN or Tailscale IP address.");
+  expectInlineError(standbyIp, "Enter the backup computer's private LAN or Tailscale IP address.");
 
   // Editing the flagged input clears its error (and the summary with it).
   fireEvent.change(standbyIp, { target: { value: "192.168.1.11" } });
@@ -488,7 +488,7 @@ it("shows setup-auto field errors inline and in a summary, preserving them acros
   expectNoInlineError(standbyIp);
 });
 
-it("shows every config field error inline, including plan digest and unknown fields", async () => {
+it("shows every setup field error inline, including expert plan code and unknown fields", async () => {
   let configFails = true;
   const primary = status({
     role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
@@ -498,16 +498,16 @@ it("shows every config field error inline, including plan digest and unknown fie
     const path = String(url);
     if (init?.method === "POST" && path.includes("/ha/config")) {
       return configFails
-        ? fieldError("Some HA settings need fixing.", [
-            { field: "peerEndpoint", message: "Peer endpoint must be a private LAN/Tailscale IP with a port." },
-            { field: "peerNodeId", message: "Peer node ID must be the other node's UUID." },
-            { field: "filesRoot", message: "Files folder must be an absolute path on this node." },
-            { field: "planDigest", message: "Plan digest is missing or malformed." },
+        ? fieldError("Some backup-computer settings need fixing.", [
+            { field: "peerEndpoint", message: "Other computer address must be a private LAN/Tailscale IP address with a port." },
+            { field: "peerNodeId", message: "Other computer ID must be the other computer's ID." },
+            { field: "filesRoot", message: "Files folder must be a full path on this computer." },
+            { field: "planDigest", message: "Expert plan code is missing or not valid." },
             { field: "mysteryField", message: "Something else needs fixing." },
           ])
         : Response.json({ data: {
             listenerStarted: false, restartRequired: true,
-            message: "Configuration saved, but the HA listener could not restart automatically. Restart Homeio now before Approve (Docker: docker compose restart).",
+            message: "Setup saved, but Homeio could not restart its backup-computer connection automatically. Restart Homeio now before Approve (Docker: docker compose restart).",
           } });
     }
     if (init?.method === "POST") return Response.json({ data: {} });
@@ -517,14 +517,14 @@ it("shows every config field error inline, including plan digest and unknown fie
     return Response.json({ data: primary });
   }));
   renderSection();
-  fireEvent.click(await screen.findByRole("button", { name: "Save configuration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save setup" }));
 
   const summary = await screen.findByTestId("ha-field-error-summary");
   for (const message of [
-    "Peer endpoint must be a private LAN/Tailscale IP with a port.",
-    "Peer node ID must be the other node's UUID.",
-    "Files folder must be an absolute path on this node.",
-    "Plan digest is missing or malformed.",
+    "Other computer address must be a private LAN/Tailscale IP address with a port.",
+    "Other computer ID must be the other computer's ID.",
+    "Files folder must be a full path on this computer.",
+    "Expert plan code is missing or not valid.",
     // An unrecognised field is summarised, never silently dropped.
     "Something else needs fixing.",
   ]) {
@@ -533,43 +533,43 @@ it("shows every config field error inline, including plan digest and unknown fie
   expect(summary.textContent).toContain("mysteryField");
 
   expectInlineError(
-    screen.getByLabelText(/Peer LAN\/Tailscale address/i),
-    "Peer endpoint must be a private LAN/Tailscale IP with a port.",
+    screen.getByLabelText(/Other computer LAN\/Tailscale address/i),
+    "Other computer address must be a private LAN/Tailscale IP address with a port.",
   );
   expectInlineError(
-    screen.getByLabelText(/^Peer port$/i),
-    "Peer endpoint must be a private LAN/Tailscale IP with a port.",
+    screen.getByLabelText(/^Other computer port$/i),
+    "Other computer address must be a private LAN/Tailscale IP address with a port.",
   );
-  const peerNodeId = screen.getByLabelText(/Peer node ID/i);
-  expectInlineError(peerNodeId, "Peer node ID must be the other node's UUID.");
+  const peerNodeId = screen.getByLabelText(/Other computer ID/i);
+  expectInlineError(peerNodeId, "Other computer ID must be the other computer's ID.");
   expectInlineError(
-    screen.getByLabelText(/Files root on this node/i),
-    "Files folder must be an absolute path on this node.",
+    screen.getByLabelText(/Files folder on this computer/i),
+    "Files folder must be a full path on this computer.",
   );
   // The digest lives behind Advanced: a field error there opens it, or the
   // inline message would be hidden inside a closed disclosure.
-  const planDigest = screen.getByLabelText(/Plan digest/i);
+  const planDigest = screen.getByLabelText(/Expert plan code/i);
   expect(planDigest.closest("details")?.open).toBe(true);
-  expectInlineError(planDigest, "Plan digest is missing or malformed.");
+  expectInlineError(planDigest, "Expert plan code is missing or not valid.");
 
   // Editing one flagged field clears only that field's error.
   fireEvent.change(peerNodeId, { target: { value: PEER } });
   expectNoInlineError(peerNodeId);
   const remaining = screen.getByTestId("ha-field-error-summary");
-  expect(remaining.textContent).not.toContain("Peer node ID must be the other node's UUID.");
-  expect(remaining.textContent).toContain("Files folder must be an absolute path on this node.");
+  expect(remaining.textContent).not.toContain("Other computer ID must be the other computer's ID.");
+  expect(remaining.textContent).toContain("Files folder must be a full path on this computer.");
 
   // A successful save clears the rest.
   configFails = false;
-  fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
-  expect((await screen.findAllByText(/Configuration saved on this node/)).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "Save setup" }));
+  expect((await screen.findAllByText(/Setup saved on this computer/)).length).toBeGreaterThan(0);
   expect(await screen.findByText(/Restart required before Approve/)).toBeTruthy();
   expect(screen.getAllByText(/docker compose restart/).length).toBeGreaterThan(0);
   expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
-  expectNoInlineError(screen.getByLabelText(/Files root on this node/i));
+  expectNoInlineError(screen.getByLabelText(/Files folder on this computer/i));
 });
 
-it("shows join field errors by the IP, the code and the hardware check", async () => {
+it("shows join field errors by the IP, the code and the computer check", async () => {
   const standalone = status({
     role: "standalone", reason: "standalone", clusterId: null, generation: null,
     primaryNodeId: null, members: [],
@@ -577,8 +577,8 @@ it("shows join field errors by the IP, the code and the hardware check", async (
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
     const path = String(url);
     if (init?.method === "POST" && path.includes("/ha/join")) {
-      return fieldError("That IP address cannot be used for HA.", [
-        { field: "peerHost", message: "Enter the other node's private LAN or Tailscale IP address." },
+      return fieldError("That IP address cannot be used for the backup computer.", [
+        { field: "peerHost", message: "Enter the main computer's private LAN or Tailscale IP address." },
         { field: "code", message: "That join code is not valid any more." },
         { field: "cpu", message: "Add CPU cores before joining." },
       ]);
@@ -597,17 +597,17 @@ it("shows join field errors by the IP, the code and the hardware check", async (
     return Response.json({ data: standalone });
   }));
   renderSection();
-  const peerIp = await screen.findByLabelText(/Other node's IP address/i);
+  const peerIp = await screen.findByLabelText(/Main computer's IP address/i);
   fireEvent.change(peerIp, { target: { value: "8.8.8.8" } });
   const joinCode = screen.getByLabelText(/Paste a join code/i);
   fireEvent.change(joinCode, { target: { value: "some-code" } });
-  fireEvent.click(screen.getByRole("button", { name: "Join cluster" }));
+  fireEvent.click(screen.getByRole("button", { name: "Join as backup computer" }));
 
   const summary = await screen.findByTestId("ha-field-error-summary");
-  expect(summary.textContent).toContain("Enter the other node's private LAN or Tailscale IP address.");
+  expect(summary.textContent).toContain("Enter the main computer's private LAN or Tailscale IP address.");
   expect(summary.textContent).toContain("That join code is not valid any more.");
   expect(summary.textContent).toContain("Add CPU cores before joining.");
-  expectInlineError(peerIp, "Enter the other node's private LAN or Tailscale IP address.");
+  expectInlineError(peerIp, "Enter the main computer's private LAN or Tailscale IP address.");
   expectInlineError(joinCode, "That join code is not valid any more.");
   expect(screen.getByTestId("ha-hardware-field-errors").textContent).toContain(
     "Add CPU cores before joining.",
@@ -622,7 +622,7 @@ it("shows join field errors by the IP, the code and the hardware check", async (
   expect(remaining.textContent).toContain("Add CPU cores before joining.");
 });
 
-it("shows the join-code host field error by this node's address", async () => {
+it("shows the join-code host field error by this computer's address", async () => {
   const primary = status({
     role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
     members: [NODE], generation: 1,
@@ -630,8 +630,8 @@ it("shows the join-code host field error by this node's address", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string }) => {
     const path = String(url);
     if (init?.method === "POST" && path.includes("/join-code")) {
-      return fieldError("This node's HA address is not usable.", [
-        { field: "host", message: "Enter this node's own private LAN/Tailscale IP." },
+      return fieldError("This computer's backup-computer address cannot be used.", [
+        { field: "host", message: "Enter this computer's own private LAN/Tailscale IP address." },
       ]);
     }
     if (init?.method === "POST") return Response.json({ data: {} });
@@ -641,13 +641,13 @@ it("shows the join-code host field error by this node's address", async () => {
     return Response.json({ data: primary });
   }));
   renderSection();
-  const host = await screen.findByLabelText(/LAN\/Tailscale address of this node/i);
+  const host = await screen.findByLabelText(/This computer's address for the backup computer/i);
   fireEvent.change(host, { target: { value: "8.8.8.8" } });
   fireEvent.click(screen.getByRole("button", { name: "Create join code" }));
 
   const summary = await screen.findByTestId("ha-field-error-summary");
-  expect(summary.textContent).toContain("Enter this node's own private LAN/Tailscale IP.");
-  expectInlineError(host, "Enter this node's own private LAN/Tailscale IP.");
+  expect(summary.textContent).toContain("Enter this computer's own private LAN/Tailscale IP address.");
+  expectInlineError(host, "Enter this computer's own private LAN/Tailscale IP address.");
 
   fireEvent.change(host, { target: { value: "192.168.1.10" } });
   expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();

@@ -28,13 +28,13 @@ describe("HA automated-setup consent route", () => {
 
   it("surfaces the plain reason when there is nothing to consent to", async () => {
     grant.mockRejectedValue(new HaActionError(
-      "There is no paired-but-not-admitted join on this node to allow automated setup for. Join the cluster in step 1 first.",
+      "This computer has not joined and is not waiting for approval. Join in step 1 first.",
       [], 409,
     ));
     const response = await POST(request());
     expect(response.status).toBe(409);
     const body = await response.json() as { error: string; operation: string };
-    expect(body.error).toMatch(/no paired-but-not-admitted join/);
+    expect(body.error).toMatch(/has not joined and is not waiting for approval/);
     expect(body.operation).toBe("settings.ha.setup-consent");
   });
 });

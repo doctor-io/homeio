@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { createRequestId, logServerAction, withServerTiming } from "@/lib/server/logging/logger";
 import { requireApiSession, type ApiSession } from "@/lib/server/modules/auth/api";
 import type { LogLevel } from "@/lib/shared/contracts/logging";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
+import { HaRoleError } from "@/lib/server/modules/ha/runtime";
 
 /** A domain error a route may answer with as-is: its message, code and status reach the client. */
 type KnownErrorClass = abstract new (...args: never[]) => Error & { code: string; statusCode: number };
@@ -43,6 +45,20 @@ export async function handleApiAction(
       () => run({ session: apiSession.session, requestId }),
     );
   } catch (error) {
+    // Backup-computer role/setup errors are always safe to show exactly:
+    // on the backup computer every app change must say so plainly (and
+    // name the main computer), never a generic "unable to start".
+    if (error instanceof HaRoleError || error instanceof HaActionError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          code: error instanceof HaRoleError ? error.code : "ha_field_error",
+          ...(error instanceof HaActionError && error.fields.length
+            ? { fields: error.fields } : {}),
+        },
+        { status: error.statusCode },
+      );
+    }
     const known = options.knownErrors?.find((ErrorClass) => error instanceof ErrorClass);
     if (known) {
       const { message, code, statusCode } = error as InstanceType<KnownErrorClass>;

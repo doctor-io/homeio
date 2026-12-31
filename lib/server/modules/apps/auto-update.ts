@@ -8,6 +8,7 @@ import { getStoreOperation } from "@/lib/server/modules/apps/operations";
 import { createNotification } from "@/lib/server/modules/notifications/service";
 import { checkAllAppsForUpdates, startAppLifecycleAction } from "@/lib/server/modules/store/service";
 import { getSystemBackupSettings } from "@/lib/server/modules/system/backup-service";
+import { HaRoleError } from "@/lib/server/modules/ha/runtime";
 
 // Settings › Updates › "Install app updates by themselves": at night, after
 // the backup, one app at a time, then one notification saying what happened.
@@ -56,7 +57,14 @@ async function waitForOperation(operationId: string) {
 
 /** Updates every app that has an update, one after the other; a new major version waits for the person. */
 export async function runAppAutoUpdate() {
-  const results = await checkAllAppsForUpdates();
+  let results;
+  try {
+    results = await checkAllAppsForUpdates();
+  } catch (error) {
+    // Backup computer: nightly updates run on the main computer only.
+    if (error instanceof HaRoleError) return { updated: [] as string[], failed: [] as string[] };
+    throw error;
+  }
   const due = results.filter((result) => result.updateAvailable && !result.majorUpdate).map((result) => result.appId);
   if (due.length === 0) return { updated: [] as string[], failed: [] as string[] };
 

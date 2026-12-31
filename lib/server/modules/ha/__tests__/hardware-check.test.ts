@@ -36,10 +36,10 @@ describe("HA minimum-spec gate", () => {
       expect(item.actual.length).toBeGreaterThan(0);
       expect(item.fix?.length).toBeGreaterThan(0);
     }
-    expect(result.items.find((i) => i.id === "docker")?.fix).toMatch(/own Docker daemon/);
+    expect(result.items.find((i) => i.id === "docker")?.fix).toMatch(/control its own Docker/);
   });
 
-  it("requires room for the primary workload when known", () => {
+  it("requires room for the main computer data when known", () => {
     const result = assessHardware({ ...atSpec, workloadBytes: 10 * 1024 ** 3 });
     expect(result.ok).toBe(false);
     expect(result.items.find((i) => i.id === "storage")?.ok).toBe(false);

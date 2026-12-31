@@ -12,10 +12,10 @@ function request(body: unknown) {
   });
 }
 
-describe("HA automated setup route (consent recovery)", () => {
+describe("automatic setup route (permission recovery)", () => {
   beforeEach(() => { vi.clearAllMocks(); auth.mockResolvedValue({}); });
 
-  it("requires elevation and passes the standby IP/port through", async () => {
+  it("requires elevation and passes the backup computer IP/port through", async () => {
     autoSetup.mockResolvedValue({ allowed: true, generation: 2, peerNodeId: "peer" });
     auth.mockResolvedValueOnce({ response: new Response(null, { status: 403 }) });
     expect((await POST(request({ peerHost: "192.168.1.11" }))).status).toBe(403);
@@ -25,10 +25,10 @@ describe("HA automated setup route (consent recovery)", () => {
     expect(autoSetup).toHaveBeenCalledWith({ peerHost: "192.168.1.11", peerPort: 47821 });
   });
 
-  it("surfaces plain field errors for a missing standby IP", async () => {
+  it("surfaces plain field errors for a missing backup computer IP", async () => {
     autoSetup.mockRejectedValue(new HaActionError(
-      "The standby did not consent to automated setup when it joined. On the standby, press Allow automated setup, then enter the standby's IP address here.",
-      [{ field: "peerHost", message: "Enter the standby's LAN/Tailscale IP address." }],
+      "The backup computer did not allow automatic setup when it joined. On the backup computer, press Allow automated setup, then enter its IP address here.",
+      [{ field: "peerHost", message: "Enter the backup computer's LAN/Tailscale IP address." }],
       409,
     ));
     const response = await POST(request({}));

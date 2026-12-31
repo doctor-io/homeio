@@ -1,7 +1,7 @@
 import "server-only";
 
 import { request } from "node:http";
-import { serverEnv } from "@/lib/server/env";
+import { dockerRequestOptions } from "./endpoint";
 
 /**
  * One call to the Docker Engine API over its socket, for the containers
@@ -14,15 +14,10 @@ export type DockerResponse = { statusCode: number; body: string };
 export function dockerCall(path: string, options?: { method?: string; body?: unknown; timeoutMs?: number }): Promise<DockerResponse> {
   const payload = options?.body === undefined ? null : JSON.stringify(options.body);
 
-  // DOCKER_HOST=tcp://host:2375 points at this node's own daemon (HA lab
-  // Docker-in-Docker sidecar); default is the local unix socket.
-  const dockerHost = process.env.DOCKER_HOST?.match(/^tcp:\/\/([^:/]+):(\d+)$/);
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        ...(dockerHost
-          ? { host: dockerHost[1], port: Number(dockerHost[2]) }
-          : { socketPath: serverEnv.DOCKER_SOCKET_PATH }),
+        ...dockerRequestOptions(),
         path,
         method: options?.method ?? "GET",
         headers: {

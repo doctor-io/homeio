@@ -128,6 +128,12 @@ export type RunOptions = {
   lowPriority?: boolean;
   /** Written to stdin, then closed. Never logged: it is how secrets reach `smbpasswd -s`. */
   input?: string;
+  /**
+   * Do not log a failure. For availability probes ("is pg_dump here?")
+   * where absence is an expected answer in a container, not an event:
+   * the caller turns it into a plain availability message instead.
+   */
+  quiet?: boolean;
 };
 
 export type RunResult = {
@@ -284,7 +290,7 @@ export async function run(
     const alreadySaid = missing && reportedMissing.has(binary);
     if (missing) reportedMissing.add(binary);
 
-    if (!alreadySaid) {
+    if (!alreadySaid && !options.quiet) {
       logServerAction({
         level: missing ? "warn" : "error",
         layer: "system",
@@ -341,8 +347,25 @@ export function isCommandMissing(error: unknown): boolean {
  * were each calling `which` and interpreting the throw. This gives them one
  * answer to read.
  */
+const availabilityCache = new Map<string, Promise<boolean>>();
+
+/** Test seam only: availability is cached for the life of the process. */
+export function _resetBinaryAvailabilityForTesting(): void {
+  availabilityCache.clear();
+}
+
 export async function isAvailable(binary: AllowedBinary | ScriptOnlyBinary): Promise<boolean> {
-  return run("which", [binary], { timeoutMs: 5_000 })
-    .then(({ stdout }) => stdout.trim().length > 0)
-    .catch(() => false);
+  // Cached: backup/restore availability is polled, and in Docker pg_dump,
+  // psql and systemd-run are simply absent — that must not spawn (or log)
+  // on every poll. A restart re-checks, which is when it could change.
+  let cached = availabilityCache.get(binary);
+  if (!cached) {
+    cached = run("which", [binary], {
+      timeoutMs: 5_000, allowedExitCodes: [1], quiet: true,
+    })
+      .then(({ stdout }) => stdout.trim().length > 0)
+      .catch(() => false);
+    availabilityCache.set(binary, cached);
+  }
+  return cached;
 }

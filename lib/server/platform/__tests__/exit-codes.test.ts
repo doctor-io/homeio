@@ -168,3 +168,33 @@ describe("a binary that is not installed", () => {
     expect(warnings).toHaveLength(2);
   });
 });
+
+describe("availability probes for absent host tools", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    logMock.mockReset();
+  });
+
+  // In Docker, pg_dump/psql/systemd-run are absent. Backup availability is
+  // polled; probing must neither log an error nor spawn on every poll.
+  it("isAvailable answers no quietly and caches the answer", async () => {
+    vi.resetModules();
+    const { isAvailable } = await import("@/lib/server/platform/process");
+    execFileMock.mockReturnValue({ exitCode: 1, stdout: "" });
+
+    for (let poll = 0; poll < 5; poll += 1) {
+      expect(await isAvailable("pg_dump")).toBe(false);
+      expect(await isAvailable("psql")).toBe(false);
+    }
+    expect(execFileMock).toHaveBeenCalledTimes(2);
+    expect(logMock).not.toHaveBeenCalled();
+  });
+
+  it("isAvailable answers yes when which finds the binary", async () => {
+    vi.resetModules();
+    const { isAvailable } = await import("@/lib/server/platform/process");
+    execFileMock.mockReturnValue({ exitCode: 0, stdout: "/usr/bin/pg_dump\n" });
+    expect(await isAvailable("pg_dump")).toBe(true);
+    expect(logMock).not.toHaveBeenCalled();
+  });
+});
