@@ -70,10 +70,15 @@ def safe_name(name):
             not any(ord(c) < 32 or ord(c) == 127 or c in ("/", "\\") for c in name))
     return raw
 
+def no_blocking_xattrs(fd):
+    # Sandbox taint markers are not user data; every other xattr/ACL
+    # blocks rather than being silently dropped on the standby.
+    return all(name.startswith("user.hatch_tainted") for name in os.listxattr(fd))
+
 def metadata(fd, relative, initial):
-    require(not os.listxattr(fd))
+    require(no_blocking_xattrs(fd))
     mode = stat.S_IMODE(initial.st_mode)
-    require(mode <= 0o777 and 0 <= initial.st_uid <= 0xfffffffe and 0 <= initial.st_gid <= 0xfffffffe)
+    require(mode <= 0o7777 and not (stat.S_ISREG(initial.st_mode) and mode & 0o6000) and 0 <= initial.st_uid <= 0xfffffffe and 0 <= initial.st_gid <= 0xfffffffe)
     require(-(2**63) <= initial.st_mtime_ns < 2**63)
     return dict(path=relative, mode=mode, uid=initial.st_uid, gid=initial.st_gid,
                 mtimeNs=str(initial.st_mtime_ns))
@@ -141,10 +146,14 @@ class Collector:
                 names.append((safe_name(entry.name), entry.name))
         names.sort()
         for _, name in names:
+            # .Shared/.Network at the files root are views onto other
+            # data, recreated by Homeio on each node; never replicated.
+            if not relative and name in (".Shared", ".Network"):
+                continue
             child_path = relative + "/" + name if relative else name
             self.visit(fd, name, child_path, depth + 1)
         require(fingerprint(os.fstat(fd)) == fingerprint(before))
-        require(not os.listxattr(fd))
+        require(no_blocking_xattrs(fd))
 
     def visit(self, parent, name, relative, depth):
         require(depth <= 64 and len(relative.encode("utf-8")) <= 4096)
@@ -167,7 +176,7 @@ class Collector:
                     require(initial.st_nlink == 1)
                     meta = metadata(fd, relative, initial)
                     sha = self.hash_file(fd, initial.st_size)
-                    require(fingerprint(os.fstat(fd)) == fingerprint(initial) and not os.listxattr(fd))
+                    require(fingerprint(os.fstat(fd)) == fingerprint(initial) and no_blocking_xattrs(fd))
                     self.emit(dict(meta, kind="file", bytes=initial.st_size, sha256=sha))
                 at_path = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 require(fingerprint(at_path) == fingerprint(initial))

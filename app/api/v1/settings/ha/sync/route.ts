@@ -3,6 +3,7 @@ import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import { runHaSyncNow } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,11 @@ export async function POST(request: Request) {
   try {
     return NextResponse.json({ data: await runHaSyncNow() });
   } catch (err) {
+    if (err instanceof HaActionError) {
+      logServerAction({ level: "error", layer: "api", action: "settings.ha.sync", status: "error", requestId, message: err.message });
+      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+    }
+    console.error("[ha] sync failed:", err instanceof Error ? err.stack : err);
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.sync", status: "error", requestId, message: "HA sync failed", error: conflict ? undefined : err });
     return NextResponse.json(

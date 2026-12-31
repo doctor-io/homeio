@@ -167,7 +167,7 @@ export async function startHaControlListener(options: OperationalStatusContext &
       respond(200, body);
     } catch (error) {
       console.error("[ha] control request rejected:",
-        error instanceof Error ? error.message : "unknown");
+        error instanceof Error ? error.stack : "unknown");
       respond(409, '{"status":"rejected"}');
     }
   });

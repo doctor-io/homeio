@@ -183,7 +183,15 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
         result.entriesScanned++;
         options.onProgress?.(result.entriesScanned);
         const entryPath = path.join(logical, entry.name);
-        if (mountPoints.has(entryPath) || (logical === root && SHARED_VIEWS.has(entry.name))) {
+        if (logical === root && SHARED_VIEWS.has(entry.name)) {
+          // .Shared/.Network are views onto other data, recreated by
+          // Homeio on each node. Storage analysis reports them as
+          // skipped mounts; replication excludes them by design (they
+          // are not data to copy), so they must not block admission.
+          if (options.accounting !== "replication") result.skipped.mounts++;
+          continue;
+        }
+        if (mountPoints.has(entryPath)) {
           result.skipped.mounts++;
           continue;
         }

@@ -303,7 +303,16 @@ export async function fenceProtectedWorkloads(options?: {
 }): Promise<{ fenced: string[] }> {
   const docker = options?.docker ?? dockerCall;
   const recordPath = fenceRecordPath(options?.recordPath);
-  const listed = await dockerJson<ListedContainer[]>(docker, "/containers/json?all=true");
+  let listed: ListedContainer[];
+  try {
+    listed = await dockerJson<ListedContainer[]>(docker, "/containers/json?all=true");
+  } catch (error) {
+    // No Docker daemon/socket (native install without Docker): nothing
+    // can be resurrected by Docker. Refresh retries, so a daemon that
+    // appears later still gets fenced.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { fenced: [] };
+    throw error;
+  }
   if (!Array.isArray(listed)) throw new Error("Docker container list was not an array");
   const scoped = options?.projects || options?.names
     ? (entry: ListedContainer) =>

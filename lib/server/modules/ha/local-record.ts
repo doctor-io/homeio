@@ -100,7 +100,16 @@ export class LocalRecordStore<T> {
   constructor(private readonly directory: string, private readonly name: RecordName, private readonly parse: (value: unknown) => T) {}
 
   async load(): Promise<T> {
-    return withLock(this.directory, () => readRecord(this.directory, this.name, this.parse));
+    // Concurrent readers/writers are normal (status poll + peer probe);
+    // retry briefly on lock contention instead of failing "busy".
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await withLock(this.directory, () => readRecord(this.directory, this.name, this.parse));
+      } catch (error) {
+        if (!(error instanceof ClusterStateError) || error.code !== "busy" || attempt >= 40) throw error;
+        await new Promise(r => setTimeout(r, 50));
+      }
+    }
   }
 
   /** Lock-free snapshot for display-only reads (e.g. the Logs view).
@@ -129,6 +138,17 @@ export class LocalRecordStore<T> {
   }
 
   async update(transform: (previous: T) => T): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.updateLocked(transform);
+      } catch (error) {
+        if (!(error instanceof ClusterStateError) || error.code !== "busy" || attempt >= 40) throw error;
+        await new Promise(r => setTimeout(r, 50));
+      }
+    }
+  }
+
+  private async updateLocked(transform: (previous: T) => T): Promise<T> {
     return withLock(this.directory, async () => {
       const previous = await readRecord(this.directory, this.name, this.parse);
       const next = this.parse(transform(previous));

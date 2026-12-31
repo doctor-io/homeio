@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { lstat, mkdir } from "node:fs/promises";
 import { DOCKER_SOCKET_MESSAGE, HaActionError } from "./action-error";
 import { collectHardwareCheck } from "./hardware-check";
+import { localAddresses, preferredLocalHost } from "./discovery";
 import { completePrimaryAdmission } from "./primary-admission";
 import { HaAuditStore } from "./audit";
 import { startBootstrapListener } from "./bootstrap-transport";
@@ -281,7 +282,17 @@ export async function claimHaJoinCode(
     : undefined;
   try {
     if (await node.joinIntent.alreadyClaimed(code, node.identity, state)) return { status: "claimed" };
-    await node.joinIntent.prepare(code, node.identity, state, peerHost);
+    try {
+      await node.joinIntent.prepare(code, node.identity, state, peerHost);
+    } catch (error) {
+      if (error instanceof ClusterStateError && error.code === "invalid") {
+        throw new HaActionError(
+          "That join code is incomplete, expired, or not a Homeio HA code. On the active node tap Copy join code, paste the whole code here within 10 minutes, then join again.",
+          [{ field: "code", message: "Paste the complete code copied from the active node." }], 409,
+        );
+      }
+      throw error;
+    }
     await node.joinIntent.claim(code, node.identity, state, setup, peerHost);
     if (autoSetup) await ensureHaSetupListener().catch((e) => { console.error("[ha] setup listener failed:", e); });
     await node.audit.append({ code: "pairing", result: "succeeded" });
@@ -688,8 +699,20 @@ export async function runHaSyncNow() {
   const { config, adapter } = await adapterConfig(node);
   // Ownership may have changed since the cached disposition (admission,
   // promotion); re-verify against durable state + peer before deciding.
-  await refreshHaRuntime().catch(() => undefined);
-  if (!haSharedWritesAllowed()) conflict();
+  // Peer probe can transiently fail "busy" right after admission while
+  // the standby finishes writing its journal; retry briefly instead of
+  // making the operator click Sync again.
+  for (let attempt = 0; attempt < 20 && !haSharedWritesAllowed(); attempt++) {
+    await refreshHaRuntime().catch(() => undefined);
+    if (!haSharedWritesAllowed()) await new Promise(r => setTimeout(r, 500));
+  }
+  if (!haSharedWritesAllowed()) {
+    throw new HaActionError(
+      "Sync cannot start yet: this node could not verify ownership with the standby. " +
+      "Check the standby is on and reachable at its HA address, wait a few seconds, then press Sync now again. Nothing was copied or stopped.",
+      [], 409,
+    );
+  }
   const ports = sourcePorts(node, config, adapter);
   const signal = AbortSignal.timeout(12 * 60 * 60_000);
   // A live scan is not a quiesced snapshot: when file/app datasets are
@@ -987,12 +1010,19 @@ export function haSetupDefaults(node: HaNode) {
   };
 }
 
-/** Defaults for the setup form (no secrets; session-readable like config). */
+/** Defaults for the setup form (no secrets; session-readable like config).
+ * Without HOMEIO_HA_LISTEN_HOST, this node's own address is auto-detected
+ * (LAN first, then Tailscale) so setup can pre-fill it; the listener itself
+ * still binds only the configured env address. Null only when HA is off or
+ * the node has no private IPv4 address at all. */
 export async function getHaSetupDefaults() {
   const paths = haPaths();
-  if (!haEnabled() || !paths || !serverEnv.HOMEIO_HA_LISTEN_HOST) return null;
+  if (!haEnabled() || !paths) return null;
+  const localHost = serverEnv.HOMEIO_HA_LISTEN_HOST ?? preferredLocalHost(localAddresses());
+  if (!localHost) return null;
   return {
-    localHost: serverEnv.HOMEIO_HA_LISTEN_HOST,
+    localHost,
+    localHostAutoDetected: !serverEnv.HOMEIO_HA_LISTEN_HOST,
     localPort: serverEnv.HOMEIO_HA_LISTEN_PORT,
     filesRoot: serverEnv.FILES_ROOT,
     stagingRoot: join(paths.root, "staging"),
@@ -1258,6 +1288,8 @@ export async function runHaAutoSetup(
       throw haSetupPrepareFailure(error, peerEndpoint, peerHost);
     }
     const code = error instanceof ClusterStateError ? error.code : "unexpected";
+    console.error(`[ha] setup-auto stage failed: ${stage} code=${code}`,
+      error instanceof Error ? error.stack : error);
     throw new HaActionError(
       `Approve & finish setup stopped while ${stage} (${code}). Nothing was admitted. ` +
       `Check the standby IP address above is its current LAN/Tailscale address ` +

@@ -159,12 +159,22 @@ export async function materializeDataset(options: {
     if (!sameSummary(again, expectedSummary)) conflict();
     for (const entry of directories.reverse()) {
       const path = entry.path === "" ? `/proc/self/fd/${anchor.fd}` : destinationPath(anchor, entry);
+      const mtime = Number(BigInt(entry.mtimeNs) / 1_000_000n) / 1000;
+      if (entry.path === "") {
+        // /proc/self/fd/<anchor> is a symlink; O_NOFOLLOW on it is ELOOP.
+        // Operate on the held descriptor directly.
+        if (uid === 0 && (entry.uid !== uid || entry.gid !== gid)) {
+          await anchor.chown(entry.uid, entry.gid);
+        }
+        await anchor.chmod(0o700);
+        await anchor.utimes(mtime, mtime);
+        continue;
+      }
       if (uid === 0 && (entry.uid !== uid || entry.gid !== gid)) {
         const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
         try { await handle.chown(entry.uid, entry.gid); } finally { await handle.close(); }
       }
-      await chmod(path, entry.path === "" ? 0o700 : entry.mode);
-      const mtime = Number(BigInt(entry.mtimeNs) / 1_000_000n) / 1000;
+      await chmod(path, entry.mode);
       await utimes(path, mtime, mtime);
     }
     await anchor.sync();

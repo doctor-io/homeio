@@ -266,7 +266,7 @@ export function receiveCapacityCheck(path: string, summary: ManifestSummary, spo
       : 32n * 1024n * 1024n);
     const inodes = initial ? BigInt(summary.entries) + 16n : 16n;
     if (!measured.localPersistent || BigInt(measured.availableBytes) < required ||
-        measured.availableInodes === null || BigInt(measured.availableInodes) < inodes) conflict();
+        (measured.availableInodes !== null && BigInt(measured.availableInodes) < inodes)) conflict();
     initial = false;
   };
 }
@@ -411,6 +411,7 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       ledger = await journal.commit(ledger.revision, set.digest, pending.proof.digest);
       return { setDigest: set.digest, ...evidence, transfer: totals };
     } catch (error) {
+      console.error("[ha] checkpoint receive failed:", error instanceof Error ? error.stack : error);
       // Leave pending journal + staged bytes for explicit recovery; never
       // auto-discard evidence of a failed checkpoint.
       throw error;

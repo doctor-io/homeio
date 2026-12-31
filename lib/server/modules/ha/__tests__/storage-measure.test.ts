@@ -23,6 +23,18 @@ describe("HA local storage measurement", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
+  it("fresh files root with .Shared/.Network views measures cleanly (approve regression)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-fresh-"));
+    const signal = new AbortController().signal;
+    try {
+      await mkdir(join(root, ".Shared")); await mkdir(join(root, ".Network"));
+      await mkdir(join(root, "Documents"));
+      await writeFile(join(root, "hello.txt"), "hello\n");
+      const measured = await measureManagedDataset(root, { signal });
+      expect(measured.entries).toBeGreaterThan(0);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it("groups two actual paths on one filesystem and detects unrelated data without modifying it", async () => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-target-"));
     try {

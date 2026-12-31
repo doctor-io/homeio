@@ -289,10 +289,9 @@ function healthLabel(status: HaStatus): { text: string; tone: Tone } {
 type StepState = "done" | "current" | "waiting" | "blocked";
 
 const STEPS = [
-  { title: "Create or join", hint: "Start a cluster here, or join with a code" },
-  { title: "Precheck & approve", hint: "Verify both nodes, then admit the standby" },
-  { title: "Configure", hint: "Peer address, roots and plan digest" },
-  { title: "Sync & failover", hint: "Checkpoint now, or hand over manually" },
+  { title: "Create or join", hint: "Create here, or pick the other server and paste its code" },
+  { title: "Approve", hint: "One click — checks and setup run automatically" },
+  { title: "Sync & failover", hint: "Sync now, or hand over manually" },
 ] as const;
 
 /**
@@ -301,7 +300,7 @@ const STEPS = [
  * two-member cluster is the signal that steps 2–3 are behind us.
  */
 function stepStates(status: HaStatus, configured: boolean): StepState[] {
-  if (!status.enabled) return ["blocked", "waiting", "waiting", "waiting"];
+  if (!status.enabled) return ["blocked", "waiting", "waiting"];
   if (status.role === "standalone" || !status.clusterId) {
     const enrollment = status.enrollment?.status;
     if (
@@ -310,13 +309,13 @@ function stepStates(status: HaStatus, configured: boolean): StepState[] {
       enrollment === "claimed" ||
       enrollment === "admission-received"
     ) {
-      return ["done", "current", "waiting", "waiting"];
+      return ["done", "current", "waiting"];
     }
-    return ["current", "waiting", "waiting", "waiting"];
+    return ["current", "waiting", "waiting"];
   }
-  if (!configured) return ["done", "waiting", "current", "waiting"];
-  if (status.members.length < 2) return ["done", "current", "done", "waiting"];
-  return ["done", "done", "done", "current"];
+  if (!configured) return ["done", "current", "waiting"];
+  if (status.members.length < 2) return ["done", "current", "waiting"];
+  return ["done", "done", "current"];
 }
 
 const STEP_CHIP: Record<StepState, { text: string; tone: Tone }> = {
@@ -384,7 +383,7 @@ function Stepper({ states }: { states: StepState[] }) {
   return (
     <ol
       aria-label="High availability setup progress"
-      className="grid grid-cols-2 gap-2 @3xl/settings:grid-cols-4"
+      className="grid grid-cols-3 gap-2"
     >
       {STEPS.map((step, index) => {
         const state = states[index];
@@ -728,6 +727,34 @@ function HardwarePanel({
   );
 }
 
+
+/** Bottom toast: exact reason + next step. Errors persist until dismissed. */
+function HaToast({ error, fieldGroups, done, dismissed, onDismiss }: {
+  error: string | null;
+  fieldGroups: HaFieldErrorGroup[];
+  done: string | null;
+  dismissed: string | null;
+  onDismiss: (key: string) => void;
+}) {
+  const fieldText = fieldGroups.map((g) => `${g.summary} ${g.fields.map((f) => `${haFieldLabel(g.context, f.field)}: ${f.message}`).join(" ")} Fix the flagged fields, then try again.`).join(" ");
+  const message = error ?? (fieldText || null) ?? done;
+  const isError = Boolean(error || fieldText);
+  useEffect(() => {
+    if (!message || isError) return;
+    const t = setTimeout(() => onDismiss(message), 8000);
+    return () => clearTimeout(t);
+  }, [message, isError, onDismiss]);
+  if (!message || dismissed === message) return null;
+  return (
+    <div role={isError ? "alert" : "status"} data-testid="ha-toast"
+      className="fixed inset-x-3 bottom-3 z-50 mx-auto flex max-w-xl items-start gap-3 rounded-2xl bg-fg px-4 py-3 text-sm font-semibold text-bg shadow-2xl sm:inset-x-auto sm:right-5 sm:mx-0">
+      <span aria-hidden>{isError ? "⚠" : "✓"}</span>
+      <p className="min-w-0 flex-1">{message}</p>
+      <button type="button" aria-label="Dismiss" className="shrink-0 font-extrabold" onClick={() => onDismiss(message)}>✕</button>
+    </div>
+  );
+}
+
 function HaWorkspace({
   status,
   configured,
@@ -750,6 +777,8 @@ function HaWorkspace({
   const [joinCode, setJoinCode] = useState("");
   const [autoSetupConsent, setAutoSetupConsent] = useState(true);
   const [peerIp, setPeerIp] = useState("");
+  const [discovered, setDiscovered] = useState<{ host: string; source: string }[] | null>(null);
+  const [discovering, setDiscovering] = useState(false);
   const [autoIssues, setAutoIssues] = useState<string[] | null>(null);
   const [standbyIp, setStandbyIp] = useState("");
   const [configSaveNotice, setConfigSaveNotice] = useState<{
@@ -763,6 +792,7 @@ function HaWorkspace({
   const running = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionDone, setActionDone] = useState<string | null>(null);
+  const [toastDismissed, setToastDismissed] = useState<string | null>(null);
   /**
    * Field errors, grouped by the action that produced them. A group is
    * preserved across other actions (starting, failing or succeeding): it
@@ -1039,7 +1069,7 @@ function HaWorkspace({
           : status.members.length < 2
             ? "There is no second member yet — add the standby in steps 1–2 before syncing or failing over."
             : !configured
-              ? "Save the peer configuration in step 3 first — sync needs to know where the standby is."
+              ? "Finish Approve in step 2 first — setup saves the peer configuration automatically."
               : null;
   const operationsDisabled = operationsBlocked !== null;
 
@@ -1132,6 +1162,13 @@ function HaWorkspace({
         </div>
       ) : null}
       {actionDone && !pendingLabel ? <Notice tone="info">{actionDone}</Notice> : null}
+      <HaToast
+        error={actionError}
+        fieldGroups={fieldErrorGroups}
+        done={actionDone}
+        dismissed={toastDismissed}
+        onDismiss={setToastDismissed}
+      />
       {status.enabled ? (
         <Notice tone="info">
           Experimental: pairing alone does not approve a standby or replicate data.
@@ -1219,6 +1256,27 @@ function HaWorkspace({
                 ))}
               </div>
             ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className={BTN_SECONDARY} disabled={discovering}
+                onClick={async () => {
+                  setDiscovering(true);
+                  try {
+                    const r = await haApiJson<{ candidates: { host: string; source: string }[] }>("/api/v1/settings/ha/discover");
+                    setDiscovered(r.candidates);
+                    if (r.candidates.length === 1) setPeerIp(r.candidates[0].host);
+                  } catch { setDiscovered([]); } finally { setDiscovering(false); }
+                }}>
+                {discovering ? <Spinner /> : null}{discovering ? "Searching…" : "Find the other server"}
+              </button>
+              {discovered?.map((c) => (
+                <button key={c.host} type="button" className={BTN_SECONDARY} onClick={() => setPeerIp(c.host)}>
+                  {c.host} ({c.source})
+                </button>
+              ))}
+              {discovered !== null && discovered.length === 0 ? (
+                <span className="text-xs font-semibold text-fg-2">None found on this network — enter its IP below. Discovery only finds servers with HA on; the join code still proves identity.</span>
+              ) : null}
+            </div>
             <TextField
               label="Other node's IP address"
               value={peerIp}
@@ -1479,7 +1537,7 @@ function HaWorkspace({
                         "Precheck blocked automated setup — nothing was admitted. See the issues below, fix them, then retry.",
                       );
                     }
-                  }, "Setup finished automatically. The standby is admitted — run Sync now in step 4 for the first checkpoint.", "setup-auto")
+                  }, "Setup finished automatically. The standby is admitted — run Sync now in step 3 for the first checkpoint.", "setup-auto")
                 }
               >
                 {autoSetup.isPending ? <Spinner /> : null}
@@ -1557,7 +1615,7 @@ function HaWorkspace({
           </Notice>
         ) : null}
         <p className="text-xs font-semibold text-fg-2">
-          Manual fallback: save endpoints in step 3, collect preflight on each node, carry the
+          Manual fallback: save endpoints in Expert below, collect preflight on each node, carry the
           JSON across, and approve admission by hand.
         </p>
         <div className="flex flex-wrap gap-2">
@@ -1694,12 +1752,11 @@ function HaWorkspace({
         </Advanced>
       </StepCard>
 
-      {/* Step 3 — configure */}
-      <StepCard index={2} state={states[2]}>
+      {/* Expert only — happy path never needs manual configuration. */}
+      <Advanced title="Expert — manual configuration (not needed for normal setup)">
         <p className="text-sm font-semibold text-fg-2">
-          Save the same mirrored endpoints on both nodes: where the peer lives, where this node
-          lives, and which folders replicate. Restart Homeio on both nodes afterwards so the
-          control listener starts.
+          Normal setup fills this in automatically when you approve. Only use this to repair or
+          inspect a setup by hand.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField
@@ -1818,10 +1875,10 @@ function HaWorkspace({
             {configSaveNotice.message}
           </Notice>
         ) : null}
-      </StepCard>
+      </Advanced>
 
-      {/* Step 4 — sync & failover */}
-      <StepCard index={3} state={states[3]}>
+      {/* Step 3 — sync & failover */}
+      <StepCard index={2} state={states[2]}>
         <p className="text-sm font-semibold text-fg-2">
           Failover is manual and signed: the active node quiesces, sends a final verified
           checkpoint, and only then hands over. A missing heartbeat never promotes a standby —
@@ -2221,7 +2278,7 @@ export function HaSection() {
     return (
       <div aria-label="Loading high availability status" className="flex flex-col gap-3.5">
         <div className="h-[168px] rounded-[26px] bg-surface shadow-[var(--shadow-hairline)] motion-safe:animate-pulse" />
-        <div className="grid grid-cols-2 gap-2 @3xl/settings:grid-cols-4">
+        <div className="grid grid-cols-3 gap-2">
           {[0, 1, 2, 3].map((index) => (
             <div
               key={index}

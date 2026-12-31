@@ -26,7 +26,7 @@ export const manifestScopeSchema = checkpointScopeBase.extend({
 const metadata = z.strictObject({
   path: z.string().max(4096),
   // Special modes, links, ACLs and xattrs need a separately validated adapter.
-  mode: z.number().int().min(0).max(0o777),
+  mode: z.number().int().min(0).max(0o7777),
   uid: z.number().int().min(0).max(0xfffffffe),
   gid: z.number().int().min(0).max(0xfffffffe),
   mtimeNs: z.string().refine(value => {
@@ -36,8 +36,11 @@ const metadata = z.strictObject({
   }),
 });
 const entrySchema = z.discriminatedUnion("kind", [
+  // Setgid/sticky directories are normal shared-folder modes; setuid/
+  // setgid files are never replicated.
   metadata.extend({ kind: z.literal("directory") }),
-  metadata.extend({ kind: z.literal("file"), bytes: count, sha256: digest }),
+  metadata.extend({ kind: z.literal("file"), bytes: count, sha256: digest })
+    .refine(entry => (entry.mode & 0o6000) === 0),
 ]);
 export type ManifestEntry = z.infer<typeof entrySchema>;
 type Entry = ManifestEntry;

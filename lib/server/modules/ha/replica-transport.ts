@@ -192,7 +192,7 @@ async function serveDataset(req: IncomingMessage, res: ServerResponse,
     }));
     await check();
     res.end();
-  } catch { denied(res); }
+  } catch (error) { console.error("[ha] dataset serve failed:", error instanceof Error ? error.stack : error); denied(res); }
   finally { parent.removeEventListener("abort", destroy); }
 }
 
@@ -319,6 +319,6 @@ export async function fetchReplicaDataset(options: OperationalStatusContext & {
     const full = await attempt(false);
     if (!full) reject();
     return full;
-  } catch { reject(); }
+  } catch (error) { console.error("[ha] dataset fetch failed:", error instanceof Error ? error.stack : error); reject(); }
   finally { agent.destroy(); }
 }

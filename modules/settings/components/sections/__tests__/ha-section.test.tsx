@@ -482,7 +482,8 @@ it("shows setup-auto field errors inline and in a summary, preserving them acros
   expect(await screen.findByTestId("ha-field-error-summary")).toBeTruthy();
   setupAutoFails = false;
   fireEvent.click(screen.getByRole("button", { name: "Approve & finish setup automatically" }));
-  expect(await screen.findByText(/Setup finished automatically/)).toBeTruthy();
+  expect((await screen.findAllByText(/Setup finished automatically/)).length).toBeGreaterThan(0);
+  expect(screen.getByTestId("ha-toast")).toBeTruthy();
   expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
   expectNoInlineError(standbyIp);
 });
@@ -561,7 +562,7 @@ it("shows every config field error inline, including plan digest and unknown fie
   // A successful save clears the rest.
   configFails = false;
   fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
-  expect(await screen.findByText(/Configuration saved on this node/)).toBeTruthy();
+  expect((await screen.findAllByText(/Configuration saved on this node/)).length).toBeGreaterThan(0);
   expect(await screen.findByText(/Restart required before Approve/)).toBeTruthy();
   expect(screen.getAllByText(/docker compose restart/).length).toBeGreaterThan(0);
   expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();

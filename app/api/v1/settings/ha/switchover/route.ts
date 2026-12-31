@@ -4,6 +4,7 @@ import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
 import { HaActivationUnavailableError, runHaSwitchover } from "@/lib/server/modules/ha/service";
 import { getHaStatus } from "@/lib/server/modules/ha/runtime";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
+import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
@@ -21,6 +22,11 @@ export async function POST(request: Request) {
     if (err instanceof HaActivationUnavailableError) {
       return NextResponse.json({ error: err.message, code: "ha_activation_unavailable" }, { status: 503 });
     }
+    if (err instanceof HaActionError) {
+      logServerAction({ level: "error", layer: "api", action: "settings.ha.switchover", status: "error", requestId, message: err.message });
+      return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+    }
+    console.error("[ha] switchover failed:", err instanceof Error ? err.stack : err);
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.switchover", status: "error", requestId, message: "HA switchover failed", error: conflict ? undefined : err });
     return NextResponse.json(

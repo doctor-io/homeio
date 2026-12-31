@@ -433,3 +433,35 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   dependencies block admission/sync with plain reasons.
 - Verification: typecheck clean; HA+UI+API 255 passed/5 skipped.
   GUI live, 10x, full regression, two-host/WSL/PR remain.
+
+## Phase 20 — fresh-lab Approve root cause + GUI replica pass (2026-12-31)
+- Fresh clean lab Approve conflict root-caused by exact GUI replica:
+  preflight measurement counted Homeio's own `.Shared`/`.Network` views
+  as skipped mounts, so every fresh files root blocked admission with a
+  generic conflict. Views are now excluded by design in the storage
+  scanner and the Python inventory; real nested mounts still block.
+- Sync blockers found by the same replica, all fixed: Docker-absent
+  native installs no longer fail restart-policy fencing; setgid/sticky
+  directory modes replicate (setuid/setgid files still blocked);
+  btrfs-style unknown inode availability warns instead of blocking
+  receive capacity; local-record lock contention retries instead of
+  failing busy under status-poll + peer-probe concurrency; ownership
+  probe retries briefly after admission; materialize root chown uses
+  the held descriptor (O_NOFOLLOW on /proc/self/fd was ELOOP).
+- UX simplification: 3 steps (Create or join → Approve → Sync &
+  failover), expert manual config collapsed, peer discovery
+  (LAN /24 HA-port scan + Tailscale peers, identity still pinned by
+  join code), own IP auto-detect, bottom toast for every HA
+  error/success (errors persistent until dismissed), actionable
+  invalid-join-code and sync-ownership messages.
+- GUI replica (two production-build nodes, distinct loopback IPs,
+  separate PostgreSQL DBs, GUI clicks): create cluster → join code →
+  IP+code join with consent → Approve (members 2, generation 2) →
+  Sync finished verified checkpoint → Fail over (old primary
+  quarantined gen 4, standby primary healthy) → Fail back (A primary
+  gen 6 healthy, B quarantined committed). Screenshots
+  ha-guilive2-* in the goal files. Register/onboarding were seeded
+  via API/SQL in the VM rig (system-preferences wizard blocker);
+  every HA step was GUI.
+- Remaining: Albin WSL DinD retest, two-host LAN/Tailscale hardware,
+  maintainer mockup/PR. Not production-ready until those pass.
