@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiSession, requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
-import { buildAndSaveHaConfig, getHaConfig, getHaSetupDefaults, saveHaConfig } from "@/lib/server/modules/ha/service";
+import { buildAndSaveHaConfig, getHaConfig, getHaSetupDefaults, haListenerStatusAfterConfigSave, saveHaConfig } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
 import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
@@ -24,7 +24,8 @@ export async function PUT(request: Request) {
   const requestId = createRequestId();
   try {
     const body = await request.json().catch(() => null);
-    return NextResponse.json({ data: await saveHaConfig(body) });
+    const config = await saveHaConfig(body);
+    return NextResponse.json({ data: { ...config, ...haListenerStatusAfterConfigSave() } });
   } catch (err) {
     if (err instanceof HaActionError) {
       logServerAction({ level: "error", layer: "api", action: "settings.ha.config.save", status: "error", requestId, message: err.message, meta: { fields: err.fields.map(f => f.field).join(",") } });
@@ -46,7 +47,8 @@ export async function POST(request: Request) {
   const requestId = createRequestId();
   try {
     const body = await request.json().catch(() => null);
-    return NextResponse.json({ data: await buildAndSaveHaConfig(body as never) });
+    const config = await buildAndSaveHaConfig(body as never);
+    return NextResponse.json({ data: { ...config, ...haListenerStatusAfterConfigSave() } });
   } catch (err) {
     if (err instanceof HaActionError) {
       logServerAction({ level: "error", layer: "api", action: "settings.ha.config.build", status: "error", requestId, message: err.message, meta: { fields: err.fields.map(f => f.field).join(",") } });

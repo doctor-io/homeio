@@ -752,6 +752,9 @@ function HaWorkspace({
   const [peerIp, setPeerIp] = useState("");
   const [autoIssues, setAutoIssues] = useState<string[] | null>(null);
   const [standbyIp, setStandbyIp] = useState("");
+  const [configSaveNotice, setConfigSaveNotice] = useState<{
+    message: string; restartRequired: boolean;
+  } | null>(null);
   const [standbyPort, setStandbyPort] = useState("");
   const [issuedCode, setIssuedCode] = useState<{ code: string; invitationId: string } | null>(
     null,
@@ -1046,7 +1049,16 @@ function HaWorkspace({
   ) =>
     void run(
       async () => {
-        show(await setupAction.mutateAsync(request));
+        const result = await setupAction.mutateAsync(request) as {
+          message?: string; restartRequired?: boolean;
+        };
+        show(result);
+        if (request.url.endsWith("/config") && result?.message) {
+          setConfigSaveNotice({
+            message: result.message,
+            restartRequired: result.restartRequired === true,
+          });
+        }
       },
       doneText,
       request.url.endsWith("/config")
@@ -1443,6 +1455,7 @@ function HaWorkspace({
                   busy ||
                   autoSetup.isPending ||
                   status.enrollment?.status !== "pending" ||
+                  configSaveNotice?.restartRequired ||
                   (!status.enrollment.autoSetup && !standbyIp.trim()) ||
                   (standbyPort.trim() !== "" &&
                     (!Number.isInteger(Number(standbyPort)) ||
@@ -1795,6 +1808,16 @@ function HaWorkspace({
             </span>
           ) : null}
         </div>
+        {configSaveNotice ? (
+          <Notice tone={configSaveNotice.restartRequired ? "bad" : "info"}>
+            <strong>
+              {configSaveNotice.restartRequired
+                ? "Restart required before Approve. "
+                : "No restart needed. "}
+            </strong>
+            {configSaveNotice.message}
+          </Notice>
+        ) : null}
       </StepCard>
 
       {/* Step 4 — sync & failover */}

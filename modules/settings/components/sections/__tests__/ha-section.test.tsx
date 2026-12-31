@@ -504,7 +504,10 @@ it("shows every config field error inline, including plan digest and unknown fie
             { field: "planDigest", message: "Plan digest is missing or malformed." },
             { field: "mysteryField", message: "Something else needs fixing." },
           ])
-        : Response.json({ data: {} });
+        : Response.json({ data: {
+            listenerStarted: false, restartRequired: true,
+            message: "Configuration saved, but the HA listener could not restart automatically. Restart Homeio now before Approve (Docker: docker compose restart).",
+          } });
     }
     if (init?.method === "POST") return Response.json({ data: {} });
     if (path.includes("/logs")) return Response.json({ data: { enabled: true, events: [], lost: 0 } });
@@ -559,6 +562,8 @@ it("shows every config field error inline, including plan digest and unknown fie
   configFails = false;
   fireEvent.click(screen.getByRole("button", { name: "Save configuration" }));
   expect(await screen.findByText(/Configuration saved on this node/)).toBeTruthy();
+  expect(await screen.findByText(/Restart required before Approve/)).toBeTruthy();
+  expect(screen.getAllByText(/docker compose restart/).length).toBeGreaterThan(0);
   expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
   expectNoInlineError(screen.getByLabelText(/Files root on this node/i));
 });

@@ -548,6 +548,10 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
   const saved = await new HaConfigStore(node.paths.config).save(parsed);
   await node.audit.append({ code: "membership", result: "succeeded",
     peerId: parsed.peerNodeId, generation: state.membership?.generation });
+  // Eliminate the restart: (re)start the control listener with the fresh
+  // config immediately. Failure is reported to the caller via
+  // haListenerStatusAfterConfigSave so the UI can show restart guidance.
+  await restartHaControlListenerAfterConfigSave().catch(() => undefined);
   return saved;
 }
 
@@ -854,6 +858,55 @@ export async function startHaControlListenerService(listenHost: string): Promise
       return conflict();
     },
   });
+}
+
+export type HaListenerAfterSave = {
+  listenerStarted: boolean;
+  restartRequired: boolean;
+  message: string;
+};
+let lastListenerAfterSave: HaListenerAfterSave = {
+  listenerStarted: false, restartRequired: false,
+  message: "HA listener will start when configuration is saved.",
+};
+
+/** Restart the control listener with fresh config after a save, so no
+ * Homeio/container restart is needed. Pre-admission the setup listener
+ * owns the port; that is not a failure and needs no restart either. */
+export async function restartHaControlListenerAfterConfigSave(): Promise<HaListenerAfterSave> {
+  if (!serverEnv.HOMEIO_HA_LISTEN_HOST) {
+    lastListenerAfterSave = {
+      listenerStarted: false, restartRequired: true,
+      message: "Configuration saved, but HOMEIO_HA_LISTEN_HOST is not set, so the HA listener cannot start. Set it to this node's LAN/Tailscale IP and restart Homeio once (Docker: docker compose restart; native: restart the Homeio service), then Approve.",
+    };
+    return lastListenerAfterSave;
+  }
+  try {
+    if (controlListener) {
+      await controlListener.close().catch(() => undefined);
+      controlListener = null;
+    }
+    await startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
+    lastListenerAfterSave = {
+      listenerStarted: true, restartRequired: false,
+      message: "Configuration saved and the HA listener restarted automatically — no Homeio restart needed. Save the mirror image on the other node too.",
+    };
+  } catch {
+    lastListenerAfterSave = setupListener
+      ? {
+          listenerStarted: false, restartRequired: false,
+          message: "Configuration saved. The setup listener is serving pairing on this node; the control listener starts automatically after admission — no Homeio restart needed.",
+        }
+      : {
+          listenerStarted: false, restartRequired: true,
+          message: "Configuration saved, but the HA listener could not restart automatically. Restart Homeio now before Approve (Docker: docker compose restart; native: restart the Homeio service), then return to step 2.",
+        };
+  }
+  return lastListenerAfterSave;
+}
+
+export function haListenerStatusAfterConfigSave(): HaListenerAfterSave {
+  return lastListenerAfterSave;
 }
 
 /** Live local capabilities for preflight. Docker API version from the
