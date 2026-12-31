@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { localDatasetEndpoint } from "../private-endpoint";
-import { receiveCapacityCheck, waitForWorkloadOperation } from "../adapters";
+import { applyDeadlineMs, receiveCapacityCheck, waitForWorkloadOperation } from "../adapters";
 import { parsePeerCheckpointStatus } from "../service";
 
 describe("HA runtime adapters", () => {
+  it("bounds live-apply by a size-scaled deadline", () => {
+    expect(applyDeadlineMs(0)).toBe(30 * 60_000);
+    expect(applyDeadlineMs(1024 * 1024 * 1024)).toBe(30 * 60_000 + 1024 * 1000);
+    expect(applyDeadlineMs(Number.MAX_SAFE_INTEGER)).toBe(4 * 60 * 60_000);
+  });
+
   it("binds transfer ports to the local listener and rejects missing or invalid binds", () => {
     expect(localDatasetEndpoint("127.0.0.1", 47821, 1)).toEqual({ host: "127.0.0.1", port: 47823 });
     expect(() => localDatasetEndpoint(undefined, 47821, 0)).toThrow();

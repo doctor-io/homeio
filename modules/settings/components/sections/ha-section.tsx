@@ -785,7 +785,7 @@ export function formatHaEta(seconds: number | null): string | null {
 const COPY_STAGES = [
   { id: "preparing", label: "Preparing" },
   { id: "copying", label: "Copying" },
-  { id: "checking", label: "Checking" },
+  { id: "checking", label: "Checking / applying" },
   { id: "done", label: "Done" },
 ] as const;
 
@@ -2664,7 +2664,7 @@ function HaLogs({ status, configured }: { status: HaStatus; configured: boolean 
                 });
             const detail = [
               entry.generation ? `pair version ${entry.generation}` : null,
-              entry.bytes !== undefined ? formatLogBytes(entry.bytes) : null,
+              entry.bytes !== undefined ? `${formatLogBytes(entry.bytes)} sent` : null,
               entry.durationMs !== undefined
                 ? `${(entry.durationMs / 1000).toFixed(1)}s`
                 : null,

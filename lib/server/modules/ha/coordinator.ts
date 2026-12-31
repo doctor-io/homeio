@@ -540,7 +540,11 @@ export async function runReplication(options: {
       });
       const transferMs = Date.now() - transferStartedAtMs;
       await ports.audit.append({ code: "replication", result: "succeeded",
-        peerId: options.targetNodeId, generation: scope.generation, bytes: set.bytes,
+        peerId: options.targetNodeId, generation: scope.generation,
+        // Log bytes actually sent, not the whole checkpoint size:
+        // unchanged files reused on the backup never crossed the network,
+        // so an incremental copy must not look like a full re-send.
+        bytes: transfer ? transfer.transferredBytes : set.bytes,
         durationMs: Date.now() - startedAtMs });
       options.onProgress?.({ phase: "done", bytesTransferred: set.bytes,
         bytesTotal: set.bytes, startedAtMs });
@@ -589,6 +593,19 @@ export function stopReplicationScheduler(): void {
   activeScheduler = null;
 }
 
+/** Delay until the next automatic copy. Copies are spaced by the
+ * interval from their start; a copy that overruns its interval is
+ * followed by a full interval gap, never a back-to-back catch-up burst
+ * (a 50-second copy on a 1-minute interval used to restart ~10 seconds
+ * after finishing, pausing apps almost continuously). Pure for tests. */
+export function nextReplicationDelayMs(input: {
+  startedAtMs: number; finishedAtMs: number; intervalMinutes: number;
+}): number {
+  const intervalMs = input.intervalMinutes * 60_000;
+  const elapsed = Math.max(0, input.finishedAtMs - input.startedAtMs);
+  return elapsed >= intervalMs ? intervalMs : intervalMs - elapsed;
+}
+
 export function startReplicationScheduler(options: {
   intervalMinutes: number;
   isPrimary: () => Promise<boolean>;
@@ -600,16 +617,27 @@ export function startReplicationScheduler(options: {
   stopReplicationScheduler();
   let running = false;
   let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const state: ReplicationScheduleState = {
     intervalMinutes: options.intervalMinutes,
     nextTickAtMs: Date.now() + options.intervalMinutes * 60_000,
     running: false,
   };
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    state.nextTickAtMs = Date.now() + delayMs;
+    timer = setTimeout(() => { void tick(); }, delayMs);
+    timer.unref?.();
+  };
   const tick = async () => {
     if (running || stopped) return;
     running = true;
     state.running = true;
-    state.nextTickAtMs = Date.now() + options.intervalMinutes * 60_000;
+    const startedAtMs = Date.now();
+    // While running, the earliest next copy is one interval after this
+    // one started; finishing late pushes it out (see delay helper).
+    state.nextTickAtMs = startedAtMs + options.intervalMinutes * 60_000;
     try {
       if (await options.isPrimary()) {
         await options.run(AbortSignal.timeout(12 * 60 * 60_000));
@@ -619,13 +647,16 @@ export function startReplicationScheduler(options: {
     } finally {
       running = false;
       state.running = false;
+      schedule(nextReplicationDelayMs({
+        startedAtMs, finishedAtMs: Date.now(),
+        intervalMinutes: options.intervalMinutes,
+      }));
     }
   };
-  const timer = setInterval(() => { void tick(); }, options.intervalMinutes * 60_000);
-  timer.unref?.();
+  schedule(options.intervalMinutes * 60_000);
   const stop = () => {
     stopped = true;
-    clearInterval(timer);
+    if (timer) clearTimeout(timer);
     if (activeScheduler?.state === state) activeScheduler = null;
   };
   activeScheduler = { state, stop };

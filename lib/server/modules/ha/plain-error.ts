@@ -137,6 +137,10 @@ const CONFLICT_PLAIN: Record<string, string> = {
   "photo-compatibility":
     "photo data in the copy does not match this computer's photo setup, so it was not accepted. " +
     "Check photo settings on both computers, then copy again",
+  "apply-timeout":
+    "applying the verified copy on the backup computer took too long, so it was stopped instead of looking stuck. " +
+    "The checked copy is saved there; check disk space and speed on the backup computer, then press Copy latest data now again. " +
+    "Do not reset either computer",
   "copy-request-not-main":
     "the other computer is not the main computer right now, so it cannot start a copy. " +
     "Check Backup computer status on both computers; copying starts from whichever computer is main. Nothing was copied",

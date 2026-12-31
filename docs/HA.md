@@ -209,7 +209,15 @@ since the last accepted saved copy.
 When a copy finishes, the backup computer applies it to its live folders
 and database right away — apps stay stopped there, but its **Your apps**
 and Files already show the copied apps and files before any switch.
-Switching then only starts the apps and moves the tunnel.
+Switching then only starts the apps and moves the tunnel. Applying a
+large app image can take minutes; the progress card shows real
+applying bytes/files per folder (stage "Checking / applying") instead
+of sitting at 100%, and an apply that exceeds its size-scaled deadline
+stops with an exact reason rather than looking stuck. Automatic copies
+never overlap and never burst back-to-back: a copy that overruns its
+interval is followed by a full interval gap. The activity log records
+bytes actually sent, so an incremental copy does not look like a full
+re-send.
 
 **Copy latest data now** works from either computer. On the backup
 computer it asks the main computer (over the authenticated paired

@@ -9,7 +9,7 @@ import { assembleCheckpointSet } from "../checkpoint-set";
 import { ReplicaCheckpointJournal } from "../checkpoint-journal";
 import { parseHaConfig } from "../config";
 import {
-  acceptSwitchover, runManualSwitchover, runReplication, startReplicationScheduler,
+  acceptSwitchover, nextReplicationDelayMs, runManualSwitchover, runReplication, startReplicationScheduler,
   type SourcePorts, type TargetPorts,
 } from "../coordinator";
 import { receiveDataset, type DatasetOffer } from "../dataset-stream";
@@ -357,6 +357,21 @@ describe("fault injection: data integrity", () => {
       query, checkpointId, productionDatabase: "home_server",
       verifiedMarkerCheckpointId: randomUUID(),
     })).rejects.toThrow();
+  });
+
+  it("scheduler spacing never bursts back-to-back after a long copy", () => {
+    const minute = 60_000;
+    // 50s copy on a 1-minute interval: next copy 10s after start+1min.
+    expect(nextReplicationDelayMs({
+      startedAtMs: 0, finishedAtMs: 50_000, intervalMinutes: 1,
+    })).toBe(10_000);
+    // Copy overruns its interval: a full interval gap, no catch-up burst.
+    expect(nextReplicationDelayMs({
+      startedAtMs: 0, finishedAtMs: 10 * minute, intervalMinutes: 2,
+    })).toBe(2 * minute);
+    expect(nextReplicationDelayMs({
+      startedAtMs: 0, finishedAtMs: 0, intervalMinutes: 2,
+    })).toBe(2 * minute);
   });
 
   it("scheduler skips non-primary and never overlaps", async () => {

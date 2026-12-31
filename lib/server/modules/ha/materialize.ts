@@ -9,7 +9,7 @@ import type { ChunkGate } from "./resource-budget";
 import { consumeSourceInventory, recheckInventoryRoot } from "./source-inventory";
 import { ClusterStateError } from "./state";
 import { openManagedDirectory, type inspectManagedRoot } from "./storage-measure";
-import { verifyStagedFile, type ReplicaFileDescriptor } from "./verified-file";
+import type { ReplicaFileDescriptor } from "./verified-file";
 
 type Root = Awaited<ReturnType<typeof inspectManagedRoot>>;
 
@@ -49,9 +49,16 @@ async function copyVerifiedFile(options: {
   destination: string;
   gate: ChunkGate;
   signal: AbortSignal;
+  onBytes?: (bytes: number) => void;
 }) {
-  const { staging, descriptor, entry, destination, gate, signal } = options;
-  await verifyStagedFile({ directory: staging.path, directoryIdentity: staging, expected: descriptor, gate, signal });
+  const { staging, descriptor, entry, destination, gate } = options;
+  // The staged object is hashed while it is copied below and compared
+  // with the manifest digest, so a separate pre-read of every file
+  // (a second full hash of a multi-GB app image on every copy) is
+  // redundant. Identity is still checked: descriptor must match the
+  // manifest entry exactly, and the opened object must be a private
+  // single-link regular file of the exact size.
+  if (descriptor.sha256 !== entry.sha256 || descriptor.bytes !== entry.bytes) conflict();
   const stagingAnchor = await openManagedDirectory(staging.path);
   let source: FileHandle | undefined;
   let target: FileHandle | undefined;
@@ -59,7 +66,8 @@ async function copyVerifiedFile(options: {
     source = await open(join(`/proc/self/fd/${stagingAnchor.fd}`, `file-${descriptor.id}`),
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = await source.stat({ bigint: true });
-    if (!stat.isFile() || stat.size !== BigInt(entry.bytes) || stat.nlink !== 1n) conflict();
+    if (!stat.isFile() || stat.size !== BigInt(entry.bytes) || stat.nlink !== 1n ||
+        (stat.mode & 0o777n) !== 0o600n) conflict();
     target = await open(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     const hash = createHash("sha256");
     let offset = 0;
@@ -73,6 +81,7 @@ async function copyVerifiedFile(options: {
         return buffer;
       });
       hash.update(chunk);
+      options.onBytes?.(chunk.length);
       let written = 0;
       while (written < chunk.length) {
         const result = await target.write(chunk, written, chunk.length - written, offset + written);
@@ -115,12 +124,23 @@ export async function materializeDataset(options: {
   gate: ChunkGate;
   signal: AbortSignal;
   ownership: "require" | "current-user";
+  /** Real apply progress: bytes/files materialized so far. */
+  onProgress?: (progress: { bytesDone: number; filesDone: number }) => void;
 }): Promise<{ summary: ManifestSummary; remappedOwnership: number }> {
   const { staging, destination, scope, expectedSummary, maxSpoolBytes, gate, signal } = options;
   if (staging.path === destination.path || staging.inode === destination.inode &&
       staging.filesystemId === destination.filesystemId) conflict();
   const anchor = await assertEmptyPrivate(destination);
   let remappedOwnership = 0;
+  let bytesDone = 0;
+  let filesDone = 0;
+  let lastProgressAtMs = 0;
+  const reportProgress = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastProgressAtMs < 250) return;
+    lastProgressAtMs = now;
+    options.onProgress?.({ bytesDone, filesDone });
+  };
   const uid = process.getuid?.() ?? 0;
   const gid = process.getgid?.() ?? 0;
   const checkOwnership = (entry: ManifestEntry) => {
@@ -143,7 +163,10 @@ export async function materializeDataset(options: {
         if (!descriptor) conflict();
         await copyVerifiedFile({
           staging, descriptor, entry, destination: destinationPath(anchor, entry), gate, signal,
+          onBytes: (bytes) => { bytesDone += bytes; reportProgress(); },
         });
+        filesDone++;
+        reportProgress(true);
         if (uid === 0 && (entry.uid !== uid || entry.gid !== gid)) {
           const handle = await open(destinationPath(anchor, entry), constants.O_RDONLY | constants.O_NOFOLLOW);
           try { await handle.chown(entry.uid, entry.gid); } finally { await handle.close(); }

@@ -165,7 +165,12 @@ export class HaConfigStore {
     }
   }
   async save(config: unknown): Promise<HaConfig> {
-    const parsed = parseHaConfig(config);
+    // Migrate on every save path, not only on load: a legacy setup
+    // (old 15-minute default, no version stamp) re-saved through setup
+    // or the expert form must become the 2-minute default instead of
+    // being stamped as a deliberate 15-minute choice forever.
+    const parsed = migrateReplicationInterval(parseHaConfig(config)) ??
+      parseHaConfig(config);
     // Update first: initialize() returns the EXISTING record when the
     // directory already exists, which silently kept the first-saved
     // config forever (stale endpoints reappeared after restart despite

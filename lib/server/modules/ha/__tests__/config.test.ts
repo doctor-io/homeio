@@ -116,7 +116,12 @@ describe("HA config persistence", () => {
       const saved = await store.save(newSubnet);
       expect(saved.peerEndpoint.host).toBe("172.28.0.6");
       // Simulated container restart: fresh store over the same volume.
+      // Legacy 15-minute default migrates to 2 on save, never stamped
+      // as a deliberate choice.
+      expect(saved.replicationIntervalMinutes).toBe(2);
+      expect(saved.replicationIntervalVersion).toBe(1);
       const hydrated = await new HaConfigStore(dir).load();
+      expect(hydrated?.replicationIntervalMinutes).toBe(2);
       expect(hydrated?.peerEndpoint).toEqual({ host: "172.28.0.6", port: 47821 });
       expect(hydrated?.localEndpoint).toEqual({ host: "172.28.0.5", port: 47821 });
     } finally {

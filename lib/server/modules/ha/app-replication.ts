@@ -178,14 +178,23 @@ export function appReplicationRefs(input: {
   return { images, volumes };
 }
 
-async function sha256File(file: string): Promise<{ sha256: string; bytes: number }> {
+async function sha256File(
+  file: string,
+  onProgress?: (bytes: number) => void,
+): Promise<{ sha256: string; bytes: number }> {
   const hash = createHash("sha256");
   let bytes = 0;
+  let lastReport = 0;
   for await (const chunk of createReadStream(file)) {
     const buffer = chunk as Buffer;
     bytes += buffer.length;
     hash.update(buffer);
+    if (onProgress && bytes - lastReport >= 64 * 1024 * 1024) {
+      lastReport = bytes;
+      onProgress(bytes);
+    }
   }
+  onProgress?.(bytes);
   return { sha256: hash.digest("hex"), bytes };
 }
 
@@ -221,7 +230,10 @@ async function dockerDownloadToFile(apiPath: string, file: string): Promise<void
   await pipeline(stream, createWriteStream(file, { mode: 0o600 }));
 }
 
-async function dockerUploadFile(apiPath: string, file: string): Promise<string> {
+async function dockerUploadFile(
+  apiPath: string, file: string,
+  onProgress?: (bytesSent: number, bytesTotal: number) => void,
+): Promise<string> {
   const info = await stat(file);
   return new Promise((resolve, reject) => {
     const req = request({
@@ -244,9 +256,23 @@ async function dockerUploadFile(apiPath: string, file: string): Promise<string> 
         } else resolve(body);
       });
     });
-    req.setTimeout(2 * 60 * 60_000, () => req.destroy(new Error("Docker API request timed out")));
+    // Idle timeout, not a flat 2 hours: a wedged Docker daemon fails
+    // in minutes with an exact reason instead of looking stuck.
+    req.setTimeout(10 * 60_000, () => req.destroy(
+      new ClusterStateError("conflict", "docker-archive-failed",
+        "Docker did not accept the app image for 10 minutes")));
     req.on("error", reject);
-    createReadStream(file).pipe(req);
+    const source = createReadStream(file);
+    let sent = 0;
+    let lastReport = 0;
+    source.on("data", (chunk: string | Buffer) => {
+      sent += chunk.length;
+      if (onProgress && sent - lastReport >= 16 * 1024 * 1024) {
+        lastReport = sent;
+        onProgress(sent, info.size);
+      }
+    });
+    source.pipe(req);
   });
 }
 
@@ -293,10 +319,11 @@ async function ensureArchive(input: {
   const existing = await stat(file).catch(() => null);
   if (existing?.isFile() && existing.size > 0 && input.known &&
       existing.size === input.known.archiveBytes) {
-    const hashed = await sha256File(file);
-    if (hashed.sha256 === input.known.archiveSha256) {
-      return { archiveSha256: hashed.sha256, archiveBytes: hashed.bytes };
-    }
+    // Reuse without re-hashing a multi-GB image archive on every copy:
+    // the checkpoint inventory hashes the archive into the signed
+    // manifest, and the backup hash-checks it before loading. A
+    // corrupted archive therefore still fails closed, just later.
+    return { ...input.known };
   }
   const temp = path.join(input.directory, `.tmp-${randomUUID()}.tar`);
   try {
@@ -512,15 +539,29 @@ export async function restoreHaAppReplication(input?: {
       currentLabel: `loading ${entry.appId} app image`,
     });
     const file = path.join(stacksRoot, HA_IMAGES_DIR, entry.archive);
-    const hashed = await sha256File(file).catch(() =>
-      conflict("app-image-archive-missing", `app=${entry.appId} image=${entry.image}`));
-    if (hashed.sha256 !== entry.archiveSha256 || hashed.bytes !== entry.archiveBytes) {
-      conflict("app-image-archive-mismatch", `app=${entry.appId} image=${entry.image}`);
-    }
     if (!loaded.has(entry.imageId)) {
       const existing = await inspectImage(entry.imageId).catch(() => null);
       if (!existing?.Id) {
-        await dockerUploadFile("/images/load?quiet=1", file);
+        // Only hash + load when Docker does not already have this exact
+        // image: re-hashing/re-loading a multi-GB archive on every
+        // 2-minute copy made applying look stuck for many minutes.
+        updateCopyProgress({
+          stage: "checking",
+          currentLabel: `checking ${entry.appId} app image`,
+        });
+        const hashed = await sha256File(file, () => updateCopyProgress({
+          stage: "checking",
+          currentLabel: `checking ${entry.appId} app image`,
+        })).catch(() =>
+          conflict("app-image-archive-missing", `app=${entry.appId} image=${entry.image}`));
+        if (hashed.sha256 !== entry.archiveSha256 || hashed.bytes !== entry.archiveBytes) {
+          conflict("app-image-archive-mismatch", `app=${entry.appId} image=${entry.image}`);
+        }
+        await dockerUploadFile("/images/load?quiet=1", file, () =>
+          updateCopyProgress({
+            stage: "checking",
+            currentLabel: `loading ${entry.appId} app image`,
+          }));
       }
       const verified = await inspectImage(entry.imageId);
       if (verified?.Id !== entry.imageId) {

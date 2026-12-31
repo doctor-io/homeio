@@ -1345,8 +1345,9 @@ async function runHaSyncNowLocked() {
   finishCopyProgress(true,
     "Copy finished. The backup computer has the latest checked saved copy.");
   logHaOperation("settings.ha.sync", "success",
-    `Copying finished: ${result!.bytes} bytes copied to the backup computer.`,
-    { bytes: result!.bytes });
+    `Copying finished: ${result!.transferredBytes ?? result!.bytes} bytes sent to the backup computer` +
+    `${result!.reusedBytes ? ` (${result!.reusedBytes} unchanged bytes were already there)` : ""}.`,
+    { bytes: result!.transferredBytes ?? result!.bytes });
   return result!;
 }
 

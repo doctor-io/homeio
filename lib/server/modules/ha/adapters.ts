@@ -571,12 +571,36 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
         updateCopyProgress({
           stage: "checking",
           currentLabel: "applying the copy on this computer",
+          bytesTransferred: 0, bytesTotal: receiveBytesTotal,
+          filesTransferred: 0, filesTotal: receiveFilesTotal,
         });
-        await publishCheckpointLive(node, config, datasets, set.scope, {
-          summaries, ingress: restored.ingress,
-        }, input.signal, previousCheckpointId);
-        const { restoreHaAppReplication } = await import("./app-replication");
-        await restoreHaAppReplication({ imagesOnly: true });
+        // Applying a large app image legitimately takes minutes; keep
+        // the progress card alive with a heartbeat and bound the whole
+        // apply by a size-scaled deadline instead of looking stuck at
+        // 100% forever. Aborting mid-materialize is safe (the live
+        // folders are only swapped after a dataset is fully built);
+        // the verified checkpoint stays committed for the next copy
+        // or switch to apply again.
+        const applyAbort = new AbortController();
+        const applySignal = AbortSignal.any([input.signal, applyAbort.signal]);
+        const deadlineMs = applyDeadlineMs(receiveBytesTotal);
+        const deadline = setTimeout(() => applyAbort.abort(
+          new ClusterStateError("conflict", "apply-timeout",
+            `applying the copy took longer than ${Math.round(deadlineMs / 60_000)} minutes`)),
+          deadlineMs);
+        deadline.unref?.();
+        const heartbeat = setInterval(() => updateCopyProgress({}), 10_000);
+        heartbeat.unref?.();
+        try {
+          await publishCheckpointLive(node, config, datasets, set.scope, {
+            summaries, ingress: restored.ingress,
+          }, applySignal, previousCheckpointId);
+          const { restoreHaAppReplication } = await import("./app-replication");
+          await restoreHaAppReplication({ imagesOnly: true });
+        } finally {
+          clearTimeout(deadline);
+          clearInterval(heartbeat);
+        }
         const { invalidateInstalledAppsCache } = await import(
           "@/lib/server/modules/apps/service");
         invalidateInstalledAppsCache();
@@ -923,6 +947,13 @@ type AppliedRecord = {
   firstApplied: boolean;
 };
 
+/** Size-scaled bound for applying a verified copy live: at least
+ * 30 minutes, plus 1 MB/s of copied data, at most 4 hours. Pure. */
+export function applyDeadlineMs(totalBytes: number): number {
+  const scaled = 30 * 60_000 + Math.ceil(totalBytes / (1024 * 1024)) * 1000;
+  return Math.min(4 * 60 * 60_000, Math.max(30 * 60_000, scaled));
+}
+
 /**
  * Publish a verified checkpoint into the live folders + database.
  * Runs on the backup computer as soon as a copy is verified (apps stay
@@ -944,6 +975,10 @@ export async function publishCheckpointLive(
   const budget = new ReplicationBudget(config.rateBytesPerSecond);
   const prefix = scope.checkpointId.replaceAll("-", "").slice(0, 12);
   const preservedTrees: string[] = [];
+  const applyBytesTotal = meta.summaries.reduce((n, x) => n + x.summary.bytes, 0);
+  const applyFilesTotal = meta.summaries.reduce((n, x) => n + x.summary.files, 0);
+  let applyBytesDone = 0;
+  let applyFilesDone = 0;
   for (const dataset of datasets) {
     if (dataset.kind === "database-checkpoint") continue;
     const live = config.sourceRoots[dataset.datasetId];
@@ -953,6 +988,14 @@ export async function publishCheckpointLive(
     const paths = await datasetPublishPaths(live, prefix);
     await clearFreshDatasetTree(paths.fresh);
     await privateDir(paths.fresh);
+    updateCopyProgress({
+      stage: "checking",
+      currentLabel: `applying the ${datasetLabel(dataset.datasetId) ?? "copied folder"}`,
+      bytesTransferred: applyBytesDone, bytesTotal: applyBytesTotal,
+      filesTransferred: applyFilesDone, filesTotal: applyFilesTotal,
+    });
+    const datasetBytesBefore = applyBytesDone;
+    const datasetFilesBefore = applyFilesDone;
     await budget.run(signal, async () => undefined, async gate =>
       materializeDataset({
         staging: await inspectManagedRoot(staging),
@@ -960,10 +1003,27 @@ export async function publishCheckpointLive(
         scope: { ...scope, datasetId: dataset.datasetId },
         expectedSummary: summary, maxSpoolBytes: dataset.maxSpoolBytes,
         gate, signal, ownership: "current-user",
+        onProgress: ({ bytesDone, filesDone }) => {
+          applyBytesDone = datasetBytesBefore + bytesDone;
+          applyFilesDone = datasetFilesBefore + filesDone;
+          updateCopyProgress({
+            stage: "checking",
+            currentLabel: `applying the ${datasetLabel(dataset.datasetId) ?? "copied folder"}`,
+            bytesTransferred: applyBytesDone, bytesTotal: applyBytesTotal,
+            filesTransferred: applyFilesDone, filesTotal: applyFilesTotal,
+          });
+        },
       }));
+    applyBytesDone = datasetBytesBefore + summary.bytes;
+    applyFilesDone = datasetFilesBefore + summary.files;
     const { preserved } = await publishMaterializedDataset({ live, paths });
     preservedTrees.push(preserved);
   }
+  updateCopyProgress({
+    stage: "checking", currentLabel: "applying the copied database and settings",
+    bytesTransferred: applyBytesDone, bytesTotal: applyBytesTotal,
+    filesTransferred: applyFilesDone, filesTotal: applyFilesTotal,
+  });
   await rewriteReplicatedComposePaths();
   const { activateStagedDatabase } = await import("./activation");
   const { stagingDatabaseName } = await import("./database-stage-guard");

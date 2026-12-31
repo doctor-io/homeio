@@ -573,3 +573,31 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   separate account id) — fixed by local-session preservation above;
   rerun in progress. Not production-ready until rerun + WSL retest +
   10x/full regression/real-apps/two-host acceptance pass.
+
+## Phase 24 — applying progress, scheduler spacing, incremental honesty (2026-12-31)
+
+- Albin WSL: app + folders replicate live. Copy then looked stuck
+  "applying" at 100% (1.1 GB / 500 files, code-server image) for
+  10 minutes, logs showed copies ~every minute at 91.1 MB / 44-56s
+  while the page showed every 15 minutes.
+- Root causes: applying re-hashed the image archive on prepare and on
+  restore, materialize hashed every staged file twice, and no progress
+  was reported during apply, so a legitimately long apply looked hung.
+  The audit log also recorded total checkpoint bytes, so incremental
+  copies looked like full re-sends; and a legacy 15-minute config
+  re-saved through setup could be stamped as a deliberate choice,
+  defeating the 2-minute migration.
+- Fixes: apply reports real per-dataset bytes/files with a heartbeat
+  and a size-scaled deadline (30 min + 1 MB/s, max 4 h, exact
+  apply-timeout reason); materialize hashes once while copying;
+  image archives are reused without re-hash (checkpoint inventory +
+  restore-before-load still verify) and already-loaded images skip
+  hash/load entirely; Docker image load has a 10-minute idle timeout
+  and progress; scheduler spacing is completion-aware (an overrunning
+  copy is followed by a full interval gap, never a catch-up burst);
+  interval migration runs on every config save path; audit/log bytes
+  are bytes actually sent, labelled "sent".
+- Verification: targeted suite 62/62; HA+API+UI suite 314 passed,
+  1 stale expectation fixed and rerun 6/6, 5 skipped; typecheck clean;
+  changed-file lint 0 errors. GUI replica + WSL retest + two-host
+  acceptance still required before production-ready claims.

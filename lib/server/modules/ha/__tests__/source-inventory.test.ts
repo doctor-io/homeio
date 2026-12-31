@@ -38,7 +38,7 @@ describe("native source manifest collection", () => {
     expect(result).toMatchObject({ entries: 4, files: 2, bytes: content.length });
     expect(descriptors[0]).toBe(createHash("sha256").update(content).digest("hex"));
     const before = await readFile(join(spool, "manifest.ndjson"));
-    await expect(run()).rejects.toThrow("HA source inventory blocked");
+    await expect(run()).rejects.toThrow("inventory-blocked");
     expect(await readFile(join(spool, "manifest.ndjson"))).toEqual(before);
   });
 
