@@ -4,27 +4,166 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createTestQueryClient, createWrapper } from "@/test/query-client-wrapper";
 import { ElevationProvider } from "@/modules/auth/elevation/elevation-provider";
 import { HaSection } from "@/modules/settings/components/sections/ha-section";
+import type { HaStatus } from "@/lib/shared/contracts/ha";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("shows standby role, blocked writers and disabled failover without config", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (String(url).includes("/config")) return Response.json({ data: null });
-    return Response.json({ data: {
-      enabled: true, configured: true, role: "standby", sharedWrites: false,
-      reason: "standby", nodeId: "11111111-1111-4111-8111-111111111111",
-      clusterId: "22222222-2222-4222-8222-222222222222", generation: 2,
-      primaryNodeId: "33333333-3333-4333-8333-333333333333",
-      members: ["11111111-1111-4111-8111-111111111111", "33333333-3333-4333-8333-333333333333"],
-      operation: null, automaticFailover: "disabled-no-fencing",
-      checkedAt: "2026-12-30T00:00:00.000Z",
-    } });
-  }));
+const NODE = "11111111-1111-4111-8111-111111111111";
+const PEER = "33333333-3333-4333-8333-333333333333";
+const CLUSTER = "22222222-2222-4222-8222-222222222222";
+
+function status(patch: Partial<HaStatus> = {}): HaStatus {
+  return {
+    enabled: true,
+    configured: true,
+    role: "standby",
+    sharedWrites: false,
+    reason: "standby",
+    nodeId: NODE,
+    clusterId: CLUSTER,
+    generation: 2,
+    primaryNodeId: PEER,
+    members: [NODE, PEER],
+    operation: null,
+    automaticFailover: "disabled-no-fencing",
+    checkedAt: "2026-12-30T00:00:00.000Z",
+    ...patch,
+  };
+}
+
+/** Status + config reads, plus a record of every POST the section makes. */
+function stubApi(haStatus: HaStatus, config: unknown = null) {
+  const posts: { url: string; body: unknown }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      const path = String(url);
+      if (init?.method === "POST") {
+        posts.push({ url: path, body: init.body ? JSON.parse(init.body) : undefined });
+        return Response.json({ data: haStatus });
+      }
+      if (path.includes("/config")) return Response.json({ data: config });
+      return Response.json({ data: haStatus });
+    }),
+  );
+  return posts;
+}
+
+function renderSection() {
   render(<HaSection />, { wrapper: createWrapper(createTestQueryClient()) });
+}
+
+it("shows standby role, blocked writers and disabled failover without config", async () => {
+  stubApi(status());
+  renderSection();
   expect(await screen.findByRole("heading", { name: "Standby node" })).toBeTruthy();
   expect(screen.getByText(/missing heartbeat never promotes/i)).toBeTruthy();
-  expect(screen.getByText(/failover and failback are unavailable/i)).toBeTruthy();
+  expect(screen.getByText(/pairing alone does not approve a standby/i)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Fail over…" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
+  // Plain-language reason the controls are off, not just a grey button.
+  expect(screen.getByText(/Sync and failover run from the active node/i)).toBeTruthy();
+  // The contract has no last-sync timestamp; the UI says so instead of faking one.
+  expect(screen.getByText("Not reported by this build")).toBeTruthy();
+});
+
+it("guides a standalone node through create-or-join as step 1", async () => {
+  stubApi(
+    status({
+      role: "standalone",
+      reason: "standalone",
+      nodeId: NODE,
+      clusterId: null,
+      generation: null,
+      primaryNodeId: null,
+      members: [],
+    }),
+  );
+  renderSection();
+  expect(await screen.findByRole("heading", { name: "Not clustered yet" })).toBeTruthy();
+  const stepper = screen.getByRole("list", { name: /setup progress/i });
+  expect(stepper.querySelector('[aria-current="step"]')?.textContent).toContain("Create or join");
+  expect(screen.getByRole("button", { name: "Create cluster on this node" })).toBeTruthy();
+  const join = screen.getByRole("button", { name: "Join cluster" }) as HTMLButtonElement;
+  expect(join.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Paste a join code/i), {
+    target: { value: "  some-code  " },
+  });
+  expect(join.disabled).toBe(false);
+});
+
+it("explains how to enable HA when it is off, with step 1 blocked", async () => {
+  stubApi(
+    status({
+      enabled: false,
+      configured: false,
+      role: "standalone",
+      reason: "standalone",
+      nodeId: null,
+      clusterId: null,
+      generation: null,
+      primaryNodeId: null,
+      members: [],
+    }),
+  );
+  renderSection();
+  expect(await screen.findByRole("heading", { name: "Single node" })).toBeTruthy();
+  expect(screen.getByText("HOMEIO_HA_ENABLED=true")).toBeTruthy();
+  expect(screen.getByText("Needs setup")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("keeps raw JSON and the plan digest behind Advanced disclosures", async () => {
+  stubApi(status({ role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE }));
+  renderSection();
+  expect(await screen.findByRole("heading", { name: "Active node" })).toBeTruthy();
+  const digest = screen.getByLabelText(/Plan digest/i);
+  expect(digest.closest("details")?.open).toBe(false);
+  const transfer = screen.getByLabelText(/Paste JSON from the other node/i);
+  expect(transfer.closest("details")?.open).toBe(false);
+  // Still reachable: opening the disclosure exposes the admission actions.
+  const summary = screen.getByText(/Advanced — evidence, receipts & admission/i);
+  fireEvent.click(summary);
+  expect(transfer.closest("details")?.open).toBe(true);
+  expect(screen.getByRole("button", { name: /Approve admission/i })).toBeTruthy();
+});
+
+it("asks for confirmation, with consequences, before failing over", async () => {
+  const posts = stubApi(
+    status({ role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE }),
+    { peerEndpoint: { host: "192.168.1.11", port: 47821 } },
+  );
+  renderSection();
+  const failOver = await screen.findByRole("button", { name: "Fail over…" });
+  await waitFor(() => expect((failOver as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(failOver);
+  expect(await screen.findByRole("alertdialog")).toBeTruthy();
+  expect(screen.getByText(/quarantined until reverse replication/i)).toBeTruthy();
+  expect(posts).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Fail over now" }));
+  await waitFor(() =>
+    expect(posts).toContainEqual({
+      url: "/api/v1/settings/ha/switchover",
+      body: { kind: "switchover" },
+    }),
+  );
+});
+
+it("shows staged progress while a handoff operation runs", async () => {
+  stubApi(
+    status({
+      role: "primary",
+      sharedWrites: false,
+      reason: "operation-in-progress",
+      primaryNodeId: NODE,
+      operation: { kind: "switchover", stage: "checkpointed", targetNodeId: PEER },
+    }),
+    { peerEndpoint: { host: "192.168.1.11", port: 47821 } },
+  );
+  renderSection();
+  expect(await screen.findByRole("progressbar")).toBeTruthy();
+  expect(screen.getByText(/Failing over · checkpointed/i)).toBeTruthy();
+  expect(screen.getByText(/handoff is already running/i)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Sync now" }) as HTMLButtonElement).disabled).toBe(true);
 });
 

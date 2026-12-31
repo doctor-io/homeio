@@ -1,25 +1,84 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useElevation } from "@/modules/auth/elevation/elevation-provider";
 import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
-import type { HaStatus } from "@/lib/shared/contracts/ha";
+import type { HaEnrollmentStatus, HaStatus } from "@/lib/shared/contracts/ha";
 import { queryKeys } from "@/lib/shared/query-keys";
-import { Chip, Hero, PRIMARY_BUTTON, SECONDARY_BUTTON, type Tone } from "@/modules/settings/components/settings-parts";
+import { cn } from "@/lib/utils";
+import {
+  Chip,
+  FIELD,
+  Hero,
+  Notice,
+  PRIMARY_BUTTON,
+  SECONDARY_BUTTON,
+  type Tone,
+} from "@/modules/settings/components/settings-parts";
 import { apiJson } from "@/modules/settings/components/sections/settings-api";
+
+/**
+ * Settings → High availability. A guided four-step flow over the manual
+ * active/passive cluster: create or join, precheck and approve admission,
+ * configure endpoints, then sync / fail over. Raw evidence, receipts and the
+ * plan digest live behind Advanced disclosures; nothing is hidden from the
+ * operator, it is just not the first thing they have to read.
+ */
 
 const REASON_TEXT: Record<string, string> = {
   standalone: "Single-node installation. High availability is off.",
   "primary-verified": "This node is the verified active writer.",
   standby: "Standby node. Protected apps and shared jobs stay stopped here.",
-  quarantined: "Quarantined after handoff. Reverse replication must complete before this node can serve again.",
-  "ownership-required": "Ownership could not be verified against a peer, so shared writers stay blocked. Check the other node is reachable.",
-  "operation-in-progress": "A handoff operation is in progress or was interrupted. Shared writers stay blocked until it completes or is recovered.",
-  "enrollment-mismatch": "Cluster state and enrollment marker disagree. Shared writers stay blocked; do not delete either record.",
-  "missing-or-invalid": "HA state is missing or unreadable. Shared writers stay blocked.",
-  "not-configured": "HA is enabled but HOMEIO_HA_STATE_DIR is not set to a private node-local directory.",
+  quarantined:
+    "Quarantined after handoff. Reverse replication must complete before this node can serve again.",
+  "ownership-required":
+    "Ownership could not be verified against a peer, so shared writers stay blocked. Check the other node is reachable, then refresh.",
+  "operation-in-progress":
+    "A handoff operation is in progress or was interrupted. Shared writers stay blocked until it completes or is recovered — do not delete any HA state.",
+  "enrollment-mismatch":
+    "Cluster state and the enrollment marker disagree. Shared writers stay blocked; do not delete either record.",
+  "missing-or-invalid":
+    "HA state is missing or unreadable. Shared writers stay blocked. Check HOMEIO_HA_STATE_DIR points at this node's private HA directory.",
+  "not-configured":
+    "HA is enabled but HOMEIO_HA_STATE_DIR is not set to a private node-local directory. Set it and restart Homeio.",
 };
+
+/** Durable enrollment progress, in plain language. Display only, no secrets. */
+const ENROLLMENT_TEXT: Record<Exclude<HaEnrollmentStatus["status"], "none">, string> = {
+  unavailable: "Unavailable — refresh before retrying",
+  issued: "Waiting for join code claim",
+  pending: "Peer paired — admission required",
+  prepared: "Join prepared",
+  claiming: "Claim outcome unknown — check active node",
+  claimed: "Paired — awaiting admission",
+  "admission-received": "Admission receipt recorded",
+};
+
+const CONFIG_QUERY_KEY = ["settings", "ha", "config"] as const;
+
+const BTN_PRIMARY = cn(
+  PRIMARY_BUTTON,
+  "inline-flex items-center justify-center gap-2 transition-[filter,transform,opacity] duration-200 motion-safe:active:scale-[0.98] disabled:cursor-not-allowed",
+);
+const BTN_SECONDARY = cn(
+  SECONDARY_BUTTON,
+  "inline-flex items-center justify-center gap-2 transition-[background-color,transform,opacity] duration-200 motion-safe:active:scale-[0.98] disabled:cursor-not-allowed",
+);
+const TEXTAREA =
+  "w-full min-w-0 rounded-[14px] border border-line-strong bg-surface px-3.5 py-2.5 font-mono text-xs break-all text-fg outline-none transition-[border-color,box-shadow] duration-200 focus:border-accent-fill focus:ring-[3px] focus:ring-ring/30 disabled:opacity-60";
+const CARD =
+  "min-w-0 rounded-[26px] bg-surface px-[22px] py-4 shadow-[var(--shadow-hairline)] transition-shadow duration-300";
 
 function roleTone(status: HaStatus): Tone {
   if (!status.enabled) return "off";
@@ -28,109 +87,459 @@ function roleTone(status: HaStatus): Tone {
   return "warn";
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function roleLabel(status: HaStatus): string {
+  if (!status.enabled) return "HA off";
+  switch (status.role) {
+    case "primary":
+      return "Active node";
+    case "standby":
+      return "Standby node";
+    case "quarantined":
+      return "Quarantined";
+    case "standalone":
+      return "Not clustered yet";
+    default:
+      return "HA blocked";
+  }
+}
+
+function healthLabel(status: HaStatus): { text: string; tone: Tone } {
+  if (!status.enabled) return { text: "Single node", tone: "off" };
+  if (status.sharedWrites) return { text: "Healthy · writing", tone: "ok" };
+  if (status.role === "standby") return { text: "Protected · not writing", tone: "info" };
+  if (status.role === "standalone") return { text: "Waiting to cluster", tone: "warn" };
+  return { text: "Blocked · not writing", tone: "bad" };
+}
+
+type StepState = "done" | "current" | "waiting" | "blocked";
+
+const STEPS = [
+  { title: "Create or join", hint: "Start a cluster here, or join with a code" },
+  { title: "Precheck & approve", hint: "Verify both nodes, then admit the standby" },
+  { title: "Configure", hint: "Peer address, roots and plan digest" },
+  { title: "Sync & failover", hint: "Checkpoint now, or hand over manually" },
+] as const;
+
+/**
+ * Where the operator is in the flow, from what the status contract actually
+ * reports. Admission progress itself is not in the contract, so a configured
+ * two-member cluster is the signal that steps 2–3 are behind us.
+ */
+function stepStates(status: HaStatus, configured: boolean): StepState[] {
+  if (!status.enabled) return ["blocked", "waiting", "waiting", "waiting"];
+  if (status.role === "standalone" || !status.clusterId) {
+    const enrollment = status.enrollment?.status;
+    if (
+      enrollment === "prepared" ||
+      enrollment === "claiming" ||
+      enrollment === "claimed" ||
+      enrollment === "admission-received"
+    ) {
+      return ["done", "current", "waiting", "waiting"];
+    }
+    return ["current", "waiting", "waiting", "waiting"];
+  }
+  if (!configured) return ["done", "waiting", "current", "waiting"];
+  if (status.members.length < 2) return ["done", "current", "done", "waiting"];
+  return ["done", "done", "done", "current"];
+}
+
+const STEP_CHIP: Record<StepState, { text: string; tone: Tone }> = {
+  done: { text: "Done", tone: "ok" },
+  current: { text: "You are here", tone: "info" },
+  waiting: { text: "Up next", tone: "off" },
+  blocked: { text: "Needs setup", tone: "warn" },
+};
+
+function Spinner() {
   return (
-    <div className="flex items-center justify-between gap-4 py-2">
-      <span className="text-sm font-bold text-fg-2">{label}</span>
-      <span className="min-w-0 truncate text-sm font-extrabold">{value}</span>
+    <span
+      aria-hidden
+      className="size-4 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-homeio-spin"
+    />
+  );
+}
+
+/** Indeterminate progress while an operation runs; the backend reports stages, not percentages. */
+function OperationProgress({ label, stage }: { label: string; stage?: string }) {
+  const stages = ["prepared", "isolated", "checkpointed", "committed"] as const;
+  const stageIndex = stage ? stages.indexOf(stage as (typeof stages)[number]) : -1;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="rounded-2xl bg-info-soft px-4 py-3 text-info-ink motion-safe:animate-homeio-in"
+    >
+      <div className="flex flex-wrap items-center gap-2 text-sm font-extrabold">
+        <Spinner />
+        <span className="min-w-0">{label}</span>
+        {stage ? <Chip tone="info">{stage}</Chip> : null}
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface/70"
+      >
+        <div className="h-full w-2/5 rounded-full bg-accent-fill motion-safe:animate-homeio-slide" />
+      </div>
+      {stageIndex >= 0 ? (
+        <ol className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs font-bold">
+          {stages.map((name, index) => (
+            <li
+              key={name}
+              aria-current={index === stageIndex ? "step" : undefined}
+              className={cn(
+                "transition-opacity duration-300",
+                index < stageIndex && "opacity-60",
+                index === stageIndex && "underline underline-offset-2",
+                index > stageIndex && "opacity-45",
+              )}
+            >
+              {index < stageIndex ? "✓ " : ""}
+              {name}
+            </li>
+          ))}
+        </ol>
+      ) : null}
     </div>
   );
 }
 
-
-function HaOperationButtons(props: {
-  status: HaStatus; configured: boolean;
-  syncPending: boolean; switchoverPending: boolean;
-  onSync: () => void; onSwitchover: (kind: "switchover" | "failback") => void;
-}) {
-  const disabled = props.status.role !== "primary" || !props.status.sharedWrites ||
-    props.status.members.length < 2 || Boolean(props.status.operation) || !props.configured;
-  const title = props.configured ? undefined : "Save peer/dataset configuration first";
+function Stepper({ states }: { states: StepState[] }) {
   return (
-    <>
-      <button type="button" className={SECONDARY_BUTTON} title={title}
-        disabled={disabled || props.syncPending} onClick={props.onSync}>
-        {props.syncPending ? "Syncing…" : "Sync now"}
-      </button>
-      <button type="button" className={SECONDARY_BUTTON} title="Activation and recovery integration is not ready"
-        disabled
-        onClick={() => props.onSwitchover("switchover")}>
-        {props.switchoverPending ? "Handing over…" : "Fail over…"}
-      </button>
-      <button type="button" className={SECONDARY_BUTTON} title="Activation and recovery integration is not ready"
-        disabled
-        onClick={() => props.onSwitchover("failback")}>
-        Fail back…
-      </button>
-    </>
+    <ol
+      aria-label="High availability setup progress"
+      className="grid grid-cols-2 gap-2 @3xl/settings:grid-cols-4"
+    >
+      {STEPS.map((step, index) => {
+        const state = states[index];
+        return (
+          <li
+            key={step.title}
+            aria-current={state === "current" ? "step" : undefined}
+            className={cn(
+              "flex min-w-0 items-start gap-2.5 rounded-[20px] bg-surface px-3.5 py-3 shadow-[var(--shadow-hairline)] transition-[opacity,box-shadow] duration-300",
+              state === "waiting" && "opacity-70",
+              state === "current" && "ring-2 ring-accent-fill/60",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "flex size-7 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold transition-colors duration-300",
+                state === "done" && "bg-ok-soft text-ok-ink",
+                state === "current" && "bg-accent-fill text-white",
+                state === "waiting" && "bg-surface-2 text-fg-2",
+                state === "blocked" && "bg-warn-soft text-warn-ink",
+              )}
+            >
+              {state === "done" ? "✓" : index + 1}
+            </span>
+            <span className="flex min-w-0 flex-col gap-px">
+              <span className="text-sm leading-snug font-extrabold">{step.title}</span>
+              <span className="text-xs leading-snug font-semibold text-fg-2">{step.hint}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
-function IssuedInvitation({ code, busy, onCancel }: { code: string | null; busy: boolean; onCancel: () => void }) {
+function StepCard({
+  index,
+  state,
+  children,
+}: {
+  index: number;
+  state: StepState;
+  children: ReactNode;
+}) {
+  const chip = STEP_CHIP[state];
+  return (
+    <section
+      aria-label={`Step ${index + 1}: ${STEPS[index].title}`}
+      className={cn(
+        CARD,
+        "motion-safe:animate-homeio-in",
+        state === "current" && "ring-2 ring-accent-fill/50",
+      )}
+      style={{ animationDelay: `${index * 60}ms` }}
+    >
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span
+          aria-hidden
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-extrabold transition-colors duration-300",
+            state === "done" && "bg-ok-soft text-ok-ink",
+            state === "current" && "bg-accent-fill text-white",
+            state === "waiting" && "bg-surface-2 text-fg-2",
+            state === "blocked" && "bg-warn-soft text-warn-ink",
+          )}
+        >
+          {state === "done" ? "✓" : index + 1}
+        </span>
+        <h3 className="min-w-0 flex-1 text-base font-extrabold">{STEPS[index].title}</h3>
+        <Chip tone={chip.tone}>{chip.text}</Chip>
+      </div>
+      <div className="mt-3 flex min-w-0 flex-col gap-3">{children}</div>
+    </section>
+  );
+}
+
+/** Raw JSON / digest material: one tap away, never the first thing on screen. */
+function Advanced({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="group min-w-0 rounded-2xl bg-bg px-4 py-3">
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-extrabold select-none [&::-webkit-details-marker]:hidden">
+        <span
+          aria-hidden
+          className="text-fg-2 transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none"
+        >
+          ›
+        </span>
+        {title}
+      </summary>
+      <div className="mt-3 flex min-w-0 flex-col gap-3 motion-safe:animate-homeio-in">
+        {children}
+      </div>
+    </details>
+  );
+}
+
+function Row({ label, value, title }: { label: string; value: string; title?: string }) {
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-4 py-2">
+      <span className="shrink-0 text-sm font-bold text-fg-2">{label}</span>
+      <span title={title ?? value} className="min-w-0 truncate text-right text-sm font-extrabold">
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function TextField(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  hint?: string;
+  inputMode?: "numeric" | "text";
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1.5">
+      <span className="text-[13px] font-bold text-fg-2">{props.label}</span>
+      <input
+        value={props.value}
+        placeholder={props.placeholder}
+        inputMode={props.inputMode}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        onChange={(event) => props.onChange(event.target.value)}
+        className={FIELD}
+      />
+      {props.hint ? <span className="text-xs font-medium text-fg-2">{props.hint}</span> : null}
+    </label>
+  );
+}
+
+function JsonBox(props: {
+  label: string;
+  value: string;
+  onChange?: (value: string) => void;
+  readOnly?: boolean;
+  placeholder?: string;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1.5">
+      <span className="text-[13px] font-bold text-fg-2">{props.label}</span>
+      <textarea
+        value={props.value}
+        readOnly={props.readOnly}
+        placeholder={props.placeholder}
+        rows={4}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        onChange={(event) => props.onChange?.(event.target.value)}
+        className={TEXTAREA}
+      />
+    </label>
+  );
+}
+
+/**
+ * An issued-but-unclaimed invitation, driven by durable enrollment status so
+ * it survives a reload. The code itself is shown once: after a reload only
+ * the cancel path remains, never a re-displayed secret.
+ */
+function IssuedInvitation({
+  code,
+  busy,
+  onCancel,
+}: {
+  code: string | null;
+  busy: boolean;
+  onCancel: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3">
+    <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3 motion-safe:animate-homeio-in">
       <p className="text-sm font-bold text-fg-2">Waiting for the standby to connect.</p>
       {code ? (
         <>
-          <label className="flex flex-col gap-1 text-sm font-bold text-fg-2">
-            Join code (single use; expires in 10 minutes)
-            <textarea readOnly value={code} rows={3} className="rounded-xl bg-surface px-3 py-2 font-mono text-xs text-fg" />
-          </label>
-          <button type="button" className={SECONDARY_BUTTON} onClick={() => {
-            void navigator.clipboard?.writeText(code).then(() => setCopied(true)).catch(() => setCopied(false));
-          }}>{copied ? "Copied" : "Copy join code"}</button>
+          <JsonBox
+            label="Join code (single use; expires in 10 minutes). Treat it as a secret."
+            value={code}
+            readOnly
+          />
+          <div>
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(code)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false));
+              }}
+            >
+              {copied ? "Copied ✓" : "Copy join code"}
+            </button>
+          </div>
         </>
-      ) : <p className="text-xs text-fg-2">The code is only shown once. Cancel this unused invitation to create a new one.</p>}
-      <button type="button" className={SECONDARY_BUTTON} disabled={busy} onClick={onCancel}>Cancel invitation</button>
+      ) : (
+        <p className="text-xs font-semibold text-fg-2">
+          The code is only shown once. Cancel this unused invitation to create a new one.
+        </p>
+      )}
+      <div>
+        <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={onCancel}>
+          Cancel invitation
+        </button>
+      </div>
     </div>
   );
 }
 
-function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => void }) {
+type ConfirmKind = "switchover" | "failback" | "discard-pending";
+
+const CONFIRMS: Record<
+  ConfirmKind,
+  { title: string; body: string; action: string }
+> = {
+  switchover: {
+    title: "Fail over to the standby?",
+    body: "Protected apps and shared jobs on this node stop, a final verified checkpoint is sent to the standby, and only then does the standby become the active node. Expect a short interruption. This node is then quarantined until reverse replication from the new active node completes. You'll need your password again.",
+    action: "Fail over now",
+  },
+  failback: {
+    title: "Fail back to the other node?",
+    body: "The same signed handoff runs in reverse: this node quiesces, sends a final verified checkpoint, and the other node becomes active again. Stale data never overwrites newer data. Expect a short interruption, and this node stays quarantined until reverse replication completes. You'll need your password again.",
+    action: "Fail back now",
+  },
+  "discard-pending": {
+    title: "Discard the pending checkpoint?",
+    body: "The staged, uncommitted checkpoint on this node is thrown away so a fresh sync can start. Committed history and live data are not touched. You'll need your password again.",
+    action: "Discard pending checkpoint",
+  },
+};
+
+function HaWorkspace({
+  status,
+  configured,
+  refreshing,
+  onRefresh,
+}: {
+  status: HaStatus;
+  configured: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
   const queryClient = useQueryClient();
   const { runElevated } = useElevation();
   const [host, setHost] = useState("");
   const [port, setPort] = useState("47821");
   const [joinCode, setJoinCode] = useState("");
-  const [issuedCode, setIssuedCode] = useState<{ code: string; invitationId: string } | null>(null);
+  const [issuedCode, setIssuedCode] = useState<{ code: string; invitationId: string } | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.haStatus });
-  const run = async (action: () => Promise<unknown>) => {
+  const [actionDone, setActionDone] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+
+  // Peer/dataset configuration + admission transfer state.
+  const [peerHost, setPeerHost] = useState("");
+  const [peerPort, setPeerPort] = useState("47821");
+  const [localHost, setLocalHost] = useState("");
+  const [localPort, setLocalPort] = useState("47821");
+  const [peerNodeId, setPeerNodeId] = useState("");
+  const [filesRoot, setFilesRoot] = useState("");
+  const [stagingRoot, setStagingRoot] = useState("");
+  const [planDigest, setPlanDigest] = useState("");
+  const [transfer, setTransfer] = useState("");
+  const [output, setOutput] = useState("");
+  const show = (value: unknown) => setOutput(JSON.stringify(value, null, 2));
+  const parseTransfer = () => JSON.parse(transfer) as Record<string, unknown>;
+
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.haStatus }),
+      queryClient.invalidateQueries({ queryKey: CONFIG_QUERY_KEY }),
+    ]);
+  };
+  // One action at a time, including while the password prompt or the refresh
+  // is outstanding: a second click must not replay a claim, code or handoff.
+  // runElevated turns an elevation refusal into the shared password prompt
+  // and retries once; cancelling that prompt is not an error to report.
+  const run = async (action: () => Promise<unknown>, doneText?: string) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setActionError(null);
-    try { await runElevated(action); }
-    catch (error) {
+    setActionDone(null);
+    try {
+      await runElevated(action);
+      if (doneText) setActionDone(doneText);
+    } catch (error) {
       if (isElevationCancelled(error)) return;
       setActionError(error instanceof Error ? error.message : "That didn't work.");
     } finally {
       try { await refresh(); } finally { running.current = false; setBusy(false); }
     }
   };
+
   const createCluster = useMutation({
     mutationFn: () => apiJson<HaStatus>("/api/v1/settings/ha/cluster", { method: "POST", body: {} }),
   });
   const issueCode = useMutation({
-    mutationFn: () => apiJson<{ code: string; invitationId: string }>("/api/v1/settings/ha/join-code", {
-      method: "POST", body: { host, port: Number(port) },
-    }),
+    mutationFn: () =>
+      apiJson<{ code: string; invitationId: string }>("/api/v1/settings/ha/join-code", {
+        method: "POST",
+        body: { host, port: Number(port) },
+      }),
   });
   const cancelCode = useMutation({
-    mutationFn: (invitationId: string) => apiJson("/api/v1/settings/ha/join-code", { method: "DELETE", body: { invitationId } }),
+    mutationFn: (invitationId: string) =>
+      apiJson("/api/v1/settings/ha/join-code", {
+        method: "DELETE",
+        body: { invitationId },
+      }),
   });
-  const configQuery = useQuery({
-    queryKey: ["settings", "ha", "config"],
-    queryFn: () => apiJson<unknown>("/api/v1/settings/ha/config"),
-    enabled: status.enabled,
+  const claimCode = useMutation({
+    mutationFn: () =>
+      apiJson<{ status: "claimed" }>("/api/v1/settings/ha/join", {
+        method: "POST",
+        body: { code: joinCode.trim() },
+      }),
   });
-  const configured = Boolean(configQuery.data);
   const enrollment = status.enrollment?.status ?? "none";
   const joining = enrollment !== "none";
-  const invitationActive = enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
+  const invitationActive =
+    enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
   const syncNow = useMutation({
     mutationFn: () => apiJson("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
   });
@@ -138,92 +547,545 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
     mutationFn: (kind: "switchover" | "failback") =>
       apiJson("/api/v1/settings/ha/switchover", { method: "POST", body: { kind } }),
   });
-  const claimCode = useMutation({
-    mutationFn: () => apiJson<{ status: "claimed" }>("/api/v1/settings/ha/join", {
-      method: "POST", body: { code: joinCode.trim() },
-    }),
+  const setupAction = useMutation({
+    mutationFn: (request: { url: string; body: Record<string, unknown> }) =>
+      apiJson(request.url, { method: "POST", body: request.body }),
   });
 
+  const states = stepStates(status, configured);
+  const pendingLabel = status.operation
+    ? `${status.operation.kind === "failback" ? "Failing back" : "Failing over"} — shared writers stay blocked until the handoff finishes.`
+    : syncNow.isPending
+      ? "Syncing a verified checkpoint to the standby…"
+      : switchover.isPending
+        ? "Handing over — quiescing, checkpointing, then signing the grant…"
+        : createCluster.isPending
+          ? "Creating the cluster on this node…"
+          : claimCode.isPending
+            ? "Joining the cluster…"
+            : setupAction.isPending
+              ? "Working — this step re-verifies everything locally…"
+              : issueCode.isPending
+                ? "Creating a single-use join code…"
+                : cancelCode.isPending
+                  ? "Cancelling the unused invitation…"
+                  : null;
+
+  const operationsBlocked =
+    status.role !== "primary"
+      ? status.enabled
+        ? "Sync and failover run from the active node. This node is not active, so these stay off here."
+        : "Turn HA on first (step 1), then these controls wake up on the active node."
+      : status.operation
+        ? "A handoff is already running. Wait for it to finish before starting another."
+        : !status.sharedWrites
+          ? "This node is not the verified writer right now, so sync and failover stay off. Check the other node is reachable, then refresh."
+          : status.members.length < 2
+            ? "There is no second member yet — add the standby in steps 1–2 before syncing or failing over."
+            : !configured
+              ? "Save the peer configuration in step 3 first — sync needs to know where the standby is."
+              : null;
+  const operationsDisabled = operationsBlocked !== null;
+
+  const runSetup = (
+    request: { url: string; body: Record<string, unknown> },
+    doneText: string,
+  ) =>
+    void run(async () => {
+      show(await setupAction.mutateAsync(request));
+    }, doneText);
+
+  const confirmRun = () => {
+    const kind = confirm;
+    setConfirm(null);
+    if (kind === "switchover" || kind === "failback") {
+      void run(
+        () => switchover.mutateAsync(kind),
+        kind === "failback" ? "Failback finished." : "Failover finished.",
+      );
+    } else if (kind === "discard-pending") {
+      runSetup(
+        { url: "/api/v1/settings/ha/admission", body: { action: "discard-pending" } },
+        "Pending checkpoint discarded.",
+      );
+    }
+  };
+
   return (
-      <section aria-label="HA actions" className="rounded-[26px] bg-surface px-[22px] py-4 shadow-[var(--shadow-hairline)]">
-        <p className="text-sm font-bold text-fg-2">
-          {status.enabled
-            ? "Experimental HA enrollment: pairing alone does not approve a standby or replicate data. Failover and failback are unavailable until data activation and recovery are verified. A missing heartbeat never promotes a standby."
-            : "To use HA, set HOMEIO_HA_ENABLED=true and HOMEIO_HA_STATE_DIR to a private node-local directory on each node, then restart Homeio. Creating or joining a cluster appears here once HA is enabled."}
-        </p>
-        {actionError ? (
-          <p role="alert" className="mt-3 text-sm font-bold text-danger-ink">
-            {actionError}
-          </p>
-        ) : null}
-        {status.enabled && status.role === "standalone" && !joining ? (
-          <div className="mt-3 flex flex-col gap-3">
+    <>
+      {pendingLabel ? (
+        <OperationProgress label={pendingLabel} stage={status.operation?.stage} />
+      ) : null}
+      {actionError ? (
+        <Notice tone="bad">
+          {actionError === "This action needs your password again"
+            ? "Re-enter your password (lock and unlock, or sign in again), then retry."
+            : actionError}
+        </Notice>
+      ) : null}
+      {actionDone && !pendingLabel ? <Notice tone="info">{actionDone}</Notice> : null}
+      {status.enabled ? (
+        <Notice tone="info">
+          Experimental: pairing alone does not approve a standby or replicate data.
+        </Notice>
+      ) : null}
+
+      <Stepper states={states} />
+
+      {/* Step 1 — create or join */}
+      <StepCard index={0} state={states[0]}>
+        {!status.enabled ? (
+          <>
+            <p className="text-sm font-semibold text-fg-2">
+              High availability is off on this node. To turn it on, set{" "}
+              <code className="font-mono text-[13px] font-bold text-fg">HOMEIO_HA_ENABLED=true</code>{" "}
+              and{" "}
+              <code className="font-mono text-[13px] font-bold text-fg">HOMEIO_HA_STATE_DIR</code>{" "}
+              to a private, node-local directory on each node, then restart Homeio. Creating or
+              joining a cluster appears here once HA is enabled.
+            </p>
+            <Notice>
+              Heads up: enabling HA blocks shared writers on a node until it is a verified active
+              node (or you turn HA off again). Enable it when you are ready to create or join.
+            </Notice>
+          </>
+        ) : status.role === "standalone" && joining ? (
+          <>
+            <p className="text-sm font-semibold text-fg-2">
+              An enrollment is already in progress on this node, so creating a new cluster or
+              joining again is off — either would orphan the pairing record. Finish precheck and
+              admission in step 2 to become a real standby; the enrollment state is shown in
+              Cluster details above.
+            </p>
+            {enrollment === "claiming" ? (
+              <Notice>
+                The claim outcome is unknown. Check the active node before retrying, and do not
+                reset either node — the pairing may already be recorded there.
+              </Notice>
+            ) : enrollment === "unavailable" ? (
+              <Notice>
+                Enrollment status could not be read. Refresh before retrying anything; do not
+                create or join over the top of it.
+              </Notice>
+            ) : null}
+          </>
+        ) : status.role === "standalone" ? (
+          <>
+            <p className="text-sm font-semibold text-fg-2">
+              This node is ready. Either start a new cluster here — this node becomes the active
+              writer — or join the cluster your other node already started. You&apos;ll need your
+              password again.
+            </p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={PRIMARY_BUTTON} disabled={busy || createCluster.isPending}
-                onClick={() => void run(() => createCluster.mutateAsync())}>
-                Create cluster on this node
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                disabled={busy || createCluster.isPending}
+                onClick={() =>
+                  void run(
+                    () => createCluster.mutateAsync(),
+                    "Cluster created. Next, make a join code for the standby.",
+                  )
+                }
+              >
+                {createCluster.isPending ? <Spinner /> : null}
+                {createCluster.isPending ? "Creating…" : "Create cluster on this node"}
               </button>
             </div>
-            <label className="flex flex-col gap-1 text-sm font-bold text-fg-2">
-              Or paste a join code from the active node
-              <textarea value={joinCode} onChange={(event) => setJoinCode(event.target.value)}
-                rows={3} className="rounded-2xl bg-surface-2 px-3 py-2 font-mono text-xs text-fg" />
-            </label>
-            <div>
-              <button type="button" className={SECONDARY_BUTTON}
+            <div className="flex items-center gap-3" aria-hidden>
+              <span className="h-px flex-1 bg-line" />
+              <span className="text-xs font-extrabold tracking-wide text-fg-2 uppercase">or join</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+            <JsonBox
+              label="Paste a join code from the active node"
+              value={joinCode}
+              onChange={setJoinCode}
+              placeholder="The single-use code from the other node's step 1"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={BTN_SECONDARY}
                 disabled={busy || !joinCode.trim() || claimCode.isPending}
-                onClick={() => void run(async () => { await claimCode.mutateAsync(); setJoinCode(""); })}>
-                {claimCode.isPending ? "Connecting…" : "Join cluster"}
+                onClick={() =>
+                  void run(
+                    async () => {
+                      await claimCode.mutateAsync();
+                      setJoinCode("");
+                    },
+                    "Joined provisionally. Finish precheck and admission (step 2) to become a real standby.",
+                  )
+                }
+              >
+                {claimCode.isPending ? <Spinner /> : null}
+                {claimCode.isPending ? "Joining…" : "Join cluster"}
               </button>
+              {!joinCode.trim() ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  Paste a code to enable joining.
+                </span>
+              ) : null}
             </div>
-          </div>
-        ) : null}
-        {status.enabled && status.role === "primary" ? (
-          <div className="mt-3 flex flex-col gap-3">
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="flex flex-col gap-1 text-sm font-bold text-fg-2">
-                LAN/Tailscale address of this node
-                <input value={host} onChange={(event) => setHost(event.target.value)}
-                  placeholder="192.168.1.10" className="h-11 rounded-full bg-surface-2 px-4 text-fg" />
-              </label>
-              <label className="flex flex-col gap-1 text-sm font-bold text-fg-2">
-                Port
-                <input value={port} onChange={(event) => setPort(event.target.value)}
-                  inputMode="numeric" className="h-11 w-28 rounded-full bg-surface-2 px-4 text-fg" />
-              </label>
-              <button type="button" className={PRIMARY_BUTTON}
-                disabled={busy || !host.trim() || issueCode.isPending || invitationActive || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535}
-                onClick={() => void run(async () => {
-                  const issued = await issueCode.mutateAsync();
-                  setIssuedCode(issued);
-                })}>
-                Create join code
+          </>
+        ) : status.role === "primary" ? (
+          <>
+            <p className="text-sm font-semibold text-fg-2">
+              This node started the cluster and is the active writer. To add the standby, enter
+              this node&apos;s LAN or Tailscale address and create a join code, then paste it into
+              step 1 on the other node.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
+              <TextField
+                label="LAN/Tailscale address of this node"
+                value={host}
+                onChange={setHost}
+                placeholder="192.168.1.10"
+              />
+              <TextField label="Port" value={port} onChange={setPort} inputMode="numeric" />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={BTN_PRIMARY}
+                disabled={
+                  busy ||
+                  !host.trim() ||
+                  issueCode.isPending ||
+                  invitationActive ||
+                  !Number.isInteger(Number(port)) ||
+                  Number(port) < 1 ||
+                  Number(port) > 65535
+                }
+                onClick={() =>
+                  void run(async () => {
+                    const issued = await issueCode.mutateAsync();
+                    setIssuedCode(issued);
+                  }, "Join code created — it expires in 10 minutes.")
+                }
+              >
+                {issueCode.isPending ? <Spinner /> : null}
+                {issueCode.isPending ? "Creating…" : "Create join code"}
               </button>
+              {!host.trim() ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  Enter this node&apos;s address first — the standby uses it to reach back.
+                </span>
+              ) : invitationActive ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  An invitation is already active — cancel it below or finish admission
+                  before creating another code.
+                </span>
+              ) : !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535 ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  Port must be a whole number between 1 and 65535.
+                </span>
+              ) : null}
             </div>
+            {enrollment === "pending" ? (
+              <Notice tone="info">
+                The standby has paired. Approve its admission in step 2 — a new join code cannot
+                be created until that finishes.
+              </Notice>
+            ) : enrollment === "unavailable" ? (
+              <Notice>
+                Enrollment status could not be read, so creating a join code is paused. Refresh
+                before retrying.
+              </Notice>
+            ) : null}
             {status.enrollment?.status === "issued" ? (
               <IssuedInvitation
-                code={issuedCode?.invitationId === status.enrollment.invitationId ? issuedCode.code : null}
+                code={
+                  issuedCode?.invitationId === status.enrollment.invitationId
+                    ? issuedCode.code
+                    : null
+                }
                 busy={busy}
                 onCancel={() => {
                   const invitation = status.enrollment;
-                  if (invitation?.status === "issued") void run(async () => {
-                    await cancelCode.mutateAsync(invitation.invitationId);
-                    setIssuedCode(null);
-                  });
-                }} />
+                  if (invitation?.status === "issued")
+                    void run(
+                      async () => {
+                        await cancelCode.mutateAsync(invitation.invitationId);
+                        setIssuedCode(null);
+                      },
+                      "Invitation cancelled — you can create a new join code.",
+                    );
+                }}
+              />
             ) : null}
-          </div>
+          </>
+        ) : (
+          <p className="text-sm font-semibold text-fg-2">
+            {status.role === "standby"
+              ? "This node joined the cluster as the standby. Finish precheck and admission below so it can receive verified checkpoints."
+              : REASON_TEXT[status.reason] ?? status.reason}
+          </p>
+        )}
+      </StepCard>
+
+      {/* Step 2 — precheck & approve */}
+      <StepCard index={1} state={states[1]}>
+        <p className="text-sm font-semibold text-fg-2">
+          Before the standby is trusted, both nodes check themselves and you approve the result.
+          Save the endpoints in step 3 first (the plan digest can start as all zeros), collect
+          preflight on each node, then carry the result across and approve admission on the active
+          node. Every step re-verifies signatures locally, and needs your password again.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={busy || !status.enabled || setupAction.isPending}
+            onClick={() =>
+              runSetup(
+                { url: "/api/v1/settings/ha/preflight", body: {} },
+                "Preflight collected — carry the result (Advanced, below) to the other node.",
+              )
+            }
+          >
+            Collect preflight
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={busy || !status.enabled || setupAction.isPending}
+            onClick={() =>
+              void run(async () => {
+                show(await apiJson("/api/v1/settings/ha/join-code"));
+              })
+            }
+          >
+            Show pending peer
+          </button>
+        </div>
+        {!status.enabled ? (
+          <p className="text-xs font-semibold text-fg-2">
+            Available once HA is enabled and this node has created or joined a cluster.
+          </p>
         ) : null}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <HaOperationButtons status={status} configured={configured}
-            syncPending={busy || syncNow.isPending} switchoverPending={switchover.isPending}
-            onSync={() => void run(() => syncNow.mutateAsync())}
-            onSwitchover={(kind) => void run(() => switchover.mutateAsync(kind))} />
-          <button type="button" className={SECONDARY_BUTTON} onClick={onRefresh}>
+        <Advanced title="Advanced — evidence, receipts & admission">
+          <p className="text-sm font-semibold text-fg-2">
+            The signed JSON you carry between nodes. Build evidence from the other node&apos;s
+            preflight, approve it on the active node, accept the receipt on the standby, then
+            acknowledge back on the active node.
+          </p>
+          <JsonBox
+            label="Paste JSON from the other node (evidence / receipt / acknowledgment)"
+            value={transfer}
+            onChange={setTransfer}
+          />
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["build-evidence", "Build evidence", "Evidence built — check it has no blocking issues, then re-save configuration with its plan digest."],
+                ["approve", "Approve admission (primary)", "Admission approved — carry the signed receipt to the standby."],
+                ["accept", "Accept admission (standby)", "Admission accepted — carry the signed acknowledgment back to the active node."],
+                ["acknowledge", "Acknowledge (primary)", "Admission acknowledged. Restart Homeio on both nodes, then run the first sync."],
+              ] as const
+            ).map(([action, label, doneText]) => (
+              <button
+                key={action}
+                type="button"
+                className={BTN_SECONDARY}
+                disabled={busy || !transfer.trim() || setupAction.isPending}
+                onClick={() =>
+                  void run(async () => {
+                    show(
+                      await setupAction.mutateAsync({
+                        url: "/api/v1/settings/ha/admission",
+                        body: { action, ...parseTransfer() },
+                      }),
+                    );
+                  }, doneText)
+                }
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={busy || setupAction.isPending}
+              onClick={() => setConfirm("discard-pending")}
+            >
+              Discard pending checkpoint
+            </button>
+          </div>
+          {!transfer.trim() ? (
+            <p className="text-xs font-semibold text-fg-2">
+              Paste the JSON from the other node to enable these actions.
+            </p>
+          ) : null}
+          {output ? (
+            <div className="motion-safe:animate-homeio-in">
+              <JsonBox label="Result — carry this JSON to the other node" value={output} readOnly />
+            </div>
+          ) : null}
+        </Advanced>
+      </StepCard>
+
+      {/* Step 3 — configure */}
+      <StepCard index={2} state={states[2]}>
+        <p className="text-sm font-semibold text-fg-2">
+          Save the same mirrored endpoints on both nodes: where the peer lives, where this node
+          lives, and which folders replicate. Restart Homeio on both nodes afterwards so the
+          control listener starts.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField
+            label="Peer LAN/Tailscale address"
+            value={peerHost}
+            onChange={setPeerHost}
+            placeholder="192.168.1.11"
+          />
+          <TextField label="Peer port" value={peerPort} onChange={setPeerPort} inputMode="numeric" />
+          <TextField
+            label="This node's LAN/Tailscale address"
+            value={localHost}
+            onChange={setLocalHost}
+            placeholder="192.168.1.10"
+          />
+          <TextField
+            label="This node's port"
+            value={localPort}
+            onChange={setLocalPort}
+            inputMode="numeric"
+          />
+          <TextField
+            label="Peer node ID"
+            value={peerNodeId}
+            onChange={setPeerNodeId}
+            hint="Shown in Cluster details on the other node."
+          />
+          <TextField
+            label="Files root on this node"
+            value={filesRoot}
+            onChange={setFilesRoot}
+            placeholder="/srv/homeio/files"
+          />
+          <TextField
+            label="Staging root on this node"
+            value={stagingRoot}
+            onChange={setStagingRoot}
+            placeholder="/srv/homeio/ha-staging"
+            hint="Where incoming checkpoints land before they are verified."
+          />
+        </div>
+        <Advanced title="Advanced — plan digest">
+          <TextField
+            label="Plan digest (from approved preflight)"
+            value={planDigest}
+            onChange={setPlanDigest}
+            hint="Start with all zeros, then re-save with the digest from the approved evidence so both nodes agree on exactly what replicates."
+          />
+        </Advanced>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={BTN_PRIMARY}
+            disabled={busy || !status.enabled || setupAction.isPending}
+            onClick={() =>
+              runSetup(
+                {
+                  url: "/api/v1/settings/ha/config",
+                  body: {
+                    peerEndpoint: { host: peerHost, port: Number(peerPort) },
+                    localEndpoint: { host: localHost, port: Number(localPort) },
+                    peerNodeId,
+                    filesRoot,
+                    stagingRoot,
+                    planDigest,
+                  },
+                },
+                "Configuration saved on this node. Save the mirror image on the other node too.",
+              )
+            }
+          >
+            {setupAction.isPending ? <Spinner /> : null}
+            Save configuration
+          </button>
+          {configured ? (
+            <Chip tone="ok">Configuration saved</Chip>
+          ) : status.enabled ? (
+            <span className="text-xs font-semibold text-fg-2">
+              Nothing saved yet — sync stays off until this is done on both nodes.
+            </span>
+          ) : null}
+        </div>
+      </StepCard>
+
+      {/* Step 4 — sync & failover */}
+      <StepCard index={3} state={states[3]}>
+        <p className="text-sm font-semibold text-fg-2">
+          Failover is manual and signed: the active node quiesces, sends a final verified
+          checkpoint, and only then hands over. A missing heartbeat never promotes a standby —
+          automatic failover stays off until safe fencing or quorum exists.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={busy || operationsDisabled || syncNow.isPending}
+            onClick={() =>
+              void run(() => syncNow.mutateAsync(), "Sync finished — the standby holds a verified checkpoint.")
+            }
+          >
+            {syncNow.isPending ? <Spinner /> : null}
+            {syncNow.isPending ? "Syncing…" : "Sync now"}
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={busy || operationsDisabled || switchover.isPending}
+            onClick={() => setConfirm("switchover")}
+          >
+            {switchover.isPending ? <Spinner /> : null}
+            {switchover.isPending ? "Handing over…" : "Fail over…"}
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={busy || operationsDisabled || switchover.isPending}
+            onClick={() => setConfirm("failback")}
+          >
+            Fail back…
+          </button>
+          <button
+            type="button"
+            className={BTN_SECONDARY}
+            disabled={refreshing}
+            onClick={onRefresh}
+          >
+            {refreshing ? <Spinner /> : null}
             Refresh
           </button>
         </div>
-      </section>
+        {operationsBlocked ? (
+          <p className="text-xs font-semibold text-fg-2">{operationsBlocked}</p>
+        ) : (
+          <p className="text-xs font-semibold text-fg-2">
+            Ready. Sync any time; fail over only when you mean it — it interrupts protected apps
+            briefly and quarantines this node until reverse replication completes.
+          </p>
+        )}
+      </StepCard>
+
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+        {confirm ? (
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{CONFIRMS[confirm].title}</AlertDialogTitle>
+              <AlertDialogDescription>{CONFIRMS[confirm].body}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={confirmRun}>{CONFIRMS[confirm].action}</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        ) : null}
+      </AlertDialog>
+    </>
   );
 }
 
@@ -234,72 +1096,120 @@ export function HaSection() {
     refetchInterval: (query) => query.state.data?.enrollment?.status === "issued" ? 3_000 : 10_000,
   });
   const status = query.data;
+  const configQuery = useQuery({
+    queryKey: CONFIG_QUERY_KEY,
+    queryFn: () => apiJson<unknown>("/api/v1/settings/ha/config"),
+    enabled: Boolean(status?.enabled),
+  });
+  const configured = Boolean(configQuery.data);
+
   if (query.isPending) {
-    return <p className="text-sm font-bold text-fg-2">Loading high availability status…</p>;
+    return (
+      <div aria-label="Loading high availability status" className="flex flex-col gap-3.5">
+        <div className="h-[168px] rounded-[26px] bg-surface shadow-[var(--shadow-hairline)] motion-safe:animate-pulse" />
+        <div className="grid grid-cols-2 gap-2 @3xl/settings:grid-cols-4">
+          {[0, 1, 2, 3].map((index) => (
+            <div
+              key={index}
+              className="h-[74px] rounded-[20px] bg-surface shadow-[var(--shadow-hairline)] motion-safe:animate-pulse"
+              style={{ animationDelay: `${index * 90}ms` }}
+            />
+          ))}
+        </div>
+        <p role="status" className="text-sm font-bold text-fg-2">
+          Loading high availability status…
+        </p>
+      </div>
+    );
   }
   if (!status) {
     return (
-      <div className="flex flex-col items-start gap-3">
-        <p className="text-sm font-bold text-fg-2">Could not read HA status.</p>
-        <button type="button" className={SECONDARY_BUTTON} onClick={() => void query.refetch()}>
+      <div className="flex flex-col items-start gap-3 motion-safe:animate-homeio-in">
+        <Notice tone="bad">
+          Could not read HA status. Nothing has been changed — check Homeio is running, then try
+          again.
+        </Notice>
+        <button type="button" className={BTN_SECONDARY} onClick={() => void query.refetch()}>
           Try again
         </button>
       </div>
     );
   }
 
-  const title = !status.enabled
-    ? "Single node"
-    : status.role === "primary"
-      ? "Active node"
-      : status.role === "standby"
-        ? "Standby node"
-        : status.role === "quarantined"
-          ? "Quarantined"
-          : "HA blocked";
+  const health = healthLabel(status);
+  const checkedAt = new Date(status.checkedAt);
+  const checkedText = Number.isNaN(checkedAt.getTime())
+    ? status.checkedAt
+    : checkedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
       <Hero
         label="High availability"
         icon="auto-heal"
-        title={title}
-        sub={REASON_TEXT[status.reason] ?? status.reason}
+        title={status.enabled ? roleLabel(status) : "Single node"}
+        sub={
+          status.enabled &&
+          status.role === "standalone" &&
+          status.enrollment &&
+          status.enrollment.status !== "none"
+            ? "Enrollment is already in progress on this node. Finish precheck and admission below — do not create or join again."
+            : status.enabled && status.role === "standalone"
+              ? "This node is not in a cluster yet. Create one here, or join the cluster your other node started."
+              : (REASON_TEXT[status.reason] ?? status.reason)
+        }
         chips={[
-          { text: status.enabled ? "HA enabled" : "HA off", tone: roleTone(status) },
-          { text: status.sharedWrites ? "Writer" : "Not writing", tone: status.sharedWrites ? "ok" : "off" },
-          { text: "Failover unavailable", tone: "warn" },
+          { text: roleLabel(status), tone: roleTone(status) },
+          { text: health.text, tone: health.tone },
+          status.operation
+            ? {
+                text: `${status.operation.kind === "failback" ? "Failing back" : "Failing over"} · ${status.operation.stage}`,
+                tone: "warn" as Tone,
+              }
+            : { text: "Manual failover", tone: "info" as Tone },
         ]}
         stats={[
           { label: "Members", value: String(status.members.length || 1) },
-          { label: "Generation", value: status.generation === null ? "—" : String(status.generation) },
+          {
+            label: "Generation",
+            value: status.generation === null ? "—" : String(status.generation),
+          },
         ]}
       />
-      <section aria-label="Cluster details" className="rounded-[26px] bg-surface px-[22px] py-3 shadow-[var(--shadow-hairline)]">
-        <Row label="Role" value={status.role} />
-        <Row label="This node" value={status.nodeId ?? "—"} />
-        <Row label="Active node" value={status.primaryNodeId ?? "—"} />
-        <Row label="Cluster" value={status.clusterId ?? "—"} />
-        <Row
-          label="Operation"
-          value={status.operation ? `${status.operation.kind} · ${status.operation.stage}` : "None"}
-        />
-        {status.enrollment && status.enrollment.status !== "none" ? (
-          <Row label="Enrollment" value={({
-            unavailable: "Unavailable — refresh before retrying",
-            issued: "Waiting for join code claim",
-            pending: "Peer paired — admission required",
-            prepared: "Join prepared",
-            claiming: "Claim outcome unknown — check active node",
-            claimed: "Paired — awaiting admission",
-            "admission-received": "Admission receipt recorded",
-          })[status.enrollment.status]} />
-        ) : null}
-        <Row label="Automatic failover" value="Off — needs fencing or quorum" />
+      <section aria-label="Cluster details" className={cn(CARD, "py-3 motion-safe:animate-homeio-in")}>
+        <div className="grid gap-x-8 sm:grid-cols-2">
+          <Row label="Role" value={status.role} />
+          <Row
+            label="Operation"
+            value={
+              status.operation ? `${status.operation.kind} · ${status.operation.stage}` : "None running"
+            }
+          />
+          <Row label="This node" value={status.nodeId ?? "—"} />
+          <Row label="Active node" value={status.primaryNodeId ?? "—"} />
+          <Row label="Cluster" value={status.clusterId ?? "—"} />
+          {status.enrollment && status.enrollment.status !== "none" ? (
+            <Row label="Enrollment" value={ENROLLMENT_TEXT[status.enrollment.status]} />
+          ) : null}
+          {/* The status contract carries no last-sync timestamp yet; say so
+              rather than dressing the status-check time up as one. */}
+          <Row label="Last sync" value="Not reported by this build" />
+          <Row label="Automatic failover" value="Off — needs fencing or quorum" />
+          <Row label="Status checked" value={checkedText} />
+        </div>
         {status.members.length > 0 ? (
           <div className="flex flex-wrap gap-2 py-2">
             {status.members.map((member) => (
-              <Chip key={member} tone={member === status.primaryNodeId ? "ok" : member === status.nodeId ? "info" : "off"}>
+              <Chip
+                key={member}
+                tone={
+                  member === status.primaryNodeId
+                    ? "ok"
+                    : member === status.nodeId
+                      ? "info"
+                      : "off"
+                }
+              >
                 {member === status.nodeId ? "This node" : member.slice(0, 8)}
                 {member === status.primaryNodeId ? " · active" : ""}
               </Chip>
@@ -307,7 +1217,12 @@ export function HaSection() {
           </div>
         ) : null}
       </section>
-      <HaActions status={status} onRefresh={() => void query.refetch()} />
+      <HaWorkspace
+        status={status}
+        configured={configured}
+        refreshing={query.isFetching}
+        onRefresh={() => void query.refetch()}
+      />
     </div>
   );
 }

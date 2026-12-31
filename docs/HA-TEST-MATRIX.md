@@ -1,23 +1,43 @@
 # HA test matrix — coverage classification
 
 Classification key: **A** automated test exists and was run passing (file named) ·
-**N** newly added this session and run passing · **H** only testable on Albin's
-two hosts (exact steps in `docs/HA.md` acceptance checklist) · **B** blocked /
-not applicable with reason.
+**N** newly added in the implementation session and run passing · **H** only
+testable on Albin's two hosts (listed below) · **B** blocked / not applicable
+with reason.
 
-## Automated coverage run this session
+## Automated coverage — independent re-verification (2026-12-30)
 
-- HA suite: `npm run test -- lib/server/modules/ha/__tests__ --maxWorkers=2`
-  → **36 files passed, 1 skipped; 141 passed, 3 skipped** (opt-in real PG).
-- Real PostgreSQL (disposable embedded PG, loopback, dedicated role):
-  `database-inventory.integration.test.ts` **2/2**, `user-data-adapter.test.ts`
-  **5/5** — so all 145 HA tests verified (incl. failback + UI test added after inventory audit) across runs.
-- Full regression: **442 files passed, 2 failed, 1 skipped; 2,516 passed,
-  2 failed, 3 skipped**. The 2 failures
-  (`storage-space-analyzer.test.tsx`, `monitor-services.test.tsx`) are known
-  async flakes; isolated rerun **6/6 passed**. No unrelated code changed.
-- Lint: `npm run lint` → **0 errors**, 223 pre-existing warnings repo-wide.
-- Typecheck: clean.
+Node 22.24.0. An audit found the previous "wired" claims overstated (admission,
+preflight, config, recipient-offer, activation and ownership verification had
+no production caller); those seams were wired and then proven by a real
+two-node test (below) before these counts were recorded.
+
+- HA suite: `npm run test -- lib/server/modules/ha/__tests__`
+  → **36 files passed, 2 skipped; 142 passed, 4 skipped** (opt-in real PG +
+  opt-in two-node e2e). Two earlier timeouts under load
+  (`source-inventory`, `verified-file`) passed isolated 13/13.
+- Fault injection + Settings UI: **12/12 passed**
+  (`fault-injection.test.ts` 11 incl. failback, `ha-section.test.tsx` 1).
+- Real PostgreSQL (disposable embedded PG, loopback, dedicated `ha_test`
+  role): `database-inventory.integration.test.ts` **2/2** +
+  `user-data-adapter.test.ts` **5/5**.
+- **Real two-node end-to-end** (`two-node-e2e.integration.test.ts`, opt-in
+  `HOMEIO_HA_E2E_PG_ADMIN_URL`): **1/1 passed**. Two separate Node processes,
+  separate state dirs/identities/secrets, separate PostgreSQL databases on
+  one embedded server, separate files roots, pinned mTLS over loopback.
+  Real flow: create cluster → join code (wrong code rejected, replay
+  rejected) → claim → config → preflight → admission approve/accept/
+  acknowledge → standby switchover rejected → sync (standby staged, not
+  live) → manual switchover (DB rename-swap activation, files activated,
+  node-local settings preserved, old primary quarantined/not writing) →
+  new writes on new primary → reverse sync reconciles former primary to
+  standby → failback (original primary writing again with the new data,
+  peer quarantined). Simulated/absent: second physical host, LAN/Tailscale
+  paths, Docker workloads, Cloudflare tunnel, power loss. This does NOT
+  replace the two-host H items below.
+- Targeted ESLint (HA modules, HA APIs, HA section, instrumentation, env):
+  **0 errors**, 3 warnings (complexity/max-lines).
+- Typecheck (`tsc --noEmit`): clean.
 
 ## Acceptance matrix by area
 
@@ -33,7 +53,7 @@ not applicable with reason.
 | Private endpoint validation (LAN/Tailscale only) | A/N | `private-path-selector.test.ts`, `fault-injection.test.ts` config |
 | Preflight compatibility, space/inode budgets, overlaps | A | `preflight.test.ts`, `storage-measure.test.ts`, `managed-layout.test.ts` |
 | Dataset manifest digests, tamper/corruption | A/N | `replica-manifest.test.ts`, `verified-file.test.ts`, `fault-injection.test.ts` tampered staged file |
-| Dataset streaming, resume, bounded spool/rate | A | `dataset-stream.test.ts`, `replica-transport.test.ts`, `resource-budget.test.ts` |
+| Dataset streaming, bounded spool/rate (no resume claim) | A | `dataset-stream.test.ts`, `replica-transport.test.ts`, `resource-budget.test.ts` |
 | Checkpoint set assembly, signed receipts, journal | A/N | `checkpoint-set/receipt/journal.test.ts`, discard/replay in `fault-injection.test.ts` |
 | DB catalog/schema compatibility (real PG) | A | `database-inventory.integration.test.ts` 2/2 |
 | Portable account/secret transfer, re-encryption (real PG) | A | `user-data-adapter.test.ts` 5/5 |
@@ -51,16 +71,21 @@ not applicable with reason.
 | Settings HA section standby/disabled controls | N | `modules/settings/components/sections/__tests__/ha-section.test.tsx` |
 | Enrollment marker mismatch / stale backup restore blocked | A | `enrollment-marker.test.ts`, `runtime.test.ts` ownership-required |
 | Source inventory completeness blocks undercount | A | `source-inventory.test.ts`, `data-policy.test.ts` |
+| Full operator flow create→join→admit→sync→switchover→reverse-sync→failback, real processes/PG/mTLS/files | N | `two-node-e2e.integration.test.ts` 1/1 (opt-in) |
+| Admission/preflight/config APIs + setup UI wiring | N | exercised end-to-end via service layer in two-node e2e; HTTP route auth = elevated/session wrappers (not separately load-tested) |
+| Ownership verification after promotion (grant + peer probe) | N | two-node e2e status `sharedWrites=true` on each new primary |
 
 ## Only testable on the two hosts (H)
 
 1. End-to-end enrollment → admission → sync → switchover → failback between
-   ThinkPad L14 and HP laptop over LAN, then over Tailscale.
+   ThinkPad L14 and HP laptop over LAN, then over Tailscale. (Loopback
+   two-process version passes in CI-style opt-in test; real hosts/paths
+   still unproven.)
 2. Power loss at each handoff stage (pull plug during capture/serve/grant/activate).
 3. Network partition: disconnect standby mid-sync; confirm no promotion, no dual writer.
 4. Docker restart-policy resurrection: reboot standby, protected apps/ingress stay stopped.
 5. Cloudflare tunnel follows writer; hostname serves from new primary only.
-6. Real DB rename activation against production-shaped database + app restart.
+6. Real DB rename activation against production-shaped database + app restart. (Rename-swap itself proven in two-node e2e on disposable DBs.)
 7. App-specific consistency: Nextcloud/Immich/Vaultwarden/Jellyfin/Open WebUI data after failover; unsupported DB workloads blocked.
 8. Disk-full on real filesystem during receive; clock skew between hosts.
 9. Simultaneous reboot of both nodes; stale primary return after failover (divergence preserved).

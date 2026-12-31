@@ -15,7 +15,7 @@ export function isPrivateAddress(host: string): boolean {
   if (host.includes("%")) return false;
   if (isIP(host) === 4) {
     const [a, b] = host.split(".").map(Number);
-    return host === "127.0.0.1" || a === 10 || (a === 172 && b >= 16 && b <= 31) ||
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
   }
   if (isIP(host) === 6) {
@@ -40,7 +40,7 @@ export function parsePrivateEndpoint(input: unknown): PrivateEndpoint {
  * not listen on all interfaces or silently fall back to a different path. */
 export function assertLocalPrivateEndpoint(input: unknown): PrivateEndpoint {
   const endpoint = parsePrivateEndpoint(input);
-  if (endpoint.host === "127.0.0.1" || endpoint.host === "::1") return endpoint;
+  if (endpoint.host.startsWith("127.") || endpoint.host === "::1") return endpoint;
   try {
     const local = Object.values(networkInterfaces()).flatMap(interfaces => interfaces ?? []);
     if (local.some(item => item.address === endpoint.host)) return endpoint;

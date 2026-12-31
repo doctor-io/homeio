@@ -42,6 +42,8 @@ export async function collectSourcePreflight(options: {
   config: HaConfig;
   capabilities: LocalCapabilities;
   signal: AbortSignal;
+  /** Measured local database size; the bundle cap is not a size estimate. */
+  databaseBytes?: number;
 }): Promise<SourcePreflight> {
   const { state, config } = options;
   if (state.role !== "primary" || !state.membership) throw new ClusterStateError("conflict");
@@ -50,7 +52,9 @@ export async function collectSourcePreflight(options: {
     if (dataset.kind === "database-checkpoint") {
       datasets.push({
         id: dataset.datasetId, kind: dataset.kind, consistency: dataset.consistency,
-        bytes: config.maxBundleBytes, stagingBytes: config.maxBundleBytes, entries: 24,
+        bytes: Math.min(options.databaseBytes ?? config.maxBundleBytes, config.maxBundleBytes),
+        stagingBytes: Math.min(options.databaseBytes ?? config.maxBundleBytes, config.maxBundleBytes),
+        entries: 24,
       });
       continue;
     }

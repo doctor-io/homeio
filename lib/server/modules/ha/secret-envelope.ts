@@ -8,7 +8,7 @@ import { LocalRecordStore } from "./local-record";
 import { openManagedDirectory } from "./storage-measure";
 import { checkpointScopeSchema, type CheckpointScope } from "./replica-manifest";
 import { readOperationalContext, type OperationalStatusContext } from "./operational-status";
-import { checkpointOperationAllowed, ClusterStateError } from "./state";
+import { checkpointOperationAllowed, ClusterStateError, replicaTargetAllowed } from "./state";
 
 const MAX_SECRET_BYTES = 64 * 1024;
 const OFFER_MS = 5 * 60_000;
@@ -59,7 +59,7 @@ async function peerFor(context: OperationalStatusContext, scope: CheckpointScope
   const { state, trust } = await readOperationalContext(context);
   const local = source ? scope.sourceNodeId : scope.targetNodeId;
   const remote = source ? scope.targetNodeId : scope.sourceNodeId;
-  if (state.role !== (source ? "primary" : "standby") || (source ? !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) : state.operation !== null) || state.nodeId !== local ||
+  if ((source ? state.role !== "primary" || !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) : !replicaTargetAllowed(state)) || state.nodeId !== local ||
       state.membership.clusterId !== scope.clusterId || state.membership.generation !== scope.generation ||
       state.membership.primaryNodeId !== scope.sourceNodeId || !state.membership.members.includes(remote)) invalid();
   const peers = trust.filter(peer => peer.nodeId === remote);

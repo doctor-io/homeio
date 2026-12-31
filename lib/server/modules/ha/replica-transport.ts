@@ -12,7 +12,7 @@ import { authenticatedPeer, peerClientOptions, peerServerOptions } from "./peer-
 import { assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import type { ReplicationBudget } from "./resource-budget";
 import { type inspectManagedRoot } from "./storage-measure";
-import { checkpointOperationAllowed, ClusterStateError } from "./state";
+import { checkpointOperationAllowed, ClusterStateError, replicaTargetAllowed } from "./state";
 
 type Root = Awaited<ReturnType<typeof inspectManagedRoot>>;
 type Context = Awaited<ReturnType<typeof readOperationalContext>>;
@@ -30,7 +30,7 @@ function checkScope(context: Context, offer: DatasetOffer, source: boolean) {
   const { scope } = offer;
   const local = source ? scope.sourceNodeId : scope.targetNodeId;
   const remote = source ? scope.targetNodeId : scope.sourceNodeId;
-  if (state.nodeId !== local || state.role !== (source ? "primary" : "standby") || (source ? !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) : state.operation !== null) ||
+  if (state.nodeId !== local || (source ? state.role !== "primary" || !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) : !replicaTargetAllowed(state)) ||
       state.membership.clusterId !== scope.clusterId || state.membership.generation !== scope.generation ||
       state.membership.primaryNodeId !== scope.sourceNodeId || !state.membership.members.includes(remote)) reject();
   const peers = trust.filter(peer => peer.nodeId === remote);

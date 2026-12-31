@@ -14,7 +14,7 @@ import type { PairingStore } from "./pairing";
 import { authenticatedPeer, peerClientOptions, peerServerOptions } from "./peer-tls";
 import { assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import type { ProbeResult } from "./private-path-selector";
-import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
+import { ClusterStateError, parseClusterState, replicaTargetAllowed, type ClusterState } from "./state";
 
 const PATH = "/ha/v1/status";
 export const RECIPIENT_OFFER_PATH = "/ha/v1/recipient-offer";
@@ -22,20 +22,20 @@ const MAX_BODY = 1024;
 const DEADLINE_MS = 3000;
 const id = z.uuid();
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const querySchema = z.strictObject({
+export const peerStatusQuerySchema = z.strictObject({
   version: z.literal(1), nonce: id, clusterId: id, generation,
   fromNodeId: id, targetNodeId: id,
 });
 const statusSchema = z.strictObject({
   version: z.literal(1), nonce: id, clusterId: id, generation, nodeId: id,
-  role: z.enum(["primary", "standby"]), primaryNodeId: id,
+  role: z.enum(["primary", "standby", "quarantined"]), primaryNodeId: id.nullable(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   operationInProgress: z.boolean(),
 });
-type Query = z.infer<typeof querySchema>;
+type Query = z.infer<typeof peerStatusQuerySchema>;
 export type PeerStatus = z.infer<typeof statusSchema>;
 type Context = {
-  state: ClusterState & { membership: NonNullable<ClusterState["membership"]>; role: "primary" | "standby" };
+  state: ClusterState & { membership: NonNullable<ClusterState["membership"]>; role: "primary" | "standby" | "quarantined" };
   trust: PeerCertificate[];
 };
 export type OperationalStatusContext = {
@@ -51,11 +51,11 @@ function operationalState(input: unknown, markerInput: unknown, local: NodeIdent
   const state = parseClusterState(input);
   const marker = parseEnrollmentMarker(markerInput);
   const membership = state.membership;
-  if (!membership || (state.role !== "primary" && state.role !== "standby") ||
+  if (!membership || (state.role !== "primary" && state.role !== "standby" && state.role !== "quarantined") ||
       state.nodeId !== local.nodeId || marker.nodeId !== state.nodeId ||
       marker.clusterId !== membership.clusterId || marker.generation !== membership.generation ||
       marker.revision !== state.revision) conflict();
-  return { ...state, membership, role: state.role };
+  return { ...state, membership, role: state.role as Context["state"]["role"] };
 }
 
 /** Read the independent local marker and current durable trust. A status
@@ -69,7 +69,7 @@ export async function readOperationalContext(options: OperationalStatusContext):
   return { state, trust };
 }
 
-async function parseBody(req: IncomingMessage): Promise<unknown> {
+export async function parsePeerBody(req: IncomingMessage): Promise<unknown> {
   const length = req.headers["content-length"];
   if (req.headers["content-type"] !== "application/json" || req.headers["transfer-encoding"] ||
       typeof length !== "string" || !/^[1-9][0-9]{0,3}$/.test(length) || Number(length) > MAX_BODY) conflict();
@@ -95,37 +95,49 @@ function response(res: ServerResponse, code: number, body: string) {
   res.end(body);
 }
 
-function statusFor(query: Query, context: Context, socket: TLSSocket): PeerStatus {
+export function peerStatusFor(query: Query, context: Context, socket: TLSSocket): PeerStatus {
   const { state, trust } = context;
   const peer = authenticatedPeer(socket, trust);
   const membership = state.membership;
   if (query.fromNodeId !== peer.nodeId || query.targetNodeId !== state.nodeId ||
-      query.clusterId !== membership.clusterId || query.generation !== membership.generation ||
-      !membership.members.includes(peer.nodeId) || !membership.primaryNodeId) conflict();
+      query.clusterId !== membership.clusterId ||
+      Math.abs(query.generation - membership.generation) > 2 ||
+      !membership.members.includes(peer.nodeId)) conflict();
   return { version: 1, nonce: query.nonce, clusterId: membership.clusterId, generation: membership.generation,
     nodeId: state.nodeId, role: state.role, primaryNodeId: membership.primaryNodeId,
     revision: state.revision, operationInProgress: state.operation !== null };
 }
 
-type RecipientAdmission = {
+export type RecipientAdmission = {
   // Local admission/journal only, never derived from the inbound request.
-  approvedScope: () => Promise<CheckpointScope | null>;
+  // Either an exact pre-approved scope, or a local policy check (plan digest
+  // + previous checkpoint from local config/journal) for scopes the source
+  // allocates. Both are checked before and after issuing.
+  approvedScope?: () => Promise<CheckpointScope | null>;
+  admitScope?: (scope: CheckpointScope) => Promise<boolean>;
   issue: (scope: CheckpointScope) => Promise<RecipientKeyOffer>;
 };
-async function recipientFor(options: OperationalStatusContext, admission: RecipientAdmission, req: IncomingMessage) {
-  const scope = checkpointScopeSchema.parse(await parseBody(req));
+async function scopeAdmitted(admission: RecipientAdmission, scope: CheckpointScope): Promise<boolean> {
+  if (admission.admitScope) return admission.admitScope(scope);
+  if (admission.approvedScope) {
+    return JSON.stringify(await admission.approvedScope()) === JSON.stringify(scope);
+  }
+  return false;
+}
+export async function recipientOfferFor(options: OperationalStatusContext, admission: RecipientAdmission, req: IncomingMessage) {
+  const scope = checkpointScopeSchema.parse(await parsePeerBody(req));
   const context = await readOperationalContext(options);
   const peer = authenticatedPeer(req.socket as TLSSocket, context.trust);
   const { state } = context;
-  if (state.role !== "standby" || state.operation || peer.nodeId !== scope.sourceNodeId ||
+  if (!replicaTargetAllowed(state) || peer.nodeId !== scope.sourceNodeId ||
       scope.sourceNodeId !== state.membership.primaryNodeId || scope.targetNodeId !== state.nodeId ||
       scope.clusterId !== state.membership.clusterId || scope.generation !== state.membership.generation ||
-      JSON.stringify(await admission.approvedScope()) !== JSON.stringify(scope)) conflict();
+      !(await scopeAdmitted(admission, scope))) conflict();
   const offer = await admission.issue(scope);
   const fresh = await readOperationalContext(options);
   if (JSON.stringify(fresh.state) !== JSON.stringify(state) ||
       authenticatedPeer(req.socket as TLSSocket, fresh.trust).nodeId !== peer.nodeId ||
-      JSON.stringify(await admission.approvedScope()) !== JSON.stringify(scope) ||
+      !(await scopeAdmitted(admission, scope)) ||
       JSON.stringify(offer.scope) !== JSON.stringify(scope)) conflict();
   return offer;
 }
@@ -153,11 +165,11 @@ export async function startPeerStatusListener(options: OperationalStatusContext 
     }
     try {
       if (req.url === RECIPIENT_OFFER_PATH && options.recipientAdmission) {
-        response(res, 200, JSON.stringify(await recipientFor(options, options.recipientAdmission, req)));
+        response(res, 200, JSON.stringify(await recipientOfferFor(options, options.recipientAdmission, req)));
         return;
       }
-      const query = querySchema.parse(await parseBody(req));
-      const status = statusFor(query, await readOperationalContext(options), req.socket as TLSSocket);
+      const query = peerStatusQuerySchema.parse(await parsePeerBody(req));
+      const status = peerStatusFor(query, await readOperationalContext(options), req.socket as TLSSocket);
       response(res, 200, JSON.stringify(status));
     } catch { response(res, 409, '{"status":"rejected"}'); }
   });

@@ -33,9 +33,32 @@ type Cached = {
 };
 
 const globalCache = globalThis as typeof globalThis & {
-  __homeioHaRuntime?: { cached: Cached | null; timer: NodeJS.Timeout | null; refreshVersion: number; transitions: number };
+  __homeioHaRuntime?: {
+    cached: Cached | null; timer: NodeJS.Timeout | null;
+    refreshVersion: number; transitions: number;
+    verifyOwnership?: (state: ClusterState) => Promise<boolean>;
+    grantVerified?: { clusterId: string; generation: number; nodeId: string };
+  };
 };
 const store = globalCache.__homeioHaRuntime ??= { cached: null, timer: null, refreshVersion: 0, transitions: 0 };
+
+/** Register the peer ownership probe (service layer). Used on every refresh
+ * of a multi-member primary unless a caller passes its own verifier. */
+export function setHaOwnershipVerifier(
+  verify: ((state: ClusterState) => Promise<boolean>) | undefined,
+): void { store.verifyOwnership = verify; }
+
+/** Record that this process verified a signed handoff grant promoting this
+ * node at this generation. Ownership then holds for exactly that state
+ * until reboot (after which the peer probe must re-verify). */
+export function markHaGrantOwnership(state: ClusterState): void {
+  if (state.role === "primary" && state.membership) {
+    store.grantVerified = {
+      clusterId: state.membership.clusterId,
+      generation: state.membership.generation, nodeId: state.nodeId,
+    };
+  }
+}
 
 export function haEnabled(): boolean {
   return serverEnv.HOMEIO_HA_ENABLED === true;
@@ -105,8 +128,12 @@ async function ownershipDecision(
       dispositionReason !== "ownership-required") {
     return { sharedWrites: false, reason: dispositionReason, ownershipVerified: false };
   }
-  const verified = state.membership.members.length === 1 ||
-    (verifyOwnership ? await verifyOwnership(state).catch(() => false) : false);
+  const grantVerified = store.grantVerified?.clusterId === state.membership.clusterId &&
+    store.grantVerified?.generation === state.membership.generation &&
+    store.grantVerified?.nodeId === state.nodeId;
+  const verifier = verifyOwnership ?? store.verifyOwnership;
+  const verified = state.membership.members.length === 1 || grantVerified ||
+    (verifier ? await verifier(state).catch(() => false) : false);
   return verified
     ? { sharedWrites: true, reason: "primary-verified", ownershipVerified: true }
     : { sharedWrites: false, reason: dispositionReason, ownershipVerified: false };

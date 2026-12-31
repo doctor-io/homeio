@@ -15,6 +15,10 @@ export async function register() {
     // unverified nodes keep node-local services only (metrics, USB, HA
     // management) and never start protected workloads or shared jobs.
     const { startHaRuntime } = await import("@/lib/server/modules/ha/runtime");
+    if (process.env.HOMEIO_HA_ENABLED === "true") {
+      const haService = await import("@/lib/server/modules/ha/service").catch(() => null);
+      haService?.registerHaOwnershipVerifier();
+    }
     const haStatus = await startHaRuntime();
     const haShared = haStatus.sharedWrites;
     if (haStatus.enabled) {
@@ -58,7 +62,7 @@ export async function register() {
 
     // Before the first sign-in after a restore, or it would ask for a code no one can give.
     const { turnOffUnreadableTwoFactor } = await import("@/lib/server/modules/auth/restored-two-factor");
-    await turnOffUnreadableTwoFactor();
+    if (haShared) await turnOffUnreadableTwoFactor();
 
     // Not awaited: Docker may answer slowly, and the server should still start.
     const { repairMissingComposeFiles } = await import("@/lib/server/modules/apps/compose-repair");
@@ -67,11 +71,11 @@ export async function register() {
     // After an update run by an older updater (1.x): apply the system part it
     // left out, once, in the background. No-op when it is already in place.
     const { finishSystemUpdateIfNeeded } = await import("@/lib/server/modules/system/system-finish");
-    void finishSystemUpdateIfNeeded().catch((error) => console.error("[update] System finish failed to start:", error));
+    if (haShared) void finishSystemUpdateIfNeeded().catch((error) => console.error("[update] System finish failed to start:", error));
 
     // Drives mounted at startup by an older version could stop the server from booting without them.
     const { repairStartupMounts } = await import("@/lib/server/modules/system/disk-service");
-    void repairStartupMounts().catch((error) => console.error("[disks] Startup mount repair failed:", error));
+    if (haShared) void repairStartupMounts().catch((error) => console.error("[disks] Startup mount repair failed:", error));
 
     // Shared folders lose their bind mount and Samba at each reboot.
     const { restoreLocalFolderShares } = await import("@/lib/server/modules/files/local-sharing");

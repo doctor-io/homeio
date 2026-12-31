@@ -484,12 +484,24 @@ export class PairingStore {
   async activeTrust(stateInput: unknown, purpose: "operational" | "handoff" = "operational"): Promise<PeerCertificate[]> {
     const state = parseClusterState(stateInput);
     const current = await this.record.load();
-    // Only the signed handoff protocol may inspect peer certificates during
-    // quarantine. This does not open any workload or ordinary RPC access.
+    // Quarantined trust is stage- and purpose-scoped, never blanket:
+    // - handoff purpose: only with no operation or a checkpointed operation
+    //   (the signed grant exchange); an isolated source must first record
+    //   the checkpoint digest, so handoff trust stays closed there.
+    // - operational purpose: only while isolated (authenticated
+    //   checkpoint-status exchange that completes post-isolation resume)
+    //   or committed (reverse replication / status for a quarantined
+    //   former primary). Checkpointed quarantine is handoff-only.
+    // This does not open any workload or ordinary RPC access; callers
+    // still enforce their own role/scope checks.
     const handoffQuarantine = purpose === "handoff" && state.role === "quarantined" &&
       (state.operation === null || state.operation.stage === "checkpointed");
+    const operationalQuarantine = purpose === "operational" &&
+      state.role === "quarantined" &&
+      (state.operation?.stage === "isolated" || state.operation?.stage === "committed");
     if (!matchesBinding(current, state) || !state.membership ||
-        (state.role !== "primary" && state.role !== "standby" && !handoffQuarantine)) conflict();
+        (state.role !== "primary" && state.role !== "standby" &&
+         !handoffQuarantine && !operationalQuarantine)) conflict();
     const cluster = state.membership;
     return current.grants.flatMap(grant => {
       if (grant.status !== "active" || cluster.generation <= grant.sourceGeneration ||

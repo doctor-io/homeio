@@ -19,6 +19,14 @@ const absolutePath = z.string().refine(value => isAbsolute(value) && value !== "
 export const haConfigSchema = z.strictObject({
   version: z.literal(1),
   peerEndpoint: z.strictObject({ host: z.string(), port: z.number().int().min(1).max(65535) }),
+  /** This node's own private endpoint (control/status/recipient + dataset
+   * listeners bind here). Optional for configs saved before it existed;
+   * HOMEIO_HA_LISTEN_HOST + peer port is the fallback. */
+  localEndpoint: z.strictObject({ host: z.string(), port: z.number().int().min(1).max(65535) }).optional(),
+  photoEmbeddingDimensions: z.strictObject({
+    face: z.number().int().positive().max(100000).optional(),
+    clip: z.number().int().positive().max(100000).optional(),
+  }).optional(),
   peerNodeId: z.uuid(),
   datasets: z.array(z.strictObject({
     datasetId,
@@ -37,6 +45,10 @@ export const haConfigSchema = z.strictObject({
 }).superRefine((config, ctx) => {
   try { parsePrivateEndpoint(config.peerEndpoint); }
   catch { ctx.addIssue({ code: "custom", message: "peerEndpoint must be a private address" }); }
+  if (config.localEndpoint) {
+    try { parsePrivateEndpoint(config.localEndpoint); }
+    catch { ctx.addIssue({ code: "custom", message: "localEndpoint must be a private address" }); }
+  }
   const ids = config.datasets.map(d => d.datasetId);
   if (new Set(ids).size !== ids.length) {
     ctx.addIssue({ code: "custom", message: "duplicate dataset" });

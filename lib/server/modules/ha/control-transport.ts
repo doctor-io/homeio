@@ -7,7 +7,9 @@ import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { z } from "zod";
 import {
-  readOperationalContext, type OperationalStatusContext,
+  parsePeerBody, peerStatusFor, peerStatusQuerySchema, readOperationalContext,
+  recipientOfferFor, RECIPIENT_OFFER_PATH,
+  type OperationalStatusContext, type RecipientAdmission,
 } from "./operational-status";
 import { authenticatedPeer, peerClientOptions, peerServerOptions } from "./peer-tls";
 import {
@@ -95,6 +97,9 @@ async function parseBody(req: IncomingMessage): Promise<unknown> {
 export async function startHaControlListener(options: OperationalStatusContext & {
   endpoint: PrivateEndpoint;
   handler: HaControlHandler;
+  /** Also serve peer-status + recipient-offer on this same private port, so
+   * capture/ownership probes work without a second listener. */
+  recipientAdmission?: RecipientAdmission;
   /** Long checkpoint offers need hours; default stays 30s. Bounded 12h. */
   handlerDeadlineMs?: number;
 }): Promise<{ close: () => Promise<void>; refreshTrust: () => Promise<void> }> {
@@ -118,18 +123,36 @@ export async function startHaControlListener(options: OperationalStatusContext &
       });
       res.end(body);
     };
-    if (req.method !== "POST" || req.url !== CONTROL_PATH) {
+    if (req.method !== "POST" ||
+        (req.url !== CONTROL_PATH && req.url !== "/ha/v1/status" &&
+         !(req.url === RECIPIENT_OFFER_PATH && options.recipientAdmission))) {
       respond(404, '{"status":"rejected"}');
       return;
     }
     try {
+      if (req.url === "/ha/v1/status") {
+        const query = peerStatusQuerySchema.parse(await parsePeerBody(req));
+        const status = peerStatusFor(query, await readOperationalContext(options),
+          req.socket as TLSSocket);
+        respond(200, JSON.stringify(status));
+        return;
+      }
+      if (req.url === RECIPIENT_OFFER_PATH && options.recipientAdmission) {
+        respond(200, JSON.stringify(
+          await recipientOfferFor(options, options.recipientAdmission, req)));
+        return;
+      }
       const message = messageSchema.parse(await parseBody(req));
       const context = await readOperationalContext(options);
       const peer = authenticatedPeer(req.socket as TLSSocket, context.trust);
       const { state } = context;
+      const generationOk = message.kind === "handoff-grant" ||
+          message.kind === "checkpoint-status"
+        ? message.generation === state.membership.generation ||
+          message.generation === state.membership.generation + 1
+        : message.generation === state.membership.generation;
       if (message.fromNodeId !== peer.nodeId || message.targetNodeId !== state.nodeId ||
-          message.clusterId !== state.membership.clusterId ||
-          message.generation !== state.membership.generation ||
+          message.clusterId !== state.membership.clusterId || !generationOk ||
           !state.membership.members.includes(peer.nodeId)) conflict();
       if (message.kind === "handoff-grant" && (state.role !== "standby" ||
           state.operation || state.membership.primaryNodeId !== peer.nodeId)) conflict();
@@ -142,7 +165,9 @@ export async function startHaControlListener(options: OperationalStatusContext &
       const body = JSON.stringify({ messageId: message.messageId, result });
       if (Buffer.byteLength(body) > MAX_BODY) conflict();
       respond(200, body);
-    } catch {
+    } catch (error) {
+      console.error("[ha] control request rejected:",
+        error instanceof Error ? error.message : "unknown");
       respond(409, '{"status":"rejected"}');
     }
   });

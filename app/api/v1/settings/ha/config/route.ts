@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiSession, requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
-import { getHaConfig, saveHaConfig } from "@/lib/server/modules/ha/service";
+import { buildAndSaveHaConfig, getHaConfig, saveHaConfig } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
 
 export const runtime = "nodejs";
@@ -27,6 +27,24 @@ export async function PUT(request: Request) {
   } catch (err) {
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.config.save", status: "error", requestId, message: "HA config save failed", error: conflict ? undefined : err });
+    return NextResponse.json(
+      { error: conflict ? "Invalid HA configuration for the current state" : "HA operation failed", code: conflict ? "ha_conflict" : "internal_error" },
+      { status: conflict ? 409 : 500 },
+    );
+  }
+}
+
+/** Simple operator form: digests computed server-side. Elevated. */
+export async function POST(request: Request) {
+  const apiSession = await requireElevatedSession(request);
+  if (apiSession.response) return apiSession.response;
+  const requestId = createRequestId();
+  try {
+    const body = await request.json().catch(() => null);
+    return NextResponse.json({ data: await buildAndSaveHaConfig(body as never) });
+  } catch (err) {
+    const conflict = err instanceof ClusterStateError;
+    logServerAction({ level: "error", layer: "api", action: "settings.ha.config.build", status: "error", requestId, message: "HA config build failed", error: conflict ? undefined : err });
     return NextResponse.json(
       { error: conflict ? "Invalid HA configuration for the current state" : "HA operation failed", code: conflict ? "ha_conflict" : "internal_error" },
       { status: conflict ? 409 : 500 },

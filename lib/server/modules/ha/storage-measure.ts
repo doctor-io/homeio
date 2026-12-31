@@ -11,7 +11,20 @@ import { ClusterStateError } from "./state";
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const fdPath = (handle: FileHandle) => `/proc/self/fd/${handle.fd}`;
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
-const supported = new Set(["ext4", "xfs"]);
+const supported = new Set(["ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs"]);
+// Explicit test/dev override only (integration tests on tmpfs/overlay).
+// Never set this in production: ephemeral filesystems lose HA state.
+const ephemeralAllowed = () => process.env.HOMEIO_HA_ALLOW_EPHEMERAL_FS === "true";
+function isLocalPersistent(fs: string, writable: boolean): boolean {
+  return writable && (supported.has(fs) ||
+    (ephemeralAllowed() && (fs === "tmpfs" || fs === "overlay")));
+}
+function filesystemIdOf(dev: bigint): string {
+  // Linux dev_t decode; must match the Python inventory helper's identity.
+  const major = Number(((dev >> 8n) & 0xfffn) | ((dev >> 32n) & ~0xfffn));
+  const minor = Number((dev & 0xffn) | ((dev >> 12n) & ~0xffn));
+  return `dev-${major}:${minor}`;
+}
 
 function count(value: bigint): number {
   if (value < 0n || value > MAX_SAFE) throw new ClusterStateError("invalid");
@@ -113,6 +126,13 @@ async function probeCapabilities(handle: FileHandle): Promise<{ unixOwnership: b
         await file.chmod(0o640);
         const stat = await file.stat();
         unixOwnership = stat.uid === 65534 && stat.gid === 65534 && (stat.mode & 0o777) === 0o640;
+      } else {
+        // Non-root service user: ownership of its own files + mode
+        // preservation is what replication needs; foreign uid/gid entries
+        // fail closed later under the "require" ownership policy.
+        await file.chmod(0o640);
+        const stat = await file.stat();
+        unixOwnership = stat.uid === process.getuid?.() && (stat.mode & 0o777) === 0o640;
       }
       await file.sync();
     } finally { await file.close(); }
@@ -151,7 +171,7 @@ export async function measureTargetDirectory(input: string, options: { writeProb
     // Never give the admission workflow an entire filesystem root.
     if (!filesystemPath || filesystemPath === ".") throw new ClusterStateError("unsafe-path");
     const existing = await emptyDirectory(handle) ? "empty" as const : "unknown" as const;
-    const localPersistent = supported.has(mount.fs) && mount.writable;
+    const localPersistent = isLocalPersistent(mount.fs, mount.writable);
     let capabilities = { unixOwnership: false, caseSensitive: false };
     if (localPersistent && existing === "empty" && options.writeProbe) {
       try { capabilities = await probeCapabilities(handle); }
@@ -170,7 +190,7 @@ export async function measureTargetDirectory(input: string, options: { writeProb
     } finally { await rechecked.close(); }
     const fs = await statfs(fdPath(handle), { bigint: true });
     return {
-      filesystemId: `dev-${mount.device}`,
+      filesystemId: filesystemIdOf(actual.dev),
       mountId: mount.id, filesystemPath, existing,
       totalBytes: count(fs.bsize * fs.blocks), availableBytes: count(fs.bsize * fs.bavail),
       availableInodes: fs.files === 0n ? null : count(fs.ffree),
@@ -204,9 +224,9 @@ export async function inspectManagedRoot(input: string) {
           /^mnt_id:\s*(\d+)/m.exec(recheckInfo)?.[1] !== id) throw new ClusterStateError("conflict");
     } finally { await rechecked.close(); }
     return {
-      path: canonical, filesystemId: `dev-${mount.device}`, mountId: mount.id,
+      path: canonical, filesystemId: filesystemIdOf(actual.dev), mountId: mount.id,
       filesystemPath: path.posix.join(mount.root, relative),
-      inode: actual.ino.toString(), localPersistent: supported.has(mount.fs) && mount.writable,
+      inode: actual.ino.toString(), localPersistent: isLocalPersistent(mount.fs, mount.writable),
     };
   } finally { await handle.close(); }
 }

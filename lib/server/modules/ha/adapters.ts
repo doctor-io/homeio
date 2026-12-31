@@ -2,7 +2,7 @@ import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { access, mkdir } from "node:fs/promises";
+import { access, mkdir, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { pgPool } from "@/lib/server/db/postgres";
@@ -29,7 +29,10 @@ import { provisionStageDatabase, reopenStageDatabase } from "./stage-database";
 import { ClusterStateError } from "./state";
 import { inspectManagedRoot, measureTargetDirectory } from "./storage-measure";
 import { collectSourceInventory, consumeSourceInventory } from "./source-inventory";
-import { localDatasetEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
+import {
+  assertLocalPrivateEndpoint, localDatasetEndpoint, parsePrivateEndpoint,
+  type PrivateEndpoint,
+} from "./private-endpoint";
 
 /**
  * Runtime adapters binding the coordinator ports to the existing HA
@@ -39,7 +42,12 @@ import { localDatasetEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from
  */
 export type HaAdapterConfig = {
   peerEndpoint: PrivateEndpoint;
-  localHost: string | undefined;
+  /** This node's bind endpoint for dataset listeners (offers point here).
+   * Dataset listeners bind localEndpoint.host, never the peer's address. */
+  localEndpoint: PrivateEndpoint;
+  /** Listen host from local env (enrollment hardening); fallback bind host
+   * only for callers that supply no localEndpoint. */
+  localHost?: string | undefined;
   /** datasetId -> locally approved source root (primary) */
   sourceRoots: Record<string, string>;
   /** datasetId -> locally approved private staging parent (standby) */
@@ -149,7 +157,16 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
           ? join(node.paths.spool, input.scope.checkpointId, datasetId, "bundle")
           : config.sourceRoots[datasetId];
         if (!rootPath) conflict();
-        const endpoint = localDatasetEndpoint(config.localHost, config.peerEndpoint.port, index);
+        // Bind THIS node's address (never the peer's host, which fails on
+        // two real machines), validated as a locally owned private
+        // interface. Callers without a localEndpoint fall back to deriving
+        // the dataset endpoint from the local listen host + peer port.
+        const endpoint = config.localEndpoint
+          ? assertLocalPrivateEndpoint({
+              host: config.localEndpoint.host,
+              port: config.localEndpoint.port + 1 + index,
+            })
+          : localDatasetEndpoint(config.localHost, config.peerEndpoint.port, index);
         const offer: DatasetOffer = {
           scope: { ...input.scope, datasetId }, summary, maxSpoolBytes: plan.maxSpoolBytes,
         };
@@ -328,6 +345,10 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
         opener.destroy();
         await stage.pool.end().catch(() => undefined);
       }
+      const metaDir = await privateDir(join(node.paths.spool, set.scope.checkpointId));
+      await writeFile(join(metaDir, "activation.json"), JSON.stringify({
+        scope: set.scope, summaries, ingress: restored.ingress,
+      }), { mode: 0o600 });
       const evidence = {
         databaseValidationDigest: databaseValidationDigest({
           scope: set.scope, catalogDigest: restored.catalogDigest,
@@ -356,8 +377,38 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
 
 /** Workload quiesce/resume/activate via the app lifecycle chokepoint.
  * Stop is always permitted by the role guard; start requires writer role,
- * which the promoted node has by the time activation runs. */
-export type QuiescedWorkloads = { appIds: string[]; tunnelRunning: boolean };
+ * which the promoted node has by the time activation runs.
+ *
+ * Lifecycle actions are QUEUED asynchronously by startStoreOperation, so
+ * quiesce/start must wait for each operation to reach a terminal state and
+ * verify the resulting app status — returning after queueing would copy
+ * data while apps are still writing. Any timeout/error fails closed.
+ * Unknown/paused/transitioning apps and a tunnel with other running
+ * connectors also fail closed, and the snapshot is populated before
+ * anything stops so an abort can resume exactly what was quiesced.
+ * Both snapshot shapes are kept in sync ({stoppedApps, tunnelWasActive}
+ * and {appIds, tunnelRunning}) so either caller can drive resume. */
+export type QuiescedWorkloads = {
+  stoppedApps?: string[]; tunnelWasActive?: boolean;
+  appIds?: string[]; tunnelRunning?: boolean;
+};
+type QuiescedSnapshot = Required<QuiescedWorkloads>;
+
+export async function waitForStoreOperation(
+  operationId: string,
+  getOperation: (id: string) => Promise<{ status: string } | null>,
+  options: { timeoutMs?: number; pollMs?: number } = {},
+): Promise<void> {
+  const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
+  for (;;) {
+    const operation = await getOperation(operationId);
+    if (!operation) conflict();
+    if (operation.status === "success") return;
+    if (operation.status === "error") conflict();
+    if (Date.now() >= deadline) conflict();
+    await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 500));
+  }
+}
 
 export async function waitForWorkloadOperation(
   operationId: string, signal: AbortSignal,
@@ -374,53 +425,90 @@ export async function waitForWorkloadOperation(
   }
 }
 
-export async function quiesceWorkloads(
-  snapshot: QuiescedWorkloads, signal: AbortSignal,
+async function lifecycleAndWait(
+  appId: string, action: "stop" | "start", signal?: AbortSignal,
 ): Promise<void> {
-  const [{ listInstalledApps }, { startAppLifecycleAction }, { getStoreOperation },
+  const [{ startAppLifecycleAction }, { getStoreOperation }] = await Promise.all([
+    import("@/lib/server/modules/store/service"),
+    import("@/lib/server/modules/apps/operations"),
+  ]);
+  const { operationId } = await startAppLifecycleAction({ appId, action });
+  if (signal) await waitForWorkloadOperation(operationId, signal, getStoreOperation);
+  else await waitForStoreOperation(operationId, getStoreOperation);
+}
+
+export function quiesceWorkloads(): Promise<QuiescedSnapshot>;
+export function quiesceWorkloads(
+  snapshot: QuiescedWorkloads, signal: AbortSignal,
+): Promise<void>;
+export async function quiesceWorkloads(
+  snapshot?: QuiescedWorkloads, signal?: AbortSignal,
+): Promise<QuiescedSnapshot | void> {
+  const [{ listInstalledApps },
     { deactivateCloudflareTunnel, getCloudflareTunnelStatus }] =
     await Promise.all([
       import("@/lib/server/modules/apps/service"),
-      import("@/lib/server/modules/store/service"),
-      import("@/lib/server/modules/apps/operations"),
       import("@/lib/server/modules/integrations/cloudflare-tunnel-service"),
     ]);
   const apps = await listInstalledApps({ bypassCache: true });
   // Unknown/transitioning or paused applications cannot be safely copied.
   if (apps.some(app => app.activeOperation || app.status === "unknown" || app.status === "paused")) conflict();
   const ingress = await getCloudflareTunnelStatus();
-  if (ingress.error || ingress.otherConnectors.some(connector => connector.running && connector.sameTunnel !== false)) conflict();
-  snapshot.appIds = apps.filter(app => app.status === "running" || app.status === "partial").map(app => app.id);
-  snapshot.tunnelRunning = ingress.running;
+  if (ingress.otherConnectors.some(connector => connector.running && connector.sameTunnel !== false)) conflict();
+  if (ingress.error) {
+    // Docker unreachable: fail closed only when a tunnel is actually
+    // configured (it might be running unfenced). With no tunnel config
+    // there is no ingress to fence.
+    const { getCloudflareTunnelConfig } = await import(
+      "@/lib/server/modules/integrations/cloudflare-tunnel-config");
+    const tunnelConfig = await getCloudflareTunnelConfig().catch(() => null);
+    if (!tunnelConfig || tunnelConfig.enabled || tunnelConfig.token) conflict();
+  }
+  // Record the snapshot before stopping anything, so a pre-isolation abort
+  // can resume the apps and restore the tunnel exactly as found.
+  const stoppedApps = apps
+    .filter(app => app.status === "running" || app.status === "partial")
+    .map(app => app.id);
+  const target: QuiescedWorkloads = snapshot ?? {};
+  target.stoppedApps = stoppedApps;
+  target.appIds = [...stoppedApps];
+  target.tunnelWasActive = ingress.running;
+  target.tunnelRunning = ingress.running;
   if (ingress.installed) {
     const stopped = await deactivateCloudflareTunnel();
     if (stopped.running || stopped.error) conflict();
   }
-  for (const appId of snapshot.appIds) {
-    signal.throwIfAborted();
-    const { operationId } = await startAppLifecycleAction({ appId, action: "stop" });
-    await waitForWorkloadOperation(operationId, signal, getStoreOperation);
+  for (const appId of stoppedApps) {
+    signal?.throwIfAborted();
+    await lifecycleAndWait(appId, "stop", signal);
   }
+  // Verify, don't trust the queue: nothing may still be running at capture.
   const remaining = await listInstalledApps({ bypassCache: true });
   if (remaining.some(app => app.status !== "stopped" || app.activeOperation)) conflict();
+  return snapshot ? undefined : target as QuiescedSnapshot;
 }
 
-export async function startWorkloads(snapshot: QuiescedWorkloads, signal: AbortSignal): Promise<void> {
-  const [{ startAppLifecycleAction }, { getStoreOperation }, { listInstalledApps }] = await Promise.all([
-    import("@/lib/server/modules/store/service"),
-    import("@/lib/server/modules/apps/operations"),
-    import("@/lib/server/modules/apps/service"),
-  ]);
+export function startWorkloads(appIds: string[], signal?: AbortSignal): Promise<void>;
+export function startWorkloads(
+  snapshot: QuiescedWorkloads, signal: AbortSignal,
+): Promise<void>;
+export async function startWorkloads(
+  input: string[] | QuiescedWorkloads, signal?: AbortSignal,
+): Promise<void> {
+  const appIds = Array.isArray(input) ? input : input.appIds ?? input.stoppedApps ?? [];
+  const tunnelRunning = Array.isArray(input)
+    ? false
+    : input.tunnelRunning ?? input.tunnelWasActive ?? false;
+  const { listInstalledApps } = await import("@/lib/server/modules/apps/service");
   const apps = await listInstalledApps({ bypassCache: true });
-  for (const appId of snapshot.appIds) {
-    signal.throwIfAborted();
+  for (const appId of appIds) {
+    signal?.throwIfAborted();
     const app = apps.find(item => item.id === appId);
     if (!app || app.activeOperation || app.status === "unknown") conflict();
     if (app.status === "running") continue;
-    const { operationId } = await startAppLifecycleAction({ appId, action: "start" });
-    await waitForWorkloadOperation(operationId, signal, getStoreOperation);
+    await lifecycleAndWait(appId, "start", signal);
   }
-  if (snapshot.tunnelRunning) {
+  if (tunnelRunning) {
     const [{ getCloudflareTunnelConfig }, { activateCloudflareTunnel, getCloudflareTunnelStatus }] =
       await Promise.all([
         import("@/lib/server/modules/integrations/cloudflare-tunnel-config"),
@@ -433,4 +521,131 @@ export async function startWorkloads(snapshot: QuiescedWorkloads, signal: AbortS
       if (!status.running || status.error) conflict();
     }
   }
+}
+
+/** Resume after a pre-isolation abort: restart stopped apps AND restore the
+ * Cloudflare tunnel if it was active before quiesce. Tunnel restore here is
+ * best-effort against the saved local config (enabled + token), matching
+ * the post-isolation resume path; startWorkloads(snapshot, signal) is the
+ * fail-closed variant used by the coordinator resume port. */
+export async function resumeWorkloads(
+  quiesced: QuiescedWorkloads, signal?: AbortSignal,
+): Promise<void> {
+  await startWorkloads(quiesced.appIds ?? quiesced.stoppedApps ?? [], signal);
+  if (!(quiesced.tunnelWasActive ?? quiesced.tunnelRunning)) return;
+  const [{ getCloudflareTunnelConfig }, { activateCloudflareTunnel }] = await Promise.all([
+    import("@/lib/server/modules/integrations/cloudflare-tunnel-config"),
+    import("@/lib/server/modules/integrations/cloudflare-tunnel-service"),
+  ]);
+  const config = await getCloudflareTunnelConfig().catch(() => null);
+  if (config?.enabled && config.token) await activateCloudflareTunnel(config.token);
+}
+
+/**
+ * Fenced activation on the promoted node, after durable promotion and with
+ * the committed checkpoint journal as evidence: publish verified file
+ * datasets into their live roots (old trees preserved aside), swap the
+ * staged database into production (old DB preserved), activate ingress
+ * from staged desired state, then start apps whose restart policy says
+ * they should be running. Any failure leaves the node primary-not-serving;
+ * preserved trees/DB allow manual recovery. Idempotent per checkpoint via
+ * a private activation record: a second call for the same checkpoint is a
+ * no-op success.
+ */
+export async function activateCheckpointAdapter(
+  node: HaNode, config: HaAdapterConfig, datasets: HaDatasetPlan[],
+  checkpointDigest: string, signal: AbortSignal,
+): Promise<{ checkpointId: string; preservedDatabase: string }> {
+  const state = await node.stateStore.load();
+  if (state.role !== "primary" || !state.membership) conflict();
+  const journal = new ReplicaCheckpointJournal(node.paths.journal, {
+    clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
+  });
+  const ledger = await journal.load();
+  const committed = ledger.committed;
+  if (!committed || committed.set.digest !== checkpointDigest) conflict();
+  const scope = committed.set.scope;
+  const metaDir = join(node.paths.spool, scope.checkpointId);
+  const donePath = join(metaDir, "activated.json");
+  const { readFile } = await import("node:fs/promises");
+  try {
+    const done = JSON.parse(await readFile(donePath, "utf8")) as { preservedDatabase: string };
+    return { checkpointId: scope.checkpointId, preservedDatabase: done.preservedDatabase };
+  } catch { /* not yet activated */ }
+  const meta = JSON.parse(await readFile(join(metaDir, "activation.json"), "utf8")) as {
+    summaries: Array<{ datasetId: string; summary: ManifestSummary }>;
+    ingress: { enabled: boolean; domain: string | null };
+  };
+  const budget = new ReplicationBudget(config.rateBytesPerSecond);
+  const prefix = scope.checkpointId.replaceAll("-", "").slice(0, 12);
+  // 1. File datasets: materialize beside the live root, swap by rename.
+  for (const dataset of datasets) {
+    if (dataset.kind === "database-checkpoint") continue;
+    const live = config.sourceRoots[dataset.datasetId];
+    const staging = join(config.stagingRoots[dataset.datasetId], scope.checkpointId);
+    const summary = meta.summaries.find(item => item.datasetId === dataset.datasetId)?.summary;
+    if (!live || !summary) conflict();
+    const fresh = `${live}.ha-new-${prefix}`;
+    const preserved = `${live}.pre-ha-${prefix}`;
+    await privateDir(fresh);
+    await budget.run(signal, async () => undefined, async gate =>
+      materializeDataset({
+        staging: await inspectManagedRoot(staging),
+        destination: await inspectManagedRoot(fresh),
+        scope: { ...scope, datasetId: dataset.datasetId },
+        expectedSummary: summary, maxSpoolBytes: dataset.maxSpoolBytes,
+        gate, signal, ownership: "current-user",
+      }));
+    let movedAside = false;
+    try {
+      await rename(live, preserved).then(() => { movedAside = true; },
+        (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+      await rename(fresh, live);
+    } catch (error) {
+      if (movedAside) await rename(preserved, live).catch(() => undefined);
+      throw error;
+    }
+  }
+  // 2. Database swap via a maintenance connection; marker read from stage.
+  const { activateStagedDatabase, activateIngress } = await import("./activation");
+  const { stagingDatabaseName } = await import("./database-stage-guard");
+  const { Pool } = await import("pg");
+  const url = new URL(serverEnv.DATABASE_URL);
+  const production = decodeURIComponent(url.pathname.slice(1));
+  const stageName = stagingDatabaseName(scope.checkpointId);
+  const stageUrl = new URL(serverEnv.DATABASE_URL);
+  stageUrl.pathname = `/${stageName}`;
+  const stagePool = new Pool({ connectionString: stageUrl.toString(), max: 1 });
+  stagePool.on("error", () => undefined);
+  let markerCheckpointId: string;
+  try {
+    const rows = await stagePool.query(
+      "SELECT checkpoint_id FROM homeio_ha_stage.marker");
+    markerCheckpointId = String(rows.rows[0]?.checkpoint_id ?? "");
+  } finally { await stagePool.end().catch(() => undefined); }
+  const maintenanceUrl = new URL(serverEnv.DATABASE_URL);
+  maintenanceUrl.pathname = "/postgres";
+  const maintenance = new Pool({ connectionString: maintenanceUrl.toString(), max: 1 });
+  maintenance.on("error", () => undefined);
+  let preservedDatabase: string;
+  try {
+    ({ preservedDatabase } = await activateStagedDatabase({
+      query: async (sql, params) => maintenance.query(sql, params as never[]),
+      checkpointId: scope.checkpointId, productionDatabase: production,
+      verifiedMarkerCheckpointId: markerCheckpointId,
+    }));
+  } finally { await maintenance.end().catch(() => undefined); }
+  // 3. Ingress from staged desired state (token is node-local, re-encrypted).
+  await activateIngress(meta.ingress);
+  // 4. Apps that should be running per restart policy.
+  const { listInstalledApps } = await import("@/lib/server/modules/apps/service");
+  const apps = await listInstalledApps({ bypassCache: true }).catch(() => []);
+  const toStart = apps
+    .filter(app => app.status !== "running" &&
+      (app as { restartPolicy?: string }).restartPolicy &&
+      (app as { restartPolicy?: string }).restartPolicy !== "no")
+    .map(app => app.id);
+  if (toStart.length) await startWorkloads(toStart);
+  await writeFile(donePath, JSON.stringify({ preservedDatabase }), { mode: 0o600 });
+  return { checkpointId: scope.checkpointId, preservedDatabase };
 }

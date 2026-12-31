@@ -219,3 +219,14 @@ export function checkpointOperationAllowed(
   return op.stage === "prepared" && state.nodeId === sourceNodeId &&
     op.sourceNodeId === sourceNodeId && op.targetNodeId === targetNodeId;
 }
+
+/** A node may receive a replica checkpoint as a standby, or as a quarantined
+ * former primary whose handoff committed (reverse replication before it
+ * reconciles back to standby). Quarantined nodes never serve writes. */
+export function replicaTargetAllowed(state: ClusterState): boolean {
+  if (!state.membership || state.membership.primaryNodeId === state.nodeId) return false;
+  if (state.role === "standby") return state.operation === null;
+  return state.role === "quarantined" && state.operation?.stage === "committed" &&
+    state.operation.sourceNodeId === state.nodeId &&
+    state.membership.primaryNodeId === state.operation.targetNodeId;
+}

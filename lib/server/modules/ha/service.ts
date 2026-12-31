@@ -5,6 +5,7 @@ import type { HaEnrollmentStatus } from "@/lib/shared/contracts/ha";
 import { serverEnv } from "@/lib/server/env";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
+import packageJson from "@/package.json";
 import { join } from "node:path";
 import { lstat, mkdir } from "node:fs/promises";
 import { completePrimaryAdmission } from "./primary-admission";
@@ -16,13 +17,30 @@ import { JoinIntentStore } from "./join-intent";
 import { inspectPeerCertificate, NodeIdentityStore, type NodeIdentity } from "./node-identity";
 import { PairingStore, type PairingScope } from "./pairing";
 import { assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
-import { beginHaStateTransition, haEnabled, haPaths, haSharedWritesAllowed, refreshHaRuntime } from "./runtime";
-import { ClusterStateError, parseClusterState, validateSuccessor, type ClusterState } from "./state";
+import { pgPool } from "@/lib/server/db/postgres";
+import {
+  beginHaStateTransition, haEnabled, haPaths, haSharedWritesAllowed,
+  markHaGrantOwnership, refreshHaRuntime, setHaOwnershipVerifier,
+} from "./runtime";
+import {
+  ClusterStateError, parseClusterState, replicaTargetAllowed, validateSuccessor,
+  type ClusterState,
+} from "./state";
 import { ClusterStateStore } from "./state-store";
-import { captureCheckpointAdapter, operationalContext, quiesceWorkloads, receiveCheckpointAdapter, serveCheckpointAdapter, startWorkloads, type HaAdapterConfig, type QuiescedWorkloads } from "./adapters";
+import {
+  activateCheckpointAdapter, captureCheckpointAdapter, operationalContext,
+  quiesceWorkloads, receiveCheckpointAdapter, serveCheckpointAdapter, startWorkloads,
+  type HaAdapterConfig, type QuiescedWorkloads,
+} from "./adapters";
+import { inspectHaDatabase } from "./database-inventory";
+import { probePeerStatus } from "./operational-status";
+import {
+  buildPreflightEvidence, collectSourcePreflight, collectTargetPreflight, localCapabilities,
+} from "./preflight-collector";
 import { HaConfigStore, parseHaConfig, type HaConfig } from "./config";
 import {
-  runReplication, type SourcePorts,
+  acceptSwitchover, resumeManualSwitchover, runManualSwitchover, runReplication,
+  type SourcePorts, type TargetPorts,
 } from "./coordinator";
 import { sendHaControlMessage, startHaControlListener, type HaControlMessage } from "./control-transport";
 import { ReplicaCheckpointJournal } from "./checkpoint-journal";
@@ -246,7 +264,7 @@ export async function getHaEnrollmentStatus(): Promise<HaEnrollmentStatus> {
 }
 
 export async function pendingHaPeer(): Promise<{
-  invitationId: string; nodeId: string; certificatePin: string;
+  invitationId: string; nodeId: string; certificatePin: string; certificate: string;
 } | null> {
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
@@ -255,6 +273,7 @@ export async function pendingHaPeer(): Promise<{
   return {
     invitationId: pending.invitationId, nodeId: pending.nodeId,
     certificatePin: pending.certificate ? inspectPeerCertificate(pending.certificate, pending.nodeId).pin : "",
+    certificate: pending.certificate ?? "",
   };
 }
 
@@ -335,13 +354,28 @@ export async function acknowledgeHaAdmission(options: {
   );
   await node.audit.append({ code: "admission", result: "succeeded",
     generation: state.membership?.generation });
+  if (bootstrapListener) {
+    await bootstrapListener.close().catch(() => undefined);
+    bootstrapListener = null;
+  }
 }
 
 async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter: HaAdapterConfig }> {
   const config = await new HaConfigStore(node.paths.config).load();
   if (!config) conflict();
+  const localEndpoint = config.localEndpoint ?? (serverEnv.HOMEIO_HA_LISTEN_HOST
+    ? { host: serverEnv.HOMEIO_HA_LISTEN_HOST, port: config.peerEndpoint.port }
+    : null);
+  if (!localEndpoint) conflict();
   return { config, adapter: {
-    peerEndpoint: config.peerEndpoint, localHost: serverEnv.HOMEIO_HA_LISTEN_HOST, sourceRoots: config.sourceRoots,
+    // Both endpoint forms: localEndpoint is this node's configured bind
+    // endpoint (dataset listeners derive from it); localHost is the raw
+    // HOMEIO_HA_LISTEN_HOST the admission hardening validates against.
+    peerEndpoint: config.peerEndpoint, localEndpoint,
+    localHost: serverEnv.HOMEIO_HA_LISTEN_HOST,
+    ...(config.photoEmbeddingDimensions
+      ? { photoEmbeddingDimensions: config.photoEmbeddingDimensions } : {}),
+    sourceRoots: config.sourceRoots,
     stagingRoots: config.stagingRoots, planDigest: config.planDigest,
     layoutDigest: config.layoutDigest, maxBundleBytes: config.maxBundleBytes,
     ...(config.rateBytesPerSecond ? { rateBytesPerSecond: config.rateBytesPerSecond } : {}),
@@ -358,11 +392,20 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
   const node = await provisionHaNode();
   const parsed = parseHaConfig(input);
   const state = parseClusterState(await node.stateStore.load());
-  if (!state.membership?.members.includes(parsed.peerNodeId) ||
-      parsed.peerNodeId === state.nodeId) conflict();
+  if (parsed.peerNodeId === state.nodeId) conflict();
+  if (!state.membership?.members.includes(parsed.peerNodeId)) {
+    // Pre-admission: peer must be the pending claimant (primary side) or
+    // the primary named in our join intent (standby side).
+    const pending = state.role === "primary"
+      ? await node.pairing.pending(pairingScope(node, state)).catch(() => null) : null;
+    const intent = await node.joinIntent.load().catch(() => null);
+    if (pending?.nodeId !== parsed.peerNodeId && intent?.primaryNodeId !== parsed.peerNodeId) {
+      conflict();
+    }
+  }
   const saved = await new HaConfigStore(node.paths.config).save(parsed);
   await node.audit.append({ code: "membership", result: "succeeded",
-    peerId: parsed.peerNodeId, generation: state.membership.generation });
+    peerId: parsed.peerNodeId, generation: state.membership?.generation });
   return saved;
 }
 
@@ -420,6 +463,9 @@ async function remotePreviousDigest(node: HaNode, config: HaConfig): Promise<str
 }
 
 function sourcePorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): SourcePorts {
+  // Signal-aware snapshot form: quiesce waits for terminal lifecycle
+  // states and records tunnel state; resume (startWorkloads) restarts
+  // exactly those apps and restores the tunnel if it was running.
   const stopped: QuiescedWorkloads = { appIds: [], tunnelRunning: false };
   return {
     state: statePort(node), audit: node.audit, local: node.identity,
@@ -428,6 +474,7 @@ function sourcePorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): 
     resume: signal => startWorkloads(stopped, signal),
     captureCheckpoint: captureCheckpointAdapter(node, adapter),
     serveCheckpoint: serveCheckpointAdapter(node, adapter, config.datasets),
+    peerCheckpointDigest: () => remotePreviousDigest(node, config),
     deliverGrant: async grant => sendHaControlMessage({
       ...operationalContext(node), endpoint: config.peerEndpoint,
       targetNodeId: config.peerNodeId, kind: "handoff-grant", payload: grant,
@@ -440,34 +487,154 @@ function dbDatasetId(config: HaConfig): string {
   return config.datasets.find(d => d.kind === "database-checkpoint")!.datasetId;
 }
 
-/** Refuse ownership transfer before stopping workloads until the production
- * activation and recovery adapter is implemented and verified. */
+/** Refuse ownership transfer before provisioning records or stopping
+ * workloads when this node has no saved HA configuration for the staged
+ * activation adapter to act on. A configured node runs the full
+ * quiesce -> checkpoint -> grant -> activation flow below. */
 export class HaActivationUnavailableError extends Error {
   constructor() {
-    super("HA promotion is unavailable until staged data activation is implemented");
+    super("HA promotion is unavailable until staged data activation is configured on this node");
     this.name = "HaActivationUnavailableError";
   }
 }
 
 /** Manual switchover/failback to the configured peer. Elevated admin only. */
-export async function runHaSwitchover(_kind: "switchover" | "failback"): Promise<never> {
-  throw new HaActivationUnavailableError();
+export async function runHaSwitchover(kind: "switchover" | "failback") {
+  const paths = haPaths();
+  if (!haEnabled() || !paths) throw new HaActivationUnavailableError();
+  try {
+    await lstat(paths.config);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new HaActivationUnavailableError();
+    }
+    throw error;
+  }
+  const node = await provisionHaNode();
+  const { config, adapter } = await adapterConfig(node);
+  // Post-isolation recovery: a previous switchover that failed after
+  // isolation is completed (grant re-issued), never restarted from scratch
+  // and never un-quarantined.
+  const existing = parseClusterState(await node.stateStore.load());
+  if (existing.operation &&
+      (existing.operation.stage === "isolated" || existing.operation.stage === "checkpointed")) {
+    return resumeManualSwitchover({
+      ports: sourcePorts(node, config, adapter),
+      signal: AbortSignal.timeout(15 * 60_000),
+    });
+  }
+  return runManualSwitchover({
+    ports: sourcePorts(node, config, adapter),
+    targetNodeId: config.peerNodeId, kind, planDigest: config.planDigest,
+    // The scope's previousCheckpointDigest is the TARGET's journal head,
+    // which only the target knows (critical after failover/reverse sync);
+    // remotePreviousDigest validates it strictly and refuses while the
+    // target has a pending checkpoint.
+    previousCheckpointDigest: await remotePreviousDigest(node, config),
+    datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
+    signal: AbortSignal.timeout(12 * 60 * 60_000),
+  });
 }
 
 /** Manual "sync now" ordinary replication to the configured peer. */
 export async function runHaSyncNow() {
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
-  // A live scan is not a quiesced snapshot. Do not publish an apparently
-  // consistent file or application checkpoint until a consistency barrier
-  // can fence all writers (including workloads outside the Homeio process).
-  if (!haSharedWritesAllowed() || config.datasets.some(d => d.kind !== "database-checkpoint")) conflict();
-  return runReplication({
-    ports: sourcePorts(node, config, adapter),
-    targetNodeId: config.peerNodeId, planDigest: config.planDigest,
-    previousCheckpointDigest: await remotePreviousDigest(node, config),
-    datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
-    signal: AbortSignal.timeout(12 * 60 * 60_000),
+  // Ownership may have changed since the cached disposition (admission,
+  // promotion); re-verify against durable state + peer before deciding.
+  await refreshHaRuntime().catch(() => undefined);
+  if (!haSharedWritesAllowed()) conflict();
+  const ports = sourcePorts(node, config, adapter);
+  const signal = AbortSignal.timeout(12 * 60 * 60_000);
+  // A live scan is not a quiesced snapshot: when file/app datasets are
+  // configured, fence managed writers first (quiesce waits for terminal
+  // lifecycle states and records tunnel state), capture, then resume
+  // exactly what was stopped — on success and on failure. Writers outside
+  // Homeio's management remain an operator caveat, as with switchover.
+  const needsBarrier = config.datasets.some(d => d.kind !== "database-checkpoint");
+  if (needsBarrier) await ports.quiesce(signal);
+  try {
+    return await runReplication({
+      ports,
+      targetNodeId: config.peerNodeId, planDigest: config.planDigest,
+      previousCheckpointDigest: await remotePreviousDigest(node, config),
+      datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
+      signal,
+    });
+  } finally {
+    if (needsBarrier) await ports.resume(new AbortController().signal);
+  }
+}
+
+/** Reserve a recipient scope against the local journal: no pending
+ * checkpoint, previous digest is exactly the committed head, and the new
+ * checkpoint is not the committed one. Idempotent for the same scope. */
+async function admitRecipientScope(
+  node: HaNode, scope: ReturnType<typeof validateRecipientRequest>,
+): Promise<void> {
+  const ledger = await localCheckpointLedger(node);
+  if (ledger?.pending ||
+      scope.previousCheckpointDigest !== (ledger?.committed?.set.digest ?? null) ||
+      scope.checkpointId === ledger?.committed?.set.scope.checkpointId) conflict();
+  await recipientAdmission(node).reserve(
+    scope, ledger?.committed?.set.scope.checkpointId ?? null);
+}
+
+/** Validate a recipient-offer request from the configured peer. Standby
+ * targets use the shared validator; a quarantined former primary whose
+ * handoff committed may also receive reverse replication, under the same
+ * peer/plan/scope binding (replicaTargetAllowed fences the role/stage). */
+async function recipientOfferScope(
+  node: HaNode, config: HaConfig, peer: string, payload: unknown,
+): Promise<ReturnType<typeof validateRecipientRequest>> {
+  const state = parseClusterState(await node.stateStore.load());
+  if (state.role === "standby") {
+    return validateRecipientRequest(payload, state, peer, config);
+  }
+  const scope = checkpointScopeSchema.parse(payload);
+  if (!replicaTargetAllowed(state) || !state.membership ||
+      state.membership.primaryNodeId !== peer || config.peerNodeId !== peer ||
+      scope.sourceNodeId !== peer || scope.targetNodeId !== state.nodeId ||
+      scope.clusterId !== state.membership.clusterId ||
+      scope.generation !== state.membership.generation ||
+      scope.planDigest !== config.planDigest) conflict();
+  return scope;
+}
+
+function targetPorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): TargetPorts {
+  return {
+    state: statePort(node), audit: node.audit, local: node.identity,
+    trust: () => trust(node),
+    // Offers arrive via the control handler; the coordinator promotion path
+    // only needs the committed digest.
+    receiveCheckpoint: async () => conflict(),
+    activate: async ({ checkpointDigest, signal }) => {
+      const state = parseClusterState(await node.stateStore.load());
+      markHaGrantOwnership(state);
+      await activateCheckpointAdapter(node, adapter, config.datasets, checkpointDigest, signal);
+      await refreshHaRuntime().catch(() => undefined);
+    },
+    committedCheckpointDigest: async () =>
+      (await localCheckpointLedger(node))?.committed?.set.digest ?? null,
+  };
+}
+
+/** Ownership probe: peer must agree this node is primary at this generation
+ * and not itself be primary. Unreachable/mismatch = not verified. */
+export function registerHaOwnershipVerifier(): void {
+  setHaOwnershipVerifier(async (state) => {
+    try {
+      const node = await provisionHaNode();
+      const { config } = await adapterConfig(node);
+      const probe = await probePeerStatus({
+        ...operationalContext(node), endpoint: config.peerEndpoint,
+        targetNodeId: config.peerNodeId, signal: AbortSignal.timeout(5000),
+      });
+      return probe.result === "reachable" &&
+        probe.status.primaryNodeId === state.nodeId &&
+        probe.status.generation === state.membership!.generation &&
+        probe.status.role !== "primary";
+    } catch { return false; }
   });
 }
 
@@ -481,17 +648,32 @@ export async function startHaControlListenerService(listenHost: string): Promise
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
   const receive = receiveCheckpointAdapter(node, adapter, config.datasets);
+  registerHaOwnershipVerifier();
   controlListener = await startHaControlListener({
     ...operationalContext(node),
-    endpoint: { host: listenHost, port: config.peerEndpoint.port },
+    endpoint: { host: listenHost, port: adapter.localEndpoint.port },
     handlerDeadlineMs: 12 * 60 * 60_000,
+    // Recipient offers are served on both transports: the dedicated
+    // recipient-offer path (recipientAdmission option) and the control
+    // channel ("recipient-offer" message). Both enforce the same plan,
+    // journal-head, and durable reservation checks before issuing.
+    recipientAdmission: {
+      admitScope: async (scope) => {
+        if (scope.planDigest !== config.planDigest) return false;
+        try {
+          await admitRecipientScope(node, scope);
+          return true;
+        } catch (error) {
+          if (error instanceof ClusterStateError) return false;
+          throw error;
+        }
+      },
+      issue: (scope) => durableRecipientOffer(operationalContext(node), node.paths.recipient, scope),
+    },
     handler: async (message: HaControlMessage, peer, signal) => {
       if (message.kind === "recipient-offer") {
-        const scope = validateRecipientRequest(message.payload, await node.stateStore.load(), peer, config);
-        const ledger = await localCheckpointLedger(node);
-        if (ledger?.pending || scope.previousCheckpointDigest !== (ledger?.committed?.set.digest ?? null) ||
-            scope.checkpointId === ledger?.committed?.set.scope.checkpointId) conflict();
-        await recipientAdmission(node).reserve(scope, ledger?.committed?.set.scope.checkpointId ?? null);
+        const scope = await recipientOfferScope(node, config, peer, message.payload);
+        await admitRecipientScope(node, scope);
         return durableRecipientOffer(operationalContext(node), node.paths.recipient, scope);
       }
       if (message.kind === "checkpoint-offer") {
@@ -500,12 +682,29 @@ export async function startHaControlListenerService(listenHost: string): Promise
         const scope = checkpointScopeSchema.parse((payload.receipt as { payload?: { set?: { scope?: unknown } } })?.payload?.set?.scope);
         if (!reservation || JSON.stringify(scope) !== JSON.stringify(reservation)) conflict();
         const result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
+        // Reverse replication to a quarantined former primary reconciles it
+        // to standby once the checkpoint is verified + committed locally.
+        const current = parseClusterState(await node.stateStore.load());
+        if (current.role === "quarantined" && current.operation?.stage === "committed") {
+          const { reconcileSource } = await import("./coordinator");
+          await reconcileSource({
+            ports: { state: statePort(node), audit: node.audit },
+            reverseCheckpointDigest: result.setDigest,
+            reverseCheckpointSourceNodeId: message.fromNodeId,
+          });
+        }
         return { setDigest: result.setDigest };
       }
       if (message.kind === "handoff-grant") {
-        // Do not record promotion or acknowledge activation when production
-        // data has not been installed. The coordinator is tested separately.
-        throw new HaActivationUnavailableError();
+        // Promotion is recorded only through the coordinator, which
+        // activates the committed checkpoint (staged DB swap, file
+        // publish, ingress, workloads) before the signed acknowledgment
+        // is returned; activation failure leaves this node
+        // primary-but-not-serving, never auto-handed-back.
+        return acceptSwitchover({
+          ports: targetPorts(node, config, adapter),
+          grant: message.payload as never, signal,
+        });
       }
       if (message.kind === "checkpoint-status") {
         return localCheckpointStatus(node);
@@ -513,4 +712,116 @@ export async function startHaControlListenerService(listenHost: string): Promise
       return conflict();
     },
   });
+}
+
+/** Live local capabilities for preflight. Docker API version from the
+ * engine socket (fail closed if unreachable) unless explicitly overridden. */
+export async function haCapabilities() {
+  let dockerApi = serverEnv.HOMEIO_HA_DOCKER_API;
+  if (!dockerApi) {
+    const { dockerCall } = await import("@/lib/server/modules/docker/engine");
+    const response = await dockerCall("/version", { timeoutMs: 5000 });
+    if (response.statusCode >= 400) conflict();
+    dockerApi = String((JSON.parse(response.body) as { ApiVersion?: unknown }).ApiVersion ?? "");
+    if (!/^\d{1,3}\.\d{1,3}$/.test(dockerApi)) conflict();
+  }
+  const catalog = await inspectHaDatabase(pgPool);
+  return localCapabilities({
+    homeioVersion: packageJson.version,
+    databaseSchema: catalog.digest.slice(0, 32),
+    dockerApi,
+  });
+}
+
+/** Collect this node's fresh preflight measurement (source on the primary,
+ * target on a joining/standby node) from the saved config. The admin
+ * carries the JSON to the other node; nothing is trusted from the peer. */
+export async function collectHaPreflight() {
+  const node = await provisionHaNode();
+  const { config } = await adapterConfig(node);
+  const state = parseClusterState(await node.stateStore.load());
+  const capabilities = await haCapabilities();
+  const measuredAt = Date.now();
+  if (state.role === "primary") {
+    return { kind: "source" as const, measuredAt,
+      preflight: await collectSourcePreflight({
+        state, config, capabilities, signal: AbortSignal.timeout(10 * 60_000),
+        databaseBytes: Number((await pgPool.query(
+          "SELECT pg_database_size(current_database()) AS bytes")).rows[0]?.bytes ?? 0),
+      }) };
+  }
+  return { kind: "target" as const, measuredAt,
+    preflight: await collectTargetPreflight({
+      nodeId: state.nodeId, config, capabilities,
+      hasConflictingWorkloads: false,
+    }) };
+}
+
+/** Assemble + assess evidence from both nodes' measurements. Approval
+ * itself happens in approveHaPeer / acceptHaAdmission, which re-verify. */
+export function buildHaEvidence(input: {
+  source: unknown; target: unknown; invitationId: string; generation: number;
+  sourceMeasuredAt: number; targetMeasuredAt: number;
+}) {
+  return buildPreflightEvidence(input as never);
+}
+
+/** Build + save a standard two-dataset config (database + files) from the
+ * simple operator form; digests are computed here, never typed by hand.
+ * planDigest comes from the approved preflight evidence and must match on
+ * both nodes. Advanced layouts can still PUT a full config. */
+export async function buildAndSaveHaConfig(input: {
+  peerEndpoint: unknown; localEndpoint: unknown; peerNodeId: string;
+  filesRoot: string; stagingRoot: string; planDigest: string;
+  replicationIntervalMinutes?: number | null;
+  photoEmbeddingDimensions?: { face?: number; clip?: number };
+}): Promise<HaConfig> {
+  const { createHash } = await import("node:crypto");
+  const { access } = await import("node:fs/promises");
+  await access(input.filesRoot).catch(() => conflict());
+  await ensurePrivateDirectory(`${input.stagingRoot}/homeio-db`);
+  await ensurePrivateDirectory(`${input.stagingRoot}/files`);
+  const layoutDigest = createHash("sha256").update(JSON.stringify([
+    "homeio-ha-layout-v1", input.planDigest, input.filesRoot, input.stagingRoot,
+  ])).digest("hex");
+  return saveHaConfig({
+    version: 1,
+    peerEndpoint: input.peerEndpoint,
+    localEndpoint: input.localEndpoint,
+    peerNodeId: input.peerNodeId,
+    datasets: [
+      { datasetId: "homeio-db", kind: "database-checkpoint",
+        consistency: "logical-dump", maxSpoolBytes: 256 * 1024 * 1024 },
+      { datasetId: "files", kind: "files",
+        consistency: "quiesced", maxSpoolBytes: 256 * 1024 * 1024 },
+    ],
+    sourceRoots: { files: input.filesRoot },
+    stagingRoots: {
+      "homeio-db": `${input.stagingRoot}/homeio-db`,
+      files: `${input.stagingRoot}/files`,
+    },
+    planDigest: input.planDigest,
+    layoutDigest,
+    maxBundleBytes: 8 * 1024 * 1024 * 1024,
+    replicationIntervalMinutes: input.replicationIntervalMinutes ?? null,
+    ...(input.photoEmbeddingDimensions
+      ? { photoEmbeddingDimensions: input.photoEmbeddingDimensions } : {}),
+    automaticFailover: false,
+  });
+}
+
+/** Discard a pending (uncommitted) checkpoint journal entry. Elevated
+ * operator recovery; committed history and staged bytes are untouched. */
+export async function discardHaPendingCheckpoint(): Promise<void> {
+  const node = await provisionHaNode();
+  const state = parseClusterState(await node.stateStore.load());
+  if (!state.membership) conflict();
+  const journal = new ReplicaCheckpointJournal(node.paths.journal, {
+    clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
+  });
+  const ledger = await journal.load();
+  if (!ledger.pending) conflict();
+  await journal.discardPending(ledger.revision, ledger.pending.set.digest);
+  await node.audit.append({ code: "recovery", result: "succeeded",
+    generation: state.membership.generation });
 }

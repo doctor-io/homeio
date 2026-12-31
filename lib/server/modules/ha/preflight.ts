@@ -190,7 +190,9 @@ function calculateBudgets(grouped: MappingGroups, datasets: DatasetMap, filesyst
     }
     if (required > available) block("insufficient-space", { filesystemId, required: Number(required), available: fs.availableBytes });
     else if (projected * 100n < total * 15n) warn("near-capacity", { filesystemId, available: Number(projected) });
-    if (fs.availableInodes === null) block("inode-availability-unknown", { filesystemId });
+    // btrfs/zfs allocate inodes dynamically and report none; that is a
+    // warning, not a block (entry counts stay bounded by the manifest).
+    if (fs.availableInodes === null) warn("inode-availability-unknown", { filesystemId });
     else if (entries > BigInt(fs.availableInodes)) block("insufficient-inodes", {
       filesystemId, required: Number(entries), available: fs.availableInodes,
     });

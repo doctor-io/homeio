@@ -89,6 +89,9 @@ export type SourcePorts = {
   /** Deliver the grant; resolve with the target's signed acknowledgment
    * after it has promoted and activated. Reject on any uncertainty. */
   deliverGrant(grant: HandoffGrant, signal: AbortSignal): Promise<HandoffAcknowledgment>;
+  /** Peer's locally committed checkpoint digest (authenticated), for
+   * post-isolation recovery when the digest record was lost to a crash. */
+  peerCheckpointDigest?(): Promise<string | null>;
 };
 
 /** Target-side ports (standby). */
@@ -322,6 +325,55 @@ export async function runManualSwitchover(options: {
       }
       throw error;
     }
+  });
+}
+
+/**
+ * Post-isolation recovery: complete a handoff that failed after isolation
+ * (grant delivery error, crash, target restart) instead of leaving the
+ * former primary quarantined forever. Safe because ownership only moves
+ * via the same signed grant + verified ack; this never un-quarantines the
+ * source or restarts its workloads. Idempotent-ish: if the target already
+ * promoted, grant redelivery must be rejected/acked by the target's own
+ * state checks, and a verified ack is still required to record committed.
+ */
+export async function resumeManualSwitchover(options: {
+  ports: SourcePorts;
+  signal: AbortSignal;
+  onProgress?: (progress: HaProgress) => void;
+}): Promise<SwitchoverResult> {
+  const { ports, signal } = options;
+  const startedAtMs = Date.now();
+  const initial = parseClusterState(await ports.state.load());
+  const op = initial.operation;
+  if (!op || (op.stage !== "isolated" && op.stage !== "checkpointed")) conflict();
+  return withOperationLock(op.id, async () => {
+    let state = parseClusterState(await ports.state.load());
+    if (state.operation?.id !== op.id) conflict();
+    if (state.operation.stage === "isolated") {
+      // Crash between isolation and checkpoint-recorded: the final
+      // checkpoint was already committed on the target before isolation
+      // was recorded, so its authenticated journal head is that digest.
+      const peerDigest = await ports.peerCheckpointDigest?.().catch(() => null);
+      if (!peerDigest || !digest.safeParse(peerDigest).success) conflict();
+      state = await ports.state.record(state, advanceManualTransfer(state,
+        { type: "checkpoint-recorded", operationId: op.id, digest: peerDigest }));
+    }
+    await ports.audit.append({ code: "recovery", result: "started",
+      operationId: op.id, peerId: op.targetNodeId,
+      generation: state.membership!.generation });
+    options.onProgress?.({ phase: "handoff", bytesTransferred: 0, bytesTotal: 0, startedAtMs });
+    const grant = createHandoffGrant({ state, local: ports.local, trust: await ports.trust() });
+    const ack = await ports.deliverGrant(grant, signal);
+    verifyHandoffAcknowledgment({ acknowledgment: ack, grant, state, trust: await ports.trust() });
+    const committed = advanceManualTransfer(state, { type: "handoff-recorded", operationId: op.id });
+    state = await ports.state.record(state, committed);
+    await ports.audit.append({ code: "recovery", result: "succeeded",
+      operationId: op.id, peerId: op.targetNodeId,
+      generation: state.membership!.generation });
+    options.onProgress?.({ phase: "done", bytesTransferred: 0, bytesTotal: 0, startedAtMs });
+    return { operationId: op.id, checkpointDigest: state.operation?.checkpointDigest ?? "",
+      generation: state.membership!.generation };
   });
 }
 

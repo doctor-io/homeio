@@ -98,7 +98,7 @@ class Collector:
     def check_capacity(self):
         now = time.monotonic()
         fs = os.fstatvfs(self.output.fileno())
-        require(fs.f_bavail * fs.f_frsize >= self.reserve_bytes + self.max_spool - self.spool)
+        require(fs.f_bavail * fs.f_frsize >= self.reserve_bytes)
         self.last_check_at = now
         self.last_check_size = self.spool
 

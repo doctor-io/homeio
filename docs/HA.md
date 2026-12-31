@@ -2,13 +2,14 @@
 
 Status: **development prototype, not production-ready.** Do not replace an
 existing failover setup with this until the two-host acceptance tests in
-`docs/HA-PROGRESS.md` pass on your hardware. Keep independent backups; HA
+`docs/HA-TEST-MATRIX.md` pass on your hardware. Keep independent backups; HA
 replication is not a backup.
 
 ## Model
 
 - Opt-in, off by default. Single-node installs are unaffected.
-- Minimum two nodes for HA; additional members can join sequentially.
+- Minimum two nodes for HA. Designed for additional members joining
+  sequentially, but only the two-node flow is wired and tested so far.
 - One authoritative writer. The standby keeps verified checkpoints and does
   not run protected apps, shared jobs, or the app Cloudflare tunnel.
 - **Manual failover first.** Promotion requires a signed handoff grant from
@@ -27,6 +28,7 @@ replication is not a backup.
 ```bash
 HOMEIO_HA_ENABLED=true
 HOMEIO_HA_STATE_DIR=/var/lib/homeio/ha
+HOMEIO_HA_LISTEN_HOST=192.168.1.10
 ```
 
 The state directory must be private (0700), node-local, and outside every
@@ -35,6 +37,12 @@ enrollment marker, peer trust, audit ring, checkpoint journal and staging
 spools. Never copy it between nodes and never restore it from backup to
 claim ownership: a clustered primary must verify ownership against a peer
 after reboot, and mismatched state/marker blocks shared writers.
+
+`HOMEIO_HA_LISTEN_HOST` is this node's own LAN/Tailscale address; the
+control/status/recipient listener binds there on the configured local port
+(dataset listeners use the following ports). Warning: enabling HA alone
+blocks shared writers on a node until it is a verified primary (or you
+disable HA again) — enable it when you are ready to create/join a cluster.
 
 Restart Homeio, then open **Settings → High availability**.
 
@@ -79,10 +87,21 @@ Neither this lab nor a successful image build proves production readiness.
    is single-use, expires in 10 minutes, and is a secret.
 3. On the standby (HA enabled, standalone): paste the join code and join.
    This is provisional only.
-4. Admission still requires a fresh preflight/compatibility report approved
-   on both nodes, the signed admission receipt, and the standby's signed
-   acknowledgment. Membership, replication and failover controls stay
-   blocked until admission and a verified checkpoint complete.
+4. In the setup panel on both nodes, save peer/local endpoints, peer node
+   ID, files root and staging root (plan digest can start as all zeros).
+5. **Collect preflight** on each node and carry the JSON to the other node.
+   Build evidence, check the report has no blocking issues, then re-save
+   the configuration on both nodes with the evidence plan digest.
+6. **Approve admission** on the primary (paste evidence; the pending peer
+   panel shows the invitation ID and certificate), carry the signed
+   receipt to the standby, **Accept admission** there, carry the signed
+   acknowledgment back, and **Acknowledge** on the primary. Every step
+   re-verifies signatures/freshness locally; the JSON transfer channel
+   does not need to be trusted, but treat it as internal.
+7. Restart Homeio on both nodes (starts the control listener), then use
+   **Sync now** for the first checkpoint. Sync/Fail over/Fail back are
+   enabled only on the primary with saved configuration; the backend
+   still refuses unsafe states.
 
 ## Failover / failback (planned)
 
@@ -99,16 +118,21 @@ proving the old primary cannot restart protected workloads.
 
 ## Safety behaviour
 
-- Standby/quarantined/unverified nodes: protected app lifecycle (except
-  stop), Cloudflare tunnel activation, scheduled tasks, auto-update, health
-  restarts, photo workers, backup scheduling and similar shared writers are
-  blocked; node-local management and metrics keep running.
+- Standby/quarantined/unverified nodes: shared-writer startup services
+  (scheduled tasks, auto-update, health restarts, photo workers, backup,
+  shares, catalog sync, telemetry, VPN, remote access, certificate renewal)
+  do not start, and the app-lifecycle (except stop) and Cloudflare tunnel
+  activation chokepoints refuse. Node-local management and metrics keep
+  running. General settings/file API mutations on a standby are not all
+  HA-guarded yet — do not use a standby as a second writer.
 - Incomplete or unverified checkpoints are never activated. The database
   restores into an isolated staging database first.
 - Node identities, session secrets and active sessions are never replicated.
   Account/TOTP/integration secrets are re-encrypted with the destination
   node's own keys.
-- Unsupported workloads block replication instead of being silently copied.
+- Unsupported file metadata/schema members block replication. A dataset
+  omitted from configuration is not replicated, and app-internal database
+  consistency is only covered for datasets you configure as quiesced.
 
 ## Recovery
 
@@ -116,8 +140,8 @@ proving the old primary cannot restart protected workloads.
   marker, journal or staged data; reconcile from the audit ring and
   `docs/HA-PROGRESS.md`, or complete the handoff.
 - Failed checkpoint: pending journal and staged bytes are retained for
-  inspection; discarding a pending checkpoint is an explicit operator
-  action and never touches committed history.
+  inspection; **Discard pending checkpoint** in the setup panel is the
+  explicit operator action and never touches committed history or bytes.
 - Divergent former primary: preserved for manual recovery; reverse-sync
   from the authoritative node before any failback.
 

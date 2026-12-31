@@ -5,7 +5,7 @@ import { z } from "zod";
 import { checkpointSetSchema, type CheckpointSet } from "./checkpoint-set";
 import { inspectPeerCertificate, type PeerCertificate } from "./node-identity";
 import { readOperationalContext, type OperationalStatusContext } from "./operational-status";
-import { checkpointOperationAllowed, ClusterStateError } from "./state";
+import { checkpointOperationAllowed, ClusterStateError, replicaTargetAllowed } from "./state";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const millis = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -106,7 +106,7 @@ export async function verifyCheckpointReceipt(
   const payload = receipt.payload;
   const scope = payload.set.scope;
   const { state, trust } = await readOperationalContext(context);
-  if (state.role !== "standby" || state.operation || state.nodeId !== scope.targetNodeId ||
+  if (!replicaTargetAllowed(state) || state.nodeId !== scope.targetNodeId ||
       state.membership.primaryNodeId !== scope.sourceNodeId || state.membership.clusterId !== scope.clusterId ||
       state.membership.generation !== scope.generation || !state.membership.members.includes(scope.sourceNodeId) ||
       scope.planDigest !== expected.planDigest || scope.previousCheckpointDigest !== expected.previousCheckpointDigest) conflict();
