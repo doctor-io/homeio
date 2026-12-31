@@ -104,7 +104,8 @@ export function finishCopyProgress(
   ok: boolean, message: string,
 ): HaCopyProgress {
   return publish({
-    active: false, stage: ok ? "done" : "failed", message,
+    active: false, stage: ok ? "done" : "failed",
+    message: message.slice(0, 2000),
     currentLabel: null,
     ...(ok && current.bytesTotal !== null
       ? { bytesTransferred: Math.max(current.bytesTransferred, current.bytesTotal) }

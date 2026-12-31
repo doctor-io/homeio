@@ -990,17 +990,21 @@ const peerProgressSchema = z.looseObject({
   filesTotal: z.number().nonnegative().nullable(),
   speedBytesPerSecond: z.number().nonnegative().nullable(),
   etaSeconds: z.number().nonnegative().nullable(),
-  currentLabel: z.string().max(120).nullable(),
+  currentLabel: z.string().max(200).nullable(),
   startedAtMs: z.number().nullable(),
   updatedAtMs: z.number(),
-  message: z.string().max(300).nullable(),
+  // Plain error messages can be long; a long progress message must
+  // never make the whole checkpoint status unverifiable.
+  message: z.string().max(2000).nullable(),
 });
 export function parsePeerCheckpointStatus(value: unknown): string | null {
   const status = z.looseObject({
     committedCheckpointDigest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     pending: z.boolean(),
-    progress: peerProgressSchema.optional(),
-    recoveredDetail: z.string().max(300).optional(),
+    // Progress is display-only: if it ever fails to parse, the digest
+    // and pending state still decide safety, never the progress shape.
+    progress: peerProgressSchema.optional().catch(undefined),
+    recoveredDetail: z.string().max(1000).optional(),
   }).safeParse(value);
   if (!status.success) conflict("peer-checkpoint-status-invalid");
   if (status.data.pending) {

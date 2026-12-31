@@ -823,7 +823,9 @@ export function HaCopyProgressCard({ progress, peerProgress, role }: {
               ? "Receiving the latest data…" : "Copying the latest data…"}
         </p>
         <p className="text-sm font-extrabold text-fg" aria-label="Copy percent">
-          {main.percent !== null ? `${main.percent}%` : "Working…"}
+          {main.stage === "failed" ? "Stopped"
+            : main.percent !== null ? `${main.percent}%`
+            : main.currentLabel ? "Preparing…" : "Working…"}
         </p>
       </div>
       <div role="progressbar" aria-label="Copy progress"

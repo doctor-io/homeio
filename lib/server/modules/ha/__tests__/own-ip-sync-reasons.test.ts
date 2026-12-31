@@ -261,6 +261,21 @@ describe("sync/switch conflict sub-reasons (app installed after approve)", () =>
         throw new Error("expected throw");
       })();
       expect(pending.reason).toBe("peer-checkpoint-pending");
+      // A long plain-error progress message from the other computer
+      // must not make its whole checkpoint status unverifiable.
+      const digest = "a".repeat(64);
+      expect(service.parsePeerCheckpointStatus({
+        committedCheckpointDigest: digest, pending: false,
+        progress: {
+          active: false, stage: "failed", direction: "receiving",
+          percent: null, bytesTransferred: 0, bytesTotal: null,
+          filesTransferred: null, filesTotal: null,
+          speedBytesPerSecond: null, etaSeconds: null,
+          currentLabel: null, startedAtMs: null, updatedAtMs: 1,
+          message: "x".repeat(1500),
+        },
+        schedule: { replicationIntervalMinutes: 2, nextCopyAtMs: null },
+      })).toBe(digest);
       // Same module instance as the re-imported service (resetModules).
       const { plainHaError: plainFresh } = await import("../plain-error");
       const plain = plainFresh(pending, "Copying the latest data");
