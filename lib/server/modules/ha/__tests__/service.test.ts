@@ -60,6 +60,39 @@ describe("HA enrollment service", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("reports the provisioned joining identity immediately after a real claim", async () => {
+    const primary = await mkdtemp(join(tmpdir(), "homeio-ha-pair-primary-"));
+    const standby = await mkdtemp(join(tmpdir(), "homeio-ha-pair-standby-"));
+    const reserve = createServer();
+    vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+    vi.stubEnv("HOMEIO_HA_STATE_DIR", primary);
+    const service = await import("../service");
+    const runtime = await import("../runtime");
+    const { serverEnv } = await import("@/lib/server/env");
+    try {
+      await service.createHaCluster();
+      await new Promise<void>(resolve => reserve.listen(0, "127.0.0.1", resolve));
+      const address = reserve.address();
+      if (!address || typeof address === "string") throw new Error("No test port");
+      await new Promise<void>(resolve => reserve.close(() => resolve()));
+      const issued = await service.issueHaJoinCode({ host: "127.0.0.1", port: address.port });
+      serverEnv.HOMEIO_HA_STATE_DIR = standby;
+      runtime.stopHaRuntimeForTests();
+      expect(await runtime.getHaStatus()).toMatchObject({ role: "standalone", nodeId: null });
+      expect(await service.claimHaJoinCode(issued.code)).toEqual({ status: "claimed" });
+      const joining = await runtime.getHaStatus();
+      expect(joining).toMatchObject({ role: "standalone", sharedWrites: false, nodeId: expect.any(String) });
+      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "claimed" });
+      serverEnv.HOMEIO_HA_STATE_DIR = primary;
+      expect(await service.pendingHaPeer()).toMatchObject({ nodeId: joining.nodeId });
+    } finally {
+      runtime.stopHaRuntimeForTests();
+      if (reserve.listening) await new Promise<void>(resolve => reserve.close(() => resolve()));
+      await rm(primary, { recursive: true, force: true });
+      await rm(standby, { recursive: true, force: true });
+    }
+  });
+
   it("releases the exact undelivered invitation if the listener cannot bind", async () => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-listener-"));
     const occupied = createServer();

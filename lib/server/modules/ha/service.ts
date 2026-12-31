@@ -199,11 +199,17 @@ export async function claimHaJoinCode(code: unknown): Promise<{ status: "claimed
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
   if (state.role !== "standalone" || state.membership) conflict();
-  if (await node.joinIntent.alreadyClaimed(code, node.identity, state)) return { status: "claimed" };
-  await node.joinIntent.prepare(code, node.identity, state);
-  await node.joinIntent.claim(code, node.identity, state);
-  await node.audit.append({ code: "pairing", result: "succeeded" });
-  return { status: "claimed" };
+  try {
+    if (await node.joinIntent.alreadyClaimed(code, node.identity, state)) return { status: "claimed" };
+    await node.joinIntent.prepare(code, node.identity, state);
+    await node.joinIntent.claim(code, node.identity, state);
+    await node.audit.append({ code: "pairing", result: "succeeded" });
+    return { status: "claimed" };
+  } finally {
+    // Provisioning changes the durable standalone identity even if claiming
+    // fails. Do not show a cached, unprovisioned node alongside claimed status.
+    await refreshHaRuntime().catch(() => undefined);
+  }
 }
 
 /** Read only existing enrollment records; a status poll never provisions a node. */

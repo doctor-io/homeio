@@ -22,17 +22,17 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: postgres
+          POSTGRES_USER: ha_test
           POSTGRES_PASSWORD: ${{ github.run_id }}
           POSTGRES_DB: home_server
-        ports: ["5432:5432"]
+        ports: ["55432:5432"]
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -U ha_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      HOMEIO_HA_PG_TEST_URL: postgresql://postgres:${{ github.run_id }}@127.0.0.1:5432/postgres
+      HOMEIO_HA_PG_TEST_URL: postgresql://ha_test:${{ github.run_id }}@127.0.0.1:55432/postgres
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,12 +76,15 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-      - name: Two-node disposable installation smoke test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Two-node disposable installation and enrollment smoke test
         env:
           HOMEIO_HA_TEST_IMAGE: homeio-ha:ci
         run: |
           trap 'bash scripts/ha-test-lab.sh stop' EXIT
-          bash scripts/ha-test-lab.sh start
+          bash scripts/ha-test-lab.sh verify
       - name: Sign in to GHCR
         uses: docker/login-action@v3
         with:

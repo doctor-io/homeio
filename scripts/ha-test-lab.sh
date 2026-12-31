@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 mode="${1:-local}"
-case "$mode" in local|pull|start|status|stop) ;; *)
-  echo "Usage: $0 {local|pull|start|status|stop}" >&2; exit 2 ;;
+case "$mode" in local|pull|start|verify|status|stop) ;; *)
+  echo "Usage: $0 {local|pull|start|verify|status|stop}" >&2; exit 2 ;;
 esac
 docker compose version >/dev/null
 envfile=.env.ha-test
@@ -35,7 +35,7 @@ case "$mode" in
   pull)
     : "${HOMEIO_HA_TEST_IMAGE:?Set HOMEIO_HA_TEST_IMAGE to a verified HA test image tag or digest}"
     dc pull ;;
-  start)
+  start|verify)
     # Reuse an already built or pulled image without rebuilding.
     docker image inspect "${HOMEIO_HA_TEST_IMAGE:-homeio-ha-lab:ha-test}" >/dev/null ;;
 esac
@@ -50,3 +50,23 @@ done
 dc ps
 printf 'Primary: http://localhost:%s\nStandby: http://localhost:%s\n' "${HA_PRIMARY_PORT:-12046}" "${HA_STANDBY_PORT:-12047}"
 echo "Enrollment test only: application takeover, fencing and production HA remain unverified."
+
+if [[ "$mode" == verify ]]; then
+  # Fresh lab only: registration deliberately fails if a user already exists.
+  primary_id="$(dc ps -q primary)"
+  primary_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$primary_id")"
+  HA_SMOKE_PRIMARY_IP="$primary_ip" node --input-type=module <<'JS'
+import { execFileSync } from "node:child_process";
+import { runEnrollmentSmoke } from "./scripts/ha-test-enrollment.mjs";
+const compose = ["compose", "-p", "homeio-ha-test", "--env-file", ".env.ha-test", "-f", "compose.ha-test.yml"];
+await runEnrollmentSmoke({
+  primaryUrl: "http://127.0.0.1:" + (process.env.HA_PRIMARY_PORT || "12046"),
+  standbyUrl: "http://127.0.0.1:" + (process.env.HA_STANDBY_PORT || "12047"),
+  endpoint: { host: process.env.HA_SMOKE_PRIMARY_IP, port: 47821 },
+  restart: () => {
+    execFileSync("docker", [...compose, "restart", "primary", "standby"], { stdio: "inherit" });
+    execFileSync("docker", [...compose, "up", "-d", "--wait", "--wait-timeout", "180"], { stdio: "inherit" });
+  },
+});
+JS
+fi
