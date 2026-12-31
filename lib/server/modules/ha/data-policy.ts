@@ -17,7 +17,7 @@ type TablePolicy = { disposition: Disposition; columns: string };
 const tables: Readonly<Record<string, TablePolicy>> = Object.freeze({
   apps: { disposition: "derived", columns: "id name status updated_at" },
   users: { disposition: "adapter", columns: "id username password_hash created_at totp_secret totp_enabled totp_backup_codes totp_enrolled_at tour_seen_at password_changed_at" },
-  sessions: { disposition: "local", columns: "id user_id expires_at created_at user_agent ip last_seen_at locked_at" },
+  sessions: { disposition: "adapter", columns: "id user_id expires_at created_at user_agent ip last_seen_at locked_at" },
   sign_in_events: { disposition: "local", columns: "id at username ip user_agent outcome" },
   app_stacks: { disposition: "adapter", columns: "app_id template_name stack_name compose_path status web_ui_port web_ui_url tunnel_subdomain public_access public_rate_limit app_data_root env_json display_name icon_url installed_at updated_at is_up_to_date last_update_check local_digest remote_digest" },
   app_operations: { disposition: "local", columns: "id app_id action status progress_percent current_step error_message started_at finished_at updated_at" },

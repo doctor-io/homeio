@@ -39,6 +39,8 @@ const messageSchema = z.strictObject({
     "handoff-grant",         // signed grant -> target promotes, returns ack
     "admission-receipt",     // signed receipt -> standby accepts, returns ack
     "checkpoint-status",     // target reports committed digest / journal state
+    "copy-request",          // backup asks main to copy now (main still owns the copy)
+    "replication-interval",  // paired computers keep the same copy interval
   ]),
   clusterId: z.uuid(),
   generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

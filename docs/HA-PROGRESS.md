@@ -531,3 +531,45 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   interrupted-copy rerun in progress at push time. Not production-ready:
   WSL DinD retest, clean 10x, full regression, real-apps live, two-host
   hardware/power-loss/partition/Cloudflare, maintainer mockup/PR remain.
+
+## Phase 23 — seamless session, everything replicated, live apply (2026-12-31)
+
+- Albin WSL: copy 100% (18.0 MB, 492/492), switch and switchback both
+  worked (pair version 6); only catch was sign-out/lock after failover,
+  then Memos missing from Your apps on backup, interval/backup-copy
+  requests, and copied data not visible on the backup before switch.
+- Session continuity: live session rows travel sealed in the checkpoint
+  (id/account/expiry/lock only); a second cookie signed by the issuing
+  computer's Ed25519 identity verifies against the pinned pairing
+  certificate — no session secret is copied. Each computer's own live
+  sessions are also preserved across the database swap (same username,
+  password-change revocation still wins), so a different IP address for
+  the backup computer does not sign the operator out either.
+- Automatic copying: default 2 minutes (old 15-minute default migrates
+  once, explicit Off kept), presets 1/2/5/15/30/Off plus custom 1–60
+  with plain validation, applied immediately on both computers, next
+  copy time shown on both. Backup computer Copy button asks the main
+  computer over the authenticated paired connection; switching stays
+  manual and main-only.
+- Everything replicated: app install/update/settings/delete (registry,
+  compose, env), app data, Homeio settings incl. scheduled tasks and
+  app restart rules, exact Docker images (exported, hash-checked,
+  loaded and ID-verified on the backup; cached by image ID so unchanged
+  images are not resent; private/locally built images included), named
+  Docker volumes (archived while paused, recreated on switch).
+  Node-local identity/session secret/Tailscale/VPN/storage root/update
+  channel stay local by design. Bind mounts outside copied folders,
+  anonymous volumes and external DB hosts still block with exact reasons.
+- Live apply: a verified copy is applied to the backup computer's live
+  folders and database immediately (apps stay stopped), so Your apps
+  and Files show copied apps/files before any switch. Previous
+  preserved trees/database are cleaned up (first preserved copy kept).
+  Receive transfer stats now report real reused vs transferred bytes
+  (identical total bytes every copy was total checkpoint size, and the
+  receiver added dataset totals instead of actual transfer stats).
+- GUI replica run 1 (fake Docker, loopback, seeded admins disclosed):
+  interval default/custom/invalid/next-copy and backup-requested copy
+  PASS; switch PASS but B session FAIL (different loopback host +
+  separate account id) — fixed by local-session preservation above;
+  rerun in progress. Not production-ready until rerun + WSL retest +
+  10x/full regression/real-apps/two-host acceptance pass.

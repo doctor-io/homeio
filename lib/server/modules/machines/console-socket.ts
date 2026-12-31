@@ -5,7 +5,10 @@ import type { Duplex } from "stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { serverEnv } from "@/lib/server/env";
 import { closeUpgradeSocket, isSameOriginUpgrade, parseCookies } from "@/lib/server/http/upgrade-auth";
-import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
+import {
+  getAuthCookieName,
+  haSessionTokensFromHeader,
+} from "@/lib/server/modules/auth/cookies";
 import { authenticateSession } from "@/lib/server/modules/auth/service";
 import { gatedRequests } from "@/lib/server/modules/integrations/app-gate-registry";
 import { knownIds, vncPort } from "./libvirt";
@@ -29,7 +32,10 @@ export function initializeMachineConsole(server: Server) {
     const id = match[1];
 
     void (async () => {
-      const session = await authenticateSession(parseCookies(request.headers.cookie)[getAuthCookieName()] ?? null);
+      const session = await authenticateSession(
+        parseCookies(request.headers.cookie)[getAuthCookieName()] ?? null,
+        haSessionTokensFromHeader(request.headers.cookie),
+      );
       if (!session || session.locked) return closeUpgradeSocket(socket, 401, "Unauthorized");
       if (!(await knownIds()).includes(id)) return closeUpgradeSocket(socket, 404, "No such machine");
       const port = await vncPort(id);

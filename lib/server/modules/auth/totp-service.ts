@@ -31,6 +31,7 @@ import {
   takeTotpLoginAttempt,
 } from "@/lib/server/modules/auth/rate-limit";
 import { createSessionToken } from "@/lib/server/modules/auth/session-token";
+import { issueHaSessionToken } from "@/lib/server/modules/ha/session-continuity";
 import {
   decryptSecret,
   encryptSecret,
@@ -379,6 +380,7 @@ export async function hasTotpEnabled(userId: string): Promise<boolean> {
 
 export type CompleteTotpLoginResult = {
   sessionToken: string;
+  haToken: string | null;
   sessionExpiresAt: Date;
   user: { id: string; username: string };
 };
@@ -558,6 +560,10 @@ async function attemptTotpLogin(params: {
 
   return {
     sessionToken,
+    haToken: await issueHaSessionToken(
+      sessionId,
+      Math.floor(sessionExpiresAt.getTime() / 1000),
+    ),
     sessionExpiresAt,
     user: { id: user.id, username: user.username },
   };

@@ -554,6 +554,19 @@ export class PairingStore {
   async activeTrust(stateInput: unknown, purpose: "operational" | "handoff" = "operational"): Promise<PeerCertificate[]> {
     const state = parseClusterState(stateInput);
     const current = await this.record.load();
+    return this.trustFromLedger(state, current, purpose);
+  }
+
+  /** Lock-free snapshot variant for session-continuity verification on
+   * ordinary authenticated requests; same checks as activeTrust. */
+  async activeTrustSnapshot(stateInput: unknown): Promise<PeerCertificate[]> {
+    const state = parseClusterState(stateInput);
+    const current = await this.record.loadSnapshot();
+    return this.trustFromLedger(state, current, "operational");
+  }
+
+  private trustFromLedger(state: ClusterState, current: z.infer<typeof ledgerSchema>,
+    purpose: "operational" | "handoff"): PeerCertificate[] {
     // Quarantined trust is stage- and purpose-scoped, never blanket:
     // - handoff purpose: only with no operation or a checkpointed operation
     //   (the signed grant exchange); an isolated source must first record

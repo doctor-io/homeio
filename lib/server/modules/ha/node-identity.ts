@@ -128,4 +128,13 @@ export class NodeIdentityStore {
     if (identity.nodeId !== nodeId) throw new ClusterStateError("conflict");
     return identity;
   }
+
+  /** Lock-free snapshot for session-continuity signing/verification.
+   * Records publish by atomic rename, so this sees one complete identity. */
+  async loadSnapshot(nodeId: string): Promise<NodeIdentity> {
+    nodeTlsName(nodeId);
+    const identity = await this.record.loadSnapshot();
+    if (identity.nodeId !== nodeId) throw new ClusterStateError("conflict");
+    return identity;
+  }
 }

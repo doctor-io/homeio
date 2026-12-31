@@ -15,7 +15,9 @@ const STATUS_BACKGROUND_POLL_MS = 30_000;
 
 /** Poll fast while an app is settling (just changed, starting, restarting), slowly otherwise. */
 export function installedAppsPollInterval(apps: InstalledApp[] | undefined, now = Date.now()) {
-  if (!apps || apps.length === 0) return false;
+  // Keep polling with no apps: a backup-computer copy/switch can bring
+  // installed apps to this computer without any local install action.
+  if (!apps || apps.length === 0) return STATUS_BACKGROUND_POLL_MS;
   const settling = apps.some((app) => {
     const condition = app.condition?.condition;
     if (condition === "starting" || condition === "restarting") return true;
@@ -43,8 +45,8 @@ export function useInstalledApps() {
   return useQuery({
     queryKey: queryKeys.installedApps,
     queryFn: fetchInstalledApps,
-    staleTime: 30_000,
-    refetchOnMount: false,
+    staleTime: 5_000,
+    refetchOnMount: true,
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
     refetchInterval: (query) => installedAppsPollInterval(query.state.data),

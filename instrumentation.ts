@@ -38,15 +38,8 @@ export async function register() {
           if (!setupListening && config && serverEnv.HOMEIO_HA_LISTEN_HOST) {
             await service.startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
           }
-          if (config?.replicationIntervalMinutes) {
-            const { startReplicationScheduler } = await import("@/lib/server/modules/ha/coordinator");
-            const { getHaStatus } = await import("@/lib/server/modules/ha/runtime");
-            startReplicationScheduler({
-              intervalMinutes: config.replicationIntervalMinutes,
-              isPrimary: async () => (await getHaStatus()).sharedWrites,
-              run: async () => { await service.runHaSyncNow(); },
-              onError: (error) => console.error("[ha] scheduled replication failed:", error),
-            });
+          if (config) {
+            await service.ensureHaReplicationScheduler(config);
           }
         } catch (error) {
           console.error("[ha] control listener/scheduler not started:", error);

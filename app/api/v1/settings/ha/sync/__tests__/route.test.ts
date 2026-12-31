@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { sync, auth } = vi.hoisted(() => ({ sync: vi.fn(), auth: vi.fn() }));
-vi.mock("@/lib/server/modules/ha/service", () => ({ runHaSyncNow: sync }));
+vi.mock("@/lib/server/modules/ha/service", () => ({ runHaCopyNow: sync }));
 vi.mock("@/lib/server/modules/auth/api", () => ({ requireElevatedSession: auth }));
 import { POST } from "../route";
 import { HaExternalDependencyError } from "@/lib/server/modules/ha/preflight-collector";

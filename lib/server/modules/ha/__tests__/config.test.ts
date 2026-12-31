@@ -4,16 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_REPLICATION_INTERVAL_MINUTES, HaConfigStore, parseHaConfig,
+  DEFAULT_REPLICATION_INTERVAL_MINUTES, HaConfigStore,
+  isValidReplicationIntervalMinutes, migrateReplicationInterval, parseHaConfig,
   resolveReplicationIntervalMinutes,
 } from "../config";
 
 describe("HA checkpoint interval default", () => {
   it("defaults a first-time configuration to scheduled replication", () => {
-    expect(DEFAULT_REPLICATION_INTERVAL_MINUTES).toBe(15);
-    expect(resolveReplicationIntervalMinutes({})).toBe(15);
+    expect(DEFAULT_REPLICATION_INTERVAL_MINUTES).toBe(2);
+    expect(resolveReplicationIntervalMinutes({})).toBe(2);
     expect(resolveReplicationIntervalMinutes({ requested: undefined, existing: undefined }))
-      .toBe(15);
+      .toBe(2);
   });
 
   it("preserves an explicit manual-only opt-out and explicit intervals", () => {
@@ -51,10 +52,34 @@ describe("HA checkpoint interval default", () => {
     expect(parseHaConfig({
       ...base,
       replicationIntervalMinutes: DEFAULT_REPLICATION_INTERVAL_MINUTES,
-    }).replicationIntervalMinutes).toBe(15);
+    }).replicationIntervalMinutes).toBe(2);
     expect(parseHaConfig({ ...base, replicationIntervalMinutes: null })
       .replicationIntervalMinutes).toBeNull();
-    expect(() => parseHaConfig({ ...base, replicationIntervalMinutes: 4 })).toThrow();
+    expect(parseHaConfig({ ...base, replicationIntervalMinutes: 1 })
+      .replicationIntervalMinutes).toBe(1);
+    expect(parseHaConfig({ ...base, replicationIntervalMinutes: 60 })
+      .replicationIntervalMinutes).toBe(60);
+    expect(() => parseHaConfig({ ...base, replicationIntervalMinutes: 0 })).toThrow();
+    // New choices are 1-60 or Off; legacy saved values still parse.
+    expect(isValidReplicationIntervalMinutes(1)).toBe(true);
+    expect(isValidReplicationIntervalMinutes(60)).toBe(true);
+    expect(isValidReplicationIntervalMinutes(null)).toBe(true);
+    expect(isValidReplicationIntervalMinutes(0)).toBe(false);
+    expect(isValidReplicationIntervalMinutes(61)).toBe(false);
+    expect(isValidReplicationIntervalMinutes(2.5)).toBe(false);
+    expect(isValidReplicationIntervalMinutes("5")).toBe(false);
+    // One-time migration: old 15-minute default -> 2, legacy >60 -> 60,
+    // and a deliberate later 15 (version stamped) is preserved.
+    const legacy = parseHaConfig({ ...base, replicationIntervalMinutes: 15 });
+    expect(migrateReplicationInterval(legacy)).toMatchObject({
+      replicationIntervalMinutes: 2, replicationIntervalVersion: 1,
+    });
+    const legacyLong = parseHaConfig({ ...base, replicationIntervalMinutes: 120 });
+    expect(migrateReplicationInterval(legacyLong)?.replicationIntervalMinutes).toBe(60);
+    const deliberate = parseHaConfig({
+      ...base, replicationIntervalMinutes: 15, replicationIntervalVersion: 1,
+    });
+    expect(migrateReplicationInterval(deliberate)).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@ import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { pgPool } from "@/lib/server/db/postgres";
@@ -113,6 +113,11 @@ export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) 
       kind: "recipient-offer", payload: input.scope, signal: input.signal,
     });
     const sealer = await createSecretSealer(context, keyOffer, input.scope);
+    // Apps are paused by the caller: export their Docker images and
+    // named volumes into the copied stacks folder before inventory, so
+    // the backup computer can really start them after a switch.
+    const { prepareHaAppReplication } = await import("./app-replication");
+    await prepareHaAppReplication();
     const summaries: Array<{ datasetId: string; summary: ManifestSummary }> = [];
     try {
       for (const dataset of input.datasets) {
@@ -424,6 +429,7 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
         if (!stagingParent) conflict("staging-root-missing", `dataset=${offer.scope.datasetId}`);
         const directory = await createCheckpointStaging(stagingParent, set.scope.checkpointId);
         staging.set(offer.scope.datasetId, directory);
+        let datasetStats: DatasetTransferStats | null = null as DatasetTransferStats | null;
         const summary = await fetchReplicaDataset({
           ...context, endpoint, directory,
           offer, budget, receipt: input.receipt,
@@ -436,6 +442,7 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
               join(stagingParent, previousCheckpointId)),
           } : {}),
           onStats: stats => {
+            datasetStats = stats;
             updateCopyProgress({
               stage: "copying",
               bytesTransferred: totals.transferredBytes + totals.reusedBytes +
@@ -452,12 +459,23 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
         if (JSON.stringify(summary) !== JSON.stringify(offer.summary)) {
           conflict("dataset-summary-mismatch", `dataset=${offer.scope.datasetId}`);
         }
-        totals.transferredBytes += offer.summary.bytes;
-        totals.transferredFiles += offer.summary.files;
+        // Real transfer economics: unchanged files reused from the
+        // previous verified copy never crossed the network. (This used
+        // to add the whole dataset size, so every copy looked identical.)
+        if (datasetStats) {
+          totals.reusedBytes += datasetStats.reusedBytes;
+          totals.reusedFiles += datasetStats.reusedFiles;
+          totals.transferredBytes += datasetStats.transferredBytes;
+          totals.transferredFiles += datasetStats.transferredFiles;
+        } else {
+          totals.transferredBytes += offer.summary.bytes;
+          totals.transferredFiles += offer.summary.files;
+        }
         updateCopyProgress({
-          stage: "copying", bytesTransferred: totals.transferredBytes,
+          stage: "copying",
+          bytesTransferred: totals.transferredBytes + totals.reusedBytes,
           bytesTotal: receiveBytesTotal,
-          filesTransferred: totals.transferredFiles,
+          filesTransferred: totals.transferredFiles + totals.reusedFiles,
           filesTotal: receiveFilesTotal,
           currentLabel: datasetLabel(offer.scope.datasetId),
         });
@@ -543,6 +561,26 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
         conflict("recipient-checkpoint-pending", `stage=${pending?.stage ?? "none"}`);
       }
       ledger = await journal.commit(ledger.revision, set.digest, pending.proof.digest);
+      // Apply the verified copy to this computer's live folders and
+      // database right away (apps stay stopped; switching only starts
+      // them and moves the tunnel). The backup computer then really
+      // shows the copied apps and files, instead of hiding everything
+      // in staging until a switch.
+      const roleNow = (await node.stateStore.load()).role;
+      if (roleNow === "standby" || roleNow === "quarantined") {
+        updateCopyProgress({
+          stage: "checking",
+          currentLabel: "applying the copy on this computer",
+        });
+        await publishCheckpointLive(node, config, datasets, set.scope, {
+          summaries, ingress: restored.ingress,
+        }, input.signal, previousCheckpointId);
+        const { restoreHaAppReplication } = await import("./app-replication");
+        await restoreHaAppReplication({ imagesOnly: true });
+        const { invalidateInstalledAppsCache } = await import(
+          "@/lib/server/modules/apps/service");
+        invalidateInstalledAppsCache();
+      }
       return { setDigest: set.digest, ...evidence, transfer: totals };
     } catch (error) {
       console.error("[ha] checkpoint receive failed:", error instanceof Error ? error.stack : error);
@@ -631,7 +669,7 @@ export async function waitForWorkloadOperation(
 }
 
 async function lifecycleAndWait(
-  appId: string, action: "stop" | "start", signal?: AbortSignal,
+  appId: string, action: "stop" | "start" | "redeploy", signal?: AbortSignal,
 ): Promise<void> {
   const [{ startAppLifecycleAction }, { getStoreOperation }] = await Promise.all([
     import("@/lib/server/modules/store/service"),
@@ -716,12 +754,16 @@ export async function quiesceWorkloads(
   return snapshot ? undefined : target as QuiescedSnapshot;
 }
 
-export function startWorkloads(appIds: string[], signal?: AbortSignal): Promise<void>;
+export function startWorkloads(
+  appIds: string[], signal?: AbortSignal,
+  options?: { applyReplicatedState?: boolean },
+): Promise<void>;
 export function startWorkloads(
   snapshot: QuiescedWorkloads, signal: AbortSignal,
 ): Promise<void>;
 export async function startWorkloads(
   input: string[] | QuiescedWorkloads, signal?: AbortSignal,
+  options?: { applyReplicatedState?: boolean },
 ): Promise<void> {
   const appIds = Array.isArray(input) ? input : input.appIds ?? input.stoppedApps ?? [];
   const tunnelRunning = Array.isArray(input)
@@ -736,15 +778,18 @@ export async function startWorkloads(
     if (!app || app.activeOperation || app.status === "unknown") {
       conflict("app-state-unknown", `${appId}=${!app ? "missing" : app.activeOperation ? "changing" : app.status}`);
     }
-    if (app.status === "running") {
+    if (app.status === "running" && !options?.applyReplicatedState) {
       // Already running proves nothing about role; only a verified writer
       // may restore policies without a lifecycle start asserting it.
       if (haSharedWritesAllowed()) startedAny = true;
       continue;
     }
-    // Lifecycle start asserts the writer role; only after it succeeds may
-    // recorded restart policies be restored (never on an unverified node).
-    await lifecycleAndWait(appId, "start", signal);
+    // Activation after a switch redeploys from the replicated compose,
+    // settings and image reference (pull + compose up), so an app that
+    // was updated or reconfigured on the old main does not keep running
+    // its old container here. Ordinary resume after a copy just starts.
+    await lifecycleAndWait(
+      appId, options?.applyReplicatedState ? "redeploy" : "start", signal);
     startedAny = true;
   }
   if (startedAny) await restoreProtectedWorkloadRestartPolicies();
@@ -762,6 +807,230 @@ export async function startWorkloads(
       if (!status.running || status.error) conflict("tunnel-stop-failed", status.error ?? "the tunnel did not restart");
     }
   }
+}
+
+/** Remove containers of apps deleted on the other computer. Only
+ * containers whose compose file lived in this computer's Homeio stacks
+ * folder and whose app is absent from the replicated registry are
+ * touched; unmanaged containers are never removed. */
+export async function removeDeletedAppContainers(
+  installedAppIds: ReadonlySet<string>,
+): Promise<string[]> {
+  const [{ listContainers }, { dockerCall, dockerFailed }] = await Promise.all([
+    import("@/lib/server/modules/docker/stats"),
+    import("@/lib/server/modules/docker/engine"),
+  ]);
+  const stacksRoot = resolveStoreStacksRoot();
+  const removed: string[] = [];
+  for (const container of await listContainers()) {
+    const configFiles =
+      container.Labels?.["com.docker.compose.project.config_files"] ?? "";
+    const first = configFiles.split(",")[0]?.trim() ?? "";
+    if (!first.startsWith(stacksRoot + "/")) continue;
+    const appId = first.slice(stacksRoot.length + 1).split("/")[0];
+    if (!appId || installedAppIds.has(appId)) continue;
+    const response = await dockerCall(
+      `/containers/${encodeURIComponent(container.Id)}?force=true`,
+      { method: "DELETE", timeoutMs: 60_000 },
+    );
+    if (dockerFailed(response) && response.statusCode !== 404) {
+      conflict("activation-deleted-app-container",
+        `app=${appId} docker=${response.statusCode}`);
+    }
+    removed.push(appId);
+  }
+  return removed;
+}
+
+/** Remove every container whose compose file lives in this computer's
+ * Homeio stacks folder. Used on activation before volume restore +
+ * redeploy; unmanaged containers are never touched. */
+export async function removeHomeioAppContainers(): Promise<number> {
+  const [{ listContainers }, { dockerCall, dockerFailed }] = await Promise.all([
+    import("@/lib/server/modules/docker/stats"),
+    import("@/lib/server/modules/docker/engine"),
+  ]);
+  const stacksRoot = resolveStoreStacksRoot();
+  let removed = 0;
+  for (const container of await listContainers()) {
+    const configFiles =
+      container.Labels?.["com.docker.compose.project.config_files"] ?? "";
+    const first = configFiles.split(",")[0]?.trim() ?? "";
+    if (!first.startsWith(stacksRoot + "/")) continue;
+    const response = await dockerCall(
+      `/containers/${encodeURIComponent(container.Id)}?force=true`,
+      { method: "DELETE", timeoutMs: 60_000 },
+    );
+    if (dockerFailed(response) && response.statusCode !== 404) {
+      conflict("activation-app-container-remove",
+        `container=${container.Id.slice(0, 12)} docker=${response.statusCode}`);
+    }
+    removed++;
+  }
+  return removed;
+}
+
+
+type CheckpointMeta = {
+  summaries: Array<{ datasetId: string; summary: ManifestSummary }>;
+  ingress: { tunnelDesiredEnabled: boolean; domain: string | null };
+};
+type AppliedRecord = {
+  preservedDatabase: string;
+  preservedTrees: string[];
+  firstApplied: boolean;
+};
+
+/**
+ * Publish a verified checkpoint into the live folders + database.
+ * Runs on the backup computer as soon as a copy is verified (apps stay
+ * stopped there) and again-guarded on switch. Previous preserved trees
+ * and the previous preserved database are cleaned up so applying every
+ * copy cannot fill the disk; the very first preserved copy (this
+ * computer's own pre-pairing data) is kept for recovery.
+ */
+export async function publishCheckpointLive(
+  node: HaNode, config: HaAdapterConfig, datasets: HaDatasetPlan[],
+  scope: CheckpointScope, meta: CheckpointMeta, signal: AbortSignal,
+  previousCheckpointId?: string | null,
+): Promise<AppliedRecord> {
+  const metaDir = join(node.paths.spool, scope.checkpointId);
+  const appliedPath = join(metaDir, "applied.json");
+  try {
+    return JSON.parse(await readFile(appliedPath, "utf8")) as AppliedRecord;
+  } catch { /* not yet applied */ }
+  const budget = new ReplicationBudget(config.rateBytesPerSecond);
+  const prefix = scope.checkpointId.replaceAll("-", "").slice(0, 12);
+  const preservedTrees: string[] = [];
+  for (const dataset of datasets) {
+    if (dataset.kind === "database-checkpoint") continue;
+    const live = config.sourceRoots[dataset.datasetId];
+    const staging = join(config.stagingRoots[dataset.datasetId], scope.checkpointId);
+    const summary = meta.summaries.find(item => item.datasetId === dataset.datasetId)?.summary;
+    if (!live || !summary) conflict("activation-dataset-missing", `dataset=${dataset.datasetId}`);
+    const paths = await datasetPublishPaths(live, prefix);
+    await clearFreshDatasetTree(paths.fresh);
+    await privateDir(paths.fresh);
+    await budget.run(signal, async () => undefined, async gate =>
+      materializeDataset({
+        staging: await inspectManagedRoot(staging),
+        destination: await inspectManagedRoot(paths.fresh),
+        scope: { ...scope, datasetId: dataset.datasetId },
+        expectedSummary: summary, maxSpoolBytes: dataset.maxSpoolBytes,
+        gate, signal, ownership: "current-user",
+      }));
+    const { preserved } = await publishMaterializedDataset({ live, paths });
+    preservedTrees.push(preserved);
+  }
+  const { activateStagedDatabase } = await import("./activation");
+  const { stagingDatabaseName } = await import("./database-stage-guard");
+  const { Pool } = await import("pg");
+  const url = new URL(serverEnv.DATABASE_URL);
+  const production = decodeURIComponent(url.pathname.slice(1));
+  const stageName = stagingDatabaseName(scope.checkpointId);
+  const stageUrl = new URL(serverEnv.DATABASE_URL);
+  stageUrl.pathname = `/${stageName}`;
+  const stagePool = new Pool({ connectionString: stageUrl.toString(), max: 1 });
+  stagePool.on("error", () => undefined);
+  let markerCheckpointId: string;
+  try {
+    const rows = await stagePool.query(
+      "SELECT checkpoint_id FROM homeio_ha_stage.marker");
+    markerCheckpointId = String(rows.rows[0]?.checkpoint_id ?? "");
+  } finally { await stagePool.end().catch(() => undefined); }
+  // Preserve this computer's own live sessions across the database
+  // swap: the browser cookie for this computer's address was issued
+  // here, and its session row must survive the copied database
+  // replacing ours, or switching signs the operator out on this
+  // address. Sessions older than the account's last password change
+  // in the copied database are not preserved (revocation still wins).
+  type LocalSession = {
+    id: string; user_id: string; expires_at: Date;
+    created_at: Date; locked_at: Date | null;
+    username: string; password_hash: string;
+  };
+  let localSessions: LocalSession[] = [];
+  {
+    const { Pool: PgPool } = await import("pg");
+    const pool = new PgPool({ connectionString: serverEnv.DATABASE_URL, max: 1 });
+    pool.on("error", () => undefined);
+    try {
+      const rows = await pool.query(
+        `SELECT s.id, s.user_id, s.expires_at, s.created_at, s.locked_at,
+                u.username, u.password_hash
+           FROM sessions s JOIN users u ON u.id = s.user_id
+          WHERE s.expires_at > now() LIMIT 100000`);
+      localSessions = rows.rows as LocalSession[];
+    } catch (error) {
+      console.error("[ha] reading local sessions failed:",
+        error instanceof Error ? error.message : error);
+      localSessions = [];
+    }
+    finally { await pool.end().catch(() => undefined); }
+  }
+  const maintenanceUrl = new URL(serverEnv.DATABASE_URL);
+  maintenanceUrl.pathname = "/postgres";
+  const maintenance = new Pool({ connectionString: maintenanceUrl.toString(), max: 1 });
+  maintenance.on("error", () => undefined);
+  let preservedDatabase: string;
+  try {
+    ({ preservedDatabase } = await activateStagedDatabase({
+      query: async (sql, params) => maintenance.query(sql, params as never[]),
+      checkpointId: scope.checkpointId, productionDatabase: production,
+      verifiedMarkerCheckpointId: markerCheckpointId,
+    }));
+    // Clean the previous apply's preserved database/trees (never the
+    // first preserved copy: that is this computer's own original data).
+    if (previousCheckpointId) {
+      const previous = await readFile(
+        join(node.paths.spool, previousCheckpointId, "applied.json"), "utf8")
+        .then(raw => JSON.parse(raw) as AppliedRecord).catch(() => null);
+      if (previous && !previous.firstApplied) {
+        if (/^[A-Za-z0-9_]+_pre_ha_[a-f0-9]{12}$/.test(previous.preservedDatabase)) {
+          await maintenance.query(
+            `DROP DATABASE IF EXISTS "${previous.preservedDatabase}" WITH (FORCE)`)
+            .catch(() => undefined);
+        }
+        for (const tree of previous.preservedTrees) {
+          if (tree.includes(".ha-pre-") || tree.includes(".pre-ha-")) {
+            await rm(tree, { recursive: true, force: true }).catch(() => undefined);
+          }
+        }
+      }
+    }
+    if (localSessions.length) {
+      const { Pool: PgPool } = await import("pg");
+      const pool = new PgPool({ connectionString: serverEnv.DATABASE_URL, max: 1 });
+      pool.on("error", () => undefined);
+      try {
+        for (const session of localSessions) {
+          await pool.query(
+            // Same username on both computers keeps its already
+            // authenticated session, remapped to the copied account id.
+            // (Each computer registered the account separately, so ids
+            // and password hashes differ; pairing was approved by the
+            // operator on both computers.)
+            `INSERT INTO sessions (id, user_id, expires_at, created_at, locked_at)
+             SELECT $1, u.id, $3, $4, $5 FROM users u
+              WHERE u.username = $2
+                AND (u.password_changed_at IS NULL OR u.password_changed_at < $4)
+             ON CONFLICT (id) DO NOTHING`,
+            [session.id, session.username, session.expires_at,
+             session.created_at, session.locked_at],
+          ).catch((error) => {
+            console.error("[ha] preserving local session failed:",
+              error instanceof Error ? error.message : error);
+          });
+        }
+      } finally { await pool.end().catch(() => undefined); }
+    }
+  } finally { await maintenance.end().catch(() => undefined); }
+  const record: AppliedRecord = {
+    preservedDatabase, preservedTrees,
+    firstApplied: !previousCheckpointId,
+  };
+  await writeFile(appliedPath, JSON.stringify(record), { mode: 0o600 });
+  return record;
 }
 
 /**
@@ -790,70 +1059,16 @@ export async function activateCheckpointAdapter(
   const scope = committed.set.scope;
   const metaDir = join(node.paths.spool, scope.checkpointId);
   const donePath = join(metaDir, "activated.json");
-  const { readFile } = await import("node:fs/promises");
   try {
     const done = JSON.parse(await readFile(donePath, "utf8")) as { preservedDatabase: string };
     return { checkpointId: scope.checkpointId, preservedDatabase: done.preservedDatabase };
   } catch { /* not yet activated */ }
-  const meta = JSON.parse(await readFile(join(metaDir, "activation.json"), "utf8")) as {
-    summaries: Array<{ datasetId: string; summary: ManifestSummary }>;
-    ingress: { enabled: boolean; domain: string | null };
-  };
-  const budget = new ReplicationBudget(config.rateBytesPerSecond);
-  const prefix = scope.checkpointId.replaceAll("-", "").slice(0, 12);
-  // 1. File datasets: materialize the verified tree, then publish it.
-  // Mounted folders (/DATA, /stacks in Docker) cannot be renamed, so
-  // those swap in place; see publish-dataset.ts.
-  for (const dataset of datasets) {
-    if (dataset.kind === "database-checkpoint") continue;
-    const live = config.sourceRoots[dataset.datasetId];
-    const staging = join(config.stagingRoots[dataset.datasetId], scope.checkpointId);
-    const summary = meta.summaries.find(item => item.datasetId === dataset.datasetId)?.summary;
-    if (!live || !summary) conflict("activation-dataset-missing", `dataset=${dataset.datasetId}`);
-    const paths = await datasetPublishPaths(live, prefix);
-    await clearFreshDatasetTree(paths.fresh);
-    await privateDir(paths.fresh);
-    await budget.run(signal, async () => undefined, async gate =>
-      materializeDataset({
-        staging: await inspectManagedRoot(staging),
-        destination: await inspectManagedRoot(paths.fresh),
-        scope: { ...scope, datasetId: dataset.datasetId },
-        expectedSummary: summary, maxSpoolBytes: dataset.maxSpoolBytes,
-        gate, signal, ownership: "current-user",
-      }));
-    await publishMaterializedDataset({ live, paths });
-  }
-  // 2. Database swap via a maintenance connection; marker read from stage.
-  const { activateStagedDatabase, activateIngress } = await import("./activation");
-  const { stagingDatabaseName } = await import("./database-stage-guard");
-  const { Pool } = await import("pg");
-  const url = new URL(serverEnv.DATABASE_URL);
-  const production = decodeURIComponent(url.pathname.slice(1));
-  const stageName = stagingDatabaseName(scope.checkpointId);
-  const stageUrl = new URL(serverEnv.DATABASE_URL);
-  stageUrl.pathname = `/${stageName}`;
-  const stagePool = new Pool({ connectionString: stageUrl.toString(), max: 1 });
-  stagePool.on("error", () => undefined);
-  let markerCheckpointId: string;
-  try {
-    const rows = await stagePool.query(
-      "SELECT checkpoint_id FROM homeio_ha_stage.marker");
-    markerCheckpointId = String(rows.rows[0]?.checkpoint_id ?? "");
-  } finally { await stagePool.end().catch(() => undefined); }
-  const maintenanceUrl = new URL(serverEnv.DATABASE_URL);
-  maintenanceUrl.pathname = "/postgres";
-  const maintenance = new Pool({ connectionString: maintenanceUrl.toString(), max: 1 });
-  maintenance.on("error", () => undefined);
-  let preservedDatabase: string;
-  try {
-    ({ preservedDatabase } = await activateStagedDatabase({
-      query: async (sql, params) => maintenance.query(sql, params as never[]),
-      checkpointId: scope.checkpointId, productionDatabase: production,
-      verifiedMarkerCheckpointId: markerCheckpointId,
-    }));
-  } finally { await maintenance.end().catch(() => undefined); }
+  const meta = JSON.parse(await readFile(join(metaDir, "activation.json"), "utf8")) as CheckpointMeta;
+  const { preservedDatabase } = await publishCheckpointLive(
+    node, config, datasets, scope, meta, signal);
   // 3. Ingress from staged desired state (token is node-local, re-encrypted).
-  await activateIngress(meta.ingress);
+  const { activateIngress } = await import("./activation");
+  await activateIngress({ enabled: meta.ingress.tunnelDesiredEnabled, domain: meta.ingress.domain });
   // 4. Apps that should be running per their compose restart policy.
   // Restore fenced Docker policies only now that ownership is verified
   // (signed grant marked by the caller); an unverified node keeps "no".
@@ -861,13 +1076,39 @@ export async function activateCheckpointAdapter(
   if (!status.sharedWrites) conflict("activation-ownership-unverified");
   await restoreProtectedWorkloadRestartPolicies();
   noteWorkloadFenceHeld(false);
-  const { listInstalledApps } = await import("@/lib/server/modules/apps/service");
+  const { invalidateInstalledAppsCache, listInstalledApps } = await import(
+    "@/lib/server/modules/apps/service");
   const { parseComposeFile } = await import(
     "@/lib/server/modules/docker/compose-parser");
-  const apps = await listInstalledApps({ bypassCache: true }).catch(() => []);
+  // The database was just swapped: never serve the pre-switch registry.
+  invalidateInstalledAppsCache();
+  let apps: Awaited<ReturnType<typeof listInstalledApps>> | null = null;
+  let lastListError: unknown;
+  for (let attempt = 0; attempt < 10 && !apps; attempt++) {
+    try {
+      apps = await listInstalledApps({ bypassCache: true });
+    } catch (error) {
+      lastListError = error;
+      await delay(500, undefined, { signal }).catch(() => undefined);
+    }
+  }
+  if (!apps) {
+    conflict("activation-app-registry-unreadable",
+      lastListError instanceof Error ? lastListError.message.slice(0, 160) : "unknown");
+  }
+  // Apps deleted on the old main must not keep containers here: remove
+  // Homeio-managed compose containers whose app is no longer installed.
+  // Volumes/data are untouched here; the replicated folders already
+  // replaced the live trees above.
+  await removeDeletedAppContainers(new Set(apps.map(app => app.id)));
+  // Remove installed apps' containers too: redeploy below recreates
+  // them from the replicated compose/settings/image, and named volumes
+  // can only be recreated while no container references them.
+  await removeHomeioAppContainers();
+  const { restoreHaAppReplication } = await import("./app-replication");
+  await restoreHaAppReplication();
   const toStart: string[] = [];
   for (const app of apps) {
-    if (app.status === "running") continue;
     if (!app.composePath) conflict("activation-app-compose-missing", `app=${app.id}`);
     const parsed = parseComposeFile(await readFile(app.composePath, "utf8"));
     if (!parsed) conflict("activation-app-compose-unreadable", `app=${app.id}`);
@@ -876,7 +1117,10 @@ export async function activateCheckpointAdapter(
       service.restart?.startsWith("on-failure"));
     if (wantsRunning) toStart.push(app.id);
   }
-  if (toStart.length) await startWorkloads(toStart, signal);
+  if (toStart.length) {
+    await startWorkloads(toStart, signal, { applyReplicatedState: true });
+  }
+  invalidateInstalledAppsCache();
   await writeFile(donePath, JSON.stringify({ preservedDatabase }), { mode: 0o600 });
   return { checkpointId: scope.checkpointId, preservedDatabase };
 }

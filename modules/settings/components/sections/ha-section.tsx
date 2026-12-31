@@ -132,6 +132,7 @@ export type HaFieldErrorContext =
   | "preflight"
   | "admission"
   | "sync"
+  | "interval"
   | "switchover"
   | "leave"
   | "remove-member"
@@ -938,6 +939,8 @@ function HaWorkspace({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionDone, setActionDone] = useState<string | null>(null);
   const [toastDismissed, setToastDismissed] = useState<string | null>(null);
+  const [customInterval, setCustomInterval] = useState("");
+  const [customIntervalError, setCustomIntervalError] = useState<string | null>(null);
   /**
    * Field errors, grouped by the action that produced them. A group is
    * preserved across other actions (starting, failing or succeeding): it
@@ -946,6 +949,19 @@ function HaWorkspace({
    */
   const [fieldErrorGroups, setFieldErrorGroups] = useState<HaFieldErrorGroup[]>([]);
   const lastProgressToast = useRef<string | null>(null);
+  const lastRoleGeneration = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${status.role}:${status.generation ?? ""}:${status.lastCopyAtMs ?? ""}`;
+    if (lastRoleGeneration.current === key) return;
+    const first = lastRoleGeneration.current === null;
+    lastRoleGeneration.current = key;
+    if (first) return;
+    // A copy/switch can install, update or remove apps and settings on
+    // this computer without any local action: refresh those views so
+    // "Your apps" never keeps showing the pre-copy registry.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.installedApps });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.storeCatalog });
+  }, [status.role, status.generation, status.lastCopyAtMs, queryClient]);
   useEffect(() => {
     const progress = status.copyProgress;
     if (!progress || progress.active || !progress.message) return;
@@ -1158,9 +1174,22 @@ function HaWorkspace({
   const invitationActive =
     enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
   const syncNow = useMutation({
-    mutationFn: () => haApiJson<{ alreadyCopying?: boolean; message?: string }>(
-      "/api/v1/settings/ha/sync", { method: "POST", body: {} }),
+    mutationFn: () => haApiJson<{
+      alreadyCopying?: boolean; accepted?: boolean; message?: string;
+    }>("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
   });
+  const saveInterval = useMutation({
+    mutationFn: (replicationIntervalMinutes: number | null) =>
+      haApiJson<{ message?: string }>("/api/v1/settings/ha/interval", {
+        method: "POST", body: { replicationIntervalMinutes },
+      }),
+  });
+  useEffect(() => {
+    const interval = status.replicationIntervalMinutes;
+    if (typeof interval === "number" && ![1, 2, 5, 15, 30].includes(interval)) {
+      setCustomInterval(String(interval));
+    }
+  }, [status.replicationIntervalMinutes]);
   const switchover = useMutation({
     mutationFn: (kind: "switchover" | "failback") =>
       haApiJson("/api/v1/settings/ha/switchover", { method: "POST", body: { kind } }),
@@ -1235,21 +1264,39 @@ function HaWorkspace({
                   ? "Cancelling the unused invitation…"
                   : null;
 
-  const operationsBlocked =
+  const paired = status.enabled && status.members.length >= 2 && configured;
+  const copyBlocked =
+    !status.enabled
+      ? "Turn Backup computer on first (step 1), then add the other computer."
+      : status.members.length < 2
+        ? "There is no other computer yet. Add one in steps 1–2 before copying."
+        : !configured
+          ? "Finish Approve in step 2 first. Setup is then saved automatically."
+          : status.operation
+            ? "Switching is already running. Wait for it to finish before copying."
+            : status.role === "primary" && !status.sharedWrites
+              ? "This computer is not confirmed as the main computer, so copying stays off. Check the other computer is reachable, then refresh."
+              : status.role !== "primary" && status.role !== "standby" &&
+                  status.role !== "quarantined"
+                ? "Copying is not ready on this computer yet. Finish steps 1–2, then refresh."
+                : null;
+  const switchBlocked =
     status.role !== "primary"
       ? status.enabled
-        ? "Copying and switching run from the main computer. This is not the main computer, so these stay off here."
-        : "Turn Backup computer on first (step 1). These controls then work on the main computer."
+        ? "Switching runs from the main computer only, for safety. This is not the main computer, so switching stays off here. Copying can still be requested here."
+        : "Turn Backup computer on first (step 1). Switching then works on the main computer."
       : status.operation
         ? "Switching is already running. Wait for it to finish before starting another."
         : !status.sharedWrites
-          ? "This computer is not confirmed as the main computer, so copying and switching stay off. Check the other computer is reachable, then refresh."
+          ? "This computer is not confirmed as the main computer, so switching stays off. Check the other computer is reachable, then refresh."
           : status.members.length < 2
-            ? "There is no backup computer yet. Add one in steps 1–2 before copying or switching."
+            ? "There is no backup computer yet. Add one in steps 1–2 before switching."
             : !configured
               ? "Finish Approve in step 2 first. Setup is then saved automatically."
               : null;
-  const operationsDisabled = operationsBlocked !== null;
+  const operationsBlocked = copyBlocked ?? switchBlocked;
+  const copyDisabled = copyBlocked !== null;
+  const switchDisabled = switchBlocked !== null;
 
   const runSetup = (
     request: { url: string; body: Record<string, unknown> },
@@ -2063,24 +2110,28 @@ function HaWorkspace({
       {/* Step 3 — sync & failover */}
       <StepCard index={2} state={states[2]}>
         <p className="text-sm font-semibold text-fg-2">
-          Copy the latest data to the backup computer any time. Switching is manual:
-          apps pause, data is copied and checked, then the backup computer becomes
+          Copy the latest data any time, from either computer. On the backup
+          computer, this asks the main computer to copy safely to here.
+          Switching is manual and runs from the main computer only: apps
+          pause, data is copied and checked, then the backup computer becomes
           the main computer. Homeio never switches by itself.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             className={BTN_SECONDARY}
-            disabled={busy || operationsDisabled || syncNow.isPending}
+            disabled={busy || copyDisabled || syncNow.isPending}
             onClick={() =>
               void run(async () => {
                 const result = await syncNow.mutateAsync();
-                if (result?.alreadyCopying) {
+                if (result?.alreadyCopying || result?.accepted) {
                   setActionDone(result.message ??
-                    "Already copying the latest data. Showing live progress below.");
+                    "Copying the latest data. Showing live progress below.");
                   return;
                 }
-                setActionDone("Copy finished. The backup computer has the latest checked saved copy.");
+                setActionDone(status.role === "primary"
+                  ? "Copy finished. The backup computer has the latest checked saved copy."
+                  : "Copy finished. This computer has the latest checked saved copy.");
               }, undefined, "sync")
             }
           >
@@ -2091,7 +2142,7 @@ function HaWorkspace({
           <button
             type="button"
             className={BTN_SECONDARY}
-            disabled={busy || operationsDisabled || switchover.isPending}
+            disabled={busy || switchDisabled || switchover.isPending}
             onClick={() => setConfirm("switchover")}
           >
             {switchover.isPending ? <Spinner /> : null}
@@ -2100,7 +2151,7 @@ function HaWorkspace({
           <button
             type="button"
             className={BTN_SECONDARY}
-            disabled={busy || operationsDisabled || switchover.isPending}
+            disabled={busy || switchDisabled || switchover.isPending}
             onClick={() => setConfirm("failback")}
           >
             Switch back to other computer…
@@ -2120,12 +2171,159 @@ function HaWorkspace({
           peerProgress={status.peerCopyProgress}
           role={status.role}
         />
+        <section
+          aria-label="Automatic copying"
+          className="flex min-w-0 flex-col gap-3 rounded-[18px] border border-line bg-surface-2/60 px-4 py-3.5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold text-fg">Automatic copying</h3>
+              <p className="mt-0.5 text-xs font-semibold text-fg-2">
+                {status.replicationIntervalMinutes === null
+                  ? "Off — copy by hand with the button above."
+                  : status.replicationIntervalMinutes === undefined
+                    ? "Finish pairing to choose how often the latest data is copied."
+                    : `Every ${status.replicationIntervalMinutes} minute${status.replicationIntervalMinutes === 1 ? "" : "s"}, from the main computer to the backup computer.`}
+              </p>
+            </div>
+            <Chip tone={status.replicationIntervalMinutes ? "ok" : "off"}>
+              {status.replicationIntervalMinutes
+                ? `Every ${status.replicationIntervalMinutes} min`
+                : "Off"}
+            </Chip>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Copy interval">
+            {([1, 2, 5, 15, 30] as const).map((minutes) => (
+              <button
+                key={minutes}
+                type="button"
+                aria-pressed={status.replicationIntervalMinutes === minutes}
+                disabled={busy || !paired || saveInterval.isPending}
+                className={cn(
+                  "min-h-10 rounded-full border px-3.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                  status.replicationIntervalMinutes === minutes
+                    ? "border-accent-fill bg-accent-fill text-white"
+                    : "border-line-strong bg-surface text-fg hover:border-accent-fill",
+                )}
+                onClick={() => {
+                  setCustomIntervalError(null);
+                  void run(async () => {
+                    const result = await saveInterval.mutateAsync(minutes);
+                    setActionDone(result.message ??
+                      `Automatic copying saved: every ${minutes} minutes.`);
+                  }, undefined, "interval");
+                }}
+              >
+                {minutes} min
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-pressed={status.replicationIntervalMinutes === null}
+              disabled={busy || !paired || saveInterval.isPending}
+              className={cn(
+                "min-h-10 rounded-full border px-3.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                status.replicationIntervalMinutes === null
+                  ? "border-accent-fill bg-accent-fill text-white"
+                  : "border-line-strong bg-surface text-fg hover:border-accent-fill",
+              )}
+              onClick={() => {
+                setCustomIntervalError(null);
+                void run(async () => {
+                  const result = await saveInterval.mutateAsync(null);
+                  setActionDone(result.message ?? "Automatic copying is Off.");
+                }, undefined, "interval");
+              }}
+            >
+              Off
+            </button>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex min-w-44 flex-1 flex-col gap-1 text-xs font-bold text-fg-2">
+              Custom interval (minutes)
+              <input
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={customInterval}
+                disabled={busy || !paired || saveInterval.isPending}
+                placeholder="1 to 60"
+                aria-invalid={Boolean(customIntervalError ||
+                  fieldErrorsFor("interval", "replicationIntervalMinutes"))}
+                className={FIELD}
+                onChange={(event) => {
+                  setCustomInterval(event.target.value);
+                  setCustomIntervalError(null);
+                  clearFieldErrors("interval", ["replicationIntervalMinutes"]);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    document.getElementById("ha-save-custom-interval")?.click();
+                  }
+                }}
+              />
+            </label>
+            <button
+              id="ha-save-custom-interval"
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={busy || !paired || saveInterval.isPending}
+              onClick={() => {
+                const text = customInterval.trim();
+                const minutes = /^\d+$/.test(text) ? Number(text) : NaN;
+                if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+                  setCustomIntervalError(
+                    "Enter a whole number from 1 to 60 minutes, or choose Off.");
+                  return;
+                }
+                setCustomIntervalError(null);
+                void run(async () => {
+                  const result = await saveInterval.mutateAsync(minutes);
+                  setActionDone(result.message ??
+                    `Automatic copying saved: every ${minutes} minutes.`);
+                }, undefined, "interval");
+              }}
+            >
+              {saveInterval.isPending ? <Spinner /> : null}
+              Save custom interval
+            </button>
+          </div>
+          {(customIntervalError ||
+            fieldErrorsFor("interval", "replicationIntervalMinutes")?.[0]) ? (
+            <p role="alert" className="text-xs font-bold text-danger-ink">
+              {customIntervalError ??
+                fieldErrorsFor("interval", "replicationIntervalMinutes")?.[0]}
+            </p>
+          ) : null}
+          <div className="grid gap-x-6 gap-y-1 text-xs font-semibold text-fg-2 sm:grid-cols-2">
+            <p>
+              Latest copy:{" "}
+              <span className="text-fg">
+                {status.lastCopyAtMs
+                  ? new Date(status.lastCopyAtMs).toLocaleString()
+                  : "No copy has finished yet"}
+              </span>
+            </p>
+            <p>
+              Next copy:{" "}
+              <span className="text-fg">
+                {status.replicationIntervalMinutes === null
+                  ? "Off — copy by hand"
+                  : status.nextCopyAtMs
+                    ? new Date(status.nextCopyAtMs).toLocaleString()
+                    : paired
+                      ? "Waiting for the main computer to report its schedule"
+                      : "After pairing is finished"}
+              </span>
+            </p>
+          </div>
+        </section>
         {operationsBlocked ? (
           <p className="text-xs font-semibold text-fg-2">{operationsBlocked}</p>
         ) : (
           <p className="text-xs font-semibold text-fg-2">
-            Ready. Apps pause briefly while copying. After switching, this computer
-            stays paused until data is copied back to it.
+            Ready. Apps pause briefly while copying. After switching, the old
+            main computer stays paused until data is copied back to it.
           </p>
         )}
       </StepCard>
@@ -2612,6 +2810,22 @@ export function HaSection() {
             value={status.lastCopyAtMs
               ? new Date(status.lastCopyAtMs).toLocaleString()
               : "No copy has finished yet"}
+          />
+          <Row
+            label="Automatic copying"
+            value={status.replicationIntervalMinutes === null
+              ? "Off — copy by hand"
+              : status.replicationIntervalMinutes === undefined
+                ? "Not set yet"
+                : `Every ${status.replicationIntervalMinutes} minute${status.replicationIntervalMinutes === 1 ? "" : "s"}`}
+          />
+          <Row
+            label="Next copy"
+            value={status.replicationIntervalMinutes === null
+              ? "Off — copy by hand"
+              : status.nextCopyAtMs
+                ? new Date(status.nextCopyAtMs).toLocaleString()
+                : "Waiting for the main computer"}
           />
           <Row label="Automatic switching" value="Off — switching is manual" />
           <Row label="Status checked" value={checkedText} />

@@ -20,7 +20,7 @@ import { ClusterStateError } from "./state";
 
 // Fixed dependency order, including photos before album membership/ML results
 // and users before all personal data. Data-policy coverage rejects omissions.
-const tables = ["desktop_links", "file_history_preferences", "photos", "photo_albums", "photo_people", "photo_album_items",
+const tables = ["sessions", "desktop_links", "file_history_preferences", "photos", "photo_albums", "photo_people", "photo_album_items",
   "photo_embeddings", "photo_faces", "custom_store_apps", "container_customizations", "app_stacks", "notifications", "mcp_keys",
   "scheduled_tasks", "app_health", "files_google_drive_tokens", "file_share_links", "files_favorites", "files_trash_entries",
   "files_local_shares", "files_network_shares", "file_versions"] as const satisfies readonly PortableTable[];
@@ -213,7 +213,7 @@ export async function captureDatabaseBundle(options: {
 
 async function assertExcludedEmpty(client: Pick<PoolClient, "query">) {
   const result = await client.query(`SELECT 1 FROM (
-    SELECT 1 FROM public.sessions UNION ALL SELECT 1 FROM public.sign_in_events UNION ALL SELECT 1 FROM public.app_operations
+    SELECT 1 FROM public.sign_in_events UNION ALL SELECT 1 FROM public.app_operations
     UNION ALL SELECT 1 FROM public.scheduled_task_executions UNION ALL SELECT 1 FROM public.pairing_codes
     UNION ALL SELECT 1 FROM public.mcp_activity UNION ALL SELECT 1 FROM public.apps
   ) excluded LIMIT 1`);

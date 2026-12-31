@@ -23,6 +23,10 @@ describe("auth cookies", () => {
     vi.stubEnv("HOMEIO_SESSION_COOKIE_NAME", "homeio_session_primary");
     const primary = await import("@/lib/server/modules/auth/cookies");
     expect(primary.getAuthCookieName()).toBe("homeio_session_primary");
+    expect(primary.getHaSessionCookieName()).toBe("homeio_session_ha_primary");
+    expect(primary.haSessionTokensFromHeader(
+      "homeio_session_ha_standby=peer-token; homeio_session=local; other=x",
+    )).toEqual(["peer-token"]);
     vi.resetModules();
     vi.stubEnv("HOMEIO_SESSION_COOKIE_NAME", "homeio_session_standby");
     const standby = await import("@/lib/server/modules/auth/cookies");

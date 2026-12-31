@@ -257,11 +257,10 @@ export function scanExternalDependencies(options: ExternalScanOptions): External
           const external = Boolean(declared && typeof declared === "object" &&
             (declared as Record<string, unknown>).external);
           findings.push(dep(app, service, field,
-            external ? "external-volume" : "named-volume", "block",
+            external ? "external-volume" : "named-volume", "warning",
             `${app.appId} service ${service} keeps data in the Docker volume ` +
-            `"${resolvedSource}" at ${target}, which lives outside the copied ` +
-            "folders and would not be on the backup computer. Use a folder inside the " +
-            "copied folders instead."));
+            `"${resolvedSource}" at ${target}. Homeio archives that volume ` +
+            "while copying and restores it on the backup computer."));
           return;
         }
         const absolute = resolvedSource.startsWith("~/")

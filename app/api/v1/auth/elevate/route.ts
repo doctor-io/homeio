@@ -6,7 +6,11 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { getSessionTokenFromRequest, requireApiSession } from "@/lib/server/modules/auth/api";
+import {
+  getHaSessionTokensFromRequest,
+  getSessionTokenFromRequest,
+  requireApiSession,
+} from "@/lib/server/modules/auth/api";
 import { grantElevation } from "@/lib/server/modules/auth/elevation";
 import {
   clearLoginFailures,
@@ -58,6 +62,7 @@ export async function POST(request: Request) {
       async () => {
         await verifyUnlockPassword({
           sessionToken: getSessionTokenFromRequest(request),
+          haSessionToken: getHaSessionTokensFromRequest(request),
           password: parsed.data.password,
         });
 

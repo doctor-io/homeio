@@ -1,6 +1,7 @@
 import {
   AUTH_SESSION_COOKIE_NAME,
   isSessionExpired,
+  parseHaSessionToken,
   parseSessionToken,
 } from "@/lib/shared/auth/session";
 import { CROSS_ORIGIN_ERROR, isSameOriginRequest } from "@/lib/server/http/same-origin";
@@ -308,11 +309,26 @@ async function route(request: NextRequest) {
 
   const sessionToken = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const isAuthenticated = await verifySessionTokenInMiddleware(sessionToken);
+  // Portable paired-computer cookie: signed by the other computer's node
+  // identity, which this proxy cannot verify (no trust records at the
+  // edge). Its shape only earns a live check / handler decision below —
+  // the route handler verifies the signature and the session row.
+  const hasHaSessionCookie = request.cookies
+    .getAll()
+    .some((cookie) => {
+      if (!/^homeio_session_ha(_[A-Za-z0-9_-]{1,64})?$/.test(cookie.name)) return false;
+      const parsed = parseHaSessionToken(cookie.value);
+      return parsed !== null && !isSessionExpired(parsed.expiresAtEpochSeconds);
+    });
 
   if (PUBLIC_ROUTES.has(pathname)) {
     const cached = await hasUsersInDb(request);
     const hasUsers = cached || (isAuthenticated && (await hasUsersInDb(request, { fresh: true })));
     const expectedPublicPath = getAuthEntryPath(hasUsers);
+
+    if (!isAuthenticated && hasHaSessionCookie && hasUsers && (await isSessionLive(request))) {
+      return NextResponse.redirect(new URL("/", request.url));
+    }
 
     if (isAuthenticated) {
       if (!hasUsers) {
@@ -378,6 +394,14 @@ async function route(request: NextRequest) {
       return clearSessionCookie(
         NextResponse.redirect(new URL("/register", request.url)),
       );
+    }
+  }
+
+  if (!isAuthenticated && hasHaSessionCookie) {
+    // API handlers verify the portable cookie themselves; pages ask the
+    // database (via /api/auth/me) before deciding this is a sign-out.
+    if (pathname.startsWith("/api/") || (await isSessionLive(request))) {
+      return NextResponse.next();
     }
   }
 

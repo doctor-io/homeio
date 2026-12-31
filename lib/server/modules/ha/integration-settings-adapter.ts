@@ -36,6 +36,9 @@ function unwrap(value: string | null) {
   if (!plain) conflict();
   return plain;
 }
+function wrap(value: string | null) {
+  return value === null ? null : JSON.stringify(encryptSecret(value));
+}
 function googleSecret(ciphertext: string | null, iv: string | null, tag: string | null) {
   if (ciphertext === null && iv === null && tag === null) return null;
   if (!ciphertext || !iv || !tag) conflict();
@@ -86,11 +89,13 @@ export async function exportIntegrationSettings(client: Client, sealer: Sealer, 
   } catch { return conflict(); }
 }
 
-/** Store Google config with the local key, and retain benign preferences.
- * Disable every externally active integration in the isolated stage; its
- * desired values remain in the authenticated sealed checkpoint for fenced
- * activation. No network calls or changes to host time, DNS, mounts or jobs.
- */
+/** Restore every reviewed setting into the isolated staging database,
+ * re-encrypting secrets with this computer's key. The staging database
+ * is not live and no job reads it; it becomes the live settings only
+ * when a fenced switch activates the verified checkpoint, so the new
+ * main computer keeps the same SMTP, webhooks, push, offsite, domains,
+ * photo, auto-update, MCP and remote-access settings. No network calls
+ * or host changes happen here. */
 export async function restoreIntegrationSettings(options: {
   client: Client; checkpointId: string; localNonce: string; opener: Opener;
   envelopes: Record<string, SecretEnvelope>; signal: AbortSignal;
@@ -108,12 +113,20 @@ export async function restoreIntegrationSettings(options: {
     const result = await client.query(`
       UPDATE public.settings SET google_client_id=$1,google_redirect_uri=$2,timezone=$3,wake_devices_json=$4::jsonb,
         google_client_secret_ciphertext=$5,google_client_secret_iv=$6,google_client_secret_tag=$7,
-        smtp_json='{}'::jsonb,smtp_password_secret=NULL,webhooks_secret=NULL,push_devices_secret=NULL,
-        offsite_json='{}'::jsonb,offsite_password_secret=NULL,domains_json='[]'::jsonb,
-        photos_ml_enabled=false,apps_auto_update=false,mcp_enabled=false,remote_access_json='{}'::jsonb,
-        remote_access_token_secret=NULL,remote_access_account_secret=NULL
-      WHERE id='singleton'`, [desired.google_client_id, desired.google_redirect_uri, desired.timezone, JSON.stringify(desired.wake_devices_json),
-      google.ciphertext, google.iv, google.tag]);
+        smtp_json=$8::jsonb,smtp_password_secret=$9,webhooks_secret=$10,push_devices_secret=$11,
+        offsite_json=$12::jsonb,offsite_password_secret=$13,domains_json=$14::jsonb,
+        photos_ml_enabled=$15,apps_auto_update=$16,mcp_enabled=$17,remote_access_json=$18::jsonb,
+        remote_access_token_secret=$19,remote_access_account_secret=$20
+      WHERE id='singleton'`, [desired.google_client_id, desired.google_redirect_uri, desired.timezone,
+      JSON.stringify(desired.wake_devices_json), google.ciphertext, google.iv, google.tag,
+      JSON.stringify(desired.smtp_json), wrap(desired.smtp_password_secret),
+      wrap(desired.webhooks_secret), wrap(desired.push_devices_secret),
+      JSON.stringify(desired.offsite_json), wrap(desired.offsite_password_secret),
+      JSON.stringify(desired.domains_json), desired.photos_ml_enabled,
+      desired.apps_auto_update, desired.mcp_enabled,
+      JSON.stringify(desired.remote_access_json),
+      wrap(desired.remote_access_token_secret),
+      wrap(desired.remote_access_account_secret)]);
     if (result.rowCount !== 1) conflict();
     signal.throwIfAborted();
     return { photoModelDesired: desired.photos_ml_enabled, autoUpdateDesired: desired.apps_auto_update,

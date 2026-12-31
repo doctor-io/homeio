@@ -13,6 +13,12 @@ import { decodeVersion } from "@/lib/server/modules/files/file-history-policy";
 import { historyFolder } from "@/lib/shared/contracts/file-history";
 
 const specs = {
+  // Session continuity across a switch: id/user/expiry/lock only. The
+  // device columns (user_agent, ip, last_seen_at) stay on the computer
+  // that saw them, and expired sessions are not copied at all.
+  sessions: { policy: "adapter", keys: ["id"],
+    columns: ["id", "user_id", "expires_at", "created_at", "locked_at"],
+    filter: "expires_at > now()", maxRows: 100_000 },
   desktop_links: { policy: "shared", keys: ["id"], columns: ["id", "name", "url", "icon_url", "created_at"] },
   file_history_preferences: { policy: "shared", keys: ["user_id"], columns: ["user_id", "settings"] },
   photo_albums: { policy: "shared", keys: ["id"], columns: ["id", "name", "cover_photo_id", "created_at"] },
@@ -27,7 +33,9 @@ const specs = {
     reset: { last_used_at: "NULL" } },
   scheduled_tasks: { policy: "adapter", keys: ["id"], columns: ["id", "label", "task_type", "task_config", "cron_expression", "enabled", "last_run_at",
     "last_run_status", "last_run_output", "next_run_at", "created_at", "updated_at"],
-    reset: { enabled: "false", last_run_at: "NULL", last_run_status: "NULL", last_run_output: "NULL", next_run_at: "NULL" } },
+    // Staging is isolated and becomes live only on a fenced switch, so
+    // enabled tasks and their schedule replicate as-is.
+    reset: { last_run_output: "NULL" } },
   files_google_drive_tokens: { policy: "adapter", keys: ["id"], columns: ["id", "email", "display_name", "access_token_ciphertext",
     "access_token_iv", "access_token_tag", "refresh_token_ciphertext", "refresh_token_iv", "refresh_token_tag", "expires_at", "created_at", "updated_at"],
     secretGroups: [{ prefix: "access_token", required: true }, { prefix: "refresh_token", required: false }] },
@@ -47,10 +55,12 @@ const specs = {
     "last_update_check", "local_digest", "remote_digest"], reset: { last_update_check: "NULL" }, maxBytes: 256 * 1024 },
   app_health: { policy: "adapter", keys: ["app_id"], columns: ["app_id", "restart_policy", "max_restarts", "window_minutes", "state", "restart_count",
     "window_started_at", "last_transition_at", "muted_until", "created_at", "updated_at"],
-    reset: { restart_policy: "'no'", state: "'unknown'", restart_count: "0", window_started_at: "NULL", last_transition_at: "NULL", muted_until: "NULL" } },
+    // Restart policy is an app setting and replicates; only the
+    // observed health counters start fresh on the new main computer.
+    reset: { state: "'unknown'", restart_count: "0", window_started_at: "NULL", last_transition_at: "NULL", muted_until: "NULL" } },
 } as const;
 export type PortableTable = keyof typeof specs;
-type Spec = { policy: "shared" | "adapter"; keys: readonly string[]; columns: readonly string[]; reset?: Readonly<Record<string, string>>; maxBytes?: number; secretGroups?: readonly { prefix: string; required: boolean }[] };
+type Spec = { policy: "shared" | "adapter"; keys: readonly string[]; columns: readonly string[]; reset?: Readonly<Record<string, string>>; maxBytes?: number; maxRows?: number; filter?: string; secretGroups?: readonly { prefix: string; required: boolean }[] };
 type Client = Pick<PoolClient, "query">;
 type Sealer = Pick<Awaited<ReturnType<typeof createSecretSealer>>, "seal">;
 type Opener = Pick<Awaited<ReturnType<typeof createSecretOpener>>, "open">;
@@ -176,8 +186,20 @@ async function checkStackCompatibility(table: PortableTable, raw: string, verify
   return JSON.stringify(row);
 }
 
+function checkSessions(raw: string) {
+  const row = JSON.parse(raw);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const date = (value: unknown) =>
+    typeof value === "string" && value.length <= 64 && Number.isFinite(Date.parse(value));
+  if (!uuid.test(row.id) || typeof row.user_id !== "string" || !row.user_id.length ||
+      row.user_id.length > 256 || !date(row.expires_at) || !date(row.created_at) ||
+      (row.locked_at !== null && !date(row.locked_at)) ||
+      Date.parse(row.expires_at) <= Date.parse(row.created_at)) conflict();
+}
+
 function checkContent(table: PortableTable, raw: string) {
   switch (table) {
+    case "sessions": return checkSessions(raw);
     case "files_favorites": case "file_share_links": case "files_trash_entries": return checkFilePaths(table, raw);
     case "files_local_shares": case "files_network_shares": return checkShares(table, raw);
     case "file_versions": return checkHistory(raw);
@@ -288,7 +310,7 @@ export async function exportPortableTable(options: {
     const order = spec.keys.map(key => key + ' COLLATE "C"').join(", ");
     await client.query(`DECLARE homeio_ha_shared_cursor NO SCROLL CURSOR FOR
       SELECT CASE WHEN octet_length(to_jsonb(r)::text) <= ${spec.maxBytes ?? MAX_PORTABLE_ROW_BYTES} THEN to_jsonb(r)::text END AS row
-      FROM (SELECT ${columns} FROM public.${table}) r ORDER BY ${order}`);
+      FROM (SELECT ${columns} FROM public.${table}${spec.filter ? " WHERE " + spec.filter : ""}) r ORDER BY ${order}`);
     const hash = hashFor(table);
     let previous: string[] | undefined, rows = 0;
     for (;;) {
@@ -299,7 +321,7 @@ export async function exportPortableTable(options: {
         signal.throwIfAborted();
         const keys = rowKeys(item.row, spec);
         ordered(previous, keys);
-        if (++rows > MAX_ROWS) conflict();
+        if (++rows > (spec.maxRows ?? MAX_ROWS)) conflict();
         checkContent(table, item.row!);
         const keyDigest = digestKeys(keys);
         const record = { keyDigest, envelopes: sealChunks(sealer, label(table, keyDigest), rewrap(item.row!, spec, "export", table)) };
@@ -329,7 +351,7 @@ export async function restorePortableTable(options: {
   try {
     const spec = approved(table);
     if (expected.table !== table || !Number.isSafeInteger(expected.rows) || expected.rows < 0 ||
-        expected.rows > MAX_ROWS || !/^[a-f0-9]{64}$/.test(expected.digest)) conflict();
+        expected.rows > (spec.maxRows ?? MAX_ROWS) || !/^[a-f0-9]{64}$/.test(expected.digest)) conflict();
     await assertStagingDatabase(client, checkpointId, localNonce);
     if ((await client.query(`SELECT 1 FROM public.${table} LIMIT 1`)).rows.length) conflict();
     const columns = spec.columns.join(", ");

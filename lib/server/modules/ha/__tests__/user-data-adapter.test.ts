@@ -140,7 +140,7 @@ describe("HA portable encrypted accounts", () => {
 
 const testUrl = process.env.HOMEIO_HA_PG_TEST_URL;
 describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () => {
-  it("exports users and ingress from one consistent DB, restores only to marked staging with destination keys, without sessions", async () => {
+  it("exports users and ingress from one consistent DB, restores only to marked staging with destination keys, sessions without device columns", async () => {
     const url = new URL(testUrl!);
     if (url.protocol !== "postgresql:" || url.hostname !== "127.0.0.1" || url.username !== "ha_test" ||
         !url.port || url.port === "5432" || url.pathname !== "/postgres" || !url.password || url.search || url.hash) {
@@ -216,7 +216,8 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
         [original.id, original.username, original.password_hash, stamp, original.totp_secret, true, original.totp_backup_codes, stamp, stamp]);
       // Cross the bounded 64-row page boundary to exercise keyset pagination.
       await from.query("INSERT INTO public.users(id,username,password_hash) SELECT 'bulk-' || lpad(i::text,3,'0'), 'bulk-' || i::text, 'synthetic-hash' FROM generate_series(1,65) i");
-      await from.query("INSERT INTO public.sessions (id, user_id, expires_at) VALUES ('synthetic-session',$1,now() + interval '1 day')", [original.id]);
+      await from.query("INSERT INTO public.sessions (id, user_id, expires_at, user_agent, ip, locked_at) VALUES ('11111111-1111-4111-8111-111111111111',$1,now() + interval '1 day','Synthetic UA','192.0.2.1',now())", [original.id]);
+      await from.query("INSERT INTO public.sessions (id, user_id, expires_at, created_at) VALUES ('22222222-2222-4222-8222-222222222222',$1,now() - interval '1 hour',now() - interval '2 hours')", [original.id]);
       await from.query("INSERT INTO public.desktop_links(id,name,url) VALUES ('link','Example','https://example.invalid')");
       await from.query("INSERT INTO public.file_history_preferences(user_id,settings) VALUES ($1, '{\"counter\":9007199254740993}')", [original.id]);
       await from.query("INSERT INTO public.photos(id,path,size_bytes,mtime,taken_at) VALUES ('photo','Pictures/test.jpg',123,now(),now())");
@@ -252,7 +253,7 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       const stackCompatibility = vi.fn<StackCompatibilityCheck>(async stack => {
         expect(stack).toMatchObject({ appId: "custom", composePath: "/DATA/stacks/custom/docker-compose.yml", appDataRoot: "/DATA/AppData", webUiPort: 8080 });
       });
-      const tables: PortableTable[] = ["desktop_links", "file_history_preferences", "photos", "photo_albums", "photo_people", "photo_album_items", "photo_embeddings", "photo_faces",
+      const tables: PortableTable[] = ["sessions", "desktop_links", "file_history_preferences", "photos", "photo_albums", "photo_people", "photo_album_items", "photo_embeddings", "photo_faces",
         "custom_store_apps", "container_customizations", "notifications", "mcp_keys", "scheduled_tasks", "app_health", "files_google_drive_tokens", "file_share_links", "files_favorites", "files_trash_entries", "files_local_shares", "files_network_shares", "file_versions", "app_stacks"];
       const shared = new Map<PortableTable, { records: PortableTableRow[]; snapshot: TableSnapshot }>();
       const records: PortableUser[] = [];
@@ -380,7 +381,14 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       expect(actual.password_hash).toBe(original.password_hash);
       expect(decryptSecret(actual.totp_secret)).toBe(secret);
       expect(decryptSecret(actual.totp_backup_codes)).toBe(codes);
-      expect((await to.query("SELECT 1 FROM public.sessions")).rows).toHaveLength(0);
+      const restoredSessions = (await to.query(
+        "SELECT id, user_id, user_agent, ip, locked_at FROM public.sessions")).rows;
+      expect(restoredSessions).toHaveLength(1);
+      expect(restoredSessions[0]).toMatchObject({
+        id: "11111111-1111-4111-8111-111111111111",
+        user_id: original.id, user_agent: null, ip: null,
+      });
+      expect(restoredSessions[0].locked_at).not.toBeNull();
       expect((await to.query("SELECT count(*)::int AS count FROM public.users")).rows[0].count).toBe(66);
       const settings = (await to.query("SELECT * FROM public.settings WHERE id='singleton'")).rows[0];
       expect(settings).toMatchObject({ appearance_json: { theme: "dark" }, do_not_disturb: true,
@@ -400,8 +408,11 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       expect((await to.query("SELECT display_name FROM public.container_customizations")).rows[0].display_name).toBe("Test Container");
       expect((await to.query("SELECT body FROM public.notifications")).rows[0].body).toBe("Synthetic history");
       expect((await to.query("SELECT key_hash,last_used_at FROM public.mcp_keys")).rows[0]).toEqual({ key_hash: "synthetic-hash", last_used_at: null });
-      expect((await to.query("SELECT enabled,last_run_status,next_run_at FROM public.scheduled_tasks")).rows[0]).toEqual({ enabled: false, last_run_status: null, next_run_at: null });
-      expect((await to.query("SELECT restart_policy,state,restart_count FROM public.app_health")).rows[0]).toEqual({ restart_policy: "no", state: "unknown", restart_count: 0 });
+      const task = (await to.query("SELECT enabled,last_run_status,next_run_at FROM public.scheduled_tasks")).rows[0];
+      expect(task.enabled).toBe(true);
+      expect(task.last_run_status).toBe("success");
+      expect(task.next_run_at).not.toBeNull();
+      expect((await to.query("SELECT restart_policy,state,restart_count FROM public.app_health")).rows[0]).toEqual({ restart_policy: "always", state: "unknown", restart_count: 0 });
       const drive = (await to.query("SELECT * FROM public.files_google_drive_tokens WHERE id='drive'")).rows[0];
       expect(decryptFileSecret({ ciphertext: drive.access_token_ciphertext, iv: drive.access_token_iv, tag: drive.access_token_tag })).toBe("synthetic-drive-access");
       expect(decryptFileSecret({ ciphertext: drive.refresh_token_ciphertext, iv: drive.refresh_token_iv, tag: drive.refresh_token_tag })).toBe("synthetic-drive-refresh");
@@ -421,9 +432,12 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       expect(compatibility).toHaveBeenCalledTimes(3);
       expect(stackCompatibility).toHaveBeenCalledTimes(1);
       expect((await to.query("SELECT env_json, status FROM public.app_stacks")).rows[0]).toEqual({ env_json: { SYNTHETIC_ENV: "synthetic-stack-secret" }, status: "installed" });
-      expect(settings).toMatchObject({ google_client_id: "synthetic-client", timezone: "America/Toronto", smtp_json: {}, smtp_password_secret: null,
+      expect(settings).toMatchObject({ google_client_id: "synthetic-client", timezone: "America/Toronto", smtp_json: { host: "smtp.example.invalid" },
         webhooks_secret: null, offsite_json: {}, offsite_password_secret: null, remote_access_json: {}, remote_access_token_secret: null,
-        photos_ml_enabled: false, apps_auto_update: false, mcp_enabled: false, domains_json: [] });
+        photos_ml_enabled: true, apps_auto_update: true, mcp_enabled: true, domains_json: [{ domain: "example.invalid" }] });
+      expect(settings.smtp_password_secret).not.toBeNull();
+      expect(settings.webhooks_secret).not.toBeNull();
+      expect(settings.push_devices_secret).not.toBeNull();
       expect(decryptFileSecret({ ciphertext: settings.google_client_secret_ciphertext, iv: settings.google_client_secret_iv, tag: settings.google_client_secret_tag })).toBe("synthetic-google-client-secret");
 
       // Disposable test stage only: clear the previously verified adapter fixture.
@@ -442,7 +456,7 @@ describe.skipIf(!testUrl)("HA actual PostgreSQL portable account transfer", () =
       await expect(restoreDatabaseBundle(bundleOptions)).resolves.toMatchObject({ manifestDigest: bundle.manifestDigest, catalogDigest: bundle.catalogDigest });
       expect((await to.query("SELECT count(*)::int AS count FROM public.users")).rows[0].count).toBe(66);
       expect((await to.query("SELECT token FROM public.file_share_links")).rows[0].token).toBe(shareToken);
-      expect((await to.query("SELECT enabled FROM public.scheduled_tasks")).rows[0].enabled).toBe(false);
+      expect((await to.query("SELECT enabled FROM public.scheduled_tasks")).rows[0].enabled).toBe(true);
     } finally {
       sealer.destroy(); opener.destroy();
       await Promise.all(pools.map(pool => pool.end()));

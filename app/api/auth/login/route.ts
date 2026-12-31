@@ -6,10 +6,7 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import {
-  getAuthCookieName,
-  getSessionCookieOptions,
-} from "@/lib/server/modules/auth/cookies";
+import { setSessionCookies } from "@/lib/server/modules/auth/cookies";
 import { AuthError, loginUser } from "@/lib/server/modules/auth/service";
 import {
   clearLoginFailures,
@@ -88,11 +85,7 @@ export async function POST(request: Request) {
       },
     });
 
-    response.cookies.set(
-      getAuthCookieName(),
-      loginResult.token,
-      getSessionCookieOptions(loginResult.expiresAt, request),
-    );
+    setSessionCookies(response, request, loginResult);
 
     return response;
   } catch (error) {

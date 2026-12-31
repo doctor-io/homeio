@@ -29,8 +29,8 @@ describe("HA explicit data classification", () => {
     expect(() => assertDataPolicyCoverage(duplicate)).toThrow();
   });
 
-  it("keeps sessions, pairing, node identity and runtime credentials out of blind copy", () => {
-    expect(tableDisposition("sessions")).toBe("local");
+  it("keeps pairing, node identity and runtime credentials out of blind copy; sessions use the reviewed adapter", () => {
+    expect(tableDisposition("sessions")).toBe("adapter");
     expect(tableDisposition("pairing_codes")).toBe("local");
     expect(tableDisposition("users")).toBe("adapter");
     expect(tableDisposition("file_versions")).toBe("adapter");

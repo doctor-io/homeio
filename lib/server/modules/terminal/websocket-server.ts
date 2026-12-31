@@ -9,7 +9,10 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import { parse } from "node:url";
 import { serverEnv } from "@/lib/server/env";
-import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
+import {
+  getAuthCookieName,
+  haSessionTokensFromHeader,
+} from "@/lib/server/modules/auth/cookies";
 import { authenticateSession } from "@/lib/server/modules/auth/service";
 import { resolveTerminalTarget, runuserPath, type TerminalTarget } from "@/lib/server/modules/terminal/account";
 import { markInteractiveTerminalAvailable } from "@/lib/server/modules/terminal/availability";
@@ -484,7 +487,10 @@ export function initializeWebSocketServer(server: Server): void {
       if (serverEnv.TERMINAL_WS_REQUIRE_AUTH) {
         const cookies = parseCookies(request.headers.cookie);
         const sessionToken = cookies[getAuthCookieName()] ?? null;
-        const session = await authenticateSession(sessionToken);
+        const session = await authenticateSession(
+          sessionToken,
+          haSessionTokensFromHeader(request.headers.cookie),
+        );
         if (!session || session.locked) {
           closeUpgradeSocket(socket, 401, "Unauthorized");
           return;

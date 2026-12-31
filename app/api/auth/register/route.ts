@@ -7,10 +7,7 @@ import {
 } from "@/lib/server/logging/logger";
 import { hasAnyUsers } from "@/lib/server/modules/auth/repository";
 import { AuthError, registerUser, startSession } from "@/lib/server/modules/auth/service";
-import {
-  getAuthCookieName,
-  getSessionCookieOptions,
-} from "@/lib/server/modules/auth/cookies";
+import { setSessionCookies } from "@/lib/server/modules/auth/cookies";
 import { startOnboarding } from "@/lib/server/modules/onboarding/service";
 import { bootstrapDefaultCatalog } from "@/lib/server/modules/store/catalog";
 import {
@@ -140,11 +137,7 @@ export async function POST(request: Request) {
       { status: 201 },
     );
 
-    response.cookies.set(
-      getAuthCookieName(),
-      session.token,
-      getSessionCookieOptions(session.expiresAt, request),
-    );
+    setSessionCookies(response, request, session);
 
     return response;
   } catch (error) {

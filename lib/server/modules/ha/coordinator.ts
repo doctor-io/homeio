@@ -565,8 +565,30 @@ export async function runReplication(options: {
  * Periodic replication scheduler. Demand-driven: no timer exists until
  * started with a configured interval, ticks never overlap, and a tick that
  * finds this node is not the verified primary does nothing. Disabled HA
- * never starts it.
+ * never starts it. One scheduler per process: starting a new one replaces
+ * the old (interval changes apply immediately, no restart), and the real
+ * next tick time is tracked for the honest "Next copy" display.
  */
+export type ReplicationScheduleState = {
+  intervalMinutes: number;
+  nextTickAtMs: number;
+  running: boolean;
+};
+
+let activeScheduler: {
+  state: ReplicationScheduleState;
+  stop: () => void;
+} | null = null;
+
+export function getReplicationScheduleState(): ReplicationScheduleState | null {
+  return activeScheduler ? { ...activeScheduler.state } : null;
+}
+
+export function stopReplicationScheduler(): void {
+  activeScheduler?.stop();
+  activeScheduler = null;
+}
+
 export function startReplicationScheduler(options: {
   intervalMinutes: number;
   isPrimary: () => Promise<boolean>;
@@ -574,12 +596,20 @@ export function startReplicationScheduler(options: {
   onError?: (error: unknown) => void;
 }): { stop: () => void; tickNow: () => Promise<void> } {
   if (!Number.isInteger(options.intervalMinutes) ||
-      options.intervalMinutes < 5 || options.intervalMinutes > 24 * 60) conflict();
+      options.intervalMinutes < 1 || options.intervalMinutes > 24 * 60) conflict();
+  stopReplicationScheduler();
   let running = false;
   let stopped = false;
+  const state: ReplicationScheduleState = {
+    intervalMinutes: options.intervalMinutes,
+    nextTickAtMs: Date.now() + options.intervalMinutes * 60_000,
+    running: false,
+  };
   const tick = async () => {
     if (running || stopped) return;
     running = true;
+    state.running = true;
+    state.nextTickAtMs = Date.now() + options.intervalMinutes * 60_000;
     try {
       if (await options.isPrimary()) {
         await options.run(AbortSignal.timeout(12 * 60 * 60_000));
@@ -588,12 +618,16 @@ export function startReplicationScheduler(options: {
       options.onError?.(error);
     } finally {
       running = false;
+      state.running = false;
     }
   };
   const timer = setInterval(() => { void tick(); }, options.intervalMinutes * 60_000);
   timer.unref?.();
-  return {
-    stop: () => { stopped = true; clearInterval(timer); },
-    tickNow: tick,
+  const stop = () => {
+    stopped = true;
+    clearInterval(timer);
+    if (activeScheduler?.state === state) activeScheduler = null;
   };
+  activeScheduler = { state, stop };
+  return { stop, tickNow: tick };
 }

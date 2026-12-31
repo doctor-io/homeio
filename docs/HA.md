@@ -195,15 +195,28 @@ switch are not copied again.
 
 ## Saved copies (scheduled copying)
 
-New setup copies on a schedule by default: every **15 minutes**, the main
+New setup copies on a schedule by default: every **2 minutes**, the main
 computer makes a saved copy and the backup computer checks and accepts it.
-Switching can therefore lose at most changes since the last accepted saved
-copy. The expert saved setting is `replicationIntervalMinutes` (5 minutes
-to 24 hours). Setting it to `null` is an explicit copy-by-hand choice and
-is kept across setup re-runs. Pairs saved before this default existed stay
-copy-by-hand until an interval is set; they are not silently changed. A
-new interval takes effect on the next restart. **Copy latest data now**
-always works immediately.
+In Settings → Backup computer, **Automatic copying** offers 1, 2, 5, 15
+or 30 minutes, a custom whole number from **1 to 60 minutes**, or Off
+(copy by hand). Saving applies immediately on both computers — no
+restart — and the page shows the latest copy and the next copy time on
+both computers. Pairs saved with the old 15-minute default move to
+2 minutes once; a deliberate 15 minutes chosen afterwards is kept, and
+an explicit Off is never changed. Switching can lose at most changes
+since the last accepted saved copy.
+
+When a copy finishes, the backup computer applies it to its live folders
+and database right away — apps stay stopped there, but its **Your apps**
+and Files already show the copied apps and files before any switch.
+Switching then only starts the apps and moves the tunnel.
+
+**Copy latest data now** works from either computer. On the backup
+computer it asks the main computer (over the authenticated paired
+connection) to make the copy; the main computer still runs every safety
+check, and both pages show the same live progress. **Switching stays
+manual and main-computer-only** for safety — the backup computer can
+never ask for a switch.
 
 Saved copies are incremental. Unchanged files are reused from the backup
 computer's previous checked saved copy and are not sent again. Changed and
@@ -212,6 +225,20 @@ The database bundle changes every time and is always sent. A missing or
 damaged previous saved copy stops copying safely; Homeio never guesses or
 reuses unchecked bytes. An older computer that does not understand incremental
 copying receives a full copy instead.
+
+**Everything needed to run your apps is copied:** installed apps (install,
+update, settings changes and deletions), compose files and settings, app
+data folders, Homeio settings (including scheduled tasks and app restart
+rules), the exact Docker images (exported from the main computer, checked
+by hash, loaded and verified by image ID on the backup computer — so
+private and locally built images work too, and switching works offline),
+and named Docker volumes (archived while apps are paused and restored on
+switch; files deleted on the main computer are really gone). Image
+archives are cached by image ID, so an unchanged image is not sent again.
+Only computer-local identity is never copied: each computer's identity,
+session secret, Tailscale/VPN identity, storage root and update channel
+stay its own. After upgrading Homeio, press **Copy latest data now** once
+before switching, so the saved copy matches the new version.
 
 **Apps pause while copying.** Protected apps pause from capture until the
 backup computer accepts the saved copy, then resume. Checking and hashing
@@ -230,13 +257,19 @@ interval so apps are not paused for a large fraction of the time.
   guarded yet, so do not use the backup computer as a second writer.
 - Incomplete or unchecked saved copies are never used. The database is
   restored into a separate temporary database first.
-- Computer identities, session secrets and active sessions are never
-  copied. Account and integration secrets are re-encrypted for the
-  receiving computer.
+- Computer identities and session secrets are never copied. You stay
+  signed in across a switch: live sessions (id, account, expiry and lock
+  state only — never the device/IP details) travel sealed inside the
+  checked saved copy, and a second cookie signed by the issuing
+  computer's identity lets the paired computer verify you against the
+  certificate it already pinned at pairing. Signing out, locking or
+  expiry still end the session everywhere it has been copied. Account
+  and integration secrets are re-encrypted for the receiving computer.
 - Unsupported file details or database items stop copying. App data is
-  covered only when it is inside the automatically copied folders or
-  another copied folder; outside dependencies block copying with the exact
-  reason instead of being silently left behind.
+  covered inside the automatically copied folders and in named Docker
+  volumes (archived and restored). Bind mounts outside the copied
+  folders, anonymous volumes and external database hosts block copying
+  with the exact reason instead of being silently left behind.
 - Every Docker client uses the same Docker address rules: `DOCKER_HOST`
   (`tcp://` or `unix://`) first, then the socket path. If Docker or a host
   tool such as `pg_dump`, `psql` or `systemd-run` is absent in Docker,

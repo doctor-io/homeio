@@ -3,12 +3,15 @@ import "server-only";
 import { readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { dockerCall } from "@/lib/server/modules/docker/engine";
 import type { HaStatus } from "@/lib/shared/contracts/ha";
 import { restartFenceAction, startupDisposition, type RestartFenceAction } from "./startup-policy";
 import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
+import { haEnabled, haPaths, haStateDirectory } from "./paths";
+
+export { haEnabled, haPaths, haStateDirectory } from "./paths";
 
 /**
  * Runtime role guard. Disabled and unconfigured: no HA files or timers. If a state root is
@@ -116,36 +119,6 @@ export function markHaGrantOwnership(state: ClusterState): void {
       generation: state.membership.generation, nodeId: state.nodeId,
     };
   }
-}
-
-export function haEnabled(): boolean {
-  return serverEnv.HOMEIO_HA_ENABLED === true;
-}
-
-export function haStateDirectory(): string | null {
-  const dir = serverEnv.HOMEIO_HA_STATE_DIR;
-  return dir && isAbsolute(dir) ? dir : null;
-}
-
-/** Node-local HA layout under HOMEIO_HA_STATE_DIR. All private, excluded
- * from replication and backups by installer policy. */
-export function haPaths() {
-  const root = haStateDirectory();
-  if (!root) return null;
-  return {
-    root,
-    state: join(root, "state"),
-    marker: join(root, "marker"),
-    identity: join(root, "identity"),
-    pairing: join(root, "pairing"),
-    joinIntent: join(root, "join-intent"),
-    audit: join(root, "audit"),
-    journal: join(root, "journal"),
-    recipient: join(root, "recipient"),
-    stage: join(root, "stage"),
-    spool: join(root, "spool"),
-    config: join(root, "config"),
-  };
 }
 
 async function readJsonOrNull(path: string): Promise<unknown> {

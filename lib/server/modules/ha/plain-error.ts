@@ -137,6 +137,56 @@ const CONFLICT_PLAIN: Record<string, string> = {
   "photo-compatibility":
     "photo data in the copy does not match this computer's photo setup, so it was not accepted. " +
     "Check photo settings on both computers, then copy again",
+  "copy-request-not-main":
+    "the other computer is not the main computer right now, so it cannot start a copy. " +
+    "Check Backup computer status on both computers; copying starts from whichever computer is main. Nothing was copied",
+  "copy-request-not-backup":
+    "this computer is not the backup computer right now, so it cannot ask the other computer to copy. " +
+    "Use Copy latest data now on the main computer instead. Nothing was copied",
+  "replication-interval-invalid":
+    "the copy interval must be a whole number of minutes from 1 to 60, or Off. Nothing was changed",
+  "activation-app-registry-unreadable":
+    "the copied app list could not be read on this computer, so apps were not started. " +
+    "Check PostgreSQL is running here and both computers run the same Homeio version, then switch again",
+  "activation-deleted-app-container":
+    "an app deleted on the main computer still has a container here that Docker would not remove. " +
+    "Check Docker on this computer, remove that app's container, then switch again",
+  "activation-app-compose-missing":
+    "an installed app has no compose file in the copied app settings, so it cannot be started here. " +
+    "Copy the latest data again from the main computer, then switch",
+  "activation-app-compose-unreadable":
+    "an installed app's compose file could not be read here, so it cannot be started. " +
+    "Check the app settings on the main computer, copy again, then switch",
+  "app-image-missing":
+    "an installed app's Docker image is not on this computer and could not be downloaded, " +
+    "so the backup computer would not be able to start that app. Check the internet connection and the app, then copy again",
+  "app-image-pull-failed":
+    "downloading an installed app's Docker image failed, so the backup computer would not be able to start that app. " +
+    "Check the internet connection and the app's image name, then copy again",
+  "app-image-archive-missing":
+    "a copied app image archive is missing on this computer, so that app cannot be started here. " +
+    "Copy the latest data again from the main computer, then switch",
+  "app-image-archive-mismatch":
+    "a copied app image archive did not match its checked summary, so it was not loaded. " +
+    "Copy the latest data again from the main computer, then switch",
+  "app-image-verify-failed":
+    "a copied app image did not verify as the exact image from the main computer, so switching stopped. " +
+    "Copy the latest data again, then switch",
+  "app-volume-archive-failed":
+    "archiving an app's Docker volume failed, so that app's data would not be on the backup computer. " +
+    "Check Docker on this computer and the app, then copy again",
+  "app-volume-restore-failed":
+    "restoring an app's Docker volume on this computer failed, so switching stopped before apps started. " +
+    "Check Docker on this computer, then switch again",
+  "app-volume-archive-missing":
+    "a copied app volume archive is missing on this computer. Copy the latest data again from the main computer, then switch",
+  "app-volume-archive-mismatch":
+    "a copied app volume archive did not match its checked summary, so it was not restored. " +
+    "Copy the latest data again from the main computer, then switch",
+  "docker-archive-failed":
+    "Docker could not export or load an app image/volume archive. Check Docker is running on both computers, then try again",
+  "app-compose-unreadable":
+    "an installed app's compose file could not be read, so its images and volumes cannot be copied. Fix the app, then copy again",
   "config-missing":
     "backup-computer setup is not saved on this computer yet. Finish steps 1 and 2 in Settings on both computers, then try again",
 };

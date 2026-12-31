@@ -25,7 +25,7 @@ import { PairingStore, type PairingScope } from "./pairing";
 import { assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 import { pgPool } from "@/lib/server/db/postgres";
 import {
-  beginHaStateTransition, haEnabled, haPaths, haSharedWritesAllowed,
+  beginHaStateTransition, getHaStatus, haEnabled, haPaths, haSharedWritesAllowed,
   markHaGrantOwnership, refreshHaRuntime, setHaOwnershipVerifier,
 } from "./runtime";
 import {
@@ -44,12 +44,13 @@ import {
   buildPreflightEvidence, collectSourcePreflight, collectTargetPreflight, localCapabilities,
 } from "./preflight-collector";
 import {
-  HaConfigStore, loadReconciledHaConfig, parseHaConfig,
-  resolveReplicationIntervalMinutes, type HaConfig,
+  HaConfigStore, isValidReplicationIntervalMinutes, loadReconciledHaConfig,
+  parseHaConfig, resolveReplicationIntervalMinutes, type HaConfig,
 } from "./config";
 import {
-  acceptSwitchover, resumeManualSwitchover, runManualSwitchover, runReplication,
-  type SourcePorts, type TargetPorts,
+  acceptSwitchover, getReplicationScheduleState, resumeManualSwitchover,
+  runManualSwitchover, runReplication, startReplicationScheduler,
+  stopReplicationScheduler, type SourcePorts, type TargetPorts,
 } from "./coordinator";
 import { sendHaControlMessage, startHaControlListener, type HaControlMessage } from "./control-transport";
 import { ReplicaCheckpointJournal } from "./checkpoint-journal";
@@ -661,9 +662,214 @@ export async function getHaConfig(): Promise<HaConfig | null> {
   return loadHaConfigReconciled(paths.config);
 }
 
+
+/** Start/refresh the automatic-copy timer from saved setup. Interval
+ * changes apply immediately; Off stops the timer. The timer only copies
+ * while this computer is the verified main computer. */
+export async function ensureHaReplicationScheduler(
+  knownConfig?: HaConfig | null,
+): Promise<{ replicationIntervalMinutes: number | null; nextCopyAtMs: number | null }> {
+  const config = knownConfig ?? await getHaConfig().catch(() => null);
+  const interval = config?.replicationIntervalMinutes ?? null;
+  if (!config || interval === null) {
+    stopReplicationScheduler();
+    return { replicationIntervalMinutes: interval, nextCopyAtMs: null };
+  }
+  const existing = getReplicationScheduleState();
+  if (!existing || existing.intervalMinutes !== interval) {
+    startReplicationScheduler({
+      intervalMinutes: interval,
+      isPrimary: async () => (await getHaStatus()).sharedWrites,
+      run: async () => { await runHaSyncNow(); },
+      onError: (error) => logHaOperation("settings.ha.sync", "error",
+        `Automatic copying stopped [reason: ${operationFailureReason(error)}]: ` +
+        `${error instanceof Error ? error.message : "unknown error"}.`,
+        { reason: operationFailureReason(error) }),
+    });
+  }
+  return {
+    replicationIntervalMinutes: interval,
+    nextCopyAtMs: getReplicationScheduleState()?.nextTickAtMs ?? null,
+  };
+}
+
+async function localReplicationSchedule(role: string) {
+  const schedule = await ensureHaReplicationScheduler().catch(() => ({
+    replicationIntervalMinutes: null, nextCopyAtMs: null,
+  }));
+  return {
+    replicationIntervalMinutes: schedule.replicationIntervalMinutes,
+    // Only the main computer's timer actually copies; a backup timer
+    // ticking does nothing, so never present it as the next copy.
+    nextCopyAtMs: role === "primary" ? schedule.nextCopyAtMs : null,
+  };
+}
+
+let peerScheduleCache: {
+  atMs: number;
+  schedule: { replicationIntervalMinutes: number | null; nextCopyAtMs: number | null } | null;
+} | null = null;
+
+/** Interval + real next copy time for the Backup computer page. On the
+ * backup computer the next copy is the main computer's timer, asked over
+ * the authenticated pair connection (cached briefly); if the main
+ * computer cannot be asked, nextCopyAtMs is null rather than a guess. */
+export async function getHaReplicationSchedule(): Promise<{
+  replicationIntervalMinutes: number | null; nextCopyAtMs: number | null;
+}> {
+  const config = await getHaConfig().catch(() => null);
+  if (!config) return { replicationIntervalMinutes: null, nextCopyAtMs: null };
+  const status = await getHaStatus().catch(() => null);
+  if (!status || status.role === "primary" || status.members.length < 2) {
+    return localReplicationSchedule(status?.role ?? "unknown");
+  }
+  if (peerScheduleCache && Date.now() - peerScheduleCache.atMs < 10_000) {
+    return peerScheduleCache.schedule ?? {
+      replicationIntervalMinutes: config.replicationIntervalMinutes,
+      nextCopyAtMs: null,
+    };
+  }
+  let schedule: { replicationIntervalMinutes: number | null; nextCopyAtMs: number | null } | null = null;
+  try {
+    const node = await provisionHaNode();
+    const { config: fresh } = await adapterConfig(node);
+    const result = await sendHaControlMessage({
+      ...operationalContext(node), endpoint: fresh.peerEndpoint,
+      targetNodeId: fresh.peerNodeId, kind: "checkpoint-status", payload: {},
+      signal: AbortSignal.timeout(5_000),
+    });
+    const parsed = z.looseObject({
+      schedule: z.looseObject({
+        replicationIntervalMinutes: z.number().int().min(1).max(60).nullable(),
+        nextCopyAtMs: z.number().nullable(),
+      }).optional(),
+    }).safeParse(result);
+    if (parsed.success && parsed.data.schedule) schedule = parsed.data.schedule;
+  } catch { schedule = null; }
+  peerScheduleCache = { atMs: Date.now(), schedule };
+  return schedule ?? {
+    replicationIntervalMinutes: config.replicationIntervalMinutes,
+    nextCopyAtMs: null,
+  };
+}
+
+/** Save a new automatic-copy interval on this computer and the paired
+ * computer (so the same cadence continues after a switch), applying it
+ * immediately on both. Plain exact error when the other computer cannot
+ * be updated; this computer's saved value is still reported honestly. */
+export async function setHaReplicationInterval(value: unknown): Promise<{
+  replicationIntervalMinutes: number | null; nextCopyAtMs: number | null;
+  message: string;
+}> {
+  if (!isValidReplicationIntervalMinutes(value)) {
+    throw new HaActionError("Some backup-computer settings need fixing.", [
+      { field: "replicationIntervalMinutes",
+        message: "Enter a whole number from 1 to 60 minutes, or choose Off." },
+    ]);
+  }
+  const node = await provisionHaNode();
+  const { config } = await adapterConfig(node);
+  const saved = await new HaConfigStore(node.paths.config).save({
+    ...config, replicationIntervalMinutes: value, replicationIntervalVersion: 1,
+  });
+  const schedule = await ensureHaReplicationScheduler(saved);
+  peerScheduleCache = null;
+  const state = parseClusterState(await node.stateStore.load());
+  if (state.membership && state.membership.members.length >= 2) {
+    try {
+      await sendHaControlMessage({
+        ...operationalContext(node), endpoint: saved.peerEndpoint,
+        targetNodeId: saved.peerNodeId, kind: "replication-interval",
+        payload: { replicationIntervalMinutes: value },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      throw new HaActionError(
+        `Automatic copying was saved on this computer (${value === null ? "Off" : `every ${value} minute${value === 1 ? "" : "s"}`}), ` +
+        `but the other computer could not be updated: ${plainHaError(error, "Updating the other computer").message} ` +
+        "Check the other computer is on and reachable, then save the interval again so both computers match.",
+        [], 409,
+      );
+    }
+  }
+  const status = await getHaStatus().catch(() => null);
+  return {
+    replicationIntervalMinutes: value,
+    nextCopyAtMs: status?.role === "primary" ? schedule.nextCopyAtMs : null,
+    message: value === null
+      ? "Automatic copying is Off. Use Copy latest data now when you want a copy."
+      : `Automatic copying saved: every ${value} minute${value === 1 ? "" : "s"} on both computers.`,
+  };
+}
+
+/** Backup-side "Copy latest data now": ask the main computer, over the
+ * authenticated pair connection, to start its normal copy to this
+ * computer. The main computer still owns and safety-checks the copy;
+ * switching is never requested or started from here. Live progress shows
+ * on both computers; an exact failure on the main computer is mirrored
+ * into this computer's progress card. */
+export async function requestHaCopyFromBackup(): Promise<{
+  accepted: true; alreadyCopying: boolean; message: string;
+  progress: HaCopyProgress;
+}> {
+  const node = await provisionHaNode();
+  const { config } = await adapterConfig(node);
+  const state = parseClusterState(await node.stateStore.load());
+  if (!state.membership || state.membership.primaryNodeId !== config.peerNodeId ||
+      (state.role !== "standby" && state.role !== "quarantined")) {
+    conflict("copy-request-not-backup",
+      `role=${state.role} primaryIsPeer=${state.membership?.primaryNodeId === config.peerNodeId}`);
+  }
+  if (getCopyProgress().active) {
+    return {
+      accepted: true, alreadyCopying: true,
+      message: "Already copying the latest data. Showing live progress below.",
+      progress: getCopyProgress(),
+    };
+  }
+  beginCopyProgress("receiving");
+  updateCopyProgress({
+    stage: "preparing", currentLabel: "asking the main computer to copy",
+  });
+  try {
+    const result = await sendHaControlMessage({
+      ...operationalContext(node), endpoint: config.peerEndpoint,
+      targetNodeId: config.peerNodeId, kind: "copy-request", payload: {},
+      signal: AbortSignal.timeout(30_000),
+    });
+    const parsed = z.looseObject({
+      accepted: z.literal(true),
+      alreadyCopying: z.boolean(),
+      message: z.string().max(300),
+    }).safeParse(result);
+    if (!parsed.success) conflict("peer-rejected", "copy-request answer could not be verified");
+    updateCopyProgress({
+      stage: "preparing", currentLabel: "waiting for the main computer",
+    });
+    logHaOperation("settings.ha.sync", "success",
+      "Copy requested from the backup computer; the main computer accepted and is copying the latest data here.");
+    return { ...parsed.data, progress: getCopyProgress() };
+  } catch (error) {
+    finishCopyProgress(false,
+      `${plainHaError(error, "Asking the main computer to copy").message} Nothing was copied.`);
+    logHaOperation("settings.ha.sync", "error",
+      `Copy request from the backup computer stopped [reason: ${operationFailureReason(error)}]: ` +
+      `${error instanceof Error ? error.message : "unknown error"}.`,
+      { reason: operationFailureReason(error) });
+    throw error;
+  }
+}
+
 export async function saveHaConfig(input: unknown): Promise<HaConfig> {
   const node = await provisionHaNode();
-  const parsed = parseHaConfig(input);
+  const parsedInput = parseHaConfig(input);
+  if (!isValidReplicationIntervalMinutes(parsedInput.replicationIntervalMinutes)) {
+    throw new HaActionError("Some backup-computer settings need fixing.", [
+      { field: "replicationIntervalMinutes",
+        message: "Enter a whole number from 1 to 60 minutes, or choose Off." },
+    ]);
+  }
+  const parsed = { ...parsedInput, replicationIntervalVersion: 1 as const };
   const state = parseClusterState(await node.stateStore.load());
   if (parsed.peerNodeId === state.nodeId) {
     throw new HaActionError("A computer cannot pair with itself.", [
@@ -694,6 +900,7 @@ export async function saveHaConfig(input: unknown): Promise<HaConfig> {
   // config immediately. Failure is reported to the caller via
   // haListenerStatusAfterConfigSave so the UI can show restart guidance.
   await restartHaControlListenerAfterConfigSave().catch(() => undefined);
+  await ensureHaReplicationScheduler(saved).catch(() => undefined);
   return saved;
 }
 
@@ -729,6 +936,7 @@ async function localCheckpointStatus(
 ): Promise<{
   committedCheckpointDigest: string | null; pending: boolean;
   progress: HaCopyProgress; recoveredDetail?: string;
+  schedule: { replicationIntervalMinutes: number | null; nextCopyAtMs: number | null };
 }> {
   const state = parseClusterState(await node.stateStore.load());
   let recoveredDetail: string | undefined;
@@ -765,6 +973,7 @@ async function localCheckpointStatus(
     committedCheckpointDigest: ledger?.committed?.set.digest ?? null,
     pending: Boolean(ledger?.pending || (reservation && reservation.checkpointId !== ledger?.committed?.set.scope.checkpointId)),
     progress: getCopyProgress(),
+    schedule: await localReplicationSchedule(state.role),
     ...(recoveredDetail ? { recoveredDetail } : {}),
   };
 }
@@ -820,14 +1029,16 @@ async function remotePreviousDigest(
  * check (not just inside the coordinator): a second Copy press while
  * one is preparing must not clear the first copy's reservation on the
  * backup computer as "stale". */
-let copyOperationActive = false;
-function acquireCopyOperation(): () => void {
+let copyOperationActive: "copy" | "switch" | null = null;
+function acquireCopyOperation(kind: "copy" | "switch" = "copy"): () => void {
   if (copyOperationActive) {
     conflict("operation-in-progress",
-      "a copy or switch is already running on this computer; wait for it to finish");
+      copyOperationActive === "switch"
+        ? "switching is already running on this computer; wait for it to finish"
+        : "copying is already running on this computer; wait for it to finish");
   }
-  copyOperationActive = true;
-  return () => { copyOperationActive = false; };
+  copyOperationActive = kind;
+  return () => { copyOperationActive = null; };
 }
 
 function sourcePorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): SourcePorts {
@@ -925,7 +1136,7 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
     }
     throw error;
   }
-  const releaseCopy = acquireCopyOperation();
+  const releaseCopy = acquireCopyOperation("switch");
   try {
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
@@ -976,7 +1187,7 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
       `Switching finished: the other computer is now the main computer (generation ${result.generation}).`,
       { generation: result.generation });
     finishCopyProgress(true,
-      "Switching finished. The other computer is now the main computer. Log in there again with the same username and password.");
+      "Switching finished. The other computer is now the main computer. You stay signed in there.");
     return result;
   } catch (error) {
     // The progress card/toast must carry the exact plain reason, not a
@@ -995,9 +1206,23 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
   }
 }
 
+/** Copy button on either computer: main copies directly; backup asks
+ * the main computer to copy to it. Switching stays main-only. */
+export async function runHaCopyNow() {
+  const status = await getHaStatus().catch(() => null);
+  if (status && (status.role === "standby" || status.role === "quarantined")) {
+    return requestHaCopyFromBackup();
+  }
+  return runHaSyncNow();
+}
+
 /** Manual "sync now" ordinary replication to the configured peer. */
 export async function runHaSyncNow() {
-  if (copyOperationActive) {
+  if (copyOperationActive === "switch") {
+    conflict("operation-in-progress",
+      "switching is already running on this computer; wait for it to finish");
+  }
+  if (copyOperationActive === "copy") {
     // Already copying (another click, tab or the schedule): show the
     // live progress instead of a conflict. The running copy is the
     // one that finishes; this press changes nothing.
@@ -1153,7 +1378,33 @@ export async function getHaCopyProgress(): Promise<{
     peerCopyProgress = peerProgressCache?.progress ?? null;
   }
   peerProgressCache = { atMs: Date.now(), progress: peerCopyProgress };
-  return { copyProgress, peerCopyProgress };
+  // Backup-requested copy: while this computer is still waiting for the
+  // main computer (nothing received yet), mirror the main computer's
+  // live stage/percent and its exact finish/failure here too. Once data
+  // starts arriving, this computer's own receiving counters take over.
+  const local = getCopyProgress();
+  if (peerCopyProgress && local.active && local.direction === "receiving" &&
+      local.bytesTotal === null) {
+    if (peerCopyProgress.stage === "failed") {
+      finishCopyProgress(false, peerCopyProgress.message ??
+        "Copying stopped on the main computer. Nothing was finished here; press Copy latest data now again.");
+    } else if (peerCopyProgress.stage === "done" && !peerCopyProgress.active) {
+      finishCopyProgress(true,
+        "Copy finished. This computer has the latest checked saved copy.");
+    } else if (peerCopyProgress.active) {
+      updateCopyProgress({
+        stage: peerCopyProgress.stage === "idle" ? "preparing" : peerCopyProgress.stage,
+        currentLabel: peerCopyProgress.currentLabel ??
+          "main computer is copying the latest data",
+        percent: peerCopyProgress.percent,
+        bytesTransferred: peerCopyProgress.bytesTransferred,
+        bytesTotal: peerCopyProgress.bytesTotal,
+        filesTransferred: peerCopyProgress.filesTransferred,
+        filesTotal: peerCopyProgress.filesTotal,
+      });
+    }
+  }
+  return { copyProgress: getCopyProgress(), peerCopyProgress };
 }
 
 /** Reserve a recipient scope against the local journal: no pending
@@ -1400,6 +1651,59 @@ export async function startHaControlListenerService(listenHost: string): Promise
           ports: targetPorts(node, config, adapter),
           grant: message.payload as never, signal,
         });
+      }
+      if (message.kind === "copy-request") {
+        // Backup computer asks; main computer decides and owns the copy.
+        // Authenticated peer + membership/generation already checked by
+        // the control transport. Switching can never be requested here.
+        const payload = z.strictObject({}).safeParse(message.payload);
+        if (!payload.success) conflict("peer-rejected", "copy-request payload was not empty");
+        const state = parseClusterState(await node.stateStore.load());
+        if (state.role !== "primary" || !state.membership ||
+            state.membership.primaryNodeId !== state.nodeId ||
+            config.peerNodeId !== peer) {
+          conflict("copy-request-not-main",
+            `role=${state.role} peerIsConfigured=${config.peerNodeId === peer}`);
+        }
+        if (copyOperationActive === "switch") {
+          conflict("operation-in-progress",
+            "switching is already running on the main computer; wait for it to finish");
+        }
+        const alreadyCopying = copyOperationActive === "copy";
+        if (!alreadyCopying) {
+          // Start now, answer immediately: progress/failure are live on
+          // both computers and in the activity log, not held in this
+          // request. runHaSyncNow safety-checks ownership itself.
+          void runHaSyncNow().catch(() => undefined);
+        }
+        logHaOperation("settings.ha.sync", "success",
+          alreadyCopying
+            ? "Backup computer asked to copy; a copy is already running on this main computer."
+            : "Backup computer asked to copy; copying the latest data to it now.");
+        return {
+          accepted: true, alreadyCopying,
+          message: alreadyCopying
+            ? "Already copying the latest data. Showing live progress below."
+            : "The main computer accepted and is copying the latest data here. Showing live progress below.",
+        };
+      }
+      if (message.kind === "replication-interval") {
+        const payload = z.strictObject({
+          replicationIntervalMinutes: z.number().int().min(1).max(60).nullable(),
+        }).safeParse(message.payload);
+        if (!payload.success) conflict("replication-interval-invalid");
+        const state = parseClusterState(await node.stateStore.load());
+        if (!state.membership || config.peerNodeId !== peer) {
+          conflict("peer-not-member", "interval update from a computer outside this pair");
+        }
+        const saved = await new HaConfigStore(node.paths.config).save({
+          ...config,
+          replicationIntervalMinutes: payload.data.replicationIntervalMinutes,
+          replicationIntervalVersion: 1,
+        });
+        await ensureHaReplicationScheduler(saved);
+        peerScheduleCache = null;
+        return { accepted: true, replicationIntervalMinutes: saved.replicationIntervalMinutes };
       }
       if (message.kind === "checkpoint-status") {
         const payload = message.payload as { recoverStalePending?: unknown } | null;

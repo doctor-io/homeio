@@ -5,7 +5,10 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
+import {
+  getAuthCookieName,
+  haSessionTokensFromCookies,
+} from "@/lib/server/modules/auth/cookies";
 import { AuthError, verifyUnlockPassword } from "@/lib/server/modules/auth/service";
 import {
   clearLoginFailures,
@@ -52,6 +55,7 @@ export async function POST(request: NextRequest) {
       async () => {
         await verifyUnlockPassword({
           sessionToken,
+          haSessionToken: haSessionTokensFromCookies(request.cookies.getAll()),
           password: parsed.data.password,
         });
       },

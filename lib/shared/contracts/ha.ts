@@ -56,6 +56,10 @@ export type HaStatus = {
   peerCopyProgress?: HaCopyProgress | null;
   /** When the last copy finished on this computer, from the activity log. */
   lastCopyAtMs?: number | null;
+  /** Automatic copy interval in minutes, or null when Off (manual only). */
+  replicationIntervalMinutes?: number | null;
+  /** Real next scheduled copy attempt on the main computer, when known. */
+  nextCopyAtMs?: number | null;
 };
 
 /**

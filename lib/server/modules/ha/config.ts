@@ -44,7 +44,10 @@ export const haConfigSchema = z.strictObject({
   layoutDigest: digest,
   maxBundleBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   rateBytesPerSecond: z.number().int().min(64 * 1024).max(128 * 1024 * 1024).optional(),
-  replicationIntervalMinutes: z.number().int().min(5).max(24 * 60).nullable(),
+  replicationIntervalMinutes: z.number().int().min(1).max(24 * 60).nullable(),
+  /** 1 once the 2-minute default migration has run (see below), so a
+   * later deliberate 15-minute choice is never migrated again. */
+  replicationIntervalVersion: z.literal(1).optional(),
   automaticFailover: z.literal(false),
 }).superRefine((config, ctx) => {
   try { parsePrivateEndpoint(config.peerEndpoint); }
@@ -91,13 +94,44 @@ export type HaConfig = z.infer<typeof haConfigSchema>;
 
 /** Scheduled checkpoint cadence for a newly configured cluster. Replication
  * is incremental (unchanged files are reused from the previous verified
- * checkpoint), so a 15-minute cadence bounds data loss on failover to the
- * changes since the last checkpoint without re-sending the whole dataset.
+ * checkpoint), so copying every 2 minutes bounds data loss on failover to
+ * roughly the last 2 minutes without re-sending the whole dataset. The
+ * operator can choose any whole minute from 1 to 60, or Off (manual only).
  * `null` in a saved config is an explicit manual-only opt-out and is never
- * silently replaced: configs saved before this default existed also carry
- * `null`, and because that is indistinguishable from a chosen opt-out they
- * stay manual-only until the operator sets an interval. */
-export const DEFAULT_REPLICATION_INTERVAL_MINUTES = 15;
+ * silently replaced. */
+export const DEFAULT_REPLICATION_INTERVAL_MINUTES = 2;
+export const MIN_REPLICATION_INTERVAL_MINUTES = 1;
+export const MAX_REPLICATION_INTERVAL_MINUTES = 60;
+
+/** Plain validation for a newly chosen interval (UI/API). Saved legacy
+ * values above 60 still parse (config schema) and are migrated below. */
+export function isValidReplicationIntervalMinutes(
+  value: unknown,
+): value is number | null {
+  return value === null ||
+    (typeof value === "number" && Number.isInteger(value) &&
+      value >= MIN_REPLICATION_INTERVAL_MINUTES &&
+      value <= MAX_REPLICATION_INTERVAL_MINUTES);
+}
+
+/** One-time migration for setups saved before the 2-minute default: the
+ * old 15-minute default becomes 2 minutes, and any legacy interval over
+ * the new 60-minute maximum becomes 60. A deliberate later choice is
+ * stamped replicationIntervalVersion=1 and never migrated again. */
+export function migrateReplicationInterval(config: HaConfig): HaConfig | null {
+  if (config.replicationIntervalVersion === 1) return null;
+  const current = config.replicationIntervalMinutes;
+  const migrated = current === 15
+    ? DEFAULT_REPLICATION_INTERVAL_MINUTES
+    : current !== null && current > MAX_REPLICATION_INTERVAL_MINUTES
+      ? MAX_REPLICATION_INTERVAL_MINUTES
+      : current;
+  return {
+    ...config,
+    replicationIntervalMinutes: migrated,
+    replicationIntervalVersion: 1,
+  };
+}
 
 /** Resolve the interval to save: an explicitly requested value (including
  * `null` for manual-only) wins, then the interval already saved on this
@@ -155,10 +189,14 @@ export async function loadReconciledHaConfig(
   store: HaConfigStore,
   roots: HaDatasetRoots,
 ): Promise<HaConfig | null> {
-  const config = await store.load();
-  if (!config) return null;
+  const loaded = await store.load();
+  if (!loaded) return null;
+  const migrated = migrateReplicationInterval(loaded);
+  const config = migrated ?? loaded;
   const reconciled = reconcileHaConfigDatasets(config, roots);
-  if (!reconciled) return config;
+  if (!reconciled) {
+    return migrated ? store.save(migrated) : config;
+  }
   for (const root of [
     ...Object.values(reconciled.config.sourceRoots),
     ...Object.values(reconciled.config.stagingRoots),

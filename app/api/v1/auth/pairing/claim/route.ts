@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { recordSignIn } from "@/lib/server/modules/auth/devices";
 import { CLIENT_IP_HEADER } from "@/lib/server/modules/auth/client-ip";
 import { z } from "zod";
-import { getAuthCookieName, getSessionCookieOptions } from "@/lib/server/modules/auth/cookies";
+import { setSessionCookies } from "@/lib/server/modules/auth/cookies";
 import { PairingError, claimPairingCode } from "@/lib/server/modules/auth/pairing-service";
 import {
   getLoginRateLimitKey,
@@ -66,11 +66,7 @@ export async function POST(request: Request) {
           const response = NextResponse.json({
             data: { expiresAt: claim.expiresAt.toISOString() },
           });
-          response.cookies.set(
-            getAuthCookieName(),
-            claim.token,
-            getSessionCookieOptions(claim.expiresAt, request),
-          );
+          setSessionCookies(response, request, claim);
           return response;
         } catch (error) {
           if (error instanceof PairingError) {

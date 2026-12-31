@@ -10,6 +10,7 @@ import { requireApiSession } from "@/lib/server/modules/auth/api";
 import {
   getAuthCookieName,
   getExpiredSessionCookieOptions,
+  getHaSessionCookieName,
 } from "@/lib/server/modules/auth/cookies";
 import {
   TotpServiceError,
@@ -67,6 +68,11 @@ export async function POST(request: Request) {
     const response = NextResponse.json({ data });
     response.cookies.set(
       getAuthCookieName(),
+      "",
+      getExpiredSessionCookieOptions(request),
+    );
+    response.cookies.set(
+      getHaSessionCookieName(),
       "",
       getExpiredSessionCookieOptions(request),
     );
