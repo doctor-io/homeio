@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   NetworkStorageError,
-  startNetworkStorageWatcher,
   unmountShare,
 } from "@/lib/server/modules/files/network-storage";
 
@@ -14,7 +13,6 @@ type Context = {
   }>;
 };
 
-startNetworkStorageWatcher();
 
 export async function POST(request: Request, context: Context) {
   const { shareId } = await context.params;

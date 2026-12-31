@@ -5,6 +5,7 @@ import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { logServerAction } from "@/lib/server/logging/logger";
+import { haSharedWritesAllowed } from "@/lib/server/modules/ha/runtime";
 import {
   FilesPathError,
   resolvePathWithinFilesRoot,
@@ -354,7 +355,7 @@ async function unmountShareRecord(
 }
 
 async function runWatcherTick() {
-  if (watcherTickInFlight) return;
+  if (watcherTickInFlight || !haSharedWritesAllowed()) return;
   watcherTickInFlight = true;
 
   try {
@@ -362,10 +363,11 @@ async function runWatcherTick() {
     await Promise.all(
       shares.map(async (share) => {
         try {
+          if (!haSharedWritesAllowed()) return;
           const mounted = await isMounted(share.mountPath);
-          if (!mounted) {
+          if (!mounted && haSharedWritesAllowed()) {
             await mountShareRecord(share);
-            await touchNetworkShareInDb(share.id);
+            if (haSharedWritesAllowed()) await touchNetworkShareInDb(share.id);
           }
         } catch (error) {
           logServerAction({
@@ -383,6 +385,10 @@ async function runWatcherTick() {
         }
       }),
     );
+  } catch (error) {
+    // A temporarily unavailable database must not reject an unobserved timer promise.
+    logServerAction({ level: "warn", layer: "service", action: "files.network.watch.tick",
+      status: "error", message: "Network share reconciliation failed; will retry", error });
   } finally {
     watcherTickInFlight = false;
   }

@@ -266,7 +266,7 @@ async function importParts(db: Tx, payload: Payload, onProgress: (progress: Impo
     const dir = path.join(stacksRoot, path.basename(path.dirname(String(app.row.composePath))) || appId);
     if (!dir.startsWith(stacksRoot + path.sep)) continue;
     await mkdir(dir, { recursive: true });
-    const composePath = path.join(dir, path.basename(String(app.row.composePath)) || "docker-compose.yml");
+    const composePath = path.join(/* turbopackIgnore: true */ dir, path.basename(String(app.row.composePath)) || "docker-compose.yml");
     await writeFile(composePath, app.compose, { mode: 0o600 });
     if (app.env) await writeFile(path.join(dir, ".env"), app.env, { mode: 0o600 });
     await db.insert(appStacks).values({ ...(revive(app.row) as typeof appStacks.$inferInsert), composePath, status: "installed", appDataRoot: null });

@@ -70,7 +70,7 @@ const DEFAULT_SETTINGS: SystemBackupSettings = {
 function resolveConfiguredPath(inputPath: string) {
   return path.isAbsolute(inputPath)
     ? inputPath
-    : path.resolve(process.cwd(), inputPath);
+    : path.resolve(/* turbopackIgnore: true */ process.cwd(), inputPath);
 }
 
 function shellEscape(value: string) {
@@ -640,7 +640,7 @@ async function createBackup(): Promise<SystemBackupSummary> {
       .map((dir) => normalizeTarPath(path.relative(dataRootParent, dir)));
     tarArgs.splice(2, 0, ...skipped.flatMap((dir) => ["--exclude", dir]));
     for (const member of ["apps", "machines", "host"]) {
-      if (await directoryExists(path.join(workRoot, member))) tarArgs.push("-C", workRoot, member);
+      if (await directoryExists(path.join(/* turbopackIgnore: true */ workRoot, member))) tarArgs.push("-C", workRoot, member);
     }
 
     await backup.createArchive(tarArgs, { archivePath: partialArchivePath });

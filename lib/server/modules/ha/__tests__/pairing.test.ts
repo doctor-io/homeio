@@ -84,6 +84,17 @@ describe("durable provisional pairing", () => {
     await expect(store.claim(scope, proof(next.invitation, next.token))).resolves.toBeDefined();
   });
 
+  it("cancels only the exact unused invitation and preserves a racing claim", async () => {
+    const first = await store.issue(scope);
+    await store.cancelUnclaimed(scope, first.invitation.id);
+    const next = await store.issue(scope);
+    await expect(store.cancelUnclaimed(scope, first.invitation.id)).rejects.toMatchObject({ code: "conflict" });
+    const claim = proof(next.invitation, next.token);
+    await store.claim(scope, claim);
+    await expect(store.cancelUnclaimed(scope, next.invitation.id)).rejects.toMatchObject({ code: "conflict" });
+    expect(await store.pending(scope)).toMatchObject({ nodeId: claim.nodeId });
+  });
+
   it("fails closed after a missing ledger; does not regenerate record on restart", async () => {
     await rm(join(directory, "pairing.json"));
     await expect(store.initialize()).rejects.toMatchObject({ code: "missing" });

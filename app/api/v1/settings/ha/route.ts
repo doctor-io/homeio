@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
+import { getHaEnrollmentStatus } from "@/lib/server/modules/ha/service";
 import { getHaStatus } from "@/lib/server/modules/ha/runtime";
 
 export const runtime = "nodejs";
@@ -13,7 +14,8 @@ export async function GET(request: Request) {
 
   const requestId = createRequestId();
   try {
-    return NextResponse.json({ data: await getHaStatus() });
+    const data = await getHaStatus();
+    return NextResponse.json({ data: { ...data, enrollment: await getHaEnrollmentStatus() } }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     logServerAction({ level: "error", layer: "api", action: "settings.ha.get", status: "error", requestId, message: "Failed to read HA status", error: err });
     return NextResponse.json({ error: "Failed to read HA status", code: "internal_error" }, { status: 500 });

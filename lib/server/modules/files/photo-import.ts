@@ -116,7 +116,7 @@ export async function startPhotoImport(drivePath: string): Promise<PhotoImportSt
         await mkdir(path.dirname(file.target), { recursive: true });
         let target = file.target;
         // Same name, different photo: keep both, as Files does.
-        for (let n = 2; await stat(target).then(() => true, () => false); n += 1) {
+        for (let n = 2; await stat(/* turbopackIgnore: true */ target).then(() => true, () => false); n += 1) {
           const ext = path.extname(file.target);
           target = `${file.target.slice(0, -ext.length || undefined)} (${n})${ext}`;
         }

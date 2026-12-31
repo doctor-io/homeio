@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,31 @@ afterEach(() => {
 });
 
 describe("HA enrollment service", () => {
+  it("does not provision HA records on config read or reinitialize over enrollment evidence", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-service-"));
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      const service = await import("../service");
+      expect(await service.getHaConfig()).toBeNull();
+      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "none" });
+      await expect(access(join(root, "state"))).rejects.toThrow();
+      await mkdir(join(root, "marker"), { mode: 0o700 });
+      await expect(service.provisionHaNode()).rejects.toThrow("conflict");
+      await expect(access(join(root, "state"))).rejects.toThrow();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it("refuses promotion before modifying ownership or stopping workloads", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-disabled-transfer-"));
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      const service = await import("../service");
+      await expect(service.runHaSwitchover("switchover")).rejects.toBeInstanceOf(service.HaActivationUnavailableError);
+      await expect(service.runHaSwitchover("failback")).rejects.toBeInstanceOf(service.HaActivationUnavailableError);
+      await expect(access(join(root, "state"))).rejects.toThrow();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   it("provisions a node, creates a cluster and issues a join code", async () => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-service-"));
     try {
@@ -28,9 +54,29 @@ describe("HA enrollment service", () => {
       expect(issued.code.startsWith("homeio-ha-v1.")).toBe(true);
       expect(issued.expiresAt).toBeGreaterThan(Date.now());
       expect(await service.pendingHaPeer()).toBeNull();
+      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "issued", invitationId: issued.invitationId, expiresAt: issued.expiresAt });
       runtime.stopHaRuntimeForTests();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("releases the exact undelivered invitation if the listener cannot bind", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-listener-"));
+    const occupied = createServer();
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      const service = await import("../service");
+      await service.createHaCluster();
+      await new Promise<void>(resolve => occupied.listen(0, "127.0.0.1", resolve));
+      const address = occupied.address();
+      if (!address || typeof address === "string") throw new Error("No test port");
+      await expect(service.issueHaJoinCode({ host: "127.0.0.1", port: address.port })).rejects.toThrow();
+      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "none" });
+    } finally {
+      await new Promise<void>(resolve => occupied.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 });

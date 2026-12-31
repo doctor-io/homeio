@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
-import { runHaSwitchover } from "@/lib/server/modules/ha/service";
+import { HaActivationUnavailableError, runHaSwitchover } from "@/lib/server/modules/ha/service";
 import { getHaStatus } from "@/lib/server/modules/ha/runtime";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
 
@@ -15,9 +15,12 @@ export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({})) as { kind?: unknown };
     const kind = body.kind === "failback" ? "failback" : "switchover";
-    const result = await runHaSwitchover(kind);
-    return NextResponse.json({ data: { ...result, status: await getHaStatus() } });
+    await runHaSwitchover(kind);
+    return NextResponse.json({ data: { status: await getHaStatus() } });
   } catch (err) {
+    if (err instanceof HaActivationUnavailableError) {
+      return NextResponse.json({ error: err.message, code: "ha_activation_unavailable" }, { status: 503 });
+    }
     const conflict = err instanceof ClusterStateError;
     logServerAction({ level: "error", layer: "api", action: "settings.ha.switchover", status: "error", requestId, message: "HA switchover failed", error: conflict ? undefined : err });
     return NextResponse.json(

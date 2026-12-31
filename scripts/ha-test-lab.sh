@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Local test only. Never mount host Docker or real user data into this lab.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mode="${1:-local}"
+case "$mode" in local|pull|start|status|stop) ;; *)
+  echo "Usage: $0 {local|pull|start|status|stop}" >&2; exit 2 ;;
+esac
+docker compose version >/dev/null
+envfile=.env.ha-test
+# Preserve credentials across restarts and avoid writing them to stdout.
+if [[ ! -f "$envfile" ]]; then
+  if [[ "$mode" == status || "$mode" == stop ]]; then
+    echo "No HA test lab is configured."; exit 0
+  fi
+  (umask 077; set -o noclobber
+    printf 'HA_PRIMARY_PASSWORD=%s\nHA_STANDBY_PASSWORD=%s\n' \
+      "$(od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n')" \
+      "$(od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n')" > "$envfile")
+fi
+chmod 600 "$envfile"
+dc() { docker compose -p homeio-ha-test --env-file "$envfile" -f compose.ha-test.yml "$@"; }
+case "$mode" in
+  status) dc ps -a; exit ;;
+  stop) dc down; exit ;;
+  local)
+    export HOMEIO_HA_TEST_IMAGE=homeio-ha-lab:ha-test
+    if docker buildx version >/dev/null 2>&1; then
+      docker buildx build --load -t "$HOMEIO_HA_TEST_IMAGE" .
+    else
+      echo "Buildx unavailable; using the slower local Docker builder."
+      docker build -t "$HOMEIO_HA_TEST_IMAGE" .
+    fi ;;
+  pull)
+    : "${HOMEIO_HA_TEST_IMAGE:?Set HOMEIO_HA_TEST_IMAGE to a verified HA test image tag or digest}"
+    dc pull ;;
+  start)
+    # Reuse an already built or pulled image without rebuilding.
+    docker image inspect "${HOMEIO_HA_TEST_IMAGE:-homeio-ha-lab:ha-test}" >/dev/null ;;
+esac
+
+dc up -d --wait --wait-timeout 180
+for service in primary standby; do
+  dc exec -T "$service" sh -c 'openssl version && python3 --version'
+  id="$(dc ps -q "$service")"
+  ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$id")"
+  printf '%s private lab IP: %s\n' "$service" "$ip"
+done
+dc ps
+printf 'Primary: http://localhost:%s\nStandby: http://localhost:%s\n' "${HA_PRIMARY_PORT:-12046}" "${HA_STANDBY_PORT:-12047}"
+echo "Enrollment test only: application takeover, fencing and production HA remain unverified."

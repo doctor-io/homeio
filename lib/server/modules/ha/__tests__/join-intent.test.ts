@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { startBootstrapListener } from "../bootstrap-transport";
 import { encodeJoinCode } from "../join-code";
 import { JoinIntentStore } from "../join-intent";
 import { inspectPeerCertificate, NodeIdentityStore } from "../node-identity";
@@ -51,4 +52,42 @@ describe("durable join-side intent", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it("recognizes only the exact completed local claim without contacting the primary again", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-intent-success-"));
+    let listener: Awaited<ReturnType<typeof startBootstrapListener>> | undefined;
+    try {
+      const state = newStandaloneState();
+      const local = await new NodeIdentityStore(join(root, "local")).initialize(state.nodeId);
+      const primary = await new NodeIdentityStore(join(root, "primary")).initialize(randomUUID());
+      const primaryState = { ...newStandaloneState(), nodeId: primary.nodeId, role: "primary" as const,
+        revision: 1, membership: { clusterId: randomUUID(), generation: 1, primaryNodeId: primary.nodeId, members: [primary.nodeId] } };
+      const scope = { clusterId: primaryState.membership.clusterId, primaryNodeId: primary.nodeId, generation: 1,
+        primaryCertificatePin: inspectPeerCertificate(primary.certificate, primary.nodeId).pin };
+      const pairing = new PairingStore(join(root, "pairing"));
+      await pairing.initialize();
+      const issued = await pairing.issue(scope);
+      const reserve = createServer();
+      await new Promise<void>(resolve => reserve.listen(0, "127.0.0.1", resolve));
+      const address = reserve.address();
+      if (!address || typeof address === "string") throw new Error("No test port");
+      const endpoint = { host: "127.0.0.1", port: address.port };
+      await new Promise<void>(resolve => reserve.close(() => resolve()));
+      listener = await startBootstrapListener({ endpoint, local: primary, invitation: issued.invitation,
+        pairing, loadState: async () => primaryState });
+      const code = encodeJoinCode({ ...issued, certificate: primary.certificate, endpoint });
+      const store = new JoinIntentStore(join(root, "intent"));
+      await store.initialize();
+      expect(await store.alreadyClaimed(code, local, state)).toBe(false);
+      await store.prepare(code, local, state);
+      await store.claim(code, local, state);
+      await listener.close();
+      expect(await store.alreadyClaimed(code, local, state)).toBe(true);
+      expect(await store.alreadyClaimed(code + "x", local, state)).toBe(false);
+      expect(await pairing.enrollmentStatus(scope)).toMatchObject({ status: "pending", nodeId: local.nodeId });
+    } finally {
+      await listener?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 });

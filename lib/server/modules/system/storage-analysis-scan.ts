@@ -126,7 +126,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
     let logical = "/";
     for (const segment of root.split("/").filter(Boolean)) {
       if (!check()) throw unavailable();
-      logical = path.join(logical, segment);
+      logical = path.join(/* turbopackIgnore: true */ logical, segment);
       const mount = mountPoints.get(logical);
       if (mount && !LOCAL_FILESYSTEMS.has(mount.fs)) throw unavailable();
       const next = await openLocal(segment, current);
@@ -136,7 +136,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
     }
     for (const segment of parts) {
       if (!check()) throw unavailable();
-      logical = path.join(logical, segment);
+      logical = path.join(/* turbopackIgnore: true */ logical, segment);
       if (mountPoints.has(logical)) throw unavailable();
       const next = await openLocal(segment, current, rootMount);
       await current.close();

@@ -87,7 +87,7 @@ async function readTimezone() {
   }
 
   try {
-    const timezone = await readFile(resolveTimezoneFilePath(), "utf8");
+    const timezone = await readFile(/* turbopackIgnore: true */ resolveTimezoneFilePath(), "utf8");
     if (timezone.trim().length > 0) return timezone.trim();
   } catch {
     // fallback below
@@ -100,7 +100,7 @@ async function syncHostsFile(hostname: string) {
   let currentHosts = "";
   const hostsFilePath = resolveHostsFilePath();
   try {
-    currentHosts = await readFile(hostsFilePath, "utf8");
+    currentHosts = await readFile(/* turbopackIgnore: true */ hostsFilePath, "utf8");
   } catch {
     currentHosts = "";
   }

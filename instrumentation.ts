@@ -1,4 +1,6 @@
 export async function register() {
+  // Route collection and prerendering must not run host jobs or query a build-only database.
+  if (process.env.NEXT_PHASE === "phase-production-build" || process.env.npm_lifecycle_event === "build") return;
   if (process.env.NEXT_RUNTIME === "nodejs") {
     // First, so an extension's routes are registered before the server takes
     // its first request. No-op unless HOMEIO_EXTENSIONS_ENTRY is set.
@@ -22,10 +24,10 @@ export async function register() {
         try {
           const { serverEnv } = await import("@/lib/server/env");
           const service = await import("@/lib/server/modules/ha/service");
-          if (serverEnv.HOMEIO_HA_LISTEN_HOST) {
+          const config = await service.getHaConfig();
+          if (config && serverEnv.HOMEIO_HA_LISTEN_HOST) {
             await service.startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
           }
-          const config = await service.getHaConfig().catch(() => null);
           if (config?.replicationIntervalMinutes) {
             const { startReplicationScheduler } = await import("@/lib/server/modules/ha/coordinator");
             const { getHaStatus } = await import("@/lib/server/modules/ha/runtime");
@@ -91,6 +93,10 @@ export async function register() {
       "@/lib/server/modules/files/usb-storage"
     );
     startUsbPoller();
+
+    // Mount reconciliation runs only at runtime; each tick checks current HA authority.
+    const { startNetworkStorageWatcher } = await import("@/lib/server/modules/files/network-storage");
+    startNetworkStorageWatcher();
 
     // No-op unless HOMEIO_AUTOHEAL is true — the service checks the flag and
     // logs which way it went, so a server that is not healing says so.

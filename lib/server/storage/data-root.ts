@@ -19,7 +19,7 @@ let resolvedDataRoot: string | null = null;
 function resolveConfiguredPath(inputPath: string) {
   return path.isAbsolute(inputPath)
     ? inputPath
-    : path.resolve(process.cwd(), inputPath);
+    : path.resolve(/* turbopackIgnore: true */ process.cwd(), inputPath);
 }
 
 /**
@@ -118,7 +118,7 @@ export async function ensureDataRootDirectories() {
     if (primaryDataRoot === "/") throw new Error("the filesystem root is not a data root");
     await Promise.all(
       DATA_SUBDIRECTORIES.map((name) =>
-        mkdir(path.join(primaryDataRoot, name), { recursive: true }),
+        mkdir(path.join(/* turbopackIgnore: true */ primaryDataRoot, name), { recursive: true }),
       ),
     );
     resolvedDataRoot = primaryDataRoot;

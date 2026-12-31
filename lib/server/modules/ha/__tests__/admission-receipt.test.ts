@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAdmissionAcknowledgment, createAdmissionReceipt, verifyAdmissionReceipt } from "../admission-receipt";
 import { startBootstrapListener } from "../bootstrap-transport";
 import { EnrollmentMarkerStore } from "../enrollment-marker";
@@ -12,6 +12,8 @@ import { JoinIntentStore } from "../join-intent";
 import { inspectPeerCertificate, NodeIdentityStore } from "../node-identity";
 import { PairingStore } from "../pairing";
 import { assessPreflight, type PreflightEvidence } from "../preflight";
+import { completeStandbyAdmission } from "../standby-admission";
+import { completePrimaryAdmission } from "../primary-admission";
 import { ClusterStateStore } from "../state-store";
 
 async function availablePort() {
@@ -25,7 +27,7 @@ async function availablePort() {
 }
 
 describe("signed admission handoff", () => {
-  it("verifies receipt and roster, persists standby intent/state/trust, and requires signed ack before another join", async () => {
+  it.each(["before-state", "before-marker", "before-trust"] as const)("resumes %s interruption, verifies signed roster and requires signed ack", async (interruption) => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-admit-"));
     try {
       const sourceState = new ClusterStateStore(join(root, "source-state"));
@@ -63,12 +65,42 @@ describe("signed admission handoff", () => {
       const evidence: PreflightEvidence = { source, target: backup, invitationId: invitation.invitation.id, generation: 1,
         sourceMeasuredAt: now, targetMeasuredAt: now, approvedAt: now, approvedPlanDigest: assessPreflight(source, backup).planDigest };
       await intentStore.approvePreflight(invitation.invitation.id, evidence);
-      await sourceTrust.stageApproval(primary, primaryCert.pin, invitation.invitation.id, target.certificate, evidence);
-      await expect(createAdmissionReceipt(primary, local, sourceTrust, invitation.invitation.id)).rejects.toMatchObject({ code: "conflict" });
-      primary = await sourceState.compareAndSwap(1, { ...primary, revision: 2,
-        membership: { ...primary.membership!, generation: 2, members: [local.nodeId, target.nodeId] } });
-      await sourceTrust.activateApproved(primary, invitation.invitation.id, evidence);
-      const receipt = await createAdmissionReceipt(primary, local, sourceTrust, invitation.invitation.id);
+      const sourceMarker = new EnrollmentMarkerStore(join(root, "source-marker"), join(root, "source-state"));
+      await sourceMarker.initialize(primary);
+      const primaryPorts = { stateStore: sourceState, markerStore: sourceMarker, pairing: sourceTrust, identity: local };
+      const approval = { invitationId: invitation.invitation.id, certificate: target.certificate, evidence };
+      const failure = new Error("Simulated interruption");
+      const injected = interruption === "before-state" ? vi.spyOn(sourceState, "compareAndSwap").mockRejectedValueOnce(failure)
+        : interruption === "before-marker" ? vi.spyOn(sourceMarker, "advance").mockRejectedValueOnce(failure)
+          : vi.spyOn(sourceTrust, "activateApproved").mockRejectedValueOnce(failure);
+      try {
+        await expect(completePrimaryAdmission(primaryPorts, approval)).rejects.toThrow(failure.message);
+      } finally { injected.mockRestore(); }
+      const interruptedState = await sourceState.load();
+      expect(interruptedState.revision).toBe(interruption === "before-state" ? 1 : 2);
+      await expect(createAdmissionReceipt(interruptedState, local, sourceTrust, invitation.invitation.id)).rejects.toMatchObject({ code: "conflict" });
+      await expect(completePrimaryAdmission(primaryPorts, { ...approval, certificate: local.certificate })).rejects.toMatchObject({ code: "conflict" });
+      await expect(completePrimaryAdmission(primaryPorts, { ...approval, evidence: { ...evidence, approvedPlanDigest: "0".repeat(64) } })).rejects.toMatchObject({ code: "conflict" });
+      expect(await sourceState.load()).toEqual(interruptedState);
+      const validMarker = await sourceMarker.load();
+      const mismatched = vi.spyOn(sourceMarker, "load").mockResolvedValueOnce({ ...validMarker, clusterId: randomUUID() });
+      try {
+        await expect(completePrimaryAdmission(primaryPorts, approval)).rejects.toMatchObject({ code: "conflict" });
+      } finally { mismatched.mockRestore(); }
+      expect(await sourceMarker.load()).toEqual(validMarker);
+      // Reopen durable stores, as after a process restart.
+      const reopened = { ...primaryPorts, stateStore: new ClusterStateStore(join(root, "source-state")),
+        markerStore: new EnrollmentMarkerStore(join(root, "source-marker"), join(root, "source-state")),
+        pairing: new PairingStore(join(root, "source-trust")) };
+      const result = await completePrimaryAdmission(reopened, approval);
+      primary = result.state;
+      const receipt = result.receipt;
+      expect(primary.revision).toBe(2);
+      expect(primary.membership?.members).toEqual([local.nodeId, target.nodeId]);
+      expect((await sourceMarker.load()).revision).toBe(2);
+      const replay = await completePrimaryAdmission(reopened, approval);
+      expect(replay.state).toEqual(primary);
+      expect(replay.receipt.payload.sourceMembership).toBe(receipt.payload.sourceMembership);
       await expect(sourceTrust.issue({ ...scope, generation: 2 })).rejects.toMatchObject({ code: "conflict" });
       const intent = (await intentStore.load())!;
       expect(() => verifyAdmissionReceipt({ ...receipt, payload: { ...receipt.payload, preflightMeasurementDigest: "0".repeat(64) } }, intent, target, standalone)).toThrow("HA state: conflict");
@@ -83,8 +115,15 @@ describe("signed admission handoff", () => {
       // marker is written before standby state so an interrupted write blocks.
       const marker = new EnrollmentMarkerStore(join(root, "target-marker"), join(root, "target-state"));
       await marker.initialize(verified.standby);
-      const standby = await targetState.compareAndSwap(0, verified.standby);
-      await targetTrust.installReceivedTrust(receipt, saved, target, standby);
+      const ports = { stateStore: targetState, markerStore: marker, pairing: targetTrust,
+        joinIntent: intentStore, identity: target };
+      const completed = await completeStandbyAdmission(ports, receipt, null);
+      const standby = completed.state;
+      expect(await targetState.load()).toEqual(standby);
+      const retried = await completeStandbyAdmission(ports, receipt, null);
+      expect(retried).toEqual(completed);
+      await expect(completeStandbyAdmission(ports, { ...receipt, signature: "A".repeat(86) }, null))
+        .rejects.toMatchObject({ code: "conflict" });
       expect(await new PairingStore(join(root, "target-trust")).activeTrust(standby)).toEqual([primaryCert]);
       const persistedMarker = await marker.load();
       expect(() => createAdmissionAcknowledgment(saved, target, standby, { ...persistedMarker, revision: 0 })).toThrow("HA state: conflict");

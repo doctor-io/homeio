@@ -23,7 +23,8 @@ export type ActivationQuery = (
  * Swap staged DB into production by rename, preserving the old database as
  * `<production>_pre_ha_<checkpoint-prefix>`. Requires a connection to a
  * maintenance database (e.g. `postgres`) with rights to terminate backends
- * and rename; identifiers are strictly validated, never peer-supplied.
+ * and rename. query must be bound to ONE dedicated maintenance connection
+ * for the transaction. Identifiers are strictly validated, never peer-supplied.
  */
 export async function activateStagedDatabase(options: {
   query: ActivationQuery;
@@ -49,27 +50,38 @@ export async function activateStagedDatabase(options: {
 
   if (options.verifiedMarkerCheckpointId !== options.checkpointId) conflict();
 
+  // A pooled Homeio process may reconnect as soon as a backend is killed.
+  // Deny new connections first, then wait for terminated sessions to exit.
+  // Leave both databases connection-disabled if any fencing/swap step fails.
   for (const name of [production, stage]) {
     if (!names.has(name)) continue;
-    await options.query(
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+    await options.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS false`);
+  }
+  for (const name of [production, stage]) {
+    if (!names.has(name)) continue;
+    const terminated = await options.query(
+      "SELECT pg_terminate_backend(pid, 5000) AS terminated FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
       [name],
     );
+    if (terminated.rows.some(row => row.terminated !== true)) conflict();
   }
-  if (names.has(production)) {
-    await options.query(`ALTER DATABASE "${production}" RENAME TO "${preserved}"`);
-  }
+  // Both catalog renames are transactional: a failed second rename must
+  // never leave production missing. The connection fence was committed
+  // independently, so an interrupted transaction cannot reopen writers.
+  await options.query("BEGIN");
   try {
-    await options.query(`ALTER DATABASE "${stage}" RENAME TO "${production}"`);
-  } catch (error) {
-    // Best-effort rollback of the rename only; if this also fails the node
-    // stays not-serving with both databases preserved for manual recovery.
     if (names.has(production)) {
-      await options.query(`ALTER DATABASE "${preserved}" RENAME TO "${production}"`)
-        .catch(() => undefined);
+      await options.query(`ALTER DATABASE "${production}" RENAME TO "${preserved}"`);
     }
+    await options.query(`ALTER DATABASE "${stage}" RENAME TO "${production}"`);
+    await options.query("COMMIT");
+  } catch (error) {
+    await options.query("ROLLBACK").catch(() => undefined);
     throw error;
   }
+  // The preserved pre-HA database stays inaccessible to application pools.
+  // Ownership and workload fencing must still be valid in the caller.
+  await options.query(`ALTER DATABASE "${production}" ALLOW_CONNECTIONS true`);
   return { preservedDatabase: preserved, stageDatabase: stage };
 }
 

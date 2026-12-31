@@ -132,6 +132,31 @@ describe("fault injection: handoff stages", () => {
     expect(sourceState.current()).toMatchObject({ role: "primary", operation: null });
   });
 
+  it("never resumes workloads when durable pre-isolation abort fails", async () => {
+    const { source } = pair();
+    const sourceState = statePort(source);
+    let resumed = false;
+    const ports: SourcePorts = {
+      state: { ...sourceState, record: async (previous, next) => {
+        if (previous.operation?.stage === "prepared" && next.operation === null) throw new Error("disk failure");
+        return sourceState.record(previous, next);
+      } },
+      audit, local: a, trust: trustOf(b),
+      quiesce: async () => undefined,
+      resume: async () => { resumed = true; },
+      captureCheckpoint: captureOk() as SourcePorts["captureCheckpoint"],
+      serveCheckpoint: async () => { throw new Error("ENOSPC"); },
+      deliverGrant: async () => { throw new Error("unreachable"); },
+    };
+    await expect(runManualSwitchover({
+      ports, targetNodeId: b.nodeId, kind: "switchover", planDigest,
+      previousCheckpointDigest: null, datasets, homeioDatabaseDatasetId: "homeio-db",
+      signal: new AbortController().signal,
+    })).rejects.toThrow("ENOSPC");
+    expect(resumed).toBe(false);
+    expect(sourceState.current().operation?.stage).toBe("prepared");
+  });
+
   it("grant delivery failure after isolation stays quarantined, never resumes", async () => {
     const { source, target } = pair();
     const sourceState = statePort(source);
@@ -287,6 +312,8 @@ describe("fault injection: data integrity", () => {
       replicationIntervalMinutes: null, automaticFailover: false,
     };
     expect(parseHaConfig(base).peerEndpoint.host).toBe("192.168.1.20");
+    expect(() => parseHaConfig({ ...base, peerEndpoint: { host: "192.168.1.20", port: 65535 } })).toThrow();
+    expect(() => parseHaConfig({ ...base, sourceRoots: { extra: "/srv/ha-stage/./db" } })).toThrow();
     expect(() => parseHaConfig({ ...base, peerEndpoint: { host: "8.8.8.8", port: 47821 } })).toThrow();
     expect(() => parseHaConfig({ ...base, automaticFailover: true })).toThrow();
     expect(() => parseHaConfig({ ...base,
@@ -307,7 +334,7 @@ describe("fault injection: data integrity", () => {
       if (sql.includes("pg_database")) {
         return { rows: [{ name: "home_server" }, { name: stage }] };
       }
-      if (sql.includes(`ALTER DATABASE "${stage}"`) && failStageRename) {
+      if (sql.startsWith(`ALTER DATABASE "${stage}" RENAME TO`) && failStageRename) {
         failStageRename = false;
         throw new Error("rename failed");
       }
@@ -317,7 +344,8 @@ describe("fault injection: data integrity", () => {
       query, checkpointId, productionDatabase: "home_server",
       verifiedMarkerCheckpointId: checkpointId,
     })).rejects.toThrow("rename failed");
-    expect(calls.some(sql => sql.includes("RENAME TO \"home_server\""))).toBe(true);
+    expect(calls).toContain("ROLLBACK");
+    expect(calls).not.toContain('ALTER DATABASE "home_server" ALLOW_CONNECTIONS true');
     const result = await activateStagedDatabase({
       query: async (sql: string) => sql.includes("pg_database")
         ? { rows: [{ name: "home_server" }, { name: stage }] } : { rows: [] },

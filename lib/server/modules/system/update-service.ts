@@ -499,7 +499,7 @@ export async function readUpdateLog(fromOffset?: number): Promise<SystemUpdateLo
 
   let size: number;
   try {
-    size = (await stat(UPDATE_LOG_PATH)).size;
+    size = (await stat(/* turbopackIgnore: true */ UPDATE_LOG_PATH)).size;
   } catch {
     return {
       lines: [],
@@ -524,7 +524,7 @@ export async function readUpdateLog(fromOffset?: number): Promise<SystemUpdateLo
 
   let text: string;
   try {
-    const handle = await open(UPDATE_LOG_PATH, "r");
+    const handle = await open(/* turbopackIgnore: true */ UPDATE_LOG_PATH, "r");
     try {
       const buffer = Buffer.alloc(size - start);
       await handle.read(buffer, 0, buffer.length, start);

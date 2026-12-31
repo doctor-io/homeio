@@ -80,6 +80,17 @@ export class JoinIntentStore {
   async load(): Promise<Intent | null> {
     return (await this.record.load()).intent;
   }
+  /** A lost HTTP response or duplicate click can acknowledge the exact
+   * locally completed claim, without sending a second network request. */
+  async alreadyClaimed(code: unknown, local: NodeIdentity, stateInput: unknown): Promise<boolean> {
+    const state = parseClusterState(stateInput);
+    if (state.role !== "standalone" || state.nodeId !== local.nodeId ||
+        typeof code !== "string" || code.length > 8192) return false;
+    const intent = await this.load();
+    return intent?.status === "claimed" && intent.nodeId === local.nodeId &&
+      intent.nodePin === inspectPeerCertificate(local.certificate, local.nodeId).pin &&
+      intent.codeDigest === createHash("sha256").update(code, "utf8").digest("hex");
+  }
   async prepare(code: unknown, local: NodeIdentity, state: unknown): Promise<void> {
     const intent = forCode(code, local, state);
     await this.record.update(previous => {

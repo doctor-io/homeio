@@ -313,8 +313,11 @@ export async function runManualSwitchover(options: {
         // than guessing.
         const before = parseClusterState(await ports.state.load());
         if (before.operation?.stage === "prepared" && before.operation.id === operationId) {
-          await ports.state.record(before, abortPreparedTransfer(before)).catch(() => undefined);
-          await ports.resume(new AbortController().signal).catch(() => undefined);
+          // Never resume writers if the durable abort itself failed.
+          const aborted = await ports.state.record(before, abortPreparedTransfer(before)).catch(() => null);
+          if (aborted?.role === "primary" && !aborted.operation) {
+            await ports.resume(new AbortController().signal).catch(() => undefined);
+          }
         }
       }
       throw error;

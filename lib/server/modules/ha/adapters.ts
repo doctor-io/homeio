@@ -1,10 +1,13 @@
 import "server-only";
 
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { access, mkdir } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { pgPool } from "@/lib/server/db/postgres";
+import { createCheckpointStaging } from "./checkpoint-staging";
+import { verifyCheckpointOffers } from "./checkpoint-offers";
 import { assembleCheckpointSet } from "./checkpoint-set";
 import { ReplicaCheckpointJournal } from "./checkpoint-journal";
 import { createCheckpointReceipt, verifyCheckpointReceipt, type CheckpointReceipt } from "./checkpoint-receipt";
@@ -17,17 +20,16 @@ import type { DatasetOffer } from "./dataset-stream";
 import { materializeDataset } from "./materialize";
 import type { OperationalStatusContext } from "./operational-status";
 import type { PhotoCompatibilityCheck, StackCompatibilityCheck } from "./portable-table-adapter";
-import { fetchRecipientSealer } from "./recipient-transport";
 import type { CheckpointScope, ManifestSummary } from "./replica-manifest";
 import { fetchReplicaDataset, startReplicaDatasetListener } from "./replica-transport";
 import { ReplicationBudget } from "./resource-budget";
-import { durableRecipientOpener } from "./secret-envelope";
+import { createSecretSealer, durableRecipientOpener } from "./secret-envelope";
 import type { HaNode } from "./service";
 import { provisionStageDatabase, reopenStageDatabase } from "./stage-database";
 import { ClusterStateError } from "./state";
-import { inspectManagedRoot } from "./storage-measure";
+import { inspectManagedRoot, measureTargetDirectory } from "./storage-measure";
 import { collectSourceInventory, consumeSourceInventory } from "./source-inventory";
-import type { PrivateEndpoint } from "./private-endpoint";
+import { localDatasetEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
 
 /**
  * Runtime adapters binding the coordinator ports to the existing HA
@@ -37,9 +39,10 @@ import type { PrivateEndpoint } from "./private-endpoint";
  */
 export type HaAdapterConfig = {
   peerEndpoint: PrivateEndpoint;
+  localHost: string | undefined;
   /** datasetId -> locally approved source root (primary) */
   sourceRoots: Record<string, string>;
-  /** datasetId -> locally approved staging root (standby) */
+  /** datasetId -> locally approved private staging parent (standby) */
   stagingRoots: Record<string, string>;
   planDigest: string;
   layoutDigest: string;
@@ -77,9 +80,11 @@ export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) 
     scope: CheckpointScope; datasets: HaDatasetPlan[]; signal: AbortSignal;
   }) => {
     const context = operationalContext(node);
-    const sealer = await fetchRecipientSealer({
-      ...context, endpoint: config.peerEndpoint, scope: input.scope, signal: input.signal,
+    const keyOffer = await sendHaControlMessage({
+      ...context, endpoint: config.peerEndpoint, targetNodeId: input.scope.targetNodeId,
+      kind: "recipient-offer", payload: input.scope, signal: input.signal,
     });
+    const sealer = await createSecretSealer(context, keyOffer, input.scope);
     const summaries: Array<{ datasetId: string; summary: ManifestSummary }> = [];
     try {
       for (const dataset of input.datasets) {
@@ -124,7 +129,7 @@ export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) 
 }
 
 /** Source serve: open one single-dataset listener per dataset on consecutive
- * ports from the peer endpoint base, then offer the checkpoint over the
+ * ports from the local control listener base, then offer the checkpoint over the
  * control plane; the target fetches and commits before responding. */
 export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, datasets: HaDatasetPlan[]) {
   return async (input: {
@@ -144,7 +149,7 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
           ? join(node.paths.spool, input.scope.checkpointId, datasetId, "bundle")
           : config.sourceRoots[datasetId];
         if (!rootPath) conflict();
-        const endpoint = { host: config.peerEndpoint.host, port: config.peerEndpoint.port + 1 + index };
+        const endpoint = localDatasetEndpoint(config.localHost, config.peerEndpoint.port, index);
         const offer: DatasetOffer = {
           scope: { ...input.scope, datasetId }, summary, maxSpoolBytes: plan.maxSpoolBytes,
         };
@@ -200,6 +205,29 @@ export function photoCompatibility(config: HaAdapterConfig): PhotoCompatibilityC
   };
 }
 
+/** Check the full transfer against current free capacity before starting.
+ * Later budget checks protect the safety reserve as bytes are consumed;
+ * requiring the initial total every time would double-count staged bytes. */
+export function receiveCapacityCheck(path: string, summary: ManifestSummary, spoolBytes: number,
+  measure: (path: string) => Promise<Pick<Awaited<ReturnType<typeof measureTargetDirectory>>,
+    "totalBytes" | "availableBytes" | "availableInodes" | "localPersistent">> =
+      path => measureTargetDirectory(path, { writeProbe: false })) {
+  let initial = true;
+  return async (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const measured = await measure(path);
+    const fraction = BigInt(measured.totalBytes) / 20n;
+    const reserve = fraction > 1073741824n ? fraction : 1073741824n;
+    const required = reserve + (initial
+      ? BigInt(summary.bytes) + BigInt(summary.largestFile) + BigInt(spoolBytes)
+      : 32n * 1024n * 1024n);
+    const inodes = initial ? BigInt(summary.entries) + 16n : 16n;
+    if (!measured.localPersistent || BigInt(measured.availableBytes) < required ||
+        measured.availableInodes === null || BigInt(measured.availableInodes) < inodes) conflict();
+    initial = false;
+  };
+}
+
 /** Target receive: verify receipt, journal begin, fetch every dataset,
  * materialize + stage-restore the DB bundle, evidence, verify + commit. */
 export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, datasets: HaDatasetPlan[]) {
@@ -223,28 +251,36 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       context, input.receipt,
       { planDigest: config.planDigest, previousCheckpointDigest: previousDigest },
     );
+    if (!Array.isArray(input.offers) || input.offers.length !== datasets.length) conflict();
+    verifyCheckpointOffers(set, datasets, input.offers.map(({ offer }) => offer));
+    for (const { endpoint } of input.offers) parsePrivateEndpoint(endpoint);
     ledger = await journal.begin(ledger.revision, {
       set, sourceReceiptDigest, layoutDigest: config.layoutDigest,
     });
     const budget = new ReplicationBudget(config.rateBytesPerSecond);
     const summaries: Array<{ datasetId: string; summary: ManifestSummary }> = [];
+    const staging = new Map<string, Awaited<ReturnType<typeof createCheckpointStaging>>>();
     try {
       for (const { offer, endpoint } of input.offers) {
-        const stagingPath = config.stagingRoots[offer.scope.datasetId];
-        if (!stagingPath) conflict();
-        await privateDir(stagingPath);
+        const stagingParent = config.stagingRoots[offer.scope.datasetId];
+        if (!stagingParent) conflict();
+        const directory = await createCheckpointStaging(stagingParent, set.scope.checkpointId);
+        staging.set(offer.scope.datasetId, directory);
         const summary = await fetchReplicaDataset({
-          ...context, endpoint, directory: await inspectManagedRoot(stagingPath),
+          ...context, endpoint, directory,
           offer, budget, receipt: input.receipt,
           expected: {
             planDigest: config.planDigest, previousCheckpointDigest: previousDigest,
             resumeReceiptDigest: sourceReceiptDigest,
           },
-          checkCapacity: async () => undefined, signal: input.signal,
+          checkCapacity: receiveCapacityCheck(directory.path, offer.summary, offer.maxSpoolBytes), signal: input.signal,
         });
         if (JSON.stringify(summary) !== JSON.stringify(offer.summary)) conflict();
         summaries.push({ datasetId: offer.scope.datasetId, summary });
       }
+      verifyCheckpointOffers(set, datasets, input.offers.map(({ offer }, index) => ({
+        ...offer, summary: summaries[index].summary,
+      })));
       // Materialize + restore the database dataset into isolated staging.
       const databasePlan = datasets.find(d => d.kind === "database-checkpoint");
       if (!databasePlan) conflict();
@@ -253,9 +289,10 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       const materializedPath = await privateDir(
         join(node.paths.spool, set.scope.checkpointId, "db-materialized"),
       );
-      const dbStagingRoot = await inspectManagedRoot(config.stagingRoots[databasePlan.datasetId]);
+      const dbStagingRoot = staging.get(databasePlan.datasetId);
+      if (!dbStagingRoot) conflict();
       const materializedRoot = await inspectManagedRoot(materializedPath);
-      await budget.run(input.signal, async () => undefined, gate =>
+      await budget.run(input.signal, receiveCapacityCheck(materializedPath, dbOffer.offer.summary, databasePlan.maxSpoolBytes), gate =>
         materializeDataset({
           staging: dbStagingRoot,
           destination: materializedRoot,
@@ -320,25 +357,80 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
 /** Workload quiesce/resume/activate via the app lifecycle chokepoint.
  * Stop is always permitted by the role guard; start requires writer role,
  * which the promoted node has by the time activation runs. */
-export async function quiesceWorkloads(): Promise<string[]> {
-  const [{ listInstalledApps }, { startAppLifecycleAction }, { deactivateCloudflareTunnel }] =
+export type QuiescedWorkloads = { appIds: string[]; tunnelRunning: boolean };
+
+export async function waitForWorkloadOperation(
+  operationId: string, signal: AbortSignal,
+  readStatus: (id: string) => Promise<{ status: string } | null>,
+  pollMs = 250,
+): Promise<void> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
+  for (;;) {
+    deadline.throwIfAborted();
+    const operation = await readStatus(operationId);
+    if (!operation || operation.status === "error") conflict();
+    if (operation.status === "success") return;
+    await delay(pollMs, undefined, { signal: deadline });
+  }
+}
+
+export async function quiesceWorkloads(
+  snapshot: QuiescedWorkloads, signal: AbortSignal,
+): Promise<void> {
+  const [{ listInstalledApps }, { startAppLifecycleAction }, { getStoreOperation },
+    { deactivateCloudflareTunnel, getCloudflareTunnelStatus }] =
     await Promise.all([
       import("@/lib/server/modules/apps/service"),
       import("@/lib/server/modules/store/service"),
+      import("@/lib/server/modules/apps/operations"),
       import("@/lib/server/modules/integrations/cloudflare-tunnel-service"),
     ]);
-  await deactivateCloudflareTunnel().catch(() => undefined);
   const apps = await listInstalledApps({ bypassCache: true });
-  const running = apps.filter(app => app.status === "running").map(app => app.id);
-  for (const appId of running) {
-    await startAppLifecycleAction({ appId, action: "stop" });
+  // Unknown/transitioning or paused applications cannot be safely copied.
+  if (apps.some(app => app.activeOperation || app.status === "unknown" || app.status === "paused")) conflict();
+  const ingress = await getCloudflareTunnelStatus();
+  if (ingress.error || ingress.otherConnectors.some(connector => connector.running && connector.sameTunnel !== false)) conflict();
+  snapshot.appIds = apps.filter(app => app.status === "running" || app.status === "partial").map(app => app.id);
+  snapshot.tunnelRunning = ingress.running;
+  if (ingress.installed) {
+    const stopped = await deactivateCloudflareTunnel();
+    if (stopped.running || stopped.error) conflict();
   }
-  return running;
+  for (const appId of snapshot.appIds) {
+    signal.throwIfAborted();
+    const { operationId } = await startAppLifecycleAction({ appId, action: "stop" });
+    await waitForWorkloadOperation(operationId, signal, getStoreOperation);
+  }
+  const remaining = await listInstalledApps({ bypassCache: true });
+  if (remaining.some(app => app.status !== "stopped" || app.activeOperation)) conflict();
 }
 
-export async function startWorkloads(appIds: string[]): Promise<void> {
-  const { startAppLifecycleAction } = await import("@/lib/server/modules/store/service");
-  for (const appId of appIds) {
-    await startAppLifecycleAction({ appId, action: "start" });
+export async function startWorkloads(snapshot: QuiescedWorkloads, signal: AbortSignal): Promise<void> {
+  const [{ startAppLifecycleAction }, { getStoreOperation }, { listInstalledApps }] = await Promise.all([
+    import("@/lib/server/modules/store/service"),
+    import("@/lib/server/modules/apps/operations"),
+    import("@/lib/server/modules/apps/service"),
+  ]);
+  const apps = await listInstalledApps({ bypassCache: true });
+  for (const appId of snapshot.appIds) {
+    signal.throwIfAborted();
+    const app = apps.find(item => item.id === appId);
+    if (!app || app.activeOperation || app.status === "unknown") conflict();
+    if (app.status === "running") continue;
+    const { operationId } = await startAppLifecycleAction({ appId, action: "start" });
+    await waitForWorkloadOperation(operationId, signal, getStoreOperation);
+  }
+  if (snapshot.tunnelRunning) {
+    const [{ getCloudflareTunnelConfig }, { activateCloudflareTunnel, getCloudflareTunnelStatus }] =
+      await Promise.all([
+        import("@/lib/server/modules/integrations/cloudflare-tunnel-config"),
+        import("@/lib/server/modules/integrations/cloudflare-tunnel-service"),
+      ]);
+    if (!(await getCloudflareTunnelStatus()).running) {
+      const config = await getCloudflareTunnelConfig();
+      if (!config.token) conflict();
+      const status = await activateCloudflareTunnel(config.token);
+      if (!status.running || status.error) conflict();
+    }
   }
 }

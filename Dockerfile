@@ -59,14 +59,16 @@ ENV UV_THREADPOOL_SIZE=64
 # install and run every app. lsblk: the Monitor's Disks tab lists the host's
 # disks with it (read-only in Docker). bash: scheduled tasks run the user's own
 # scripts with it, as on a bare-metal install. libheif-tools: iPhone photos (HEIC).
+# HA needs the OpenSSL CLI for node certificates and Python for native inventory.
 #
 # `apk upgrade` comes first because the node:22-alpine tag is rebuilt less often
 # than Alpine ships security fixes: a freshly pulled base still carries the
 # openssl libraries at the version that was current when the tag was built.
 # The docker-cli floor (CVE-2024-7594) also changes this line, so CI's layer cache cannot serve an older one.
 RUN apk upgrade --no-cache && \
-    apk add --no-cache git zip unzip 'docker-cli>=29.10.2-r0' docker-cli-compose lsblk bash libheif-tools && \
-    mkdir -p /DATA
+    apk add --no-cache git zip unzip 'docker-cli>=29.10.2-r0' docker-cli-compose lsblk bash libheif-tools openssl python3 && \
+    openssl version && /usr/bin/python3 --version && \
+    mkdir -p /DATA && mkdir -p -m 0700 /ha
 
 # Nothing here runs npm: the entrypoint execs node directly, and the one feature
 # that resolves `which npm` — factory reset — needs scripts/, which this image

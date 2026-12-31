@@ -5,7 +5,6 @@ import {
   addShare,
   getShareInfo,
   NetworkStorageError,
-  startNetworkStorageWatcher,
 } from "@/lib/server/modules/files/network-storage";
 
 export const runtime = "nodejs";
@@ -17,7 +16,6 @@ const createNetworkShareSchema = z.object({
   password: z.string().min(1),
 });
 
-startNetworkStorageWatcher();
 
 export async function GET(request: Request) {
   return handleApiAction(

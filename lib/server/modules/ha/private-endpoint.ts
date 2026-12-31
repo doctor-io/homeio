@@ -49,3 +49,11 @@ export function assertLocalPrivateEndpoint(input: unknown): PrivateEndpoint {
   }
   throw new ClusterStateError("conflict");
 }
+
+/** Dataset servers bind on the source node, not the remote control peer. */
+export function localDatasetEndpoint(localHost: string | undefined, controlPort: number, index: number): PrivateEndpoint {
+  if (!localHost || !Number.isSafeInteger(index) || index < 0) {
+    throw new ClusterStateError("invalid");
+  }
+  return assertLocalPrivateEndpoint({ host: localHost, port: controlPort + 1 + index });
+}

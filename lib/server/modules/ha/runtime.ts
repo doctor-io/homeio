@@ -1,15 +1,15 @@
 import "server-only";
 
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { lstat, readFile } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import type { HaStatus } from "@/lib/shared/contracts/ha";
 import { startupDisposition } from "./startup-policy";
 import { parseClusterState, type ClusterState } from "./state";
 
 /**
- * Runtime role guard. Disabled (default): one boolean read, shared writes
- * allowed, no files touched, no timers — existing installs are unaffected.
+ * Runtime role guard. Disabled and unconfigured: no HA files or timers. If a state root is
+ * configured, enrollment evidence must still be checked even when disabled.
  * Enabled: disposition is derived fail-closed from durable state + enrollment
  * marker and cached in a globalThis singleton (production bundles duplicate
  * module state). A clustered primary additionally needs ownership verified
@@ -33,9 +33,9 @@ type Cached = {
 };
 
 const globalCache = globalThis as typeof globalThis & {
-  __homeioHaRuntime?: { cached: Cached | null; timer: NodeJS.Timeout | null };
+  __homeioHaRuntime?: { cached: Cached | null; timer: NodeJS.Timeout | null; refreshVersion: number; transitions: number };
 };
-const store = globalCache.__homeioHaRuntime ??= { cached: null, timer: null };
+const store = globalCache.__homeioHaRuntime ??= { cached: null, timer: null, refreshVersion: 0, transitions: 0 };
 
 export function haEnabled(): boolean {
   return serverEnv.HOMEIO_HA_ENABLED === true;
@@ -71,7 +71,14 @@ async function readJsonOrNull(path: string): Promise<unknown> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as unknown;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      // An initialized record directory with a missing file is a damaged
+      // record, not a positively absent one.
+      try { await lstat(dirname(path)); return undefined; }
+      catch (parentError) {
+        if ((parentError as NodeJS.ErrnoException).code === "ENOENT") return null;
+      }
+    }
     return undefined; // unreadable/corrupt: fail closed, never "absent"
   }
 }
@@ -124,49 +131,78 @@ function statusFor(state: ClusterState | null, decision: {
   };
 }
 
+/** Invalidate cached ownership before any durable membership/state change.
+ * In-flight reads must not publish stale authority while a transition runs. */
+export function beginHaStateTransition(): () => void {
+  store.transitions += 1;
+  store.refreshVersion += 1;
+  store.cached = null;
+  let finished = false;
+  return () => {
+    if (finished) return;
+    finished = true;
+    store.transitions -= 1;
+    store.refreshVersion += 1;
+    store.cached = null;
+  };
+}
+
 export async function refreshHaRuntime(options?: {
   verifyOwnership?: (state: ClusterState) => Promise<boolean>;
 }): Promise<HaStatus> {
-  if (!haEnabled()) {
-    const status = { ...baseStatus(false, haStateDirectory() !== null),
-      role: "standalone" as const, sharedWrites: true, reason: "standalone" };
-    store.cached = { status, state: null, ownershipVerified: true, refreshedAtMs: Date.now() };
-    return status;
-  }
+  const version = ++store.refreshVersion;
+  const enabled = haEnabled();
   const paths = haPaths();
+  const publish = (cached: Cached): HaStatus => {
+    if (version !== store.refreshVersion || store.transitions) {
+      return { ...cached.status, sharedWrites: false, reason: "operation-in-progress" };
+    }
+    store.cached = cached;
+    return cached.status;
+  };
+  if (!enabled && !paths && !serverEnv.HOMEIO_HA_STATE_DIR) {
+    const status = { ...baseStatus(false, false),
+      role: "standalone" as const, sharedWrites: true, reason: "standalone" };
+    return publish({ status, state: null, ownershipVerified: true, refreshedAtMs: Date.now() });
+  }
   if (!paths) {
-    const status = { ...baseStatus(true, false), reason: "not-configured" };
-    store.cached = { status, state: null, ownershipVerified: false, refreshedAtMs: Date.now() };
-    return status;
+    const status = { ...baseStatus(enabled, false), reason: "not-configured" };
+    return publish({ status, state: null, ownershipVerified: false, refreshedAtMs: Date.now() });
   }
   const [rawState, rawMarker] = await Promise.all([
     readJsonOrNull(join(paths.state, "state.json")),
     readJsonOrNull(join(paths.marker, "enrollment.json")),
   ]);
-  const disposition = startupDisposition(true, rawState, rawMarker);
+  const disposition = startupDisposition(enabled, rawState, rawMarker);
   let state: ClusterState | null = null;
   try { state = rawState ? parseClusterState(rawState) : null; } catch { state = null; }
   const decision = disposition.sharedWrites
     ? { sharedWrites: true, reason: disposition.reason, ownershipVerified: true }
     : await ownershipDecision(state, disposition.reason, options?.verifyOwnership);
-  const status = statusFor(state, decision);
-  store.cached = { status, state, ownershipVerified: decision.ownershipVerified, refreshedAtMs: Date.now() };
-  return status;
+  const freshStandalone = rawMarker === null && (rawState === null || state?.role === "standalone");
+  const status = {
+    ...statusFor(state, decision), enabled,
+    // The UI may offer explicit create/join on an uninitialized node, but
+    // this alone never permits protected writes.
+    role: freshStandalone ? "standalone" as const : state?.role ?? "unknown" as const,
+  };
+  return publish({ status, state, ownershipVerified: decision.ownershipVerified, refreshedAtMs: Date.now() });
 }
 
 export async function getHaStatus(): Promise<HaStatus> {
-  if (!haEnabled()) return refreshHaRuntime();
-  if (!store.cached || Date.now() - store.cached.refreshedAtMs > 15_000) {
+  if (!store.cached || Date.now() - store.cached.refreshedAtMs >= 15_000) {
     return refreshHaRuntime();
   }
   return store.cached.status;
 }
 
-/** Synchronous guard for service chokepoints. Disabled = always allowed.
- * Enabled but never refreshed = blocked (fail closed) until boot refresh. */
+/** Synchronous guard for service chokepoints. Known standalone bypasses HA;
+ * configured installations require a fresh, affirmative disposition. */
 export function haSharedWritesAllowed(): boolean {
-  if (!haEnabled()) return true;
-  return store.cached?.status.sharedWrites === true;
+  if (store.transitions) return false;
+  if (!haEnabled() && !serverEnv.HOMEIO_HA_STATE_DIR) return true;
+  return store.cached?.status.sharedWrites === true &&
+    Date.now() - store.cached.refreshedAtMs < 15_000;
 }
 
 export function assertHaSharedWriter(): void {
@@ -175,15 +211,15 @@ export function assertHaSharedWriter(): void {
   }
 }
 
-/** Start the enabled-only refresh loop. No-op when disabled. */
+/** Refresh configured HA installations, including disabled but enrolled nodes. */
 export async function startHaRuntime(options?: {
   verifyOwnership?: (state: ClusterState) => Promise<boolean>;
 }): Promise<HaStatus> {
   const status = await refreshHaRuntime(options);
-  if (haEnabled() && !store.timer) {
+  if ((haEnabled() || haStateDirectory()) && !store.timer) {
     store.timer = setInterval(() => {
       void refreshHaRuntime(options).catch(() => undefined);
-    }, 15_000);
+    }, 5_000);
     store.timer.unref?.();
   }
   return status;
@@ -192,5 +228,6 @@ export async function startHaRuntime(options?: {
 export function stopHaRuntimeForTests(): void {
   if (store.timer) clearInterval(store.timer);
   store.timer = null;
+  store.refreshVersion += 1;
   store.cached = null;
 }

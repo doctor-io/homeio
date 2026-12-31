@@ -1,5 +1,9 @@
 import "server-only";
 
+import type { HaEnrollmentStatus } from "@/lib/shared/contracts/ha";
+
+import { isDeepStrictEqual } from "node:util";
+
 import {
   createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify,
 } from "node:crypto";
@@ -74,6 +78,8 @@ const grantSchema = z.strictObject({
   peer: certificateSchema,
   sourceGeneration: scopeSchema.shape.generation.max(Number.MAX_SAFE_INTEGER - 1),
   sourceMembership: hex,
+  // Older and received-roster grants have no local revision anchor.
+  sourceRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1).optional(),
   preflightPlanDigest: hex,
   preflightMeasurementDigest: hex,
   admissionAcknowledged: z.boolean(),
@@ -256,12 +262,39 @@ export class PairingStore {
     return next.session.peer;
   }
 
+  /** Display-only snapshot; do not expose the invitation challenge/token digest. */
+  async enrollmentStatus(scopeInput: unknown): Promise<HaEnrollmentStatus> {
+    const scope = parse(scopeSchema, scopeInput);
+    const current = (await this.record.load()).session;
+    if (current.status === "empty") return { status: "none" };
+    if (current.status === "issued") {
+      if (!sameScope(scope, current.invitation.scope)) conflict();
+      return Date.now() >= current.invitation.expiresAt ? { status: "none" }
+        : { status: "issued", invitationId: current.invitation.id, expiresAt: current.invitation.expiresAt };
+    }
+    if (!sameScope(scope, current.peer.scope)) conflict();
+    return { status: "pending", nodeId: current.peer.nodeId,
+      certificatePin: current.peer.certificate ? inspectPeerCertificate(current.peer.certificate, current.peer.nodeId).pin : "" };
+  }
+
   async pending(scopeInput: unknown): Promise<PendingPeer | null> {
     const scope = parse(scopeSchema, scopeInput);
     const current = (await this.record.load()).session;
     if (current.status !== "pending") return null;
     if (!sameScope(scope, current.peer.scope)) conflict();
     return current.peer;
+  }
+
+  /** Cancel only an unused code. A racing claim must never be discarded. */
+  async cancelUnclaimed(scopeInput: unknown, invitationId: string): Promise<void> {
+    const scope = parse(scopeSchema, scopeInput);
+    parse(id, invitationId);
+    await this.record.update(previous => {
+      const session = previous.session;
+      if (session.status !== "issued" || session.invitation.id !== invitationId ||
+          !sameScope(session.invitation.scope, scope)) conflict();
+      return { ...previous, session: { status: "empty" } };
+    });
   }
 
   /** Cancel an exact invitation or reject its provisional peer. A late request
@@ -292,7 +325,7 @@ export class PairingStore {
       if (!matchesBinding(previous, state) || session.status !== "pending" ||
           session.peer.invitationId !== invitationId || !sameScope(session.peer.scope, scope) ||
           state.membership!.members.includes(session.peer.nodeId) ||
-          scope.generation >= Number.MAX_SAFE_INTEGER || previous.grants.length >= MAX_PEERS ||
+          scope.generation >= Number.MAX_SAFE_INTEGER || state.revision >= Number.MAX_SAFE_INTEGER || previous.grants.length >= MAX_PEERS ||
           previous.retired.length + previous.grants.length >= MAX_RETIRED ||
           previous.grants.some(grant => grant.status === "staged")) conflict();
       if (session.peer.certificate && session.peer.certificate !== certificate) conflict();
@@ -306,12 +339,34 @@ export class PairingStore {
       });
       const grant: PeerGrant = {
         status: "staged", invitationId, peer, sourceGeneration: scope.generation,
-        sourceMembership: membershipDigest(state.membership!.members),
+        sourceMembership: membershipDigest(state.membership!.members), sourceRevision: state.revision,
         preflightPlanDigest: approval.planDigest, preflightMeasurementDigest: approval.measurementDigest, admissionAcknowledged: false,
       };
       return { ...previous, session: { status: "empty" }, grants: [...previous.grants, grant] };
     });
     return next.grants.find(grant => grant.invitationId === invitationId) ?? conflict();
+  }
+
+  /** Recover only the exact staged local decision, never infer an admission
+   * from membership alone. Legacy staged grants without a revision anchor
+   * require explicit reconciliation. */
+  async admissionProgress(stateInput: unknown, invitationId: string): Promise<PeerGrant | null> {
+    const state = parseClusterState(stateInput);
+    parse(id, invitationId);
+    const ledger = await this.record.load();
+    const grant = ledger.grants.find(item => item.invitationId === invitationId);
+    if (!grant) return null;
+    if (!matchesBinding(ledger, state) || state.role !== "primary" || state.operation ||
+        !state.membership || grant.admissionAcknowledged || grant.sourceRevision === undefined) conflict();
+    const { generation, members } = state.membership;
+    const before = grant.status === "staged" && state.revision === grant.sourceRevision &&
+      generation === grant.sourceGeneration && !members.includes(grant.peer.nodeId) &&
+      membershipDigest(members) === grant.sourceMembership;
+    const after = state.revision === grant.sourceRevision + 1 &&
+      generation === grant.sourceGeneration + 1 && members.includes(grant.peer.nodeId) &&
+      membershipDigest(members.filter(member => member !== grant.peer.nodeId)) === grant.sourceMembership;
+    if (!before && !after) conflict();
+    return grant;
   }
 
   /** Complete only after exactly this single peer was admitted in the next
@@ -325,6 +380,7 @@ export class PairingStore {
       if (!matchesBinding(previous, state) || state.role !== "primary" || state.operation ||
           !state.membership || !grant || grant.status !== "staged" ||
           state.membership.generation !== grant.sourceGeneration + 1 ||
+          (grant.sourceRevision !== undefined && state.revision !== grant.sourceRevision + 1) ||
           !state.membership.members.includes(grant.peer.nodeId) ||
           membershipDigest(state.membership.members.filter(member => member !== grant.peer.nodeId)) !== grant.sourceMembership) conflict();
       inspectPeerCertificate(grant.peer.certificate, grant.peer.nodeId);
@@ -382,7 +438,7 @@ export class PairingStore {
       if (previous.binding) {
         if (previous.binding.clusterId !== binding.clusterId || previous.binding.localNodeId !== binding.localNodeId ||
             previous.retired.length || previous.session.status !== "empty" ||
-            JSON.stringify(previous.grants) !== JSON.stringify(grants)) conflict();
+            !isDeepStrictEqual(previous.grants, grants)) conflict();
         return previous;
       }
       return { ...previous, binding, grants };
@@ -425,11 +481,15 @@ export class PairingStore {
   /** Supply a freshly read, validated local membership on each authorization.
    * Neither provisional nor revoked peers are ever included. This is not role
    * authorization and does not replace the independent ownership/boot guard. */
-  async activeTrust(stateInput: unknown): Promise<PeerCertificate[]> {
+  async activeTrust(stateInput: unknown, purpose: "operational" | "handoff" = "operational"): Promise<PeerCertificate[]> {
     const state = parseClusterState(stateInput);
     const current = await this.record.load();
+    // Only the signed handoff protocol may inspect peer certificates during
+    // quarantine. This does not open any workload or ordinary RPC access.
+    const handoffQuarantine = purpose === "handoff" && state.role === "quarantined" &&
+      (state.operation === null || state.operation.stage === "checkpointed");
     if (!matchesBinding(current, state) || !state.membership ||
-        (state.role !== "primary" && state.role !== "standby")) conflict();
+        (state.role !== "primary" && state.role !== "standby" && !handoffQuarantine)) conflict();
     const cluster = state.membership;
     return current.grants.flatMap(grant => {
       if (grant.status !== "active" || cluster.generation <= grant.sourceGeneration ||

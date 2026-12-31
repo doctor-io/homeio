@@ -33,6 +33,36 @@ describe("HA runtime guard", () => {
     runtime.stopHaRuntimeForTests();
   });
 
+  it("offers explicit setup on a fresh configured node but does not open writers", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-fresh-"));
+    try {
+      const runtime = await loadRuntime({ HOMEIO_HA_ENABLED: "true", HOMEIO_HA_STATE_DIR: root });
+      expect(await runtime.getHaStatus()).toMatchObject({ role: "standalone", enabled: true, sharedWrites: false });
+      await mkdir(join(root, "state"));
+      expect(await runtime.refreshHaRuntime()).toMatchObject({ role: "unknown", sharedWrites: false });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("disabling HA with a configured enrollment does not bypass fencing", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-disabled-"));
+    try {
+      const nodeId = randomUUID(), clusterId = randomUUID();
+      await mkdir(join(root, "state"), { mode: 0o700 });
+      await mkdir(join(root, "marker"), { mode: 0o700 });
+      await writeFile(join(root, "state", "state.json"), JSON.stringify({
+        version: 1, nodeId, revision: 1, role: "primary",
+        membership: { clusterId, generation: 1, primaryNodeId: nodeId, members: [nodeId] }, operation: null,
+      }));
+      await writeFile(join(root, "marker", "enrollment.json"), JSON.stringify({
+        version: 1, nodeId, clusterId, revision: 1, generation: 1,
+      }));
+      const runtime = await loadRuntime({ HOMEIO_HA_ENABLED: "false", HOMEIO_HA_STATE_DIR: root });
+      expect(runtime.haSharedWritesAllowed()).toBe(false);
+      expect(await runtime.refreshHaRuntime()).toMatchObject({ enabled: false, role: "primary", sharedWrites: false });
+      expect(runtime.haSharedWritesAllowed()).toBe(false);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it("standby blocks writers; single-member primary verifies ownership", async () => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-runtime-"));
     try {
@@ -60,6 +90,9 @@ describe("HA runtime guard", () => {
       expect(await runtime.refreshHaRuntime()).toMatchObject({
         role: "primary", sharedWrites: true, reason: "primary-verified",
       });
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
+      expect(runtime.haSharedWritesAllowed()).toBe(false);
+      clock.mockRestore();
       // Multi-member primary without peer verification stays blocked.
       await writeState("primary", [nodeId, peerId], nodeId);
       expect(await runtime.refreshHaRuntime()).toMatchObject({

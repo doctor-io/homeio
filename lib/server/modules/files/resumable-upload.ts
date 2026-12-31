@@ -105,7 +105,7 @@ export async function receiveUploadPiece(
     if (!before) {
       await mkdir(notesDir(), { recursive: true });
       await writeFile(note, partial);
-      await (await open(partial, "a")).close();
+      await (await open(/* turbopackIgnore: true */ partial, "a")).close();
     }
 
     // At its own place rather than appended: a cut request that is still being
@@ -117,7 +117,7 @@ export async function receiveUploadPiece(
       );
     }
 
-    const received = (await stat(partial)).size;
+    const received = (await stat(/* turbopackIgnore: true */ partial)).size;
     if (received < upload.size) return { received };
 
     let result: ResumableUploadState["result"] = "uploaded";

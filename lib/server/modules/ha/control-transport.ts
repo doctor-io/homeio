@@ -13,11 +13,13 @@ import { authenticatedPeer, peerClientOptions, peerServerOptions } from "./peer-
 import {
   assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint,
 } from "./private-endpoint";
-import { ClusterStateError } from "./state";
+import { ClusterStateError, parseClusterState } from "./state";
+import { parseEnrollmentMarker } from "./enrollment-marker";
+import { verifyOutgoingHandoffGrant } from "./handoff";
 
 /**
  * Authenticated HA control plane over the same pinned mTLS trust as status /
- * dataset transport. Exactly four message kinds, bounded bodies, no generic
+ * dataset transport. Only explicit message kinds, bounded bodies, no generic
  * RPC, no shell/files, no automatic retry: a lost response is an unknown
  * outcome the coordinator must reconcile from durable journals, never by
  * blindly resending a handoff grant.
@@ -30,6 +32,7 @@ const messageSchema = z.strictObject({
   version: z.literal(1),
   messageId: z.uuid(),
   kind: z.enum([
+    "recipient-offer",        // scoped encrypted database recipient key
     "checkpoint-offer",      // receipt + dataset offers -> target commits
     "handoff-grant",         // signed grant -> target promotes, returns ack
     "admission-receipt",     // signed receipt -> standby accepts, returns ack
@@ -47,6 +50,28 @@ export type HaControlHandler = (
 ) => Promise<unknown>;
 
 function conflict(): never { throw new ClusterStateError("conflict"); }
+
+/** Unlike normal RPCs, a handoff must originate from a durably quarantined
+ * source. Its wire generation is the grant's original standby generation. */
+async function outboundContext(options: OperationalStatusContext & {
+  kind: HaControlMessage["kind"]; payload: unknown; targetNodeId: string;
+}) {
+  if (options.kind !== "handoff-grant") {
+    const context = await readOperationalContext(options);
+    return { ...context, generation: context.state.membership.generation };
+  }
+  const state = parseClusterState(await options.loadState());
+  const marker = parseEnrollmentMarker(await options.loadMarker());
+  if (!state.membership || state.nodeId !== options.local.nodeId ||
+      marker.nodeId !== state.nodeId || marker.clusterId !== state.membership.clusterId ||
+      marker.generation !== state.membership.generation || marker.revision !== state.revision) conflict();
+  const trust = await options.pairing.activeTrust(state, "handoff");
+  const grant = verifyOutgoingHandoffGrant({ grant: options.payload, state, local: options.local, trust });
+  if (grant.payload.targetNodeId !== options.targetNodeId ||
+      JSON.stringify(state) !== JSON.stringify(await options.loadState()) ||
+      JSON.stringify(marker) !== JSON.stringify(await options.loadMarker())) conflict();
+  return { state: { ...state, membership: state.membership }, trust, generation: grant.payload.sourceGeneration };
+}
 
 async function parseBody(req: IncomingMessage): Promise<unknown> {
   const length = req.headers["content-length"];
@@ -106,6 +131,8 @@ export async function startHaControlListener(options: OperationalStatusContext &
           message.clusterId !== state.membership.clusterId ||
           message.generation !== state.membership.generation ||
           !state.membership.members.includes(peer.nodeId)) conflict();
+      if (message.kind === "handoff-grant" && (state.role !== "standby" ||
+          state.operation || state.membership.primaryNodeId !== peer.nodeId)) conflict();
       const result = await options.handler(
         message, peer.nodeId, AbortSignal.timeout(handlerDeadlineMs),
       );
@@ -172,12 +199,12 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
   if (!Number.isInteger(deadlineMs) || deadlineMs < DEADLINE_MS ||
       deadlineMs > 12 * 60 * 60_000) conflict();
   const endpoint = parsePrivateEndpoint(options.endpoint);
-  const { state, trust } = await readOperationalContext(options);
+  const { state, trust, generation } = await outboundContext(options);
   const peer = trust.find(item => item.nodeId === options.targetNodeId);
   if (!peer || !state.membership.members.includes(peer.nodeId)) conflict();
   const message: HaControlMessage = {
     version: 1, messageId: randomUUID(), kind: options.kind,
-    clusterId: state.membership.clusterId, generation: state.membership.generation,
+    clusterId: state.membership.clusterId, generation,
     fromNodeId: state.nodeId, targetNodeId: peer.nodeId, payload: options.payload,
   };
   const body = JSON.stringify(message);
@@ -221,7 +248,7 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
       req.once("error", reject);
       req.end(body);
     });
-    const fresh = await readOperationalContext(options);
+    const fresh = await outboundContext(options);
     if (!fresh.trust.some(item => item.nodeId === peer.nodeId && item.pin === peer.pin)) conflict();
     return result;
   } finally { agent.destroy(); }

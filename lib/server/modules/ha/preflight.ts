@@ -49,6 +49,9 @@ const targetSchema = z.strictObject({
   mappings: z.array(mapping).max(MAX_DATASETS),
 });
 
+export function parseSourcePreflight(value: unknown): SourcePreflight { return parse(sourceSchema, value); }
+export function parseTargetPreflight(value: unknown): TargetPreflight { return parse(targetSchema, value); }
+
 export type SourcePreflight = z.infer<typeof sourceSchema>;
 export type TargetPreflight = z.infer<typeof targetSchema>;
 export type PreflightIssueCode =

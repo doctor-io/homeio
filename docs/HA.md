@@ -38,6 +38,39 @@ after reboot, and mismatched state/marker blocks shared writers.
 
 Restart Homeio, then open **Settings → High availability**.
 
+## Isolated Docker enrollment lab
+
+Use a checkout of the HA feature branch and Docker Compose v2. This is a
+**disposable test setup**, not a production installer. It uses separate named
+volumes, dynamically generated database passwords, two loopback-only web
+ports (12046 and 12047), and no host Docker socket or user-data mount.
+
+```bash
+bash scripts/ha-test-lab.sh local
+```
+
+This builds the image once, using Buildx when available, starts both nodes and
+databases, waits for health checks, verifies OpenSSL/Python, and prints each
+node's private IP. Use the primary's private container IP when generating a
+join code, not the Windows browser address. Register an independent admin
+account on each node. The lab does not connect to existing Homeio deployments.
+Run `bash scripts/ha-test-lab.sh status` to inspect it or
+`bash scripts/ha-test-lab.sh stop` to stop it without deleting volumes.
+
+When the HA test-image workflow has successfully built, scanned and published
+a commit-specific image, use the following instead of compiling locally (set
+the image to the actual published tag or digest):
+
+```bash
+export HOMEIO_HA_TEST_IMAGE=ghcr.io/albinpraveen/homeio-ha-test:<verified-commit-sha>
+bash scripts/ha-test-lab.sh pull
+```
+
+After pulling, keep the same image variable when restarting the lab. The
+workflow does not publish stable/latest or upstream release tags. The smoke
+test verifies installation and runtime prerequisites, not data takeover.
+Neither this lab nor a successful image build proves production readiness.
+
 ## Create and join
 
 1. On the current server: **Create cluster on this node** (password

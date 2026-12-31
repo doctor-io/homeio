@@ -61,7 +61,8 @@ export function assembleCheckpointSet(input: unknown): CheckpointSet {
   const expected = new Map(expectedDatasets.map(dataset => [dataset.datasetId, dataset]));
   const scopeBytes = JSON.stringify(encodeScope(scope));
   if (expected.size !== expectedDatasets.length || manifests.length !== expected.size ||
-      expected.get(homeioDatabaseDatasetId)?.kind !== "database-checkpoint") {
+      expected.get(homeioDatabaseDatasetId)?.kind !== "database-checkpoint" ||
+      expectedDatasets.filter(dataset => dataset.kind === "database-checkpoint").length !== 1) {
     throw new ClusterStateError("conflict");
   }
   const seen = new Set<string>();

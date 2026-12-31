@@ -145,7 +145,7 @@ async function readFail2BanSettings() {
   const overridePath = resolveFail2BanOverridePath();
 
   try {
-    const content = await readFile(overridePath, "utf8");
+    const content = await readFile(/* turbopackIgnore: true */ overridePath, "utf8");
     const parsed = parseFail2BanOverride(content);
     return {
       enabled,

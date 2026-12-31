@@ -12,7 +12,7 @@ const { statusState, terms } = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock("xterm/css/xterm.css", () => ({}));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 vi.mock("@/modules/shell/hooks/useTerminalStatus", () => ({
   useTerminalStatus: () => statusState,
 }));
@@ -21,7 +21,7 @@ vi.mock("@/modules/shell/components/command-terminal", () => ({
     <div>Command terminal {commandRequest?.command ?? ""}</div>
   ),
 }));
-vi.mock("xterm", () => ({
+vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 120;
     rows = 30;
@@ -56,8 +56,8 @@ vi.mock("@/modules/apps/hooks/useInstalledApps", () => ({
   }),
 }));
 vi.mock("@/modules/apps/hooks/useUnmanagedContainers", () => ({ useUnmanagedContainers: () => ({ data: [] }) }));
-vi.mock("xterm-addon-fit", () => ({ FitAddon: class { fit() {} } }));
-vi.mock("xterm-addon-web-links", () => ({ WebLinksAddon: class {} }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 
 class FakeSocket {
   static OPEN = 1;

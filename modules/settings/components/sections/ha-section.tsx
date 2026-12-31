@@ -1,7 +1,9 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useElevation } from "@/modules/auth/elevation/elevation-provider";
+import { isElevationCancelled } from "@/modules/auth/elevation/elevation-error";
 import type { HaStatus } from "@/lib/shared/contracts/ha";
 import { queryKeys } from "@/lib/shared/query-keys";
 import { Chip, Hero, PRIMARY_BUTTON, SECONDARY_BUTTON, type Tone } from "@/modules/settings/components/settings-parts";
@@ -41,7 +43,8 @@ function HaOperationButtons(props: {
   syncPending: boolean; switchoverPending: boolean;
   onSync: () => void; onSwitchover: (kind: "switchover" | "failback") => void;
 }) {
-  const disabled = props.status.role !== "primary" || !props.configured;
+  const disabled = props.status.role !== "primary" || !props.status.sharedWrites ||
+    props.status.members.length < 2 || Boolean(props.status.operation) || !props.configured;
   const title = props.configured ? undefined : "Save peer/dataset configuration first";
   return (
     <>
@@ -49,13 +52,13 @@ function HaOperationButtons(props: {
         disabled={disabled || props.syncPending} onClick={props.onSync}>
         {props.syncPending ? "Syncing…" : "Sync now"}
       </button>
-      <button type="button" className={SECONDARY_BUTTON} title={title}
-        disabled={disabled || props.switchoverPending}
+      <button type="button" className={SECONDARY_BUTTON} title="Activation and recovery integration is not ready"
+        disabled
         onClick={() => props.onSwitchover("switchover")}>
         {props.switchoverPending ? "Handing over…" : "Fail over…"}
       </button>
-      <button type="button" className={SECONDARY_BUTTON} title={title}
-        disabled={disabled || props.switchoverPending}
+      <button type="button" className={SECONDARY_BUTTON} title="Activation and recovery integration is not ready"
+        disabled
         onClick={() => props.onSwitchover("failback")}>
         Fail back…
       </button>
@@ -63,28 +66,61 @@ function HaOperationButtons(props: {
   );
 }
 
+function IssuedInvitation({ code, busy, onCancel }: { code: string | null; busy: boolean; onCancel: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3">
+      <p className="text-sm font-bold text-fg-2">Waiting for the standby to connect.</p>
+      {code ? (
+        <>
+          <label className="flex flex-col gap-1 text-sm font-bold text-fg-2">
+            Join code (single use; expires in 10 minutes)
+            <textarea readOnly value={code} rows={3} className="rounded-xl bg-surface px-3 py-2 font-mono text-xs text-fg" />
+          </label>
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => {
+            void navigator.clipboard?.writeText(code).then(() => setCopied(true)).catch(() => setCopied(false));
+          }}>{copied ? "Copied" : "Copy join code"}</button>
+        </>
+      ) : <p className="text-xs text-fg-2">The code is only shown once. Cancel this unused invitation to create a new one.</p>}
+      <button type="button" className={SECONDARY_BUTTON} disabled={busy} onClick={onCancel}>Cancel invitation</button>
+    </div>
+  );
+}
+
 function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => void }) {
   const queryClient = useQueryClient();
+  const { runElevated } = useElevation();
   const [host, setHost] = useState("");
   const [port, setPort] = useState("47821");
   const [joinCode, setJoinCode] = useState("");
-  const [issuedCode, setIssuedCode] = useState<string | null>(null);
+  const [issuedCode, setIssuedCode] = useState<{ code: string; invitationId: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.haStatus });
   const run = async (action: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
     setActionError(null);
-    try { await action(); await refresh(); }
+    try { await runElevated(action); }
     catch (error) {
+      if (isElevationCancelled(error)) return;
       setActionError(error instanceof Error ? error.message : "That didn't work.");
+    } finally {
+      try { await refresh(); } finally { running.current = false; setBusy(false); }
     }
   };
   const createCluster = useMutation({
     mutationFn: () => apiJson<HaStatus>("/api/v1/settings/ha/cluster", { method: "POST", body: {} }),
   });
   const issueCode = useMutation({
-    mutationFn: () => apiJson<{ code: string }>("/api/v1/settings/ha/join-code", {
+    mutationFn: () => apiJson<{ code: string; invitationId: string }>("/api/v1/settings/ha/join-code", {
       method: "POST", body: { host, port: Number(port) },
     }),
+  });
+  const cancelCode = useMutation({
+    mutationFn: (invitationId: string) => apiJson("/api/v1/settings/ha/join-code", { method: "DELETE", body: { invitationId } }),
   });
   const configQuery = useQuery({
     queryKey: ["settings", "ha", "config"],
@@ -92,6 +128,9 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
     enabled: status.enabled,
   });
   const configured = Boolean(configQuery.data);
+  const enrollment = status.enrollment?.status ?? "none";
+  const joining = enrollment !== "none";
+  const invitationActive = enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
   const syncNow = useMutation({
     mutationFn: () => apiJson("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
   });
@@ -100,7 +139,7 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
       apiJson("/api/v1/settings/ha/switchover", { method: "POST", body: { kind } }),
   });
   const claimCode = useMutation({
-    mutationFn: () => apiJson<HaStatus>("/api/v1/settings/ha/join", {
+    mutationFn: () => apiJson<{ status: "claimed" }>("/api/v1/settings/ha/join", {
       method: "POST", body: { code: joinCode.trim() },
     }),
   });
@@ -114,15 +153,13 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
         </p>
         {actionError ? (
           <p role="alert" className="mt-3 text-sm font-bold text-danger-ink">
-            {actionError === "This action needs your password again"
-              ? "Re-enter your password (lock and unlock, or sign in again), then retry."
-              : actionError}
+            {actionError}
           </p>
         ) : null}
-        {status.enabled && status.role === "standalone" ? (
+        {status.enabled && status.role === "standalone" && !joining ? (
           <div className="mt-3 flex flex-col gap-3">
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={PRIMARY_BUTTON} disabled={createCluster.isPending}
+              <button type="button" className={PRIMARY_BUTTON} disabled={busy || createCluster.isPending}
                 onClick={() => void run(() => createCluster.mutateAsync())}>
                 Create cluster on this node
               </button>
@@ -134,9 +171,9 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
             </label>
             <div>
               <button type="button" className={SECONDARY_BUTTON}
-                disabled={!joinCode.trim() || claimCode.isPending}
-                onClick={() => void run(() => claimCode.mutateAsync())}>
-                Join cluster
+                disabled={busy || !joinCode.trim() || claimCode.isPending}
+                onClick={() => void run(async () => { await claimCode.mutateAsync(); setJoinCode(""); })}>
+                {claimCode.isPending ? "Connecting…" : "Join cluster"}
               </button>
             </div>
           </div>
@@ -155,26 +192,31 @@ function HaActions({ status, onRefresh }: { status: HaStatus; onRefresh: () => v
                   inputMode="numeric" className="h-11 w-28 rounded-full bg-surface-2 px-4 text-fg" />
               </label>
               <button type="button" className={PRIMARY_BUTTON}
-                disabled={!host.trim() || issueCode.isPending}
+                disabled={busy || !host.trim() || issueCode.isPending || invitationActive || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535}
                 onClick={() => void run(async () => {
                   const issued = await issueCode.mutateAsync();
-                  setIssuedCode(issued.code);
+                  setIssuedCode(issued);
                 })}>
                 Create join code
               </button>
             </div>
-            {issuedCode ? (
-              <label className="flex flex-col gap-1 text-sm font-bold text-fg-2">
-                Join code (single use, expires in 10 minutes — treat as a secret)
-                <textarea readOnly value={issuedCode} rows={3}
-                  className="rounded-2xl bg-surface-2 px-3 py-2 font-mono text-xs text-fg" />
-              </label>
+            {status.enrollment?.status === "issued" ? (
+              <IssuedInvitation
+                code={issuedCode?.invitationId === status.enrollment.invitationId ? issuedCode.code : null}
+                busy={busy}
+                onCancel={() => {
+                  const invitation = status.enrollment;
+                  if (invitation?.status === "issued") void run(async () => {
+                    await cancelCode.mutateAsync(invitation.invitationId);
+                    setIssuedCode(null);
+                  });
+                }} />
             ) : null}
           </div>
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
           <HaOperationButtons status={status} configured={configured}
-            syncPending={syncNow.isPending} switchoverPending={switchover.isPending}
+            syncPending={busy || syncNow.isPending} switchoverPending={switchover.isPending}
             onSync={() => void run(() => syncNow.mutateAsync())}
             onSwitchover={(kind) => void run(() => switchover.mutateAsync(kind))} />
           <button type="button" className={SECONDARY_BUTTON} onClick={onRefresh}>
@@ -189,13 +231,13 @@ export function HaSection() {
   const query = useQuery({
     queryKey: queryKeys.haStatus,
     queryFn: () => apiJson<HaStatus>("/api/v1/settings/ha"),
-    refetchInterval: 15_000,
+    refetchInterval: (query) => query.state.data?.enrollment?.status === "issued" ? 3_000 : 10_000,
   });
   const status = query.data;
   if (query.isPending) {
     return <p className="text-sm font-bold text-fg-2">Loading high availability status…</p>;
   }
-  if (query.isError || !status) {
+  if (!status) {
     return (
       <div className="flex flex-col items-start gap-3">
         <p className="text-sm font-bold text-fg-2">Could not read HA status.</p>
@@ -242,6 +284,17 @@ export function HaSection() {
           label="Operation"
           value={status.operation ? `${status.operation.kind} · ${status.operation.stage}` : "None"}
         />
+        {status.enrollment && status.enrollment.status !== "none" ? (
+          <Row label="Enrollment" value={({
+            unavailable: "Unavailable — refresh before retrying",
+            issued: "Waiting for join code claim",
+            pending: "Peer paired — admission required",
+            prepared: "Join prepared",
+            claiming: "Claim outcome unknown — check active node",
+            claimed: "Paired — awaiting admission",
+            "admission-received": "Admission receipt recorded",
+          })[status.enrollment.status]} />
+        ) : null}
         <Row label="Automatic failover" value="Off — needs fencing or quorum" />
         {status.members.length > 0 ? (
           <div className="flex flex-wrap gap-2 py-2">

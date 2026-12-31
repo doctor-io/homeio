@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireElevatedSession } from "@/lib/server/modules/auth/api";
 import { createRequestId, logServerAction } from "@/lib/server/logging/logger";
-import { issueHaJoinCode, pendingHaPeer } from "@/lib/server/modules/ha/service";
+import { cancelUnusedHaInvitation, issueHaJoinCode, pendingHaPeer } from "@/lib/server/modules/ha/service";
 import { ClusterStateError } from "@/lib/server/modules/ha/state";
 
 export const runtime = "nodejs";
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => null)) as { host?: unknown; port?: unknown } | null;
     const issued = await issueHaJoinCode({ host: body?.host, port: body?.port });
-    return NextResponse.json({ data: issued });
+    return NextResponse.json({ data: issued }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return failure(err, requestId, "settings.ha.join-code.issue");
   }
@@ -38,5 +38,22 @@ export async function GET(request: Request) {
     return NextResponse.json({ data: { pending: await pendingHaPeer() } });
   } catch (err) {
     return failure(err, requestId, "settings.ha.join-code.pending");
+  }
+}
+
+/** Never cancels a claimed peer or removes cluster membership. */
+export async function DELETE(request: Request) {
+  const apiSession = await requireElevatedSession(request);
+  if (apiSession.response) return apiSession.response;
+  const requestId = createRequestId();
+  try {
+    const body = await request.json().catch(() => null) as { invitationId?: unknown } | null;
+    if (typeof body?.invitationId !== "string") {
+      return NextResponse.json({ error: "Invitation ID is required", code: "validation_error" }, { status: 400 });
+    }
+    await cancelUnusedHaInvitation(body.invitationId);
+    return NextResponse.json({ data: { status: "cancelled" } }, { headers: { "Cache-Control": "no-store" } });
+  } catch (err) {
+    return failure(err, requestId, "settings.ha.join-code.cancel");
   }
 }

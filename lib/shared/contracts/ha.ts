@@ -24,4 +24,12 @@ export type HaStatus = {
   /** Automatic failover is never enabled without safe fencing/quorum. */
   automaticFailover: "disabled-no-fencing";
   checkedAt: string;
+  enrollment?: HaEnrollmentStatus;
 };
+
+/** Display-only enrollment progress; never contains invitation secrets or grants. */
+export type HaEnrollmentStatus =
+  | { status: "none" | "unavailable" }
+  | { status: "issued"; invitationId: string; expiresAt: number }
+  | { status: "pending"; nodeId: string; certificatePin: string }
+  | { status: "prepared" | "claiming" | "claimed" | "admission-received" };

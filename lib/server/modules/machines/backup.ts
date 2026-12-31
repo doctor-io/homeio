@@ -64,7 +64,7 @@ export async function stageMachines(target: string): Promise<string[]> {
     await writeFile(path.join(dir, "meta.json"), JSON.stringify({ autostart, running }));
 
     const nvram = pick(xml, /<nvram[^>]*>([^<]+)<\/nvram>/);
-    if (nvram && existsSync(nvram)) await cp(nvram, path.join(dir, "nvram.fd"));
+    if (nvram && existsSync(/* turbopackIgnore: true */ nvram)) await cp(nvram, path.join(dir, "nvram.fd"));
     const uuid = pick(xml, /<uuid>([^<]+)<\/uuid>/);
     if (uuid && existsSync(path.join(SWTPM_DIR, uuid))) await cp(path.join(SWTPM_DIR, uuid), path.join(dir, "tpm"), { recursive: true });
 
@@ -129,7 +129,7 @@ export async function adoptRestoredMachines() {
         await virsh(["autostart", entry.name]);
         await virsh(["start", entry.name]).catch(() => undefined);
       }
-      for (const f of ["domain.xml", "meta.json", "nvram.fd", "tpm"]) await rm(path.join(dir, f), { recursive: true, force: true });
+      for (const f of ["domain.xml", "meta.json", "nvram.fd", "tpm"]) await rm(path.join(/* turbopackIgnore: true */ dir, f), { recursive: true, force: true });
       logServerAction({ layer: "system", action: "machines.adopt", status: "success", message: `Machine ${entry.name} restored`, meta: { id: entry.name } });
     } catch (error) {
       logServerAction({ level: "error", layer: "system", action: "machines.adopt", status: "error", message: error instanceof Error ? error.message : String(error), meta: { id: entry.name } });

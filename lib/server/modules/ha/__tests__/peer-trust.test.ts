@@ -1,3 +1,4 @@
+import { advanceManualTransfer, prepareManualTransfer } from "../manual-transfer";
 import { randomUUID, sign } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -95,6 +96,13 @@ describe("durable peer trust and approval", () => {
     expect(await restarted.activeTrust(state)).toEqual([]);
     await restarted.activateApproved(state, invitation.id, evidence(invitation.id));
     expect(await new PairingStore(directory).activeTrust(state)).toEqual([certificate]);
+    const prepared = prepareManualTransfer(state, peer.nodeId, "switchover");
+    const operationId = prepared.operation!.id;
+    const isolated = advanceManualTransfer(prepared, { type: "isolation-recorded", operationId });
+    const checkpointed = advanceManualTransfer(isolated, { type: "checkpoint-recorded", operationId, digest: "a".repeat(64) });
+    await expect(restarted.activeTrust(checkpointed)).rejects.toMatchObject({ code: "conflict" });
+    await expect(restarted.activeTrust(isolated, "handoff")).rejects.toMatchObject({ code: "conflict" });
+    expect(await restarted.activeTrust(checkpointed, "handoff")).toEqual([certificate]);
     expect(await restarted.activeTrust({ ...state, membership: { ...state.membership!, generation: 1 } })).toEqual([]);
     expect(await restarted.activeTrust({ ...state, membership: { ...state.membership!, members: [state.nodeId] } })).toEqual([]);
   });

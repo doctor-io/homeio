@@ -1,0 +1,64 @@
+# Disposable, loopback-only HA enrollment lab. No host Docker socket or host data mounts.
+name: homeio-ha-test
+x-node: &node
+  image: ${HOMEIO_HA_TEST_IMAGE:-homeio-ha-lab:ha-test}
+  restart: "no"
+  mem_limit: 1g
+x-node-env: &node-env
+  HOMEIO_HA_ENABLED: "true"
+  HOMEIO_HA_STATE_DIR: /ha
+  STORE_STACKS_ROOT: /stacks
+  STORE_APP_DATA_ROOT: /DATA/AppData
+  FILES_ROOT: /DATA
+  HOMEIO_TELEMETRY: "false"
+x-db: &db
+  image: postgres:16-alpine
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U homeio -d homeio"]
+    interval: 3s
+    timeout: 5s
+    retries: 30
+services:
+  primary:
+    <<: *node
+    environment:
+      <<: *node-env
+      DATABASE_URL: postgresql://homeio:${HA_PRIMARY_PASSWORD:?Run scripts/ha-test-lab.sh}@primary-db:5432/homeio
+    ports: ["127.0.0.1:${HA_PRIMARY_PORT:-12046}:3000"]
+    volumes: ["primary-data:/DATA", "primary-stacks:/stacks", "primary-ha:/ha"]
+    depends_on:
+      primary-db:
+        condition: service_healthy
+  standby:
+    <<: *node
+    environment:
+      <<: *node-env
+      DATABASE_URL: postgresql://homeio:${HA_STANDBY_PASSWORD:?Run scripts/ha-test-lab.sh}@standby-db:5432/homeio
+    ports: ["127.0.0.1:${HA_STANDBY_PORT:-12047}:3000"]
+    volumes: ["standby-data:/DATA", "standby-stacks:/stacks", "standby-ha:/ha"]
+    depends_on:
+      standby-db:
+        condition: service_healthy
+  primary-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: homeio
+      POSTGRES_DB: homeio
+      POSTGRES_PASSWORD: ${HA_PRIMARY_PASSWORD:?Run scripts/ha-test-lab.sh}
+    volumes: ["primary-db:/var/lib/postgresql/data"]
+  standby-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: homeio
+      POSTGRES_DB: homeio
+      POSTGRES_PASSWORD: ${HA_STANDBY_PASSWORD:?Run scripts/ha-test-lab.sh}
+    volumes: ["standby-db:/var/lib/postgresql/data"]
+volumes:
+  primary-data:
+  primary-stacks:
+  primary-ha:
+  primary-db:
+  standby-data:
+  standby-stacks:
+  standby-ha:
+  standby-db:

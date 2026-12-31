@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { verifyCheckpointOffers } from "../checkpoint-offers";
+import type { HaDatasetPlan } from "../coordinator";
 import { assembleCheckpointSet } from "../checkpoint-set";
 import { ReplicaManifest, type CheckpointScope } from "../replica-manifest";
 
@@ -29,6 +31,21 @@ describe("HA complete checkpoint manifest set", () => {
     expect(complete).toMatchObject({ datasets: 3, entries: 6, files: 3, bytes: 36, largestFile: 12 });
     expect(assembleCheckpointSet({ ...input, expectedDatasets: [...expectedDatasets].reverse(), manifests: [...manifests].reverse() })).toEqual(complete);
     expect(assembleCheckpointSet({ ...input, manifests: [manifest("files", 13), ...manifests.slice(1)] }).digest).not.toBe(complete.digest);
+  });
+
+  it("checks received offers against the signed set before transfer and after verification", () => {
+    const set = assembleCheckpointSet(input);
+    const plans = expectedDatasets.map(dataset => ({ ...dataset, maxSpoolBytes: 4096 })) as HaDatasetPlan[];
+    const offers = manifests.map(item => ({ ...item, maxSpoolBytes: 4096 }));
+    expect(() => verifyCheckpointOffers(set, plans, [...offers].reverse())).not.toThrow();
+    for (const candidate of [
+      offers.slice(1),
+      [offers[1], ...offers.slice(1)],
+      [{ ...manifest("files", 13), maxSpoolBytes: 4096 }, ...offers.slice(1)],
+      [{ ...offers[0], maxSpoolBytes: 4097 }, ...offers.slice(1)],
+      [{ ...manifest("files", 12, { ...scope, generation: 4 }), maxSpoolBytes: 4096 }, ...offers.slice(1)],
+    ]) expect(() => verifyCheckpointOffers(set, plans, candidate)).toThrow();
+    expect(() => verifyCheckpointOffers({ ...set, bytes: set.bytes + 1 }, plans, offers)).toThrow();
   });
 
   it("never accepts a partial, unknown, duplicate or database-free checkpoint", () => {

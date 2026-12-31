@@ -11,6 +11,9 @@ tsconfig.tsbuildinfo
 next-env.d.ts
 
 # Environment
+.env
+.env.*
+!.env.example
 .env*.local
 .DS_Store
 

@@ -3,6 +3,9 @@ node_modules
 dist-server
 coverage
 .git
+.env
+.env.*
+!.env.example
 .env*.local
 .DS_Store
 logs

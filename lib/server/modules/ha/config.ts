@@ -1,6 +1,6 @@
 import "server-only";
 
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { LocalRecordStore } from "./local-record";
 import { parsePrivateEndpoint } from "./private-endpoint";
@@ -41,10 +41,13 @@ export const haConfigSchema = z.strictObject({
   if (new Set(ids).size !== ids.length) {
     ctx.addIssue({ code: "custom", message: "duplicate dataset" });
   }
-  if (!config.datasets.some(d => d.kind === "database-checkpoint")) {
-    ctx.addIssue({ code: "custom", message: "a database-checkpoint dataset is required" });
+  if (config.datasets.filter(d => d.kind === "database-checkpoint").length !== 1) {
+    ctx.addIssue({ code: "custom", message: "exactly one database-checkpoint dataset is required" });
   }
   for (const dataset of config.datasets) {
+    if (dataset.consistency !== (dataset.kind === "database-checkpoint" ? "logical-dump" : "quiesced")) {
+      ctx.addIssue({ code: "custom", message: "invalid dataset consistency" });
+    }
     if (dataset.kind !== "database-checkpoint" && !config.sourceRoots[dataset.datasetId]) {
       ctx.addIssue({ code: "custom", message: `missing source root for ${dataset.datasetId}` });
     }
@@ -52,7 +55,13 @@ export const haConfigSchema = z.strictObject({
       ctx.addIssue({ code: "custom", message: `missing staging root for ${dataset.datasetId}` });
     }
   }
-  const roots = [...Object.values(config.sourceRoots), ...Object.values(config.stagingRoots)];
+  if (config.peerEndpoint.port + config.datasets.length > 65535) {
+    ctx.addIssue({ code: "custom", message: "not enough dataset listener ports" });
+  }
+  const roots = [...Object.values(config.sourceRoots), ...Object.values(config.stagingRoots)].map(root => resolve(root));
+  if (roots.includes("/") || new Set(roots).size !== roots.length) {
+    ctx.addIssue({ code: "custom", message: "dataset roots must be distinct and non-root" });
+  }
   for (const a of roots) {
     for (const b of roots) {
       if (a !== b && (a.startsWith(b + "/") || b.startsWith(a + "/"))) {

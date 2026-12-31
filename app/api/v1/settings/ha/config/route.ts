@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   try {
     return NextResponse.json({ data: await getHaConfig() });
   } catch {
-    return NextResponse.json({ data: null });
+    return NextResponse.json({ error: "HA configuration is unreadable", code: "ha_config_unreadable" }, { status: 500 });
   }
 }
 

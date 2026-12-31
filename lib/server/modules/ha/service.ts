@@ -1,8 +1,13 @@
 import "server-only";
 
+import type { HaEnrollmentStatus } from "@/lib/shared/contracts/ha";
+
+import { serverEnv } from "@/lib/server/env";
+import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
-import { createAdmissionAcknowledgment, createAdmissionReceipt, verifyAdmissionReceipt } from "./admission-receipt";
+import { join } from "node:path";
+import { lstat, mkdir } from "node:fs/promises";
+import { completePrimaryAdmission } from "./primary-admission";
 import { HaAuditStore } from "./audit";
 import { startBootstrapListener } from "./bootstrap-transport";
 import { EnrollmentMarkerStore, markerForState } from "./enrollment-marker";
@@ -10,17 +15,21 @@ import { encodeJoinCode } from "./join-code";
 import { JoinIntentStore } from "./join-intent";
 import { inspectPeerCertificate, NodeIdentityStore, type NodeIdentity } from "./node-identity";
 import { PairingStore, type PairingScope } from "./pairing";
-import { parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
-import { haEnabled, haPaths, refreshHaRuntime } from "./runtime";
+import { assertLocalPrivateEndpoint, parsePrivateEndpoint, type PrivateEndpoint } from "./private-endpoint";
+import { beginHaStateTransition, haEnabled, haPaths, haSharedWritesAllowed, refreshHaRuntime } from "./runtime";
 import { ClusterStateError, parseClusterState, validateSuccessor, type ClusterState } from "./state";
 import { ClusterStateStore } from "./state-store";
-import { captureCheckpointAdapter, operationalContext, quiesceWorkloads, receiveCheckpointAdapter, serveCheckpointAdapter, startWorkloads, type HaAdapterConfig } from "./adapters";
+import { captureCheckpointAdapter, operationalContext, quiesceWorkloads, receiveCheckpointAdapter, serveCheckpointAdapter, startWorkloads, type HaAdapterConfig, type QuiescedWorkloads } from "./adapters";
 import { HaConfigStore, parseHaConfig, type HaConfig } from "./config";
 import {
-  acceptSwitchover, runManualSwitchover, runReplication, type SourcePorts, type TargetPorts,
+  runReplication, type SourcePorts,
 } from "./coordinator";
 import { sendHaControlMessage, startHaControlListener, type HaControlMessage } from "./control-transport";
 import { ReplicaCheckpointJournal } from "./checkpoint-journal";
+import { checkpointScopeSchema } from "./replica-manifest";
+import { RecipientAdmissionStore, validateRecipientRequest } from "./recipient-admission";
+import { durableRecipientOffer } from "./secret-envelope";
+import { completeStandbyAdmission } from "./standby-admission";
 
 /**
  * Native HA enrollment service: provision node-local records, create a
@@ -66,6 +75,14 @@ export async function provisionHaNode(): Promise<HaNode> {
     state = await stateStore.load();
   } catch (error) {
     if ((error as ClusterStateError).code !== "missing") throw error;
+    // Missing state must never create a new identity over an enrolled or
+    // partially initialized node. Check independent evidence before init.
+    for (const path of [paths.marker, paths.identity, paths.pairing, paths.joinIntent, paths.audit]) {
+      try { await lstat(path); conflict(); }
+      catch (statError) {
+        if ((statError as NodeJS.ErrnoException).code !== "ENOENT") throw statError;
+      }
+    }
     state = await stateStore.initialize();
   }
   const identityStore = new NodeIdentityStore(paths.identity);
@@ -99,17 +116,22 @@ export async function provisionHaNode(): Promise<HaNode> {
 export async function recordHaState(
   node: HaNode, previous: ClusterState, next: ClusterState,
 ): Promise<ClusterState> {
-  const recorded = await node.stateStore.compareAndSwap(previous.revision, next);
-  if (recorded.membership) {
-    if (previous.membership) {
-      await node.markerStore.advance(markerForState(previous), recorded);
-    } else {
-      await node.markerStore.initialize(recorded);
+  const finish = beginHaStateTransition();
+  try {
+    const recorded = await node.stateStore.compareAndSwap(previous.revision, next);
+    if (recorded.membership) {
+      if (previous.membership) {
+        await node.markerStore.advance(markerForState(previous), recorded);
+      } else {
+        await node.markerStore.initialize(recorded);
+      }
     }
+    node.state = recorded;
+    return recorded;
+  } finally {
+    finish();
+    await refreshHaRuntime().catch(() => undefined);
   }
-  node.state = recorded;
-  await refreshHaRuntime().catch(() => undefined);
-  return recorded;
 }
 
 /** Standalone -> single-member primary (generation 1). The node keeps
@@ -117,7 +139,7 @@ export async function recordHaState(
 export async function createHaCluster(): Promise<ClusterState> {
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
-  if (state.role !== "standalone" || state.membership || state.operation) conflict();
+  if (state.role !== "standalone" || state.membership || state.operation || await node.joinIntent.load()) conflict();
   const next = validateSuccessor(state, {
     ...state, revision: state.revision + 1, role: "primary",
     membership: {
@@ -148,16 +170,22 @@ let bootstrapListener: { close: () => Promise<void> } | null = null;
 export async function issueHaJoinCode(endpointInput: unknown): Promise<{
   code: string; expiresAt: number; invitationId: string;
 }> {
-  const endpoint: PrivateEndpoint = parsePrivateEndpoint(endpointInput);
+  const endpoint: PrivateEndpoint = assertLocalPrivateEndpoint(parsePrivateEndpoint(endpointInput));
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
   const scope = pairingScope(node, state);
   const { invitation, token } = await node.pairing.issue(scope);
   if (bootstrapListener) await bootstrapListener.close().catch(() => undefined);
-  bootstrapListener = await startBootstrapListener({
-    endpoint, local: node.identity, invitation, pairing: node.pairing,
-    loadState: () => node.stateStore.load(),
-  });
+  try {
+    bootstrapListener = await startBootstrapListener({
+      endpoint, local: node.identity, invitation, pairing: node.pairing,
+      loadState: () => node.stateStore.load(),
+    });
+  } catch (error) {
+    // No code was delivered. Cancel only this exact invitation, never reset the ledger.
+    await node.pairing.cancelUnclaimed(scope, invitation.id);
+    throw error;
+  }
   const code = encodeJoinCode({
     invitation, token, certificate: node.identity.certificate, endpoint,
   });
@@ -171,10 +199,44 @@ export async function claimHaJoinCode(code: unknown): Promise<{ status: "claimed
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
   if (state.role !== "standalone" || state.membership) conflict();
+  if (await node.joinIntent.alreadyClaimed(code, node.identity, state)) return { status: "claimed" };
   await node.joinIntent.prepare(code, node.identity, state);
   await node.joinIntent.claim(code, node.identity, state);
   await node.audit.append({ code: "pairing", result: "succeeded" });
   return { status: "claimed" };
+}
+
+/** Read only existing enrollment records; a status poll never provisions a node. */
+export async function getHaEnrollmentStatus(): Promise<HaEnrollmentStatus> {
+  const paths = haPaths();
+  if (!haEnabled() || !paths) return { status: "none" };
+  try {
+    const state = await new ClusterStateStore(paths.state).load();
+    if (state.role === "standalone") {
+      try { await lstat(paths.joinIntent); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "none" };
+        throw error;
+      }
+      const intent = await new JoinIntentStore(paths.joinIntent).load();
+      return intent ? { status: intent.status } : { status: "none" };
+    }
+    if (state.role !== "primary" || state.operation || !state.membership) return { status: "none" };
+    const identity = await new NodeIdentityStore(paths.identity).load(state.nodeId);
+    return await new PairingStore(paths.pairing).enrollmentStatus({
+      clusterId: state.membership.clusterId, primaryNodeId: state.nodeId,
+      generation: state.membership.generation,
+      primaryCertificatePin: inspectPeerCertificate(identity.certificate, state.nodeId).pin,
+    });
+  } catch (error) {
+    // A fresh node has no state directory; a damaged/busy record is not an empty enrollment.
+    try { await lstat(paths.state); }
+    catch (statError) {
+      if ((statError as NodeJS.ErrnoException).code === "ENOENT" &&
+          error instanceof ClusterStateError && error.code === "missing") return { status: "none" };
+    }
+    return { status: "unavailable" };
+  }
 }
 
 export async function pendingHaPeer(): Promise<{
@@ -188,6 +250,14 @@ export async function pendingHaPeer(): Promise<{
     invitationId: pending.invitationId, nodeId: pending.nodeId,
     certificatePin: pending.certificate ? inspectPeerCertificate(pending.certificate, pending.nodeId).pin : "",
   };
+}
+
+/** The UI can cancel a code only before it has been claimed. */
+export async function cancelUnusedHaInvitation(invitationId: string): Promise<void> {
+  const node = await provisionHaNode();
+  const state = await node.stateStore.load();
+  await node.pairing.cancelUnclaimed(pairingScope(node, state), invitationId);
+  await node.audit.append({ code: "pairing", result: "cancelled", generation: state.membership?.generation });
 }
 
 export async function cancelHaInvitation(invitationId: string): Promise<void> {
@@ -209,26 +279,17 @@ export async function approveHaPeer(options: {
   evidence: unknown;
 }) {
   const node = await provisionHaNode();
-  const state = parseClusterState(await node.stateStore.load());
-  const scope = pairingScope(node, state);
-  const pending = await node.pairing.pending(scope);
-  if (!pending || pending.invitationId !== options.invitationId) conflict();
-  await node.pairing.stageApproval(
-    state, scope.primaryCertificatePin, options.invitationId, options.certificate, options.evidence,
-  );
-  const next = validateSuccessor(state, {
-    ...state, revision: state.revision + 1,
-    membership: {
-      ...state.membership!, generation: state.membership!.generation + 1,
-      members: [...state.membership!.members, pending.nodeId],
-    },
-  });
-  const recorded = await recordHaState(node, state, next);
-  await node.pairing.activateApproved(recorded, options.invitationId, options.evidence);
-  const receipt = await createAdmissionReceipt(recorded, node.identity, node.pairing, options.invitationId);
-  await node.audit.append({ code: "admission", result: "started", peerId: pending.nodeId,
-    generation: recorded.membership!.generation });
-  return receipt;
+  const finish = beginHaStateTransition();
+  try {
+    const { state, receipt } = await completePrimaryAdmission(node, options);
+    node.state = state;
+    await node.audit.append({ code: "admission", result: "started", peerId: receipt.payload.targetNodeId,
+      generation: state.membership!.generation });
+    return receipt;
+  } finally {
+    finish();
+    await refreshHaRuntime().catch(() => undefined);
+  }
 }
 
 /**
@@ -241,26 +302,17 @@ export async function acceptHaAdmission(options: {
   evidence: unknown;
 }) {
   const node = await provisionHaNode();
-  const state = parseClusterState(await node.stateStore.load());
-  const intent = await node.joinIntent.load();
-  if (!intent) conflict();
-  await node.joinIntent.approvePreflight(intent.invitationId, options.evidence);
-  await node.joinIntent.saveAdmission(options.receipt, node.identity, state);
-  const saved = await node.joinIntent.load();
-  if (!saved) conflict();
-  const verified = verifyAdmissionReceipt(saved.receipt, saved, node.identity, state);
-  if (verified.standby.revision !== state.revision) {
-    await node.markerStore.initialize(verified.standby);
-    await node.stateStore.compareAndSwap(state.revision, verified.standby);
-    node.state = verified.standby;
+  const finish = beginHaStateTransition();
+  try {
+    const { state, acknowledgment } = await completeStandbyAdmission(node, options.receipt, options.evidence);
+    node.state = state;
+    await node.audit.append({ code: "admission", result: "succeeded",
+      generation: state.membership!.generation });
+    return acknowledgment;
+  } finally {
+    finish();
+    await refreshHaRuntime().catch(() => undefined);
   }
-  await node.pairing.installReceivedTrust(options.receipt, saved, node.identity, verified.standby);
-  const marker = await node.markerStore.load();
-  const ack = createAdmissionAcknowledgment(saved, node.identity, verified.standby, marker);
-  await node.audit.append({ code: "admission", result: "succeeded",
-    generation: verified.standby.membership!.generation });
-  await refreshHaRuntime().catch(() => undefined);
-  return ack;
 }
 
 /** Primary-side: record the standby's signed admission acknowledgment.
@@ -283,7 +335,7 @@ async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter:
   const config = await new HaConfigStore(node.paths.config).load();
   if (!config) conflict();
   return { config, adapter: {
-    peerEndpoint: config.peerEndpoint, sourceRoots: config.sourceRoots,
+    peerEndpoint: config.peerEndpoint, localHost: serverEnv.HOMEIO_HA_LISTEN_HOST, sourceRoots: config.sourceRoots,
     stagingRoots: config.stagingRoots, planDigest: config.planDigest,
     layoutDigest: config.layoutDigest, maxBundleBytes: config.maxBundleBytes,
     ...(config.rateBytesPerSecond ? { rateBytesPerSecond: config.rateBytesPerSecond } : {}),
@@ -291,8 +343,9 @@ async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter:
 }
 
 export async function getHaConfig(): Promise<HaConfig | null> {
-  const node = await provisionHaNode();
-  return new HaConfigStore(node.paths.config).load();
+  const paths = haPaths();
+  if (!haEnabled() || !paths) return null;
+  return new HaConfigStore(paths.config).load();
 }
 
 export async function saveHaConfig(input: unknown): Promise<HaConfig> {
@@ -315,27 +368,58 @@ function statePort(node: HaNode) {
 }
 
 async function trust(node: HaNode) {
-  return node.pairing.activeTrust(await node.stateStore.load());
+  return node.pairing.activeTrust(await node.stateStore.load(), "handoff");
 }
 
-async function previousDigest(node: HaNode): Promise<string | null> {
+async function localCheckpointLedger(node: HaNode) {
   const state = parseClusterState(await node.stateStore.load());
-  if (!state.membership) return null;
+  if (!state.membership) conflict();
   try {
-    const journal = new ReplicaCheckpointJournal(node.paths.journal, {
+    return await new ReplicaCheckpointJournal(node.paths.journal, {
       clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
-    });
-    return (await journal.load()).committed?.set.digest ?? null;
-  } catch { return null; }
+    }).load();
+  } catch (error) {
+    if ((error as ClusterStateError).code === "missing") return null;
+    throw error;
+  }
+}
+function recipientAdmission(node: HaNode) {
+  return new RecipientAdmissionStore(join(node.paths.root, "recipient-admission"));
+}
+async function localCheckpointStatus(node: HaNode): Promise<{ committedCheckpointDigest: string | null; pending: boolean }> {
+  const ledger = await localCheckpointLedger(node);
+  const reservation = await recipientAdmission(node).load();
+  return {
+    committedCheckpointDigest: ledger?.committed?.set.digest ?? null,
+    pending: Boolean(ledger?.pending || (reservation && reservation.checkpointId !== ledger?.committed?.set.scope.checkpointId)),
+  };
+}
+
+/** Outbound history is owned by the receiving node, not our inbound journal. */
+export function parsePeerCheckpointStatus(value: unknown): string | null {
+  const status = z.strictObject({
+    committedCheckpointDigest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    pending: z.boolean(),
+  }).safeParse(value);
+  if (!status.success || status.data.pending) conflict();
+  return status.data.committedCheckpointDigest;
+}
+
+async function remotePreviousDigest(node: HaNode, config: HaConfig): Promise<string | null> {
+  return parsePeerCheckpointStatus(await sendHaControlMessage({
+    ...operationalContext(node), endpoint: config.peerEndpoint,
+    targetNodeId: config.peerNodeId, kind: "checkpoint-status", payload: {},
+    signal: AbortSignal.timeout(30_000),
+  }));
 }
 
 function sourcePorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): SourcePorts {
-  let stoppedApps: string[] = [];
+  const stopped: QuiescedWorkloads = { appIds: [], tunnelRunning: false };
   return {
     state: statePort(node), audit: node.audit, local: node.identity,
     trust: () => trust(node),
-    quiesce: async () => { stoppedApps = await quiesceWorkloads(); },
-    resume: async () => { await startWorkloads(stoppedApps); },
+    quiesce: signal => quiesceWorkloads(stopped, signal),
+    resume: signal => startWorkloads(stopped, signal),
     captureCheckpoint: captureCheckpointAdapter(node, adapter),
     serveCheckpoint: serveCheckpointAdapter(node, adapter, config.datasets),
     deliverGrant: async grant => sendHaControlMessage({
@@ -350,42 +434,35 @@ function dbDatasetId(config: HaConfig): string {
   return config.datasets.find(d => d.kind === "database-checkpoint")!.datasetId;
 }
 
+/** Refuse ownership transfer before stopping workloads until the production
+ * activation and recovery adapter is implemented and verified. */
+export class HaActivationUnavailableError extends Error {
+  constructor() {
+    super("HA promotion is unavailable until staged data activation is implemented");
+    this.name = "HaActivationUnavailableError";
+  }
+}
+
 /** Manual switchover/failback to the configured peer. Elevated admin only. */
-export async function runHaSwitchover(kind: "switchover" | "failback") {
-  const node = await provisionHaNode();
-  const { config, adapter } = await adapterConfig(node);
-  return runManualSwitchover({
-    ports: sourcePorts(node, config, adapter),
-    targetNodeId: config.peerNodeId, kind, planDigest: config.planDigest,
-    previousCheckpointDigest: await previousDigest(node),
-    datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
-    signal: AbortSignal.timeout(12 * 60 * 60_000),
-  });
+export async function runHaSwitchover(_kind: "switchover" | "failback"): Promise<never> {
+  throw new HaActivationUnavailableError();
 }
 
 /** Manual "sync now" ordinary replication to the configured peer. */
 export async function runHaSyncNow() {
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
+  // A live scan is not a quiesced snapshot. Do not publish an apparently
+  // consistent file or application checkpoint until a consistency barrier
+  // can fence all writers (including workloads outside the Homeio process).
+  if (!haSharedWritesAllowed() || config.datasets.some(d => d.kind !== "database-checkpoint")) conflict();
   return runReplication({
     ports: sourcePorts(node, config, adapter),
     targetNodeId: config.peerNodeId, planDigest: config.planDigest,
-    previousCheckpointDigest: await previousDigest(node),
+    previousCheckpointDigest: await remotePreviousDigest(node, config),
     datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
     signal: AbortSignal.timeout(12 * 60 * 60_000),
   });
-}
-
-function targetPorts(node: HaNode): TargetPorts {
-  return {
-    state: statePort(node), audit: node.audit, local: node.identity,
-    trust: () => trust(node),
-    // Offers arrive via the control handler; the coordinator promotion path
-    // only needs the committed digest.
-    receiveCheckpoint: async () => conflict(),
-    activate: async () => { await refreshHaRuntime().catch(() => undefined); },
-    committedCheckpointDigest: () => previousDigest(node),
-  };
 }
 
 let controlListener: { close: () => Promise<void> } | null = null;
@@ -402,20 +479,30 @@ export async function startHaControlListenerService(listenHost: string): Promise
     ...operationalContext(node),
     endpoint: { host: listenHost, port: config.peerEndpoint.port },
     handlerDeadlineMs: 12 * 60 * 60_000,
-    handler: async (message: HaControlMessage, _peer, signal) => {
+    handler: async (message: HaControlMessage, peer, signal) => {
+      if (message.kind === "recipient-offer") {
+        const scope = validateRecipientRequest(message.payload, await node.stateStore.load(), peer, config);
+        const ledger = await localCheckpointLedger(node);
+        if (ledger?.pending || scope.previousCheckpointDigest !== (ledger?.committed?.set.digest ?? null) ||
+            scope.checkpointId === ledger?.committed?.set.scope.checkpointId) conflict();
+        await recipientAdmission(node).reserve(scope, ledger?.committed?.set.scope.checkpointId ?? null);
+        return durableRecipientOffer(operationalContext(node), node.paths.recipient, scope);
+      }
       if (message.kind === "checkpoint-offer") {
         const payload = message.payload as { receipt: never; offers: never };
+        const reservation = await recipientAdmission(node).load();
+        const scope = checkpointScopeSchema.parse((payload.receipt as { payload?: { set?: { scope?: unknown } } })?.payload?.set?.scope);
+        if (!reservation || JSON.stringify(scope) !== JSON.stringify(reservation)) conflict();
         const result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
         return { setDigest: result.setDigest };
       }
       if (message.kind === "handoff-grant") {
-        return acceptSwitchover({
-          ports: targetPorts(node),
-          grant: message.payload as never, signal,
-        });
+        // Do not record promotion or acknowledge activation when production
+        // data has not been installed. The coordinator is tested separately.
+        throw new HaActivationUnavailableError();
       }
       if (message.kind === "checkpoint-status") {
-        return { committedCheckpointDigest: await previousDigest(node) };
+        return localCheckpointStatus(node);
       }
       return conflict();
     },

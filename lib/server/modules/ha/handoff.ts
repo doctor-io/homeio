@@ -122,6 +122,38 @@ export function createHandoffGrant(options: {
   return { payload, signature };
 }
 
+/** Restrict outgoing handoff traffic to the exact durable, signed grant. */
+export function verifyOutgoingHandoffGrant(options: {
+  grant: unknown; state: ClusterState; local: NodeIdentity;
+  trust: readonly PeerCertificate[];
+}): HandoffGrant {
+  const grant = parse(grantSchema, options.grant);
+  const state = parseClusterState(options.state);
+  const op = state.operation;
+  const cluster = state.membership;
+  const payload = grant.payload;
+  if (!cluster || !op || state.role !== "quarantined" || op.stage !== "checkpointed" ||
+      cluster.primaryNodeId !== null || cluster.generation !== op.sourceGeneration + 1 ||
+      state.nodeId !== options.local.nodeId || op.sourceNodeId !== state.nodeId ||
+      payload.sourceNodeId !== state.nodeId || payload.targetNodeId !== op.targetNodeId ||
+      payload.operationId !== op.id || payload.kind !== op.kind ||
+      payload.clusterId !== cluster.clusterId || payload.sourceGeneration !== op.sourceGeneration ||
+      payload.checkpointDigest !== op.checkpointDigest) conflict();
+  const source = inspectPeerCertificate(options.local.certificate, state.nodeId);
+  const target = trustedPeer(options.trust, op.targetNodeId);
+  assertGrantSignatureAndFreshness(grant, source, target);
+  return grant;
+}
+
+function assertGrantSignatureAndFreshness(grant: HandoffGrant, source: PeerCertificate, target: PeerCertificate) {
+  const payload = grant.payload;
+  const now = Date.now();
+  if (source.pin !== payload.sourcePin || target.pin !== payload.targetPin ||
+      !validSignature(grantBytes(payload), grant.signature, source) ||
+      payload.issuedAt > now + 30_000 || payload.expiresAt <= payload.issuedAt ||
+      payload.expiresAt - payload.issuedAt > GRANT_MS || now >= payload.expiresAt) conflict();
+}
+
 function verifyGrant(options: {
   grant: unknown;
   state: ClusterState;

@@ -466,7 +466,7 @@ async function collectStorageMetrics() {
     const configuredRoot = serverEnv.FILES_ROOT;
     const targetPath = path.isAbsolute(configuredRoot)
       ? configuredRoot
-      : path.resolve(process.cwd(), configuredRoot);
+      : path.resolve(/* turbopackIgnore: true */ process.cwd(), configuredRoot);
     const filesystemStats = await statfs(targetPath);
 
     const blockSize = toNumber(filesystemStats.bsize);

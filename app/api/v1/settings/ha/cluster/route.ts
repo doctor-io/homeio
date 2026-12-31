@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ data: await getHaStatus() });
   } catch (err) {
     const conflict = err instanceof ClusterStateError;
-    logServerAction({ level: "error", layer: "api", action: "settings.ha.cluster.create", status: "error", requestId, message: "HA cluster creation failed", error: conflict ? undefined : err });
+    logServerAction({ level: "error", layer: "api", action: "settings.ha.cluster.create", status: "error", requestId, message: "HA cluster creation failed", meta: conflict ? { haCode: err.code } : undefined, error: conflict ? undefined : err });
     return NextResponse.json(
       { error: conflict ? "That HA operation is not available in the current state" : "HA operation failed", code: conflict ? "ha_conflict" : "internal_error" },
       { status: conflict ? 409 : 500 },

@@ -3,7 +3,6 @@ import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   mountShare,
   NetworkStorageError,
-  startNetworkStorageWatcher,
 } from "@/lib/server/modules/files/network-storage";
 
 export const runtime = "nodejs";
@@ -14,7 +13,6 @@ type Context = {
   }>;
 };
 
-startNetworkStorageWatcher();
 
 export async function POST(request: Request, context: Context) {
   const { shareId } = await context.params;

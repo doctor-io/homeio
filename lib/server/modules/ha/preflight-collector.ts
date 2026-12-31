@@ -2,7 +2,6 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { cpus, totalmem } from "node:os";
-import { basename } from "node:path";
 import type { HaConfig } from "./config";
 import {
   assessPreflight, type PreflightEvidence, type SourcePreflight, type TargetPreflight,
@@ -76,14 +75,16 @@ export async function collectTargetPreflight(options: {
   capabilities: LocalCapabilities;
   hasConflictingWorkloads: boolean;
   reserveBytes?: number;
+  measure?: typeof measureTargetDirectory;
 }): Promise<TargetPreflight> {
   const filesystems = new Map<string, TargetPreflight["filesystems"][number]>();
   const mappings: TargetPreflight["mappings"] = [];
   for (const dataset of options.config.datasets) {
     const root = options.config.stagingRoots[dataset.datasetId];
     if (!root) throw new ClusterStateError("conflict");
-    const measured = await measureTargetDirectory(root, { writeProbe: true });
-    if (!filesystems.has(measured.filesystemId)) {
+    const measured = await (options.measure ?? measureTargetDirectory)(root, { writeProbe: true });
+    const previous = filesystems.get(measured.filesystemId);
+    if (!previous) {
       filesystems.set(measured.filesystemId, {
         id: measured.filesystemId, totalBytes: measured.totalBytes,
         availableBytes: measured.availableBytes, availableInodes: measured.availableInodes,
@@ -91,10 +92,20 @@ export async function collectTargetPreflight(options: {
         localPersistent: measured.localPersistent,
         unixOwnership: measured.unixOwnership, caseSensitive: measured.caseSensitive,
       });
+    } else {
+      // A single writable directory must not mask a bad mapping on the same
+      // filesystem. Keep the most conservative sample for each resource.
+      if (previous.totalBytes !== measured.totalBytes) throw new ClusterStateError("conflict");
+      previous.availableBytes = Math.min(previous.availableBytes, measured.availableBytes);
+      previous.availableInodes = previous.availableInodes === null || measured.availableInodes === null
+        ? null : Math.min(previous.availableInodes, measured.availableInodes);
+      previous.localPersistent = previous.localPersistent && measured.localPersistent;
+      previous.unixOwnership = previous.unixOwnership && measured.unixOwnership;
+      previous.caseSensitive = previous.caseSensitive && measured.caseSensitive;
     }
     mappings.push({
       datasetId: dataset.datasetId, filesystemId: measured.filesystemId,
-      path: basename(root), existing: measured.existing,
+      path: measured.filesystemPath, existing: measured.existing,
       replicaClusterId: null, replicaManifestDigest: null,
     });
   }
