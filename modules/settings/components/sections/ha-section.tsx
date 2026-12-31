@@ -701,6 +701,9 @@ const CONFIRMS: Record<
 
 type HaSetupDefaults = {
   localHost: string;
+  /** False when localHost is the pinned HOMEIO_HA_LISTEN_HOST: that
+   * address is authoritative and saved/stale values must not replace it. */
+  localHostAutoDetected?: boolean;
   localPort: number;
   filesRoot: string;
   stagingRoot: string;
@@ -899,7 +902,17 @@ function HaWorkspace({
       setPeerPort(String(peer.port));
       setStandbyPort((value) => value || String(peer.port));
     }
-    if (local?.host) { setLocalHost(local.host); setHost(local.host); }
+    // This computer's own address: the pinned HOMEIO_HA_LISTEN_HOST
+    // (defaults, not auto-detected) always wins over a saved value, and
+    // a saved "own" address equal to the peer's address is a stale/swap
+    // record that must never be shown as this computer. Either mistake
+    // pre-fills the other computer's IP as this computer's own.
+    const pinnedOwnHost = defaults && defaults.localHostAutoDetected === false
+      ? defaults.localHost
+      : null;
+    const savedOwnHost = local?.host && local.host !== peer?.host ? local.host : null;
+    const ownHost = pinnedOwnHost ?? savedOwnHost;
+    if (ownHost) { setLocalHost(ownHost); setHost(ownHost); }
     if (local?.port) { setLocalPort(String(local.port)); setPort(String(local.port)); }
     if (typeof savedConfig.peerNodeId === "string") setPeerNodeId(savedConfig.peerNodeId);
     const roots = savedConfig.sourceRoots as Record<string, string> | undefined;
@@ -907,7 +920,7 @@ function HaWorkspace({
     const staging = savedConfig.stagingRoots as Record<string, string> | undefined;
     if (staging?.files) setStagingRoot(staging.files.replace(/\/files$/, ""));
     if (typeof savedConfig.planDigest === "string") setPlanDigest(savedConfig.planDigest);
-  }, [savedConfig]);
+  }, [savedConfig, defaults]);
   useEffect(() => {
     if (status.enrollment?.status === "pending") {
       setPeerNodeId((value) => value || (status.enrollment as { nodeId: string }).nodeId);
@@ -982,6 +995,11 @@ function HaWorkspace({
       }),
   });
   const enrollment = status.enrollment?.status ?? "none";
+  // Joining this computer's own address can never work; say so before
+  // the claim is sent (the server refuses it too).
+  const peerIpIsOwnAddress = Boolean(
+    peerIp.trim() && defaults?.localHost && peerIp.trim() === defaults.localHost,
+  );
   const joining = enrollment !== "none";
   const invitationActive =
     enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
@@ -1325,7 +1343,7 @@ function HaWorkspace({
               <button
                 type="button"
                 className={BTN_SECONDARY}
-                disabled={busy || !joinCode.trim() || !peerIp.trim() || claimCode.isPending || hardware.data?.ok === false}
+                disabled={busy || !joinCode.trim() || !peerIp.trim() || peerIpIsOwnAddress || claimCode.isPending || hardware.data?.ok === false}
                 onClick={() =>
                   void run(
                     async () => {
@@ -1340,7 +1358,12 @@ function HaWorkspace({
                 {claimCode.isPending ? <Spinner /> : null}
                 {claimCode.isPending ? "Joining…" : "Join as backup computer"}
               </button>
-              {hardware.data?.ok === false ? (
+              {peerIpIsOwnAddress ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  That is this computer&apos;s own address ({peerIp.trim()}), so joining cannot
+                  work. Enter the main computer&apos;s IP address instead.
+                </span>
+              ) : hardware.data?.ok === false ? (
                 <span className="text-xs font-semibold text-fg-2">
                   This computer is too weak, so joining is blocked. Fix the failed items first.
                 </span>
@@ -2060,6 +2083,15 @@ const LOG_REASON_TEXT: Record<NonNullable<HaAuditLogEntry["reason"]>, string> = 
   busy: "another backup-computer job was running",
   stale: "the information was out of date",
   cancelled: "cancelled",
+  "plan-mismatch": "the saved copy setup (folders) differs between the two computers",
+  "checkpoint-pending": "an earlier copy is still unfinished on the backup computer",
+  "app-not-stopped": "an app did not stop in time",
+  "app-state-unknown": "an app was in an unknown or changing state",
+  "dataset-mismatch": "the folders offered for copying did not match the saved setup",
+  "peer-rejected": "the other computer turned the request away",
+  "switch-grant-mismatch": "the signed switch grant did not match the saved pairing",
+  "config-missing": "backup-computer setup is not saved on this computer",
+  tunnel: "the internet tunnel could not be fenced safely",
 };
 
 export function describeHaLogEntry(entry: HaAuditLogEntry): string {
@@ -2128,7 +2160,7 @@ function formatLogBytes(bytes: number): string {
  * sanitized by construction (strict audit schema + API whitelist) — this
  * view only ever renders the whitelisted fields, never raw errors or paths.
  */
-function HaLogs() {
+function HaLogs({ status, configured }: { status: HaStatus; configured: boolean }) {
   const [filter, setFilter] = useState<HaLogFilter>("all");
   const [search, setSearch] = useState("");
   const query = useQuery({
@@ -2140,8 +2172,8 @@ function HaLogs() {
   const visible = filterHaLogEntries(events, filter, search);
   const filters: { id: HaLogFilter; label: string }[] = [
     { id: "all", label: "All" },
-    { id: "sync", label: "Copying" },
-    { id: "failover", label: "Switching" },
+    { id: "sync", label: "Copy" },
+    { id: "failover", label: "Switch" },
     { id: "admission", label: "Setup" },
     { id: "problems", label: "Problems" },
   ];
@@ -2158,10 +2190,43 @@ function HaLogs() {
         >
           Refresh
         </button>
+        <button
+          type="button"
+          className={BTN_SECONDARY}
+          onClick={() => {
+            const diagnostics = {
+              exportedAt: new Date().toISOString(),
+              role: status.role,
+              reason: status.reason,
+              generation: status.generation,
+              members: status.members.length,
+              nodeId: status.nodeId,
+              primaryNodeId: status.primaryNodeId,
+              clusterId: status.clusterId,
+              operation: status.operation,
+              enrollment: status.enrollment?.status ?? "none",
+              configured,
+              logs: query.data ?? null,
+            };
+            const blob = new Blob([JSON.stringify(diagnostics, null, 2)], {
+              type: "application/json",
+            });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "homeio-ha-diagnostics.json";
+            link.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          Download diagnostics
+        </button>
       </div>
       <p className="mt-2 text-sm font-semibold text-fg-2">
         Recent backup-computer activity on this computer — setup, copying, switching and
-        problems, newest first. Only the last 128 events are kept.
+        problems with their exact reasons, newest first. Only the last 128 events are kept.
+        This list refreshes itself every 10 seconds. Diagnostics contain no secrets, join
+        codes or file paths.
       </p>
       <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter logs">
@@ -2230,6 +2295,7 @@ function HaLogs() {
                 ? `${(entry.durationMs / 1000).toFixed(1)}s`
                 : null,
               entry.peerId ? `other computer ${entry.peerId.slice(0, 8)}` : null,
+              entry.reason ? `reason: ${entry.reason}` : null,
             ]
               .filter(Boolean)
               .join(" · ");
@@ -2397,7 +2463,7 @@ export function HaSection() {
         refreshing={query.isFetching}
         onRefresh={() => void query.refetch()}
       />
-      <HaLogs />
+      <HaLogs status={status} configured={configured} />
     </div>
   );
 }

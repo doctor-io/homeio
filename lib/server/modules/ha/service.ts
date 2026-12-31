@@ -3,6 +3,7 @@ import "server-only";
 import type { HaAuditLog, HaEnrollmentStatus } from "@/lib/shared/contracts/ha";
 
 import { serverEnv } from "@/lib/server/env";
+import { logServerAction } from "@/lib/server/logging/logger";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import packageJson from "@/package.json";
@@ -10,12 +11,14 @@ import { join, resolve } from "node:path";
 import { lstat, mkdir } from "node:fs/promises";
 import { DOCKER_SOCKET_MESSAGE, HaActionError } from "./action-error";
 import { collectHardwareCheck } from "./hardware-check";
-import { localAddresses, preferredLocalHost } from "./discovery";
+import {
+  defaultRouteInterface, localAddresses, resolveOwnHost,
+} from "./discovery";
 import { completePrimaryAdmission } from "./primary-admission";
-import { HaAuditStore } from "./audit";
+import { auditReasonFor, HaAuditStore } from "./audit";
 import { startBootstrapListener } from "./bootstrap-transport";
 import { EnrollmentMarkerStore, markerForState } from "./enrollment-marker";
-import { encodeJoinCode } from "./join-code";
+import { decodeJoinCode, encodeJoinCode } from "./join-code";
 import { JoinIntentStore } from "./join-intent";
 import { inspectPeerCertificate, NodeIdentityStore, type NodeIdentity } from "./node-identity";
 import { PairingStore, type PairingScope } from "./pairing";
@@ -83,7 +86,9 @@ export type HaNode = {
   identity: NodeIdentity;
 };
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason?: string, detail?: string): never {
+  throw new ClusterStateError("conflict", reason, detail);
+}
 
 async function ensurePrivateDirectory(path: string) {
   await mkdir(path, { recursive: true, mode: 0o700 });
@@ -197,6 +202,22 @@ function pairingScope(node: HaNode, state: ClusterState): PairingScope {
 
 let bootstrapListener: { close: () => Promise<void> } | null = null;
 
+/** This computer's own non-loopback addresses: the pinned
+ * HOMEIO_HA_LISTEN_HOST plus every private interface address. A join
+ * aimed at any of these is aimed at itself, never at the main computer.
+ * Loopback is exempt: same-host labs/tests legitimately join over it. */
+export function ownHaHosts(): Set<string> {
+  const hosts = new Set(localAddresses().map(a => a.host));
+  const envHost = serverEnv.HOMEIO_HA_LISTEN_HOST?.trim();
+  if (envHost && !envHost.startsWith("127.") && envHost !== "::1") hosts.add(envHost);
+  return hosts;
+}
+
+function isOwnHaHost(host: string): boolean {
+  if (host.startsWith("127.") || host === "::1") return false;
+  return ownHaHosts().has(host);
+}
+
 /** Issue a single-use join code (<=10 min) and open the bounded private
  * bootstrap listener for exactly that invitation. The code is a secret:
  * return it only to the authenticated admin response, never log it. */
@@ -205,11 +226,34 @@ export async function issueHaJoinCode(endpointInput: unknown): Promise<{
 }> {
   let endpoint: PrivateEndpoint;
   try {
-    endpoint = assertLocalPrivateEndpoint(parsePrivateEndpoint(endpointInput));
+    endpoint = parsePrivateEndpoint(endpointInput);
   } catch {
     throw new HaActionError("This computer's backup-computer address cannot be used.", [
       { field: "host", message: "Enter this computer's own private LAN/Tailscale IP address, so the backup computer can reach it." },
     ]);
+  }
+  // When HOMEIO_HA_LISTEN_HOST is pinned, it is this computer's address
+  // exactly: a join code carrying any other address (for example the
+  // backup computer's IP, pre-filled by mistake) sends the claim to the
+  // wrong computer. Refuse here instead of issuing a broken code.
+  const pinnedHost = serverEnv.HOMEIO_HA_LISTEN_HOST?.trim();
+  if (pinnedHost && endpoint.host !== pinnedHost) {
+    throw new HaActionError(
+      `That is not this computer's address. This computer's backup-computer address is set to ${pinnedHost}, ` +
+      "so the join code must carry that address for the backup computer to reach it.",
+      [{ field: "host", message: `Use this computer's own address, ${pinnedHost}.` }],
+      409,
+    );
+  }
+  try {
+    endpoint = assertLocalPrivateEndpoint(endpoint);
+  } catch {
+    throw new HaActionError(
+      `This computer does not own the address ${endpoint.host}, so the backup computer ` +
+      "could not reach it there. Enter this computer's own private LAN/Tailscale IP address.",
+      [{ field: "host", message: "Enter this computer's own private LAN/Tailscale IP address, so the backup computer can reach it." }],
+      409,
+    );
   }
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
@@ -254,6 +298,23 @@ export async function claimHaJoinCode(
         { field: "peerHost", message: "Enter the main computer's private LAN or Tailscale IP address (for example 192.168.1.10), not a public IP address or hostname." },
       ]);
     }
+  }
+  // Joining this computer's own address can never work: the claim would
+  // knock on this computer (or nothing) instead of the main computer.
+  // Check the typed address, and the address inside the code when no
+  // address was typed, before anything is recorded.
+  let targetHost = peerHost;
+  if (!targetHost) {
+    try { targetHost = decodeJoinCode(code).endpoint.host; } catch { /* plain code error below */ }
+  }
+  if (targetHost && isOwnHaHost(targetHost)) {
+    throw new HaActionError(
+      `That is this computer's own address (${targetHost}), so joining cannot work. ` +
+      "Enter the main computer's IP address instead — the address shown on the main " +
+      "computer in step 1 where the join code was made — then join again. Nothing was changed.",
+      [{ field: "peerHost", message: "Enter the main computer's IP address, not this computer's own address." }],
+      409,
+    );
   }
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
@@ -300,7 +361,19 @@ export async function claimHaJoinCode(
       }
       throw error;
     }
-    await node.joinIntent.claim(code, node.identity, state, setup, peerHost);
+    try {
+      await node.joinIntent.claim(code, node.identity, state, setup, peerHost);
+    } catch (error) {
+      const reason = error instanceof Error && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+      await node.audit.append({
+        code: "pairing", result: "failed",
+        reason: reason === "unreachable" ? "unreachable"
+          : reason === "outcome-unknown" ? "timeout" : "identity",
+      }).catch(() => undefined);
+      throw error;
+    }
     if (autoSetup) await ensureHaSetupListener().catch((e) => { console.error("[backup computer] setup connection failed:", e); });
     await node.audit.append({ code: "pairing", result: "succeeded" });
     return { status: "claimed" };
@@ -496,11 +569,11 @@ export async function loadHaConfigReconciled(
 
 async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter: HaAdapterConfig }> {
   const config = await loadHaConfigReconciled(node.paths.config);
-  if (!config) conflict();
+  if (!config) conflict("config-missing");
   const localEndpoint = config.localEndpoint ?? (serverEnv.HOMEIO_HA_LISTEN_HOST
     ? { host: serverEnv.HOMEIO_HA_LISTEN_HOST, port: config.peerEndpoint.port }
     : null);
-  if (!localEndpoint) conflict();
+  if (!localEndpoint) conflict("local-endpoint-missing");
   return { config, adapter: {
     // Both endpoint forms: localEndpoint is this node's configured bind
     // endpoint (dataset listeners derive from it); localHost is the raw
@@ -622,7 +695,7 @@ async function trust(node: HaNode) {
 
 async function localCheckpointLedger(node: HaNode) {
   const state = parseClusterState(await node.stateStore.load());
-  if (!state.membership) conflict();
+  if (!state.membership) conflict("peer-not-member", `role=${state.role}`);
   try {
     return await new ReplicaCheckpointJournal(node.paths.journal, {
       clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
@@ -650,7 +723,8 @@ export function parsePeerCheckpointStatus(value: unknown): string | null {
     committedCheckpointDigest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     pending: z.boolean(),
   }).safeParse(value);
-  if (!status.success || status.data.pending) conflict();
+  if (!status.success) conflict("peer-checkpoint-status-invalid");
+  if (status.data.pending) conflict("peer-checkpoint-pending");
   return status.data.committedCheckpointDigest;
 }
 
@@ -700,6 +774,24 @@ export class HaActivationUnavailableError extends Error {
   }
 }
 
+/** Plain server log for copy/switch start, success and exact failure
+ * reason — the toast and the log must tell the same story. */
+function logHaOperation(
+  action: string, status: "success" | "error", message: string,
+  meta: Record<string, unknown> = {},
+) {
+  logServerAction({
+    level: status === "error" ? "warn" : "info",
+    layer: "service", action, status, message, meta,
+  });
+}
+
+function operationFailureReason(error: unknown): string {
+  if (error instanceof ClusterStateError) return error.reason;
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "unexpected";
+}
+
 /** Manual switchover/failback to the configured peer. Elevated admin only. */
 export async function runHaSwitchover(kind: "switchover" | "failback") {
   const paths = haPaths();
@@ -714,28 +806,58 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
   }
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
-  // Post-isolation recovery: a previous switchover that failed after
-  // isolation is completed (grant re-issued), never restarted from scratch
-  // and never un-quarantined.
-  const existing = parseClusterState(await node.stateStore.load());
-  if (existing.operation &&
-      (existing.operation.stage === "isolated" || existing.operation.stage === "checkpointed")) {
-    return resumeManualSwitchover({
-      ports: sourcePorts(node, config, adapter),
-      signal: AbortSignal.timeout(15 * 60_000),
-    });
+  const action = kind === "failback" ? "settings.ha.failback" : "settings.ha.switchover";
+  logHaOperation(action, "success",
+    `Switching to the backup computer (${config.peerEndpoint.host}:${config.peerEndpoint.port}) started. ` +
+    "Apps pause while the final copy is made.",
+    { datasets: config.datasets.map(d => d.datasetId).join(",") });
+  try {
+    // Post-isolation recovery: a previous switchover that failed after
+    // isolation is completed (grant re-issued), never restarted from scratch
+    // and never un-quarantined.
+    const existing = parseClusterState(await node.stateStore.load());
+    const result = existing.operation &&
+        (existing.operation.stage === "isolated" || existing.operation.stage === "checkpointed")
+      ? await resumeManualSwitchover({
+          ports: sourcePorts(node, config, adapter),
+          signal: AbortSignal.timeout(15 * 60_000),
+        })
+      : await (async () => {
+          // The scope's previousCheckpointDigest is the TARGET's journal head,
+          // which only the target knows (critical after failover/reverse sync);
+          // remotePreviousDigest validates it strictly and refuses while the
+          // target has a pending checkpoint — before any app stops.
+          let previousCheckpointDigest: string | null;
+          try {
+            previousCheckpointDigest = await remotePreviousDigest(node, config);
+          } catch (error) {
+            await node.audit.append({
+              code: "handoff", result: "failed", peerId: config.peerNodeId,
+              reason: auditReasonFor(operationFailureReason(error)),
+            }).catch(() => undefined);
+            throw error;
+          }
+          return runManualSwitchover({
+            ports: sourcePorts(node, config, adapter),
+            targetNodeId: config.peerNodeId, kind, planDigest: config.planDigest,
+            previousCheckpointDigest,
+            datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
+            signal: AbortSignal.timeout(12 * 60 * 60_000),
+          });
+        })();
+    logHaOperation(action, "success",
+      `Switching finished: the backup computer is now the main computer (generation ${result.generation}).`,
+      { generation: result.generation });
+    return result;
+  } catch (error) {
+    const reason = operationFailureReason(error);
+    logHaOperation(action, "error",
+      `Switching stopped [reason: ${reason}]: ` +
+      `${error instanceof Error ? error.message : "unknown error"}. ` +
+      "Ownership did not move unless the activity log shows isolation/handoff succeeded.",
+      { reason });
+    throw error;
   }
-  return runManualSwitchover({
-    ports: sourcePorts(node, config, adapter),
-    targetNodeId: config.peerNodeId, kind, planDigest: config.planDigest,
-    // The scope's previousCheckpointDigest is the TARGET's journal head,
-    // which only the target knows (critical after failover/reverse sync);
-    // remotePreviousDigest validates it strictly and refuses while the
-    // target has a pending checkpoint.
-    previousCheckpointDigest: await remotePreviousDigest(node, config),
-    datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
-    signal: AbortSignal.timeout(12 * 60 * 60_000),
-  });
 }
 
 /** Manual "sync now" ordinary replication to the configured peer. */
@@ -766,18 +888,68 @@ export async function runHaSyncNow() {
   // exactly what was stopped — on success and on failure. Writers outside
   // Homeio's management remain an operator caveat, as with switchover.
   const needsBarrier = config.datasets.some(d => d.kind !== "database-checkpoint");
-  if (needsBarrier) await ports.quiesce(signal);
+  logHaOperation("settings.ha.sync", "success",
+    `Copying the latest data to the backup computer (${config.peerEndpoint.host}:${config.peerEndpoint.port}) started` +
+    `${needsBarrier ? "; apps pause while copying" : ""}.`,
+    { datasets: config.datasets.map(d => d.datasetId).join(",") });
+  let failure: unknown;
+  let result: Awaited<ReturnType<typeof runReplication>> | undefined;
+  let replicationEntered = false;
   try {
-    return await runReplication({
+    // Ask the backup computer for its last finished copy BEFORE stopping
+    // apps: a pending/mismatched checkpoint there fails fast with apps
+    // still running, instead of after a quiesce/resume cycle.
+    const previousCheckpointDigest = await remotePreviousDigest(node, config);
+    if (needsBarrier) await ports.quiesce(signal);
+    replicationEntered = true;
+    result = await runReplication({
       ports,
       targetNodeId: config.peerNodeId, planDigest: config.planDigest,
-      previousCheckpointDigest: await remotePreviousDigest(node, config),
+      previousCheckpointDigest,
       datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
       signal,
     });
-  } finally {
-    if (needsBarrier) await ports.resume(new AbortController().signal);
+  } catch (error) {
+    failure = error;
+    if (!replicationEntered) {
+      // The coordinator audits failures inside replication; failures
+      // before it (peer checkpoint check, app quiesce) must still land
+      // in the Logs view with their exact reason.
+      await node.audit.append({
+        code: "replication", result: "failed", peerId: config.peerNodeId,
+        reason: auditReasonFor(operationFailureReason(error)),
+      }).catch(() => undefined);
+    }
   }
+  if (needsBarrier) {
+    // Resume exactly what quiesce stopped. A resume failure must never
+    // mask the original copy failure (that hid the real sync reason
+    // behind a second vague conflict): log it, and only surface it
+    // when the copy itself succeeded.
+    try {
+      await ports.resume(new AbortController().signal);
+    } catch (resumeError) {
+      const reason = operationFailureReason(resumeError);
+      logHaOperation("settings.ha.sync", "error",
+        `Apps did not restart cleanly after copying [reason: ${reason}]: ` +
+        `${resumeError instanceof Error ? resumeError.message : "unknown error"}. ` +
+        "Check each app in Homeio and start it if needed.",
+        { reason });
+      failure ??= resumeError;
+    }
+  }
+  if (failure) {
+    const reason = operationFailureReason(failure);
+    logHaOperation("settings.ha.sync", "error",
+      `Copying the latest data stopped [reason: ${reason}]: ` +
+      `${failure instanceof Error ? failure.message : "unknown error"}.`,
+      { reason });
+    throw failure;
+  }
+  logHaOperation("settings.ha.sync", "success",
+    `Copying finished: ${result!.bytes} bytes copied to the backup computer.`,
+    { bytes: result!.bytes });
+  return result!;
 }
 
 /** Reserve a recipient scope against the local journal: no pending
@@ -787,9 +959,13 @@ async function admitRecipientScope(
   node: HaNode, scope: ReturnType<typeof validateRecipientRequest>,
 ): Promise<void> {
   const ledger = await localCheckpointLedger(node);
-  if (ledger?.pending ||
-      scope.previousCheckpointDigest !== (ledger?.committed?.set.digest ?? null) ||
-      scope.checkpointId === ledger?.committed?.set.scope.checkpointId) conflict();
+  if (ledger?.pending) conflict("recipient-checkpoint-pending");
+  if (scope.previousCheckpointDigest !== (ledger?.committed?.set.digest ?? null)) {
+    conflict("recipient-previous-checkpoint-mismatch");
+  }
+  if (scope.checkpointId === ledger?.committed?.set.scope.checkpointId) {
+    conflict("recipient-same-checkpoint");
+  }
   await recipientAdmission(node).reserve(
     scope, ledger?.committed?.set.scope.checkpointId ?? null);
 }
@@ -811,7 +987,11 @@ async function recipientOfferScope(
       scope.sourceNodeId !== peer || scope.targetNodeId !== state.nodeId ||
       scope.clusterId !== state.membership.clusterId ||
       scope.generation !== state.membership.generation ||
-      scope.planDigest !== config.planDigest) conflict();
+      scope.planDigest !== config.planDigest) {
+    conflict(scope.planDigest !== config.planDigest
+      ? "plan-digest-mismatch" : "control-peer-mismatch",
+      `role=${state.role} generation=${state.membership?.generation ?? "none"}`);
+  }
   return scope;
 }
 
@@ -860,9 +1040,15 @@ let controlListener: { close: () => Promise<void> } | null = null;
 export async function startHaControlListenerService(listenHost: string): Promise<void> {
   if (controlListener) return;
   const node = await provisionHaNode();
-  const { config, adapter } = await adapterConfig(node);
-  const receive = receiveCheckpointAdapter(node, adapter, config.datasets);
+  const { adapter } = await adapterConfig(node);
   registerHaOwnershipVerifier();
+  // Reload the saved setup for every message instead of capturing it at
+  // listener start: installing an app / upgrading the copied-folder set
+  // on the main computer reconciles its config immediately, and a stale
+  // captured dataset set here would refuse the copy with a vague
+  // conflict until this computer restarted. The bind endpoint stays the
+  // one the listener started on.
+  const freshConfig = () => adapterConfig(node);
   controlListener = await startHaControlListener({
     ...operationalContext(node),
     endpoint: { host: listenHost, port: adapter.localEndpoint.port },
@@ -873,6 +1059,7 @@ export async function startHaControlListenerService(listenHost: string): Promise
     // journal-head, and durable reservation checks before issuing.
     recipientAdmission: {
       admitScope: async (scope) => {
+        const { config } = await freshConfig();
         if (scope.planDigest !== config.planDigest) return false;
         try {
           await admitRecipientScope(node, scope);
@@ -885,6 +1072,7 @@ export async function startHaControlListenerService(listenHost: string): Promise
       issue: (scope) => durableRecipientOffer(operationalContext(node), node.paths.recipient, scope),
     },
     handler: async (message: HaControlMessage, peer, signal) => {
+      const { config, adapter } = await freshConfig();
       if (message.kind === "recipient-offer") {
         const scope = await recipientOfferScope(node, config, peer, message.payload);
         await admitRecipientScope(node, scope);
@@ -894,7 +1082,15 @@ export async function startHaControlListenerService(listenHost: string): Promise
         const payload = message.payload as { receipt: never; offers: never };
         const reservation = await recipientAdmission(node).load();
         const scope = checkpointScopeSchema.parse((payload.receipt as { payload?: { set?: { scope?: unknown } } })?.payload?.set?.scope);
-        if (!reservation || JSON.stringify(scope) !== JSON.stringify(reservation)) conflict();
+        if (!reservation) {
+          conflict("recipient-checkpoint-pending",
+            "no copy reservation was admitted before the checkpoint offer; the earlier recipient-offer step did not complete");
+        }
+        if (JSON.stringify(scope) !== JSON.stringify(reservation)) {
+          conflict("recipient-previous-checkpoint-mismatch",
+            "the offered copy does not match the admitted copy reservation");
+        }
+        const receive = receiveCheckpointAdapter(node, adapter, config.datasets);
         const result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
         // Reverse replication to a quarantined former primary reconciles it
         // to standby once the checkpoint is verified + committed locally.
@@ -923,7 +1119,7 @@ export async function startHaControlListenerService(listenHost: string): Promise
       if (message.kind === "checkpoint-status") {
         return localCheckpointStatus(node);
       }
-      return conflict();
+      return conflict("control-peer-mismatch", `unknown control message kind=${message.kind}`);
     },
   });
 }
@@ -1063,7 +1259,11 @@ export function haSetupDefaults(node: HaNode) {
 export async function getHaSetupDefaults() {
   const paths = haPaths();
   if (!haEnabled() || !paths) return null;
-  const localHost = serverEnv.HOMEIO_HA_LISTEN_HOST ?? preferredLocalHost(localAddresses());
+  const localHost = resolveOwnHost({
+    envHost: serverEnv.HOMEIO_HA_LISTEN_HOST,
+    addresses: localAddresses(),
+    defaultRouteIface: defaultRouteInterface(),
+  });
   if (!localHost) return null;
   return {
     localHost,

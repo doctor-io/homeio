@@ -50,7 +50,8 @@ describe("waiting-computer check errors", () => {
     const response = await GET(new Request("http://localhost/api/v1/settings/ha/join-code"));
     expect(response.status).toBe(409);
     const body = await response.json() as { error: string; code: string; operation: string };
-    expect(body.error).toMatch(/^Checking for the waiting computer cannot run right now/);
+    expect(body.error).toMatch(/^Checking for the waiting computer stopped because a backup-computer safety check failed/);
+    expect(body.error).toMatch(/\[reason: route\.test\.ts:\d+\]/);
     expect(body.error).toMatch(/both computers are on/);
     expect(body.code).toBe("ha_conflict");
     expect(body.operation).toBe("settings.ha.join-code.pending");

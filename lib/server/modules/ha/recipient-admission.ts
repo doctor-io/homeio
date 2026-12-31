@@ -23,8 +23,12 @@ export class RecipientAdmissionStore {
     await this.record.initialize(() => scope);
     await this.record.update(previous => {
       if (JSON.stringify(previous) === JSON.stringify(scope)) return previous;
-      if (previous.checkpointId !== committedCheckpointId || previous.checkpointId === scope.checkpointId) {
-        throw new ClusterStateError("conflict");
+      if (previous.checkpointId === scope.checkpointId) {
+        throw new ClusterStateError("conflict", "recipient-same-checkpoint");
+      }
+      if (previous.checkpointId !== committedCheckpointId) {
+        throw new ClusterStateError("conflict", "recipient-checkpoint-pending",
+          "an earlier copy reservation has not committed yet");
       }
       return scope;
     });
@@ -35,10 +39,16 @@ export class RecipientAdmissionStore {
 export function validateRecipientRequest(value: unknown, state: ClusterState, peer: string,
   config: { peerNodeId: string; planDigest: string }): CheckpointScope {
   const scope = checkpointScopeSchema.parse(value);
+  if (scope.planDigest !== config.planDigest) {
+    throw new ClusterStateError("conflict", "plan-digest-mismatch",
+      "the main computer copied under a different saved setup (folders) than this computer has");
+  }
   if (state.role !== "standby" || state.operation || !state.membership ||
       state.membership.primaryNodeId !== peer || config.peerNodeId !== peer ||
       scope.sourceNodeId !== peer || scope.targetNodeId !== state.nodeId ||
-      scope.clusterId !== state.membership.clusterId || scope.generation !== state.membership.generation ||
-      scope.planDigest !== config.planDigest) throw new ClusterStateError("conflict");
+      scope.clusterId !== state.membership.clusterId || scope.generation !== state.membership.generation) {
+    throw new ClusterStateError("conflict", "control-peer-mismatch",
+      `role=${state.role} generation=${state.membership?.generation ?? "none"} copyGeneration=${scope.generation}`);
+  }
   return scope;
 }

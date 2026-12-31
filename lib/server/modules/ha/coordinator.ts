@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { HaAuditEvent } from "./audit";
+import { auditReasonFor, type HaAuditEvent } from "./audit";
 import { assembleCheckpointSet, type CheckpointSet } from "./checkpoint-set";
 import type { CheckpointReceipt } from "./checkpoint-receipt";
 import {
@@ -117,7 +117,9 @@ export type TargetPorts = {
   committedCheckpointDigest(): Promise<string | null>;
 };
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason?: string, detail?: string): never {
+  throw new ClusterStateError("conflict", reason, detail);
+}
 
 export function databaseValidationDigest(input: {
   scope: CheckpointScope; catalogDigest: string; bundleManifestDigest: string;
@@ -202,7 +204,8 @@ async function withOperationLock<T>(operationId: string, run: () => Promise<T>):
   // Re-entrant for the same operation (source and target coordinators are
   // normally separate processes; tests and single-host harnesses share one).
   if (activeOperation !== null && activeOperation !== operationId) {
-    throw new ClusterStateError("busy");
+    throw new ClusterStateError("busy", "operation-in-progress",
+      "another copy/switch operation is already running on this computer");
   }
   const outermost = activeOperation === null;
   activeOperation = operationId;
@@ -236,13 +239,17 @@ export async function runManualSwitchover(options: {
   const { ports, signal } = options;
   digest.parse(options.planDigest);
   if (!options.datasets.length ||
-      !options.datasets.some(d => d.datasetId === options.homeioDatabaseDatasetId)) conflict();
+      !options.datasets.some(d => d.datasetId === options.homeioDatabaseDatasetId)) {
+    conflict("dataset-offers-mismatch", "the saved copy plan has no database dataset");
+  }
   const startedAtMs = Date.now();
   const progress = (phase: HaProgress["phase"], bytesTransferred = 0, bytesTotal = 0, datasetId?: string) =>
     options.onProgress?.({ phase, datasetId, bytesTransferred, bytesTotal, startedAtMs });
 
   const initial = parseClusterState(await ports.state.load());
-  if (initial.role !== "primary" || initial.operation || !initial.membership) conflict();
+  if (initial.role !== "primary") conflict("not-primary", `role=${initial.role}`);
+  if (initial.operation) conflict("operation-in-progress", `stage=${initial.operation.stage}`);
+  if (!initial.membership) conflict("peer-not-member");
   const prepared = prepareManualTransfer(initial, options.targetNodeId, options.kind);
   const operationId = prepared.operation!.id;
 
@@ -277,7 +284,7 @@ export async function runManualSwitchover(options: {
         manifests: captured.summaries.map(({ datasetId, summary }) =>
           ({ scope: { ...scope, datasetId }, summary })),
       });
-      if (set.digest !== captured.set.digest) conflict();
+      if (set.digest !== captured.set.digest) conflict("checkpoint-set-digest-mismatch");
 
       progress("transfer", 0, set.bytes);
       await ports.serveCheckpoint({
@@ -316,7 +323,9 @@ export async function runManualSwitchover(options: {
       await ports.audit.append({ code: "handoff",
         result: signal.aborted ? "cancelled" : "failed", operationId,
         peerId: options.targetNodeId,
-        reason: signal.aborted ? "cancelled" : isolated ? "ownership" : "interrupted",
+        reason: signal.aborted ? "cancelled"
+          : error instanceof ClusterStateError ? auditReasonFor(error.reason)
+          : isolated ? "ownership" : "interrupted",
       }).catch(() => undefined);
       if (!isolated) {
         // Pre-isolation failure: abort the journal and resume workloads.
@@ -354,16 +363,20 @@ export async function resumeManualSwitchover(options: {
   const startedAtMs = Date.now();
   const initial = parseClusterState(await ports.state.load());
   const op = initial.operation;
-  if (!op || (op.stage !== "isolated" && op.stage !== "checkpointed")) conflict();
+  if (!op || (op.stage !== "isolated" && op.stage !== "checkpointed")) {
+    conflict("operation-in-progress", `stage=${op?.stage ?? "none"}; there is no interrupted switch to resume`);
+  }
   return withOperationLock(op.id, async () => {
     let state = parseClusterState(await ports.state.load());
-    if (state.operation?.id !== op.id) conflict();
+    if (state.operation?.id !== op.id) conflict("operation-in-progress", "the switch operation changed while resuming");
     if (state.operation.stage === "isolated") {
       // Crash between isolation and checkpoint-recorded: the final
       // checkpoint was already committed on the target before isolation
       // was recorded, so its authenticated journal head is that digest.
       const peerDigest = await ports.peerCheckpointDigest?.().catch(() => null);
-      if (!peerDigest || !digest.safeParse(peerDigest).success) conflict();
+      if (!peerDigest || !digest.safeParse(peerDigest).success) {
+        conflict("peer-checkpoint-pending", "the backup computer has no committed final copy to resume the switch with");
+      }
       state = await ports.state.record(state, advanceManualTransfer(state,
         { type: "checkpoint-recorded", operationId: op.id, digest: peerDigest }));
     }
@@ -401,11 +414,12 @@ export async function acceptSwitchover(options: {
   const { ports, signal } = options;
   const startedAtMs = Date.now();
   const committedDigest = await ports.committedCheckpointDigest();
-  if (!committedDigest) conflict();
+  if (!committedDigest) conflict("peer-checkpoint-pending", "this computer has no committed copy to switch to; copy the latest data first");
   const initial = parseClusterState(await ports.state.load());
-  if (initial.role !== "standby" || initial.operation) conflict();
+  if (initial.role !== "standby") conflict("not-primary", `role=${initial.role}; only the backup computer can accept a switch`);
+  if (initial.operation) conflict("operation-in-progress", `stage=${initial.operation.stage}`);
   const operationId = (options.grant as { payload?: { operationId?: string } })?.payload?.operationId;
-  if (!operationId) conflict();
+  if (!operationId) conflict("control-peer-mismatch", "the switch grant carries no operation id");
   return withOperationLock(operationId, async () => {
     const trust = await ports.trust();
     const accepted = acceptHandoff({
@@ -483,8 +497,11 @@ export async function runReplication(options: {
   const { ports, signal } = options;
   digest.parse(options.planDigest);
   const initial = parseClusterState(await ports.state.load());
-  if (initial.role !== "primary" || initial.operation || !initial.membership ||
-      !initial.membership.members.includes(options.targetNodeId)) conflict();
+  if (initial.role !== "primary") conflict("not-primary", `role=${initial.role}`);
+  if (initial.operation) conflict("operation-in-progress", `stage=${initial.operation.stage}`);
+  if (!initial.membership || !initial.membership.members.includes(options.targetNodeId)) {
+    conflict("peer-not-member");
+  }
   const startedAtMs = Date.now();
   return withOperationLock(randomUUID(), async () => {
     const scope: CheckpointScope = {
@@ -511,7 +528,7 @@ export async function runReplication(options: {
         manifests: captured.summaries.map(({ datasetId, summary }) =>
           ({ scope: { ...scope, datasetId }, summary })),
       });
-      if (set.digest !== captured.set.digest) conflict();
+      if (set.digest !== captured.set.digest) conflict("checkpoint-set-digest-mismatch");
       options.onProgress?.({ phase: "transfer", bytesTransferred: 0,
         bytesTotal: set.bytes, startedAtMs });
       const transferStartedAtMs = Date.now();
@@ -534,7 +551,8 @@ export async function runReplication(options: {
       await ports.audit.append({ code: "replication",
         result: signal.aborted ? "cancelled" : "failed",
         peerId: options.targetNodeId, generation: scope.generation,
-        reason: signal.aborted ? "cancelled" : "interrupted",
+        reason: signal.aborted ? "cancelled"
+          : error instanceof ClusterStateError ? auditReasonFor(error.reason) : "interrupted",
       }).catch(() => undefined);
       throw error;
     }

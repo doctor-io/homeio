@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readFileSync } from "node:fs";
 import { connect, isIP } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
@@ -46,7 +47,23 @@ export function classifyPrivateIpv4(host: string): HaAddressSource | null {
 
 export type NetworkInterfacesFn = () => NodeJS.Dict<NetworkInterfaceInfo[]>;
 
-/** This node's own private IPv4 addresses, LAN first then Tailscale. */
+/** Container/VM bridge interfaces (docker0, br-…, veth…, virbr…). Their
+ * addresses belong to a local bridge network the peer computer cannot
+ * route to, so they must never win own-address auto-detect over a real
+ * LAN/Tailscale address — a Docker host's 172.17.0.1 otherwise sorts
+ * ahead of its 192.168.x LAN address and gets pre-filled as "this
+ * computer", sending the join claim to an unreachable/wrong address. */
+export function isBridgeInterface(name: string): boolean {
+  return /^(docker|br-|veth|virbr|vmnet|vboxnet|cni|flannel|kube|podman|nerdctl)/i.test(name);
+}
+
+function addressRank(address: HaLocalAddress): number {
+  if (address.source === "lan") return isBridgeInterface(address.interface) ? 2 : 0;
+  return 1; // Tailscale: reachable from the peer, unlike a local bridge.
+}
+
+/** This node's own private IPv4 addresses, best own-address candidate
+ * first: real LAN, then Tailscale, then container/VM bridges last. */
 export function localAddresses(
   interfaces: NetworkInterfacesFn = networkInterfaces,
 ): HaLocalAddress[] {
@@ -68,13 +85,69 @@ export function localAddresses(
     }
   }
   return found.sort((x, y) =>
-    x.source === y.source ? compareIpv4(x.host, y.host) : x.source === "lan" ? -1 : 1);
+    addressRank(x) === addressRank(y)
+      ? compareIpv4(x.host, y.host)
+      : addressRank(x) - addressRank(y));
 }
 
-/** Own address to pre-fill in setup: LAN preferred (direct path), then
- * Tailscale. Undefined when the node has no private IPv4 address. */
-export function preferredLocalHost(addresses: HaLocalAddress[]): string | undefined {
-  return (addresses.find(a => a.source === "lan") ?? addresses[0])?.host;
+/** Interface carrying the default route, from a Linux /proc/net/route
+ * table. The peer is reached over this interface on a normal LAN setup,
+ * so its address is the one the peer can route back to. */
+export function parseDefaultRouteInterface(routeTable: string): string | undefined {
+  let best: { iface: string; metric: number } | undefined;
+  for (const line of routeTable.split("\n").slice(1)) {
+    const fields = line.trim().split(/\s+/);
+    // Iface Destination Gateway Flags RefCnt Use Metric Mask …
+    if (fields.length < 8 || fields[1] !== "00000000") continue;
+    const metric = Number(fields[6]);
+    if (!Number.isFinite(metric)) continue;
+    if (!best || metric < best.metric) best = { iface: fields[0], metric };
+  }
+  return best?.iface;
+}
+
+export function defaultRouteInterface(
+  read: () => string = () => readFileSync("/proc/net/route", "utf8"),
+): string | undefined {
+  try {
+    return parseDefaultRouteInterface(read());
+  } catch {
+    return undefined;
+  }
+}
+
+/** Own address to pre-fill in setup. The default-route interface's
+ * address wins when it is a real LAN/Tailscale address (inside a
+ * container that is the container's own lab/LAN address); otherwise
+ * LAN first, then Tailscale, bridges only as a last resort. Undefined
+ * when the node has no private IPv4 address. A discovered peer address
+ * is never an input here — only this node's own interfaces are. */
+export function preferredLocalHost(
+  addresses: HaLocalAddress[],
+  defaultRouteIface?: string,
+): string | undefined {
+  if (defaultRouteIface) {
+    const routed = addresses.find(a => a.interface === defaultRouteIface);
+    if (routed && addressRank(routed) < 2) return routed.host;
+  }
+  return [...addresses].sort((x, y) =>
+    addressRank(x) === addressRank(y)
+      ? compareIpv4(x.host, y.host)
+      : addressRank(x) - addressRank(y))[0]?.host;
+}
+
+/** This node's own address for setup: HOMEIO_HA_LISTEN_HOST exactly as
+ * configured when set (the operator/lab pinned it — interface guessing
+ * must never replace it with another address, e.g. the peer's), else
+ * the auto-detected interface address. */
+export function resolveOwnHost(input: {
+  envHost?: string;
+  addresses: HaLocalAddress[];
+  defaultRouteIface?: string;
+}): string | undefined {
+  const envHost = input.envHost?.trim();
+  if (envHost) return envHost;
+  return preferredLocalHost(input.addresses, input.defaultRouteIface);
 }
 
 function compareIpv4(a: string, b: string): number {
@@ -209,6 +282,10 @@ export type HaDiscoveryDeps = {
   port?: number;
   timeoutMs?: number;
   concurrency?: number;
+  /** HOMEIO_HA_LISTEN_HOST when set: this node's own pinned address. It
+   * may not appear in interface enumeration (published host address),
+   * and must still never be reported as a discovered peer. */
+  envHost?: string;
 };
 
 export type HaDiscovery = {
@@ -229,6 +306,8 @@ export async function discoverHaPeers(deps: HaDiscoveryDeps = {}): Promise<HaDis
   const probe = deps.probe ?? probeTcp;
   const addresses = localAddresses(deps.interfaces);
   const own = new Set(addresses.map(a => a.host));
+  const envHost = deps.envHost?.trim();
+  if (envHost) own.add(envHost);
 
   const tailscalePeers = parseTailscaleStatus(
     await (deps.runTailscale ?? runTailscaleStatus)().catch(() => null),
@@ -236,7 +315,7 @@ export async function discoverHaPeers(deps: HaDiscoveryDeps = {}): Promise<HaDis
 
   const [lanOpen, tailscaleOpen] = await Promise.all([
     probeAll(
-      lanScanTargets(addresses).map(host => ({ host })),
+      lanScanTargets(addresses).filter(host => !own.has(host)).map(host => ({ host })),
       probe, port, timeoutMs, concurrency,
     ),
     probeAll(tailscalePeers, probe, port, timeoutMs, concurrency),

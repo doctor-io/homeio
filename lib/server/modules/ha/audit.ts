@@ -18,7 +18,9 @@ const eventSchema = z.strictObject({
   reason: z.enum([
     "identity", "generation", "incompatible", "capacity", "unreachable",
     "timeout", "integrity", "interrupted", "ownership", "unsupported",
-    "io", "busy", "stale", "cancelled",
+    "io", "busy", "stale", "cancelled", "plan-mismatch", "checkpoint-pending", "app-not-stopped",
+    "app-state-unknown", "dataset-mismatch", "peer-rejected",
+    "switch-grant-mismatch", "config-missing", "tunnel",
   ]).optional(),
   peerId: z.uuid().optional(),
   operationId: z.uuid().optional(),
@@ -109,5 +111,46 @@ export class HaAuditStore {
       earliest, latest, lost: Math.max(0, earliest - after - 1),
       events: events.filter(event => event.sequence > after).slice(0, limit),
     };
+  }
+}
+
+/** Map an exact internal sub-reason (ClusterStateError.reason) to the
+ * audit ring's bounded reason vocabulary, so the Logs view shows the
+ * real cause instead of a coarse "interrupted" for every failure. */
+export function auditReasonFor(reason: string | undefined): HaAuditEvent["reason"] {
+  switch (reason) {
+    case "plan-digest-mismatch": return "plan-mismatch";
+    case "peer-checkpoint-pending":
+    case "recipient-checkpoint-pending":
+    case "recipient-previous-checkpoint-mismatch":
+    case "recipient-same-checkpoint": return "checkpoint-pending";
+    case "app-not-stopped": return "app-not-stopped";
+    case "app-state-unknown":
+    case "app-operation-failed":
+    case "app-operation-timeout":
+    case "app-operation-missing": return "app-state-unknown";
+    case "dataset-offers-mismatch":
+    case "dataset-summary-mismatch":
+    case "checkpoint-set-digest-mismatch":
+    case "checkpoint-receipt-mismatch":
+    case "source-root-missing":
+    case "staging-root-missing": return "dataset-mismatch";
+    case "peer-rejected":
+    case "control-peer-mismatch":
+    case "control-peer-untrusted":
+    case "peer-not-member":
+    case "peer-checkpoint-status-invalid": return "peer-rejected";
+    case "switch-grant-mismatch": return "switch-grant-mismatch";
+    case "config-missing":
+    case "local-endpoint-missing":
+    case "external-dependency-config-missing": return "config-missing";
+    case "tunnel-other-connectors":
+    case "tunnel-state-unknown":
+    case "tunnel-stop-failed": return "tunnel";
+    case "not-primary": return "ownership";
+    case "operation-in-progress": return "busy";
+    case "unreachable": return "unreachable";
+    case "outcome-unknown": return "timeout";
+    default: return "interrupted";
   }
 }

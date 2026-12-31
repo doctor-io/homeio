@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { claimJoinCode } from "./bootstrap-transport";
+import { BootstrapError, claimJoinCode } from "./bootstrap-transport";
 import type { HaSetupOffer } from "./pairing";
 import { decodeJoinCode } from "./join-code";
 import { LocalRecordStore } from "./local-record";
@@ -107,7 +107,25 @@ export class JoinIntentStore {
       if (!previous.intent || previous.intent.status !== "prepared" || !sameIntent(previous.intent, expected)) conflict();
       return { version: 1, intent: { ...previous.intent, status: "claiming", autoSetup: setup?.autoSetup === true } };
     });
-    await claimJoinCode(code, local, setup, peerHost);
+    try {
+      await claimJoinCode(code, local, setup, peerHost);
+    } catch (error) {
+      // Unreachable (nothing answered at the address) and rejected (the
+      // answering computer said no / is not the code's computer) are
+      // definite: the claim was not recorded anywhere. Discard the
+      // intent so the operator can fix the IP address or paste a fresh
+      // code and join again, instead of being stuck in "claiming"
+      // forever. Outcome-unknown stays "claiming" for reconciliation.
+      if (error instanceof BootstrapError &&
+          (error.code === "unreachable" || error.code === "rejected")) {
+        await this.record.update(previous => {
+          if (!previous.intent || previous.intent.status !== "claiming" ||
+              !sameIntent(previous.intent, expected)) return previous;
+          return { version: 1, intent: null };
+        }).catch(() => undefined);
+      }
+      throw error;
+    }
     await this.record.update(previous => {
       if (!previous.intent || previous.intent.status !== "claiming" || !sameIntent(previous.intent, expected)) conflict();
       return { version: 1, intent: { ...previous.intent, status: "claimed" } };

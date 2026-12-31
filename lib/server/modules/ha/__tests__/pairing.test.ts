@@ -133,7 +133,11 @@ describe("durable provisional pairing", () => {
   it("rejects oversized, unexpected and malformed inputs without leaking submitted secrets", async () => {
     const { invitation, token } = await store.issue(scope);
     const claim = proof(invitation, token);
-    await expect(store.claim(scope, { ...claim, extra: token })).rejects.toMatchObject({ message: "HA state: invalid" });
+    const rejected = await store.claim(scope, { ...claim, extra: token })
+      .catch((error: unknown) => error) as Error & { code?: string; reason?: string };
+    expect(rejected.code).toBe("invalid");
+    expect(rejected.message).toMatch(/^HA state: invalid \(pairing\.ts:\d+\)$/);
+    expect(rejected.message).not.toContain(token);
     await expect(store.claim(scope, { ...claim, publicKey: "a".repeat(100_000) })).rejects.toMatchObject({ code: "invalid" });
     await expect(store.claim(scope, { ...claim, token: "a".repeat(43) })).rejects.toMatchObject({ code: "invalid" });
     await expect(store.issue(scope, 600_001)).rejects.toMatchObject({ code: "invalid" });

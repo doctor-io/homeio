@@ -31,7 +31,9 @@ const expectedSchema = z.strictObject({
 });
 export type CheckpointReceipt = z.infer<typeof receiptSchema>;
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason?: string, detail?: string): never {
+  throw new ClusterStateError("conflict", reason, detail);
+}
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new ClusterStateError("invalid");
@@ -59,7 +61,9 @@ function validSignature(receipt: CheckpointReceipt, cert: PeerCertificate) {
 function checkLifetime(payload: CheckpointReceipt["payload"], allowExpired: boolean) {
   const now = Date.now();
   if (payload.issuedAt > now + 30_000 || payload.expiresAt <= payload.issuedAt ||
-      payload.expiresAt - payload.issuedAt > RECEIPT_MS || (!allowExpired && now >= payload.expiresAt)) conflict();
+      payload.expiresAt - payload.issuedAt > RECEIPT_MS || (!allowExpired && now >= payload.expiresAt)) {
+    conflict("checkpoint-receipt-mismatch", "the signed copy receipt expired before the copy finished; check both computers' clocks and copy again");
+  }
 }
 
 /** Ordinary replica checkpoint signing only. The caller must prove actual
@@ -75,10 +79,12 @@ export async function createCheckpointReceipt(
   const plan = parse(digest, approvedPlanDigest);
   const { state, trust } = await readOperationalContext(context);
   const scope = set.scope;
+  if (scope.planDigest !== plan) conflict("plan-digest-mismatch", "the copy was captured under a different saved setup than this computer approved");
   if (state.role !== "primary" || !checkpointOperationAllowed(state, scope.sourceNodeId, scope.targetNodeId) || state.nodeId !== scope.sourceNodeId ||
       state.membership.primaryNodeId !== state.nodeId || state.membership.clusterId !== scope.clusterId ||
-      state.membership.generation !== scope.generation || !state.membership.members.includes(scope.targetNodeId) ||
-      scope.planDigest !== plan) conflict();
+      state.membership.generation !== scope.generation || !state.membership.members.includes(scope.targetNodeId)) {
+    conflict("control-peer-mismatch", `role=${state.role} generation=${state.membership.generation} copyGeneration=${scope.generation}`);
+  }
   const source = inspectPeerCertificate(context.local.certificate, state.nodeId);
   const target = trustedPeer(trust, scope.targetNodeId);
   const now = Date.now();
@@ -106,15 +112,26 @@ export async function verifyCheckpointReceipt(
   const payload = receipt.payload;
   const scope = payload.set.scope;
   const { state, trust } = await readOperationalContext(context);
+  if (scope.planDigest !== expected.planDigest) {
+    conflict("plan-digest-mismatch", "the main computer copied under a different saved setup (folders) than this computer has");
+  }
+  if (scope.previousCheckpointDigest !== expected.previousCheckpointDigest) {
+    conflict("recipient-previous-checkpoint-mismatch");
+  }
   if (!replicaTargetAllowed(state) || state.nodeId !== scope.targetNodeId ||
       state.membership.primaryNodeId !== scope.sourceNodeId || state.membership.clusterId !== scope.clusterId ||
-      state.membership.generation !== scope.generation || !state.membership.members.includes(scope.sourceNodeId) ||
-      scope.planDigest !== expected.planDigest || scope.previousCheckpointDigest !== expected.previousCheckpointDigest) conflict();
+      state.membership.generation !== scope.generation || !state.membership.members.includes(scope.sourceNodeId)) {
+    conflict("control-peer-mismatch", `role=${state.role} generation=${state.membership.generation} copyGeneration=${scope.generation}`);
+  }
   const source = trustedPeer(trust, scope.sourceNodeId);
   const target = inspectPeerCertificate(context.local.certificate, state.nodeId);
-  if (source.pin !== payload.sourcePin || target.pin !== payload.targetPin || !validSignature(receipt, source)) conflict();
+  if (source.pin !== payload.sourcePin || target.pin !== payload.targetPin || !validSignature(receipt, source)) {
+    conflict("checkpoint-receipt-mismatch", "the signed copy receipt did not verify against the paired computers");
+  }
   const sourceReceiptDigest = receiptDigest(receipt);
-  if (expected.resumeReceiptDigest && expected.resumeReceiptDigest !== sourceReceiptDigest) conflict();
+  if (expected.resumeReceiptDigest && expected.resumeReceiptDigest !== sourceReceiptDigest) {
+    conflict("checkpoint-receipt-mismatch", "the resumed copy receipt differs from the one already admitted");
+  }
   checkLifetime(payload, expected.resumeReceiptDigest !== undefined);
   return { set: payload.set, sourceReceiptDigest };
 }

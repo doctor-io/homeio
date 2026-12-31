@@ -51,7 +51,54 @@ export type HaControlHandler = (
   message: HaControlMessage, peerNodeId: string, signal: AbortSignal,
 ) => Promise<unknown>;
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason?: string, detail?: string): never {
+  throw new ClusterStateError("conflict", reason, detail);
+}
+
+/** Sub-reason codes are safe to send back to the authenticated peer so
+ * the operator sees the exact failure on the computer they are using,
+ * not a bare "conflict" whose cause only exists in the peer's log.
+ * Only the code (+ short safe detail) crosses; never raw error text. */
+const SAFE_REASON = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/;
+function peerFailureBody(error: unknown): string {
+  if (error instanceof ClusterStateError && SAFE_REASON.test(error.reason)) {
+    const detail = error.detail && error.detail.length <= 200 &&
+      !/[\r\n]/.test(error.detail) ? error.detail : undefined;
+    return JSON.stringify({
+      status: "rejected", code: error.code, reason: error.reason,
+      ...(detail ? { detail } : {}),
+    });
+  }
+  const errno = (error as NodeJS.ErrnoException | null)?.code;
+  if (errno && SAFE_REASON.test(errno)) {
+    return JSON.stringify({ status: "rejected", code: "io", reason: errno });
+  }
+  return '{"status":"rejected"}';
+}
+
+function peerFailureError(body: string, kind: string): ClusterStateError {
+  try {
+    const parsed = JSON.parse(body) as {
+      code?: unknown; reason?: unknown; detail?: unknown;
+    };
+    if (typeof parsed.reason === "string" && SAFE_REASON.test(parsed.reason)) {
+      const detail = typeof parsed.detail === "string" && parsed.detail.length <= 200
+        ? parsed.detail : undefined;
+      return new ClusterStateError(
+        parsed.code === "busy" || parsed.code === "missing" ||
+        parsed.code === "unsafe-path" || parsed.code === "invalid"
+          ? parsed.code : "conflict",
+        parsed.reason,
+        detail ? `${detail} (reported by the other computer during ${kind})`
+          : `reported by the other computer during ${kind}`,
+      );
+    }
+  } catch { /* fall through to the generic peer rejection */ }
+  return new ClusterStateError(
+    "conflict", "peer-rejected",
+    `the other computer turned away the ${kind} request without a reason code; check its Homeio logs`,
+  );
+}
 
 /** Unlike normal RPCs, a handoff must originate from a durably quarantined
  * source. Its wire generation is the grant's original standby generation. */
@@ -153,7 +200,10 @@ export async function startHaControlListener(options: OperationalStatusContext &
         : message.generation === state.membership.generation;
       if (message.fromNodeId !== peer.nodeId || message.targetNodeId !== state.nodeId ||
           message.clusterId !== state.membership.clusterId || !generationOk ||
-          !state.membership.members.includes(peer.nodeId)) conflict();
+          !state.membership.members.includes(peer.nodeId)) {
+        conflict("control-peer-mismatch",
+          `kind=${message.kind} generation=${message.generation} thisGeneration=${state.membership.generation}`);
+      }
       if (message.kind === "handoff-grant" && (state.role !== "standby" ||
           state.operation || state.membership.primaryNodeId !== peer.nodeId)) conflict();
       const result = await options.handler(
@@ -166,9 +216,14 @@ export async function startHaControlListener(options: OperationalStatusContext &
       if (Buffer.byteLength(body) > MAX_BODY) conflict();
       respond(200, body);
     } catch (error) {
-      console.error("[ha] control request rejected:",
+      const reason = error instanceof ClusterStateError
+        ? error.reason
+        : (error as NodeJS.ErrnoException | null)?.code ?? "unknown";
+      console.error(
+        `[backup computer] control request from ${req.socket.remoteAddress ?? "unknown address"} ` +
+        `rejected [reason: ${reason}]:`,
         error instanceof Error ? error.stack : "unknown");
-      respond(409, '{"status":"rejected"}');
+      respond(409, peerFailureBody(error));
     }
   });
   server.maxConnections = 4;
@@ -226,7 +281,9 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
   const endpoint = parsePrivateEndpoint(options.endpoint);
   const { state, trust, generation } = await outboundContext(options);
   const peer = trust.find(item => item.nodeId === options.targetNodeId);
-  if (!peer || !state.membership.members.includes(peer.nodeId)) conflict();
+  if (!peer || !state.membership.members.includes(peer.nodeId)) {
+    conflict("control-peer-untrusted", `kind=${options.kind}`);
+  }
   const message: HaControlMessage = {
     version: 1, messageId: randomUUID(), kind: options.kind,
     clusterId: state.membership.clusterId, generation,
@@ -257,7 +314,11 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
         });
         res.on("error", reject);
         res.on("end", () => {
-          if (res.statusCode !== 200) { reject(new ClusterStateError("conflict")); return; }
+          if (res.statusCode !== 200) {
+            reject(peerFailureError(
+              Buffer.concat(chunks, bytes).toString("utf8"), options.kind));
+            return;
+          }
           try {
             const parsed = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")) as {
               messageId?: unknown; result?: unknown;
@@ -274,7 +335,9 @@ export async function sendHaControlMessage(options: OperationalStatusContext & {
       req.end(body);
     });
     const fresh = await outboundContext(options);
-    if (!fresh.trust.some(item => item.nodeId === peer.nodeId && item.pin === peer.pin)) conflict();
+    if (!fresh.trust.some(item => item.nodeId === peer.nodeId && item.pin === peer.pin)) {
+      conflict("control-peer-untrusted", `kind=${options.kind} trust changed during the request`);
+    }
     return result;
   } finally { agent.destroy(); }
 }

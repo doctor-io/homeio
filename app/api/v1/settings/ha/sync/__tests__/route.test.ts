@@ -38,7 +38,8 @@ describe("HA sync route error surfacing", () => {
     expect(response.status).toBe(409);
     const body = await response.json() as { error: string; code: string };
     expect(body.code).toBe("ha_conflict");
-    expect(body.error).toMatch(/^Copying the latest data cannot run right now/);
+    expect(body.error).toMatch(/^Copying the latest data stopped because a backup-computer safety check failed/);
+    expect(body.error).toMatch(/\[reason: route\.test\.ts:\d+\]/);
     expect(body.error).not.toContain("HA operation failed");
   });
 });

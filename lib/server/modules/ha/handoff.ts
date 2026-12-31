@@ -63,7 +63,9 @@ const ackSchema = z.strictObject({
 });
 export type HandoffAcknowledgment = z.infer<typeof ackSchema>;
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(detail?: string): never {
+  throw new ClusterStateError("conflict", "switch-grant-mismatch", detail);
+}
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new ClusterStateError("invalid");

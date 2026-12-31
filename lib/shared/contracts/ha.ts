@@ -43,7 +43,10 @@ export type HaAuditLogEntry = {
   reason?:
     | "identity" | "generation" | "incompatible" | "capacity" | "unreachable"
     | "timeout" | "integrity" | "interrupted" | "ownership" | "unsupported"
-    | "io" | "busy" | "stale" | "cancelled";
+    | "io" | "busy" | "stale" | "cancelled"
+    | "plan-mismatch" | "checkpoint-pending" | "app-not-stopped"
+    | "app-state-unknown" | "dataset-mismatch" | "peer-rejected"
+    | "switch-grant-mismatch" | "config-missing" | "tunnel";
   peerId?: string;
   operationId?: string;
   generation?: number;

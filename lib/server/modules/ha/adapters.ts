@@ -75,7 +75,9 @@ export type HaAdapterConfig = {
   photoEmbeddingDimensions?: { face?: number; clip?: number };
 };
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason?: string, detail?: string): never {
+  throw new ClusterStateError("conflict", reason, detail);
+}
 
 export function operationalContext(node: HaNode): OperationalStatusContext {
   return {
@@ -125,7 +127,9 @@ export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) 
             maxBytes: config.maxBundleBytes, signal: input.signal,
           });
         }
-        if (!sourcePath || !isAbsolute(sourcePath)) conflict();
+        if (!sourcePath || !isAbsolute(sourcePath)) {
+          conflict("source-root-missing", `dataset=${dataset.datasetId}`);
+        }
         const source = await inspectManagedRoot(sourcePath);
         await collectSourceInventory(source, spool, INVENTORY_LIMITS, input.signal);
         const summary = await consumeSourceInventory({
@@ -138,7 +142,7 @@ export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) 
       sealer.destroy();
     }
     const databaseDataset = input.datasets.find(d => d.kind === "database-checkpoint");
-    if (!databaseDataset) conflict();
+    if (!databaseDataset) conflict("dataset-offers-mismatch", "no database dataset in the copy plan");
     const set = assembleCheckpointSet({
       scope: input.scope, homeioDatabaseDatasetId: databaseDataset.datasetId,
       expectedDatasets: input.datasets.map(({ datasetId, kind, consistency }) =>
@@ -169,11 +173,11 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
       const offers: Array<{ offer: DatasetOffer; endpoint: PrivateEndpoint }> = [];
       for (const [index, { datasetId, summary }] of input.summaries.entries()) {
         const plan = datasets.find(d => d.datasetId === datasetId);
-        if (!plan) conflict();
+        if (!plan) conflict("dataset-offers-mismatch", `dataset=${datasetId} not in the saved copy plan`);
         const rootPath = plan.kind === "database-checkpoint"
           ? join(node.paths.spool, input.scope.checkpointId, datasetId, "bundle")
           : config.sourceRoots[datasetId];
-        if (!rootPath) conflict();
+        if (!rootPath) conflict("source-root-missing", `dataset=${datasetId}`);
         // Bind THIS node's address (never the peer's host, which fails on
         // two real machines), validated as a locally owned private
         // interface. Callers without a localEndpoint fall back to deriving
@@ -202,7 +206,9 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
         payload: { receipt: input.receipt, offers }, signal: input.signal,
         deadlineMs: 12 * 60 * 60_000,
       }) as { setDigest?: unknown };
-      if (result?.setDigest !== input.receipt.payload.set.digest) conflict();
+      if (result?.setDigest !== input.receipt.payload.set.digest) {
+        conflict("checkpoint-set-digest-mismatch", "the backup computer committed a different copy than the one sent");
+      }
       // Transfer economics for the coordinator/audit: unchanged bytes the
       // target reused from its previous verified checkpoint never crossed
       // the network (null stats = dataset not fetched incrementally).
@@ -232,11 +238,13 @@ function withinRoot(root: string, path: string): boolean {
 export function stackCompatibility(config: HaAdapterConfig): StackCompatibilityCheck {
   return async (stack) => {
     const stacksRoot = resolveStoreStacksRoot();
-    if (!isAbsolute(stack.composePath) || !withinRoot(stacksRoot, stack.composePath)) conflict();
+    if (!isAbsolute(stack.composePath) || !withinRoot(stacksRoot, stack.composePath)) {
+      conflict("plan-digest-mismatch", "an app compose file in the copy is outside the app stacks folder on this computer");
+    }
     await access(stack.composePath);
     if (stack.appDataRoot !== null &&
         (!isAbsolute(stack.appDataRoot) || !withinRoot(resolveStoreAppDataRoot(), stack.appDataRoot))) {
-      conflict();
+      conflict("plan-digest-mismatch", "an app data folder in the copy is outside the app data folder on this computer");
     }
     void config;
   };
@@ -287,7 +295,7 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
   }) => {
     const context = operationalContext(node);
     const state = await node.stateStore.load();
-    if (!state.membership) conflict();
+    if (!state.membership) conflict("peer-not-member", `role=${state.role}`);
     const journal = new ReplicaCheckpointJournal(node.paths.journal, {
       clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
     });
@@ -304,7 +312,10 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       context, input.receipt,
       { planDigest: config.planDigest, previousCheckpointDigest: previousDigest },
     );
-    if (!Array.isArray(input.offers) || input.offers.length !== datasets.length) conflict();
+    if (!Array.isArray(input.offers) || input.offers.length !== datasets.length) {
+      conflict("dataset-offers-mismatch",
+        `offers=${Array.isArray(input.offers) ? input.offers.length : "invalid"} savedDatasets=${datasets.length}`);
+    }
     verifyCheckpointOffers(set, datasets, input.offers.map(({ offer }) => offer));
     for (const { endpoint } of input.offers) parsePrivateEndpoint(endpoint);
     ledger = await journal.begin(ledger.revision, {
@@ -319,7 +330,7 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
     try {
       for (const { offer, endpoint } of input.offers) {
         const stagingParent = config.stagingRoots[offer.scope.datasetId];
-        if (!stagingParent) conflict();
+        if (!stagingParent) conflict("staging-root-missing", `dataset=${offer.scope.datasetId}`);
         const directory = await createCheckpointStaging(stagingParent, set.scope.checkpointId);
         staging.set(offer.scope.datasetId, directory);
         const summary = await fetchReplicaDataset({
@@ -341,7 +352,9 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
           },
           checkCapacity: receiveCapacityCheck(directory.path, offer.summary, offer.maxSpoolBytes), signal: input.signal,
         });
-        if (JSON.stringify(summary) !== JSON.stringify(offer.summary)) conflict();
+        if (JSON.stringify(summary) !== JSON.stringify(offer.summary)) {
+          conflict("dataset-summary-mismatch", `dataset=${offer.scope.datasetId}`);
+        }
         summaries.push({ datasetId: offer.scope.datasetId, summary });
       }
       verifyCheckpointOffers(set, datasets, input.offers.map(({ offer }, index) => ({
@@ -349,14 +362,14 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       })));
       // Materialize + restore the database dataset into isolated staging.
       const databasePlan = datasets.find(d => d.kind === "database-checkpoint");
-      if (!databasePlan) conflict();
+      if (!databasePlan) conflict("dataset-offers-mismatch", "no database dataset in the saved copy plan");
       const dbOffer = input.offers.find(o => o.offer.scope.datasetId === databasePlan.datasetId);
-      if (!dbOffer) conflict();
+      if (!dbOffer) conflict("dataset-offers-mismatch", `dataset=${databasePlan.datasetId} was not offered`);
       const materializedPath = await privateDir(
         join(node.paths.spool, set.scope.checkpointId, "db-materialized"),
       );
       const dbStagingRoot = staging.get(databasePlan.datasetId);
-      if (!dbStagingRoot) conflict();
+      if (!dbStagingRoot) conflict("staging-root-missing", `dataset=${databasePlan.datasetId}`);
       const materializedRoot = await inspectManagedRoot(materializedPath);
       await budget.run(input.signal, receiveCapacityCheck(materializedPath, dbOffer.offer.summary, databasePlan.maxSpoolBytes), gate =>
         materializeDataset({
@@ -367,7 +380,9 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
           ownership: "current-user",
         }));
       const bundle = await readDatabaseBundleManifest(materializedPath);
-      if (JSON.stringify(bundle.scope) !== JSON.stringify(set.scope)) conflict();
+      if (JSON.stringify(bundle.scope) !== JSON.stringify(set.scope)) {
+        conflict("checkpoint-receipt-mismatch", "the database copy belongs to a different checkpoint");
+      }
       const opener = await durableRecipientOpener(context, node.paths.recipient, set.scope, bundle.header);
       let stage: Awaited<ReturnType<typeof provisionStageDatabase>>;
       try {
@@ -413,7 +428,9 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
         set, sourceReceiptDigest, layoutDigest: config.layoutDigest, ...evidence,
       });
       const pending = ledger.pending;
-      if (!pending || pending.stage !== "verified") conflict();
+      if (!pending || pending.stage !== "verified") {
+        conflict("recipient-checkpoint-pending", `stage=${pending?.stage ?? "none"}`);
+      }
       ledger = await journal.commit(ledger.revision, set.digest, pending.proof.digest);
       return { setDigest: set.digest, ...evidence, transfer: totals };
     } catch (error) {
@@ -453,7 +470,7 @@ type QuiescedSnapshot = Required<QuiescedWorkloads>;
  * config; without one the scan cannot prove coverage and fails closed. */
 async function assertNoExternalDependencyBlockers(): Promise<void> {
   const stateDir = serverEnv.HOMEIO_HA_STATE_DIR;
-  if (!stateDir || !isAbsolute(stateDir)) conflict();
+  if (!stateDir || !isAbsolute(stateDir)) conflict("external-dependency-config-missing", "HA state folder is not set");
   // Upgrade a pre-app-folders saved setup first, so an app compose file
   // in the stacks folder is inside the copied folders, not a blocker.
   const config = await loadReconciledHaConfig(
@@ -464,7 +481,7 @@ async function assertNoExternalDependencyBlockers(): Promise<void> {
       appDataRoot: resolveStoreAppDataRoot(),
     },
   );
-  if (!config) conflict();
+  if (!config) conflict("external-dependency-config-missing", "no saved copy setup on this computer");
   const blockers = externalDependencyBlockers(
     await collectExternalDependencies(config));
   if (blockers.length) throw new HaExternalDependencyError(blockers);
@@ -478,10 +495,10 @@ export async function waitForStoreOperation(
   const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);
   for (;;) {
     const operation = await getOperation(operationId);
-    if (!operation) conflict();
+    if (!operation) conflict("app-operation-missing");
     if (operation.status === "success") return;
-    if (operation.status === "error") conflict();
-    if (Date.now() >= deadline) conflict();
+    if (operation.status === "error") conflict("app-operation-failed");
+    if (Date.now() >= deadline) conflict("app-operation-timeout");
     await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 500));
   }
 }
@@ -495,7 +512,8 @@ export async function waitForWorkloadOperation(
   for (;;) {
     deadline.throwIfAborted();
     const operation = await readStatus(operationId);
-    if (!operation || operation.status === "error") conflict();
+    if (!operation) conflict("app-operation-missing");
+    if (operation.status === "error") conflict("app-operation-failed");
     if (operation.status === "success") return;
     await delay(pollMs, undefined, { signal: deadline });
   }
@@ -530,9 +548,15 @@ export async function quiesceWorkloads(
   await assertNoExternalDependencyBlockers();
   const apps = await listInstalledApps({ bypassCache: true });
   // Unknown/transitioning or paused applications cannot be safely copied.
-  if (apps.some(app => app.activeOperation || app.status === "unknown" || app.status === "paused")) conflict();
+  const unsettled = apps.filter(app => app.activeOperation || app.status === "unknown" || app.status === "paused");
+  if (unsettled.length) {
+    conflict("app-state-unknown",
+      unsettled.map(app => `${app.id}=${app.activeOperation ? "changing" : app.status}`).join(", "));
+  }
   const ingress = await getCloudflareTunnelStatus();
-  if (ingress.otherConnectors.some(connector => connector.running && connector.sameTunnel !== false)) conflict();
+  if (ingress.otherConnectors.some(connector => connector.running && connector.sameTunnel !== false)) {
+    conflict("tunnel-other-connectors");
+  }
   if (ingress.error) {
     // Docker unreachable: fail closed only when a tunnel is actually
     // configured (it might be running unfenced). With no tunnel config
@@ -540,7 +564,7 @@ export async function quiesceWorkloads(
     const { getCloudflareTunnelConfig } = await import(
       "@/lib/server/modules/integrations/cloudflare-tunnel-config");
     const tunnelConfig = await getCloudflareTunnelConfig().catch(() => null);
-    if (!tunnelConfig || tunnelConfig.enabled || tunnelConfig.token) conflict();
+    if (!tunnelConfig || tunnelConfig.enabled || tunnelConfig.token) conflict("tunnel-state-unknown");
   }
   // Record the snapshot before stopping anything, so a pre-isolation abort
   // can resume the apps and restore the tunnel exactly as found.
@@ -554,7 +578,7 @@ export async function quiesceWorkloads(
   target.tunnelRunning = ingress.running;
   if (ingress.installed) {
     const stopped = await deactivateCloudflareTunnel();
-    if (stopped.running || stopped.error) conflict();
+    if (stopped.running || stopped.error) conflict("tunnel-stop-failed", stopped.error ?? undefined);
   }
   for (const appId of stoppedApps) {
     signal?.throwIfAborted();
@@ -562,7 +586,11 @@ export async function quiesceWorkloads(
   }
   // Verify, don't trust the queue: nothing may still be running at capture.
   const remaining = await listInstalledApps({ bypassCache: true });
-  if (remaining.some(app => app.status !== "stopped" || app.activeOperation)) conflict();
+  const stillRunning = remaining.filter(app => app.status !== "stopped" || app.activeOperation);
+  if (stillRunning.length) {
+    conflict("app-not-stopped",
+      stillRunning.map(app => `${app.id}=${app.activeOperation ? "changing" : app.status}`).join(", "));
+  }
   // Fence Docker restart policies for EVERY installed app (running or
   // already stopped): "always"/"unless-stopped" would resurrect them on
   // daemon/host reboot during capture or after this node loses the role.
@@ -594,7 +622,9 @@ export async function startWorkloads(
   for (const appId of appIds) {
     signal?.throwIfAborted();
     const app = apps.find(item => item.id === appId);
-    if (!app || app.activeOperation || app.status === "unknown") conflict();
+    if (!app || app.activeOperation || app.status === "unknown") {
+      conflict("app-state-unknown", `${appId}=${!app ? "missing" : app.activeOperation ? "changing" : app.status}`);
+    }
     if (app.status === "running") {
       // Already running proves nothing about role; only a verified writer
       // may restore policies without a lifecycle start asserting it.
@@ -616,9 +646,9 @@ export async function startWorkloads(
       ]);
     if (!(await getCloudflareTunnelStatus()).running) {
       const config = await getCloudflareTunnelConfig();
-      if (!config.token) conflict();
+      if (!config.token) conflict("tunnel-state-unknown", "the tunnel was running before copying but no tunnel token is saved");
       const status = await activateCloudflareTunnel(config.token);
-      if (!status.running || status.error) conflict();
+      if (!status.running || status.error) conflict("tunnel-stop-failed", status.error ?? "the tunnel did not restart");
     }
   }
 }

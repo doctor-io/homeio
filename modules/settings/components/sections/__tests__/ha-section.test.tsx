@@ -358,7 +358,7 @@ const LOG_EVENTS: HaAuditLog = {
   lost: 2,
   events: [
     { sequence: 5, timestampMs: 1798682000000, code: "handoff", result: "succeeded", generation: 4, peerId: PEER },
-    { sequence: 4, timestampMs: 1798681900000, code: "replication", result: "failed", reason: "unreachable", generation: 2, bytes: 313860 },
+    { sequence: 4, timestampMs: 1798681900000, code: "replication", result: "failed", reason: "plan-mismatch", generation: 2, bytes: 313860 },
     { sequence: 3, timestampMs: 1798681800000, code: "admission", result: "succeeded", generation: 2 },
   ],
 };
@@ -368,7 +368,13 @@ it("shows the logs menu in plain language with filter and search", async () => {
   renderSection();
   expect(await screen.findByRole("heading", { name: "Logs" })).toBeTruthy();
   expect(await screen.findByText(/Switching computers finished/)).toBeTruthy();
-  expect(screen.getByText(/Copying latest data failed — the other computer could not be reached/)).toBeTruthy();
+  expect(screen.getByText(/Copying latest data failed — the saved copy setup \(folders\) differs/)).toBeTruthy();
+  expect(screen.getByText(/reason: plan-mismatch/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Switch" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Setup" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Download diagnostics" })).toBeTruthy();
+  expect(screen.getByText(/refreshes itself every 10 seconds/)).toBeTruthy();
   expect(screen.getByText(/Approval finished/)).toBeTruthy();
   expect(screen.getByText(/2 older events rotated out/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Problems" }));

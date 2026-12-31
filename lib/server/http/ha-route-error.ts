@@ -29,7 +29,7 @@ export function haRouteError(
     status: "error",
     requestId: options.requestId,
     message: plain.message,
-    meta: { code: plain.code },
+    meta: { code: plain.code, ...(plain.reason ? { reason: plain.reason } : {}) },
     // Known plain errors need no stack; unexpected ones keep it in logs.
     error: plain.status >= 500 ? error : undefined,
   });
@@ -37,6 +37,7 @@ export function haRouteError(
     {
       error: plain.message,
       code: plain.code,
+      ...(plain.reason ? { reason: plain.reason } : {}),
       ...(plain.fields?.length ? { fields: plain.fields } : {}),
       operation: options.action,
     },

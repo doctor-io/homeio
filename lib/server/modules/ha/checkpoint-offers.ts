@@ -7,14 +7,19 @@ import { ClusterStateError } from "./state";
 /** The peer must supply exactly the locally approved inventory signed in the receipt.
  * Repeat this validation after receiving the independently reconstructed manifests. */
 export function verifyCheckpointOffers(set: CheckpointSet, datasets: HaDatasetPlan[], offers: DatasetOffer[]): void {
-  const conflict = () => { throw new ClusterStateError("conflict"); };
-  if (!Array.isArray(offers) || offers.length !== datasets.length) return conflict();
+  const conflict = (detail: string): never => {
+    throw new ClusterStateError("conflict", "dataset-offers-mismatch", detail);
+  };
+  if (!Array.isArray(offers) || offers.length !== datasets.length) {
+    return conflict(`offers=${Array.isArray(offers) ? offers.length : "invalid"} savedDatasets=${datasets.length}`);
+  }
   const database = datasets.find(d => d.kind === "database-checkpoint");
-  if (!database) return conflict();
+  if (!database) return conflict("no database dataset in the saved copy plan");
   const manifests = offers.map(raw => {
     const offer = validateDatasetOffer(raw);
     const plan = datasets.find(d => d.datasetId === offer.scope.datasetId);
-    if (!plan || offer.maxSpoolBytes > plan.maxSpoolBytes) return conflict();
+    if (!plan) return conflict(`dataset=${offer.scope.datasetId} is not in the saved copy plan on this computer`);
+    if (offer.maxSpoolBytes > plan.maxSpoolBytes) return conflict(`dataset=${offer.scope.datasetId} exceeds the saved size limit`);
     return { scope: offer.scope, summary: offer.summary };
   });
   const actual = assembleCheckpointSet({
@@ -24,5 +29,7 @@ export function verifyCheckpointOffers(set: CheckpointSet, datasets: HaDatasetPl
   });
   if (actual.digest !== set.digest || actual.datasets !== set.datasets ||
       actual.entries !== set.entries || actual.files !== set.files ||
-      actual.bytes !== set.bytes || actual.largestFile !== set.largestFile) conflict();
+      actual.bytes !== set.bytes || actual.largestFile !== set.largestFile) {
+    conflict("the offered folders do not add up to the signed copy summary");
+  }
 }

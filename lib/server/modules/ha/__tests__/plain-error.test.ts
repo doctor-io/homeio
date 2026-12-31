@@ -42,8 +42,10 @@ describe("plain HA errors (exact reason + fix, never generic)", () => {
   });
 
   it("explains state conflicts and unreachable peers in plain words", () => {
-    expect(plainHaError(new ClusterStateError("conflict"), "Copying the latest data").message)
-      .toMatch(/do not agree on the current setup/);
+    const conflict = plainHaError(new ClusterStateError("conflict"), "Copying the latest data");
+    expect(conflict.message).toMatch(/safety check failed/);
+    expect(conflict.message).toMatch(/\[reason: plain-error\.test\.ts:\d+\]/);
+    expect(conflict.reason).toMatch(/^plain-error\.test\.ts:\d+$/);
     expect(plainHaError(new ClusterStateError("busy"), "Copying the latest data").message)
       .toMatch(/Wait a few seconds/);
     const refused = Object.assign(new Error("connect ECONNREFUSED 172.28.0.6:47821"),

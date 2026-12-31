@@ -19,7 +19,93 @@ export type PlainHaError = {
   message: string;
   code: string;
   status: number;
+  /** Exact sub-reason code when known (also inside the message). */
+  reason?: string;
   fields?: { field: string; message: string }[];
+};
+
+/** Plain explanation + next step per exact conflict sub-reason. Reasons
+ * not listed still surface verbatim in the message and log — never a
+ * bare "conflict" again. */
+const CONFLICT_PLAIN: Record<string, string> = {
+  "peer-checkpoint-pending":
+    "the backup computer still has an unfinished copy from an earlier attempt. " +
+    "Wait for it to finish, check the backup computer's Backup computer status, then try again. Do not reset either computer",
+  "peer-checkpoint-status-invalid":
+    "the backup computer answered with a copy status Homeio could not verify. " +
+    "Check both computers run the same Homeio version, refresh Backup computer settings on both, then try again",
+  "recipient-checkpoint-pending":
+    "this computer still has an unfinished copy from an earlier attempt. " +
+    "Check Backup computer status on both computers and wait for it to settle, then try again. Do not reset either computer",
+  "recipient-previous-checkpoint-mismatch":
+    "the two computers disagree about which copy was last finished, so copying stopped to protect the newer data. " +
+    "Do not reset either computer; check Backup computer status and the activity log on both",
+  "recipient-same-checkpoint":
+    "this copy was already received. Refresh Backup computer settings on both computers, then try again",
+  "plan-digest-mismatch":
+    "the saved copy setup (which folders are copied) differs between the two computers — " +
+    "for example an app was installed after approval and only one computer updated its setup. " +
+    "Refresh Backup computer settings on both computers so both pick up the same folders, then try again. Do not reset either computer",
+  "dataset-offers-mismatch":
+    "the list of folders to copy does not match the saved setup on the backup computer. " +
+    "Refresh Backup computer settings on both computers, then try again. Do not reset either computer",
+  "app-not-stopped":
+    "an app did not stop in time, so its data could still be changing. " +
+    "Check the app in Homeio, stop it, then copy again. Nothing was copied",
+  "app-state-unknown":
+    "an app is in an unknown, paused or changing state, so its data cannot be copied safely. " +
+    "Check the app in Homeio and wait until it is fully running or stopped, then copy again. Nothing was copied",
+  "app-operation-failed":
+    "stopping or starting an app failed. Check the app in Homeio and its logs, fix it, then copy again",
+  "app-operation-timeout":
+    "stopping or starting an app took too long. Check the app in Homeio, then copy again",
+  "app-operation-missing":
+    "Homeio lost track of an app stop/start operation. Check the app in Homeio, wait a few seconds, then copy again",
+  "tunnel-other-connectors":
+    "another computer is also running the Cloudflare tunnel, so copying stopped to avoid two live copies. " +
+    "Turn the tunnel off on the other computer, then copy again",
+  "tunnel-state-unknown":
+    "Homeio could not check the Cloudflare tunnel state. Check Docker is running, then copy again. Nothing was copied",
+  "tunnel-stop-failed":
+    "the Cloudflare tunnel did not stop, so copying stopped to avoid two live copies. Check the tunnel in Settings, then copy again",
+  "external-dependency-config-missing":
+    "the saved copy setup could not be read, so Homeio cannot prove every app folder would be copied. " +
+    "Refresh Backup computer settings, finish steps 1 and 2 if needed, then copy again. Nothing was copied or stopped",
+  "not-primary":
+    "this computer is not the main computer right now, so it cannot copy data to the backup computer. " +
+    "Copy from the main computer instead",
+  "operation-in-progress":
+    "another switching/copying operation is already in progress. Wait for it to finish, then try again",
+  "peer-not-member":
+    "the other computer is not a member of this pair in the saved setup. Check Backup computer settings on both computers. Do not reset either computer",
+  "checkpoint-set-digest-mismatch":
+    "the copy summary did not match the data that was captured, so copying stopped to protect the backup. " +
+    "Try copying again; if it repeats, check the activity log on both computers",
+  "checkpoint-receipt-mismatch":
+    "the signed copy receipt did not match the saved setup or the last finished copy, so the backup computer refused it. " +
+    "Refresh Backup computer settings on both computers, then copy again. Do not reset either computer",
+  "source-root-missing":
+    "a folder that should be copied is not in the saved setup. Refresh Backup computer settings on both computers, then copy again",
+  "staging-root-missing":
+    "the backup computer has no staging folder saved for a copied folder. Refresh Backup computer settings on both computers, then copy again",
+  "dataset-summary-mismatch":
+    "the copied data did not match its summary, so it was not accepted. Copy again; if it repeats, check the activity log on both computers",
+  "control-peer-mismatch":
+    "the other computer's answer did not match this pair (identity, generation or membership). " +
+    "Check both computers run the same Homeio version and show the same pair in Backup computer settings. Do not reset either computer",
+  "control-peer-untrusted":
+    "the other computer is not in this pair's trusted list. Check Backup computer settings on both computers. Do not reset either computer",
+  "local-endpoint-missing":
+    "this computer's own backup-computer address is not set. Set HOMEIO_HA_LISTEN_HOST to this computer's LAN/Tailscale IP address and restart Homeio once, then try again",
+  "switch-grant-mismatch":
+    "the signed switch grant did not match the two computers' saved pairing, generation or final copy, " +
+    "so switching stopped before ownership moved. Check both computers run the same Homeio version, " +
+    "copy the latest data once, then switch again. Do not reset either computer",
+  "peer-rejected":
+    "the other computer turned the request away without a reason code. " +
+    "Check its Homeio logs and Backup computer status, then try again. Do not reset either computer",
+  "config-missing":
+    "backup-computer setup is not saved on this computer yet. Finish steps 1 and 2 in Settings on both computers, then try again",
 };
 
 function clusterStatePlain(error: ClusterStateError, operation: string): PlainHaError {
@@ -36,10 +122,23 @@ function clusterStatePlain(error: ClusterStateError, operation: string): PlainHa
           : error.code === "invalid"
             ? `${operation} stopped because the saved setup on the two computers does not match. ` +
               "Nothing was changed. Check both computers run the same Homeio version, refresh this page on both, then try again. Do not reset either computer."
-            : `${operation} cannot run right now because the two computers do not agree on the current setup, ` +
-              "or another backup task is still running. Nothing was changed. Check both computers are on, " +
-              "wait a few seconds, refresh this page, then try again. Do not reset either computer.";
-  return { message, code: `ha_${error.code.replaceAll("-", "_")}`, status: 409 };
+            : conflictMessage(error, operation);
+  return {
+    message, code: `ha_${error.code.replaceAll("-", "_")}`, status: 409,
+    reason: error.reason,
+  };
+}
+
+function conflictMessage(error: ClusterStateError, operation: string): string {
+  const explained = CONFLICT_PLAIN[error.reason];
+  const detail = error.detail ? ` (${error.detail})` : "";
+  if (explained) {
+    return `${operation} stopped: ${explained}.${detail} [reason: ${error.reason}]`;
+  }
+  return `${operation} stopped because a backup-computer safety check failed${detail}. ` +
+    "Nothing was changed or copied. Check both computers are on, refresh Backup computer " +
+    "settings on both, wait a few seconds, then try again. Do not reset either computer. " +
+    `[reason: ${error.reason}]`;
 }
 
 function errnoPlain(error: unknown, operation: string): PlainHaError | null {
@@ -109,12 +208,34 @@ export function plainHaError(error: unknown, operation: string): PlainHaError {
     return { message, code: "ha_setup_rejected", status: 409 };
   }
   if (error instanceof BootstrapError) {
+    const tried = error.endpoint
+      ? `${error.endpoint.host}:${error.endpoint.port}`
+      : "the address entered";
     const message =
-      error.code === "outcome-unknown"
-        ? "Homeio does not know if joining worked. Check the main computer before trying again. Do not reset either computer."
-        : error.code === "rejected"
-          ? "The main computer said no to this joining code. Make a new code on the main computer and try again within 10 minutes."
-          : `${operation} could not reach the other computer. Check both computers are on and on the same home or Tailscale network, then try again.`;
+      error.code === "unreachable"
+        ? `Joining could not reach the main computer at ${tried} — nothing answered there, ` +
+          "so nothing was joined. Check that is the main computer's IP address (not this " +
+          "computer's own address), check the main computer is on and showing a fresh join " +
+          `code, and check port ${error.endpoint?.port ?? 47821} is not blocked by a firewall ` +
+          "on the main computer. Then fix the address and join again."
+        : error.code === "outcome-unknown"
+          ? `Homeio sent the join request to ${tried} but did not get an answer, so it does ` +
+            "not know if joining worked. Check the main computer, step 2, before trying " +
+            "again. Do not reset either computer."
+          : error.code === "rejected" && error.reason === "certificate"
+            ? `The computer at ${tried} answered, but it is not the main computer that made ` +
+              "this join code, so nothing was joined. Check the main computer's IP address " +
+              "in step 1 — it may be this computer's own address, or the backup computer's " +
+              "address — then join again."
+            : error.code === "rejected" && error.reason === "own-code"
+              ? "That join code was made on this computer, so this computer cannot join with " +
+                "it. On the backup computer, enter this computer's IP address and paste the " +
+                "code there instead."
+              : error.code === "rejected"
+                ? `The main computer at ${tried} said no to this joining code, so nothing was ` +
+                  "joined. Make a new code on the main computer and try again within 10 minutes."
+                : `${operation} could not start waiting at ${tried}. Check that address ` +
+                  "belongs to this computer and the port is free, then create a new join code.";
     return { message, code: `ha_${error.code.replaceAll("-", "_")}`, status: 409 };
   }
   if (error instanceof ClusterStateError) return clusterStatePlain(error, operation);

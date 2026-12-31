@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { serverEnv } from "@/lib/server/env";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { discoverHaPeers } from "@/lib/server/modules/ha/discovery";
 
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
   const apiSession = await requireApiSession(request);
   if (apiSession.response) return apiSession.response;
   return NextResponse.json(
-    { data: await discoverHaPeers() },
+    { data: await discoverHaPeers({ envHost: serverEnv.HOMEIO_HA_LISTEN_HOST }) },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

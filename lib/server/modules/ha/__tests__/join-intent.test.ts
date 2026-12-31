@@ -12,7 +12,7 @@ import { PairingStore } from "../pairing";
 import { newStandaloneState } from "../state";
 
 describe("durable join-side intent", () => {
-  it("persists no code or token, binds the local key and blocks retries after uncertain claim", async () => {
+  it("persists no code or token, binds the local key and clears intent after a definite unreachable claim", async () => {
     const root = await mkdtemp(join(tmpdir(), "homeio-ha-intent-"));
     const occupied = createServer(socket => socket.destroy());
     try {
@@ -40,12 +40,15 @@ describe("durable join-side intent", () => {
       await store.cancelUnsent(issued.invitation.id);
       expect(await store.load()).toBeNull();
       await store.prepare(code, local, state);
-      await expect(store.claim(code, local, state)).rejects.toMatchObject({ code: "outcome-unknown" });
+      // The occupied port drops the connection before the secure
+      // handshake, so the claim definitely never reached the main
+      // computer: unreachable (not outcome-unknown), and the intent is
+      // discarded so the operator can fix the address and retry.
+      await expect(store.claim(code, local, state)).rejects.toMatchObject({ code: "unreachable" });
       const restarted = new JoinIntentStore(dir);
-      expect((await restarted.load())?.status).toBe("claiming");
-      await expect(restarted.claim(code, local, state)).rejects.toMatchObject({ code: "conflict" });
-      await expect(restarted.prepare(code, local, state)).rejects.toMatchObject({ code: "conflict" });
-      await expect(restarted.cancelUnsent(issued.invitation.id)).rejects.toMatchObject({ code: "conflict" });
+      expect(await restarted.load()).toBeNull();
+      await restarted.prepare(code, local, state);
+      expect((await restarted.load())?.status).toBe("prepared");
       expect(await pairing.pending(scope)).toBeNull();
     } finally {
       await new Promise<void>(resolve => occupied.close(() => resolve()));

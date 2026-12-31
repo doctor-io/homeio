@@ -70,10 +70,41 @@ function validTransferState(state: {
 export type ClusterState = z.infer<typeof stateSchema>;
 
 export class ClusterStateError extends Error {
-  constructor(readonly code: "invalid" | "busy" | "conflict" | "missing" | "unsafe-path") {
-    super(`HA state: ${code}`);
+  /** Exact sub-reason, e.g. "peer-checkpoint-pending" or, when the throw
+   * site did not name one, its source site "adapters.ts:612". A bare
+   * "conflict" with no sub-reason must never reach the operator or the
+   * log again — that vagueness hid the real sync failure in the lab. */
+  readonly reason: string;
+  /** Optional safe plain-language detail (app/dataset names and statuses
+   * the operator already sees; never secrets, tokens or raw paths). */
+  readonly detail?: string;
+  constructor(
+    readonly code: "invalid" | "busy" | "conflict" | "missing" | "unsafe-path",
+    reason?: string,
+    detail?: string,
+  ) {
+    const resolved = reason ?? throwSite();
+    super(`HA state: ${code} (${resolved})${detail ? `: ${detail}` : ""}`);
     this.name = "ClusterStateError";
+    this.reason = resolved;
+    this.detail = detail;
   }
+}
+
+/** First stack frame outside this file, as "file.ts:line". */
+function throwSite(): string {
+  const stack = new Error().stack ?? "";
+  for (const line of stack.split("\n").slice(1)) {
+    const match = /\((?:[^)]*\/)?([A-Za-z0-9._-]+\.tsx?):(\d+):\d+\)/.exec(line) ??
+      /at (?:[^ ]*\/)?([A-Za-z0-9._-]+\.tsx?):(\d+):\d+/.exec(line);
+    if (match && match[1] !== "state.ts") return `${match[1]}:${match[2]}`;
+  }
+  return "unknown-site";
+}
+
+/** Conflict with an exact sub-reason (+ optional safe plain detail). */
+export function conflictError(reason: string, detail?: string): ClusterStateError {
+  return new ClusterStateError("conflict", reason, detail);
 }
 
 export function parseClusterState(value: unknown): ClusterState {
