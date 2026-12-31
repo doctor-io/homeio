@@ -58,7 +58,9 @@ export type PortableTableRow = { keyDigest: string; envelopes: SecretEnvelope[] 
 export type TableSnapshot = { table: PortableTable; rows: number; digest: string };
 const MAX_ROWS = 10_000_000;
 const MAX_ROW_BYTES = 64 * 1024;
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "database-restore-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 function approved(table: PortableTable): Spec {
   if (!Object.hasOwn(specs, table)) conflict();
   const spec = specs[table];

@@ -121,6 +121,12 @@ RUN for dir in node_modules/@lydell/node-pty-linux-*; do \
 # Versioned migrations, applied by dist-server/scripts/db-migrate.js at start-up
 COPY --from=builder /app/drizzle ./drizzle
 
+# HA source-inventory helper, spawned as scripts/ha-file-inventory.py from
+# the working directory. Next standalone tracing does not carry scripts/,
+# so without this copy every backup-computer copy in Docker failed at
+# capture. Ship exactly this one helper, not all of scripts/.
+COPY --from=builder /app/scripts/ha-file-inventory.py ./scripts/ha-file-inventory.py
+
 # Entrypoint
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x docker-entrypoint.sh

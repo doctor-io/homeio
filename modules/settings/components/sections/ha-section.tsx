@@ -21,6 +21,7 @@ import {
 import type {
   HaAuditLog,
   HaAuditLogEntry,
+  HaCopyProgress,
   HaEnrollmentStatus,
   HaStatus,
 } from "@/lib/shared/contracts/ha";
@@ -736,6 +737,119 @@ function HardwarePanel({
 }
 
 
+
+/** Live copy progress: real counters only. Unknown total = indeterminate
+ * bar + honest counts, never an invented percent. */
+export function formatHaBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = units[0];
+  for (let i = 1; i < units.length && value >= 1024; i++) {
+    value /= 1024; unit = units[i];
+  }
+  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${unit}`;
+}
+export function formatHaEta(seconds: number | null): string | null {
+  if (seconds === null) return null;
+  if (seconds <= 0) return "finishing";
+  if (seconds < 60) return `about ${seconds}s left`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes < 60 ? `about ${minutes} min left`
+    : `about ${Math.floor(minutes / 60)}h ${minutes % 60}m left`;
+}
+const COPY_STAGES = [
+  { id: "preparing", label: "Preparing" },
+  { id: "copying", label: "Copying" },
+  { id: "checking", label: "Checking" },
+  { id: "done", label: "Done" },
+] as const;
+
+export function HaCopyProgressCard({ progress, peerProgress, role }: {
+  progress?: HaCopyProgress;
+  peerProgress?: HaCopyProgress | null;
+  role: HaStatus["role"];
+}) {
+  const shown = progress && progress.stage !== "idle" ? progress : null;
+  const peerShown = peerProgress && peerProgress.stage !== "idle"
+    ? peerProgress : null;
+  if (!shown && !peerShown) return null;
+  const main = shown ?? peerShown!;
+  const stageIndex = main.stage === "failed" ? -1
+    : COPY_STAGES.findIndex((stage) => stage.id === main.stage);
+  const eta = formatHaEta(main.etaSeconds);
+  const line = (label: string, value: HaCopyProgress | null | undefined) => {
+    if (!value || value.stage === "idle") {
+      return `${label}: not copying right now`;
+    }
+    const stage = value.stage === "failed" ? "stopped"
+      : COPY_STAGES.find((item) => item.id === value.stage)?.label ?? value.stage;
+    const percent = value.percent !== null ? ` · ${value.percent}%` : "";
+    return `${label}: ${stage}${value.direction ? ` (${value.direction})` : ""}${percent}` +
+      (value.currentLabel ? ` · ${value.currentLabel}` : "");
+  };
+  return (
+    <section aria-label="Copy progress" data-testid="ha-copy-progress"
+      className="flex min-w-0 flex-col gap-2.5 rounded-2xl bg-bg px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-sm font-extrabold text-fg">
+          {main.stage === "done" ? "Copy finished"
+            : main.stage === "failed" ? "Copy stopped"
+            : main.direction === "receiving"
+              ? "Receiving the latest data…" : "Copying the latest data…"}
+        </p>
+        <p className="text-sm font-extrabold text-fg" aria-label="Copy percent">
+          {main.percent !== null ? `${main.percent}%` : "Working…"}
+        </p>
+      </div>
+      <div role="progressbar" aria-label="Copy progress"
+        aria-valuemin={0} aria-valuemax={100}
+        {...(main.percent !== null ? { "aria-valuenow": main.percent } : {})}
+        className="h-2.5 w-full overflow-hidden rounded-full bg-line">
+        <div className={cn(
+          "h-full rounded-full bg-accent-fill transition-[width] duration-500",
+          main.percent === null && main.active &&
+            "w-1/3 motion-safe:animate-pulse",
+          main.stage === "failed" && "bg-danger-ink",
+        )} style={main.percent !== null ? { width: `${main.percent}%` } : undefined} />
+      </div>
+      <ol className="flex flex-wrap gap-x-3 gap-y-1" aria-label="Copy stages">
+        {COPY_STAGES.map((stage, index) => (
+          <li key={stage.id} className={cn(
+            "text-xs font-bold",
+            main.stage !== "failed" && index <= stageIndex
+              ? "text-fg" : "text-fg-2",
+          )}>
+            {main.stage !== "failed" && index < stageIndex ? "✓ " : ""}{stage.label}
+          </li>
+        ))}
+        {main.stage === "failed" ? (
+          <li className="text-xs font-bold text-danger-ink">Stopped — see the message below</li>
+        ) : null}
+      </ol>
+      <p className="text-xs font-semibold text-fg-2">
+        {formatHaBytes(main.bytesTransferred)}
+        {main.bytesTotal !== null ? ` of ${formatHaBytes(main.bytesTotal)}` : " copied so far (total not known yet)"}
+        {main.filesTransferred !== null
+          ? ` · ${main.filesTransferred.toLocaleString()}${main.filesTotal !== null ? ` of ${main.filesTotal.toLocaleString()}` : ""} files`
+          : ""}
+        {main.speedBytesPerSecond !== null && main.active
+          ? ` · ${formatHaBytes(main.speedBytesPerSecond)}/s` : ""}
+        {eta && main.active ? ` · ${eta}` : ""}
+        {main.currentLabel ? ` · now: ${main.currentLabel}` : ""}
+      </p>
+      <p className="text-xs font-semibold text-fg-2">
+        {line(role === "primary" ? "Main computer (this one)" : "This computer", shown)}
+        {" · "}
+        {line("Other computer", peerShown)}
+      </p>
+      {main.message && !main.active ? (
+        <p className="text-xs font-bold text-fg">{main.message}</p>
+      ) : null}
+    </section>
+  );
+}
+
 /** Bottom toast: exact reason + next step. Errors persist until dismissed. */
 function HaToast({ error, fieldGroups, done, dismissed, onDismiss }: {
   error: string | null;
@@ -808,6 +922,23 @@ function HaWorkspace({
    * later succeeds. A fresh failure of the same action replaces its group.
    */
   const [fieldErrorGroups, setFieldErrorGroups] = useState<HaFieldErrorGroup[]>([]);
+  const lastProgressToast = useRef<string | null>(null);
+  useEffect(() => {
+    const progress = status.copyProgress;
+    if (!progress || progress.active || !progress.message) return;
+    if (progress.stage !== "done" && progress.stage !== "failed") return;
+    const key = `${progress.stage}:${progress.updatedAtMs}`;
+    if (lastProgressToast.current === key) return;
+    // Only toast a finish we watched happen (started after page load),
+    // not a stale result from before this page opened.
+    if (Date.now() - progress.updatedAtMs > 15_000) {
+      lastProgressToast.current = key;
+      return;
+    }
+    lastProgressToast.current = key;
+    if (progress.stage === "done") setActionDone(progress.message);
+    else setActionError(progress.message);
+  }, [status.copyProgress]);
 
   const clearFieldErrors = (
     context: HaFieldErrorContext | readonly HaFieldErrorContext[],
@@ -1004,7 +1135,8 @@ function HaWorkspace({
   const invitationActive =
     enrollment === "issued" || enrollment === "pending" || enrollment === "unavailable";
   const syncNow = useMutation({
-    mutationFn: () => haApiJson("/api/v1/settings/ha/sync", { method: "POST", body: {} }),
+    mutationFn: () => haApiJson<{ alreadyCopying?: boolean; message?: string }>(
+      "/api/v1/settings/ha/sync", { method: "POST", body: {} }),
   });
   const switchover = useMutation({
     mutationFn: (kind: "switchover" | "failback") =>
@@ -1902,10 +2034,9 @@ function HaWorkspace({
       {/* Step 3 — sync & failover */}
       <StepCard index={2} state={states[2]}>
         <p className="text-sm font-semibold text-fg-2">
-          Switching is by hand. Apps pause, the latest data is copied and checked, and only
-          then does the other computer become main. If the main computer stops answering,
-          Homeio does not switch by itself. Automatic switching is off because there is no
-          safety lock yet to stop both computers running apps at once.
+          Copy the latest data to the backup computer any time. Switching is manual:
+          apps pause, data is copied and checked, then the backup computer becomes
+          the main computer. Homeio never switches by itself.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1913,11 +2044,20 @@ function HaWorkspace({
             className={BTN_SECONDARY}
             disabled={busy || operationsDisabled || syncNow.isPending}
             onClick={() =>
-              void run(() => syncNow.mutateAsync(), "Copy finished. The backup computer has the latest checked saved copy.", "sync")
+              void run(async () => {
+                const result = await syncNow.mutateAsync();
+                if (result?.alreadyCopying) {
+                  setActionDone(result.message ??
+                    "Already copying the latest data. Showing live progress below.");
+                  return;
+                }
+                setActionDone("Copy finished. The backup computer has the latest checked saved copy.");
+              }, undefined, "sync")
             }
           >
-            {syncNow.isPending ? <Spinner /> : null}
-            {syncNow.isPending ? "Copying…" : "Copy latest data now"}
+            {syncNow.isPending || status.copyProgress?.active ? <Spinner /> : null}
+            {syncNow.isPending || status.copyProgress?.active
+              ? "Copying…" : "Copy latest data now"}
           </button>
           <button
             type="button"
@@ -1946,12 +2086,17 @@ function HaWorkspace({
             Refresh
           </button>
         </div>
+        <HaCopyProgressCard
+          progress={status.copyProgress}
+          peerProgress={status.peerCopyProgress}
+          role={status.role}
+        />
         {operationsBlocked ? (
           <p className="text-xs font-semibold text-fg-2">{operationsBlocked}</p>
         ) : (
           <p className="text-xs font-semibold text-fg-2">
-            Ready. Copy the latest data any time. Switch only when you mean it. Apps pause
-            briefly, and this computer is then paused for safety until data is copied back.
+            Ready. Apps pause briefly while copying. After switching, this computer
+            stays paused until data is copied back to it.
           </p>
         )}
       </StepCard>
@@ -2330,7 +2475,11 @@ export function HaSection() {
   const query = useQuery({
     queryKey: queryKeys.haStatus,
     queryFn: () => apiJson<HaStatus>("/api/v1/settings/ha"),
-    refetchInterval: (query) => query.state.data?.enrollment?.status === "issued" ? 3_000 : 10_000,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data?.copyProgress?.active || data?.peerCopyProgress?.active) return 1_000;
+      return data?.enrollment?.status === "issued" ? 3_000 : 10_000;
+    },
   });
   const status = query.data;
   const configQuery = useQuery({

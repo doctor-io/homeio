@@ -28,7 +28,9 @@ const storedSchema = z.strictObject({
 const portableSchema = z.strictObject({ ...common, tunnelToken: nullable, apiToken: nullable });
 type Portable = z.infer<typeof portableSchema>;
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "ingress-restore-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 function decode(ciphertext: string | null, iv: string | null, tag: string | null) {
   if (ciphertext === null && iv === null && tag === null) return null;
   if (!ciphertext || !iv || !tag) conflict();

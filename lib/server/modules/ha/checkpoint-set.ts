@@ -63,7 +63,7 @@ export function assembleCheckpointSet(input: unknown): CheckpointSet {
   if (expected.size !== expectedDatasets.length || manifests.length !== expected.size ||
       expected.get(homeioDatabaseDatasetId)?.kind !== "database-checkpoint" ||
       expectedDatasets.filter(dataset => dataset.kind === "database-checkpoint").length !== 1) {
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "checkpoint-set-conflict");
   }
   const seen = new Set<string>();
   const records: Array<{ id: string; encoding: string }> = [];
@@ -74,7 +74,7 @@ export function assembleCheckpointSet(input: unknown): CheckpointSet {
     const summary = manifest.summary;
     if (!dataset || seen.has(id) || JSON.stringify(encodeScope(manifest.scope)) !== scopeBytes ||
         (dataset.kind === "database-checkpoint" && (!summary.files || !summary.bytes))) {
-      throw new ClusterStateError("conflict");
+      throw new ClusterStateError("conflict", "checkpoint-set-conflict");
     }
     seen.add(id);
     entries += summary.entries;

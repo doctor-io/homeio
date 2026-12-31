@@ -32,7 +32,7 @@ export type SecretTransferHeader = z.infer<typeof secretTransferHeaderSchema>;
 export type SecretEnvelope = z.infer<typeof secretEnvelopeSchema>;
 type RecipientSession = { offer: RecipientKeyOffer; privateKey: KeyObject };
 
-function invalid(): never { throw new ClusterStateError("conflict"); }
+function invalid(): never { throw new ClusterStateError("conflict", "recipient-key-conflict"); }
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) invalid();

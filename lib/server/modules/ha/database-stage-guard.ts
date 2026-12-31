@@ -3,7 +3,9 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { ClusterStateError } from "./state";
 type Client = Pick<PoolClient, "query">;
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "stage-database-guard-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 export async function transactionMode(client: Client, readonly: boolean) {
   const result = await client.query<{ isolation: string; readonly: string }>(
     "SELECT current_setting('transaction_isolation') AS isolation, current_setting('transaction_read_only') AS readonly");

@@ -27,7 +27,9 @@ const stored = z.strictObject({ ...fields, ...secrets,
 const portable = z.strictObject({ ...fields, ...secrets, googleClientSecret: nullable });
 const encrypted = z.strictObject({ ciphertext: z.string().min(1), iv: z.string().min(1), tag: z.string().min(1) });
 type Portable = z.infer<typeof portable>;
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "integration-restore-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 function unwrap(value: string | null) {
   if (value === null) return null;
   const plain = decryptSecret(encrypted.parse(JSON.parse(value)));

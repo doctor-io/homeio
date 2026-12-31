@@ -16,7 +16,7 @@ function overlaps(a: string, b: string) {
   return a === b || a === "/" || b === "/" || a.startsWith(b + "/") || b.startsWith(a + "/");
 }
 export async function recheckInventoryRoot(root: Root) {
-  if (JSON.stringify(await inspectManagedRoot(root.path)) !== JSON.stringify(root)) throw new ClusterStateError("conflict");
+  if (JSON.stringify(await inspectManagedRoot(root.path)) !== JSON.stringify(root)) throw new ClusterStateError("conflict", "source-inventory-conflict");
 }
 
 /** Source snapshot/quiescence and protected-root binding are prerequisites
@@ -63,7 +63,7 @@ export async function consumeSourceInventory(options: {
           before.size < 1n || before.size > BigInt(maxSpoolBytes)) throw new ClusterStateError("unsafe-path");
       const summary = await readManifest(file, Number(before.size), scope, signal, onEntry);
       const [after, atPath] = await Promise.all([file.stat({ bigint: true }), lstat(location, { bigint: true })]);
-      if (!unchanged(before, after) || !unchanged(before, atPath)) throw new ClusterStateError("conflict");
+      if (!unchanged(before, after) || !unchanged(before, atPath)) throw new ClusterStateError("conflict", "source-inventory-conflict");
       await recheckInventoryRoot(spool);
       signal.throwIfAborted();
       return summary;
@@ -97,7 +97,7 @@ async function readManifest(file: FileHandle, size: number, scope: ManifestScope
     signal.throwIfAborted();
     const length = Math.min(buffer.length, size - offset);
     const { bytesRead } = await file.read(buffer, 0, length, offset);
-    if (!bytesRead) throw new ClusterStateError("conflict");
+    if (!bytesRead) throw new ClusterStateError("conflict", "source-inventory-conflict");
     offset += bytesRead;
     const batch = Buffer.concat([tail, buffer.subarray(0, bytesRead)]);
     let start = 0;

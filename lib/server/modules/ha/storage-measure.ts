@@ -57,7 +57,7 @@ export async function measureManagedDataset(root: string, options: {
   });
   if (result.limit || Object.values(result.skipped).some(amount => amount !== 0) ||
       !Number.isSafeInteger(result.totalBytes) || !Number.isSafeInteger(largestFile)) {
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "storage-measure-conflict");
   }
   return { bytes: result.totalBytes, stagingBytes: largestFile, entries: result.entriesScanned + 1 };
 }
@@ -75,7 +75,7 @@ function findMount(raw: string, id: string): MountInfo {
     return { id, device: fields[2], root: decodeMountPath(fields[3]), point: decodeMountPath(fields[4]),
       fs: right.split(" ")[0], writable: fields[5].split(",").includes("rw") };
   }
-  throw new ClusterStateError("conflict");
+  throw new ClusterStateError("conflict", "storage-measure-conflict");
 }
 
 /** Open each path segment through a held descriptor and no-follow, so a
@@ -163,7 +163,7 @@ export async function measureTargetDirectory(input: string, options: { writeProb
   try {
     const info = await readFile(`/proc/self/fdinfo/${handle.fd}`, "utf8");
     const id = /^mnt_id:\s*(\d+)/m.exec(info)?.[1];
-    if (!id) throw new ClusterStateError("conflict");
+    if (!id) throw new ClusterStateError("conflict", "storage-measure-conflict");
     const mount = findMount(await readMountInfo(), id);
     const relative = path.relative(mount.point, canonical);
     if (relative.startsWith("..") || path.isAbsolute(relative)) throw new ClusterStateError("unsafe-path");
@@ -175,7 +175,7 @@ export async function measureTargetDirectory(input: string, options: { writeProb
     let capabilities = { unixOwnership: false, caseSensitive: false };
     if (localPersistent && existing === "empty" && options.writeProbe) {
       try { capabilities = await probeCapabilities(handle); }
-      catch { throw new ClusterStateError("conflict"); }
+      catch { throw new ClusterStateError("conflict", "storage-measure-conflict"); }
     }
     // After the probe, re-check that the directory still refers to the path
     // and is empty before returning approval inputs.
@@ -186,7 +186,7 @@ export async function measureTargetDirectory(input: string, options: { writeProb
       const recheckInfo = await readFile(`/proc/self/fdinfo/${rechecked.fd}`, "utf8");
       if (actual.dev !== atPath.dev || actual.ino !== atPath.ino ||
           /^mnt_id:\s*(\d+)/m.exec(recheckInfo)?.[1] !== id ||
-          (existing === "empty" && !await emptyDirectory(handle))) throw new ClusterStateError("conflict");
+          (existing === "empty" && !await emptyDirectory(handle))) throw new ClusterStateError("conflict", "storage-measure-conflict");
     } finally { await rechecked.close(); }
     const fs = await statfs(fdPath(handle), { bigint: true });
     return {
@@ -209,7 +209,7 @@ export async function inspectManagedRoot(input: string) {
   try {
     const info = await readFile(`/proc/self/fdinfo/${handle.fd}`, "utf8");
     const id = /^mnt_id:\s*(\d+)/m.exec(info)?.[1];
-    if (!id) throw new ClusterStateError("conflict");
+    if (!id) throw new ClusterStateError("conflict", "storage-measure-conflict");
     const mount = findMount(await readMountInfo(), id);
     const relative = path.relative(mount.point, canonical);
     if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) {
@@ -221,7 +221,7 @@ export async function inspectManagedRoot(input: string) {
       const atPath = await rechecked.stat({ bigint: true });
       const recheckInfo = await readFile(`/proc/self/fdinfo/${rechecked.fd}`, "utf8");
       if (actual.dev !== atPath.dev || actual.ino !== atPath.ino ||
-          /^mnt_id:\s*(\d+)/m.exec(recheckInfo)?.[1] !== id) throw new ClusterStateError("conflict");
+          /^mnt_id:\s*(\d+)/m.exec(recheckInfo)?.[1] !== id) throw new ClusterStateError("conflict", "storage-measure-conflict");
     } finally { await rechecked.close(); }
     return {
       path: canonical, filesystemId: filesystemIdOf(actual.dev), mountId: mount.id,

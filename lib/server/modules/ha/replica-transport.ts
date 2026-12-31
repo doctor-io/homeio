@@ -37,7 +37,7 @@ const PREVIOUS_MANIFEST_TYPE = "application/vnd.homeio.ha-previous-manifest.v1";
  * bound the transfer, and the peer is pinned-mTLS authenticated. */
 const IDLE_MS = 30 * 60_000;
 const MAX_MS = 12 * 60 * 60_000;
-function reject(): never { throw new ClusterStateError("conflict"); }
+function reject(): never { throw new ClusterStateError("conflict", "dataset-transfer-conflict"); }
 
 function offerPath(offer: DatasetOffer) {
   return "/ha/v1/dataset/" + createHash("sha256").update(JSON.stringify(offer)).digest("hex");
@@ -144,7 +144,7 @@ export async function startReplicaDatasetListener(options: OperationalStatusCont
   const abort = () => { void close(); };
   try {
     await new Promise<void>((resolve, rejectListen) => {
-      const failed = () => rejectListen(new ClusterStateError("conflict"));
+      const failed = () => rejectListen(new ClusterStateError("conflict", "dataset-transfer-conflict"));
       server.once("error", failed);
       server.listen(endpoint.port, endpoint.host, () => { server.removeListener("error", failed); resolve(); });
     });
@@ -186,7 +186,7 @@ async function serveDataset(req: IncomingMessage, res: ServerResponse,
       ...(incremental ? { previousManifest: req as AsyncIterable<Buffer> } : {}),
       onStats,
       write: (bytes, s) => new Promise<void>((resolve, rejectWrite) => {
-        if (s.aborted || res.destroyed) { rejectWrite(new ClusterStateError("conflict")); return; }
+        if (s.aborted || res.destroyed) { rejectWrite(new ClusterStateError("conflict", "dataset-transfer-conflict")); return; }
         res.write(bytes, error => error ? rejectWrite(error) : resolve());
       }),
     }));
@@ -252,7 +252,7 @@ export async function fetchReplicaDataset(options: OperationalStatusContext & {
           maxHeaderSize: 4096, headers,
         }, res => { res.on("error", () => undefined); resolve(res); });
         req.once("error", rejectRequest);
-        req.setTimeout(IDLE_MS, () => req.destroy(new ClusterStateError("conflict")));
+        req.setTimeout(IDLE_MS, () => req.destroy(new ClusterStateError("conflict", "dataset-transfer-conflict")));
         if (incremental && manifest) {
           // Full duplex: upload the previous manifest while the response
           // streams back; the sender merge-joins it lazily, so neither side
@@ -278,7 +278,7 @@ export async function fetchReplicaDataset(options: OperationalStatusContext & {
           })();
           // A failed upload must tear the response down too, or the sender
           // waits for manifest entries that will never arrive.
-          void pump.catch(() => req.destroy(new ClusterStateError("conflict")));
+          void pump.catch(() => req.destroy(new ClusterStateError("conflict", "dataset-transfer-conflict")));
         } else {
           req.end();
         }

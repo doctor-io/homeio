@@ -133,7 +133,7 @@ export class ReplicaManifest {
   }
 
   append(input: unknown): ReplicaFileDescriptor | null {
-    if (this.failed || this.ended) throw new ClusterStateError("conflict");
+    if (this.failed || this.ended) throw new ClusterStateError("conflict", "replica-manifest-conflict");
     try {
       const entry = parse(entrySchema, input);
       const segments = manifestPathSegments(entry.path);
@@ -161,19 +161,19 @@ export class ReplicaManifest {
 
   private validateOrder(entry: Entry, segments: string[]) {
     if (!this.previous) {
-      if (entry.kind !== "directory" || segments.length !== 0) throw new ClusterStateError("conflict");
+      if (entry.kind !== "directory" || segments.length !== 0) throw new ClusterStateError("conflict", "replica-manifest-conflict");
       return;
     }
-    if (compare(this.previous, segments) >= 0) throw new ClusterStateError("conflict");
+    if (compare(this.previous, segments) >= 0) throw new ClusterStateError("conflict", "replica-manifest-conflict");
     const parent = segments.slice(0, -1);
     while (this.parents.length && compare(this.parents[this.parents.length - 1], parent) !== 0) {
       this.parents.pop();
     }
-    if (!this.parents.length) throw new ClusterStateError("conflict");
+    if (!this.parents.length) throw new ClusterStateError("conflict", "replica-manifest-conflict");
   }
 
   finish(): ManifestSummary {
-    if (this.failed || this.ended || !this.entries) throw new ClusterStateError("conflict");
+    if (this.failed || this.ended || !this.entries) throw new ClusterStateError("conflict", "replica-manifest-conflict");
     this.ended = true;
     this.hash.update(JSON.stringify(["end", this.entries, this.files, this.bytes, this.largestFile]) + "\n");
     return { digest: this.hash.digest("hex"), entries: this.entries, files: this.files, bytes: this.bytes, largestFile: this.largestFile };

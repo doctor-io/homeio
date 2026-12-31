@@ -27,7 +27,9 @@ export type PortableUser = { id: string; envelope: SecretEnvelope };
 export type UserSnapshot = { rows: number; digest: string };
 type Client = Pick<PoolClient, "query">;
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "user-data-restore-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 function label(id: string) { return "users:" + createHash("sha256").update(id).digest("hex"); }
 function ordered(previous: string | null, next: string) {
   if (previous !== null && Buffer.compare(Buffer.from(previous), Buffer.from(next)) >= 0) conflict();

@@ -31,7 +31,7 @@ const expectedSchema = z.strictObject({
 });
 export type CheckpointReceipt = z.infer<typeof receiptSchema>;
 
-function conflict(reason?: string, detail?: string): never {
+function conflict(reason = "checkpoint-receipt-mismatch", detail?: string): never {
   throw new ClusterStateError("conflict", reason, detail);
 }
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

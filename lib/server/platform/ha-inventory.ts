@@ -1,8 +1,10 @@
 import "server-only";
 
 import { spawn } from "node:child_process";
+import { accessSync, constants as fsConstants } from "node:fs";
 import { constants, setPriority } from "node:os";
 import path from "node:path";
+import { ClusterStateError } from "@/lib/server/modules/ha/state";
 
 export type InventoryRoot = { path: string; filesystemId: string; inode: string; mountId: string };
 export type InventoryLimits = { entries: number; spoolBytes: number; bytesPerSecond: number; children: number; reserveBytes: number };
@@ -13,7 +15,17 @@ export type InventoryLimits = { entries: number; spoolBytes: number; bytesPerSec
  * guard while uninterruptible filesystem I/O may still be active. */
 export async function runHaInventory(source: InventoryRoot, output: InventoryRoot, limits: InventoryLimits, signal: AbortSignal) {
   signal.throwIfAborted();
-  const args = ["-I", path.resolve(process.cwd(), "scripts/ha-file-inventory.py"),
+  const script = path.resolve(process.cwd(), "scripts/ha-file-inventory.py");
+  try {
+    accessSync(script, fsConstants.R_OK);
+  } catch {
+    // The Docker image must ship this helper (Dockerfile copies it
+    // explicitly; Next standalone tracing does not carry scripts/).
+    // Name it plainly instead of a generic inventory failure.
+    throw new ClusterStateError("conflict", "inventory-helper-missing",
+      "scripts/ha-file-inventory.py is missing from this Homeio install");
+  }
+  const args = ["-I", script,
     source.path, output.path, source.filesystemId, source.inode, source.mountId,
     output.filesystemId, output.inode, output.mountId,
     ...[limits.entries, limits.spoolBytes, limits.bytesPerSecond, limits.children, limits.reserveBytes].map(String)];
@@ -43,7 +55,8 @@ export async function runHaInventory(source: InventoryRoot, output: InventoryRoo
       clearTimeout(escalation);
       signal.removeEventListener("abort", stop);
       if (code === 0 && !stopped && !failed && !signal.aborted) resolve();
-      else reject(new Error("HA source inventory blocked or interrupted"));
+      else reject(new ClusterStateError("conflict", "inventory-blocked",
+        "a file or folder being copied changed while it was checked, or has a type Homeio cannot copy safely (link, special file or extra permissions)"));
     });
     signal.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();

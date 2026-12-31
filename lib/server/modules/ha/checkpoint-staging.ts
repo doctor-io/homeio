@@ -28,7 +28,7 @@ export async function createCheckpointStaging(root: string, checkpointId: string
     const childPath = join(root, id);
     try { await mkdir(`/proc/self/fd/${parent.fd}/${id}`, { mode: 0o700 }); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ClusterStateError("conflict");
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ClusterStateError("conflict", "checkpoint-staging-exists");
       throw error;
     }
     await parent.sync();

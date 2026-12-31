@@ -69,13 +69,13 @@ function bounded(value: unknown): value is string {
 
 function catalogFingerprint(columns: Column[], facts: Fact[]) {
   if (!columns.length || columns.length > MAX_ROWS || !facts.length || facts.length > MAX_ROWS) {
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "database-inventory-conflict");
   }
   const inventory = new Map<string, string[]>();
   const entries: string[] = [];
   for (const row of columns) {
     if (!bounded(row.table) || !bounded(row.column) || !bounded(row.fact) ||
-        row.kind !== "r" || row.persistence !== "p") throw new ClusterStateError("conflict");
+        row.kind !== "r" || row.persistence !== "p") throw new ClusterStateError("conflict", "database-inventory-conflict");
     const names = inventory.get(row.table) ?? [];
     names.push(row.column);
     inventory.set(row.table, names);
@@ -84,14 +84,14 @@ function catalogFingerprint(columns: Column[], facts: Fact[]) {
   assertDataPolicyCoverage([...inventory].map(([name, columns]) => ({ name, columns })));
   let databaseFacts = 0, migrations = 0;
   for (const row of facts) {
-    if (!bounded(row.fact)) throw new ClusterStateError("conflict");
+    if (!bounded(row.fact)) throw new ClusterStateError("conflict", "database-inventory-conflict");
     const parsed: unknown = JSON.parse(row.fact);
-    if (!Array.isArray(parsed)) throw new ClusterStateError("conflict");
+    if (!Array.isArray(parsed)) throw new ClusterStateError("conflict", "database-inventory-conflict");
     if (parsed[0] === "database") databaseFacts++;
     if (parsed[0] === "migration") migrations++;
     entries.push(JSON.stringify(["catalog", row.fact]));
   }
-  if (databaseFacts !== 1 || migrations === 0) throw new ClusterStateError("conflict");
+  if (databaseFacts !== 1 || migrations === 0) throw new ClusterStateError("conflict", "database-inventory-conflict");
   // Row order and database-local OIDs must never enter the fingerprint.
   // Limit total memory by row count and per-fact byte bounds.
   entries.sort();
@@ -114,7 +114,7 @@ export async function readHaDatabaseCatalog(client: Pick<PoolClient, "query">) {
  * Legacy databases without a migration ledger block rather than guess.
  */
 export async function inspectHaDatabase(pool: Pick<Pool, "connect">) {
-  const client = await pool.connect().catch(() => { throw new ClusterStateError("conflict"); });
+  const client = await pool.connect().catch(() => { throw new ClusterStateError("conflict", "database-inventory-conflict"); });
   let failed = true;
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -129,7 +129,7 @@ export async function inspectHaDatabase(pool: Pick<Pool, "connect">) {
     // Never expose SQL errors that could contain catalog expressions,
     // credentials, host names, object names or server configuration.
     await client.query("ROLLBACK").catch(() => undefined);
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "database-inventory-conflict");
   } finally {
     client.release(failed);
   }

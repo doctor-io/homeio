@@ -18,7 +18,9 @@ const stageRecord = z.strictObject({
   scope: checkpointScopeSchema, database: z.string().regex(/^homeio_ha_stage_[a-f0-9]{32}$/),
   nonce: digest, catalogDigest: digest, phase: z.enum(["creating", "ready"]),
 });
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "stage-database-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 type StageRecord = z.infer<typeof stageRecord>;
 function parse(value: unknown): StageRecord {
   const item = stageRecord.parse(value);
@@ -99,9 +101,11 @@ export async function provisionStageDatabase(options: {
       return { ...previous, phase: "ready" };
     });
     return { pool: stage, nonce, database };
-  } catch {
+  } catch (error) {
     await stage?.end().catch(() => undefined);
-    return conflict();
+    console.error("[backup computer] staging database setup failed:",
+      error instanceof Error ? error.stack : error);
+    return conflict("stage-database-failed");
   } finally { await local.end().catch(() => undefined); }
 }
 
@@ -129,8 +133,10 @@ export async function reopenStageDatabase(options: {
       throw new ClusterStateError("conflict");
     } finally { client.release(); }
     return { pool: stage, nonce: record.nonce, database: record.database };
-  } catch {
+  } catch (error) {
     await stage.end().catch(() => undefined);
-    return conflict();
+    console.error("[backup computer] staging database reopen failed:",
+      error instanceof Error ? error.stack : error);
+    return conflict("stage-database-failed");
   }
 }

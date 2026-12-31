@@ -659,3 +659,61 @@ it("shows the join-code host field error by this computer's address", async () =
   expect(screen.queryByTestId("ha-field-error-summary")).toBeNull();
   expectNoInlineError(host);
 });
+
+it("shows live copy progress with percent, speed, ETA and both computers", async () => {
+  stubApi(status({
+    role: "primary", sharedWrites: true, reason: "primary-verified",
+    primaryNodeId: NODE,
+    copyProgress: {
+      active: true, stage: "copying", direction: "sending", percent: 42,
+      bytesTransferred: 42_000_000, bytesTotal: 100_000_000,
+      filesTransferred: 84, filesTotal: 200,
+      speedBytesPerSecond: 10_000_000, etaSeconds: 6,
+      currentLabel: "app data folder",
+      startedAtMs: Date.now() - 5000, updatedAtMs: Date.now(), message: null,
+    },
+    peerCopyProgress: {
+      active: true, stage: "copying", direction: "receiving", percent: 40,
+      bytesTransferred: 40_000_000, bytesTotal: 100_000_000,
+      filesTransferred: 80, filesTotal: 200,
+      speedBytesPerSecond: 9_000_000, etaSeconds: 7,
+      currentLabel: "app data folder",
+      startedAtMs: Date.now() - 5000, updatedAtMs: Date.now(), message: null,
+    },
+  }), { peerNodeId: PEER });
+  renderSection();
+  const card = await screen.findByTestId("ha-copy-progress");
+  expect(card.textContent).toContain("42%");
+  expect(card.textContent).toContain("Preparing");
+  expect(card.textContent).toContain("Copying");
+  expect(card.textContent).toContain("Checking");
+  expect(card.textContent).toContain("Done");
+  expect(card.textContent).toContain("84 of 200 files");
+  expect(card.textContent).toContain("app data folder");
+  expect(card.textContent).toContain("Main computer (this one)");
+  expect(card.textContent).toContain("Other computer");
+  expect(screen.getByRole("progressbar", { name: "Copy progress" })
+    .getAttribute("aria-valuenow")).toBe("42");
+});
+
+it("shows indeterminate progress honestly when the total is unknown", async () => {
+  stubApi(status({
+    role: "primary", sharedWrites: true, reason: "primary-verified",
+    primaryNodeId: NODE,
+    copyProgress: {
+      active: true, stage: "preparing", direction: "sending", percent: null,
+      bytesTransferred: 0, bytesTotal: null,
+      filesTransferred: 12, filesTotal: null,
+      speedBytesPerSecond: null, etaSeconds: null,
+      currentLabel: "files folder",
+      startedAtMs: Date.now(), updatedAtMs: Date.now(), message: null,
+    },
+    peerCopyProgress: null,
+  }), { peerNodeId: PEER });
+  renderSection();
+  const card = await screen.findByTestId("ha-copy-progress");
+  expect(card.textContent).toContain("Working…");
+  expect(card.textContent).toContain("total not known yet");
+  expect(screen.getByRole("progressbar", { name: "Copy progress" })
+    .getAttribute("aria-valuenow")).toBeNull();
+});

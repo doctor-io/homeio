@@ -91,15 +91,31 @@ export class ClusterStateError extends Error {
   }
 }
 
-/** First stack frame outside this file, as "file.ts:line". */
-function throwSite(): string {
-  const stack = new Error().stack ?? "";
+/**
+ * First stack frame outside this file, as "file:line".
+ *
+ * The production Docker image runs bundled/minified JavaScript
+ * (.next/server/chunks/*.js, dist-server/*.js), so matching only
+ * .ts/.tsx frames made every unnamed conflict report the useless
+ * reason "unknown-site" in the WSL/DinD lab — the exact failure was
+ * masked. Accept every JS/TS frame shape Node emits, skip this file
+ * and Node internals, and only fall back when the stack has no frame
+ * at all.
+ */
+export function reasonFromStack(stack: string): string {
   for (const line of stack.split("\n").slice(1)) {
-    const match = /\((?:[^)]*\/)?([A-Za-z0-9._-]+\.tsx?):(\d+):\d+\)/.exec(line) ??
-      /at (?:[^ ]*\/)?([A-Za-z0-9._-]+\.tsx?):(\d+):\d+/.exec(line);
-    if (match && match[1] !== "state.ts") return `${match[1]}:${match[2]}`;
+    const match =
+      /\((?:[^)]*\/)?([A-Za-z0-9._-]+\.(?:tsx?|jsx?|mjs|cjs)):(\d+):\d+\)/.exec(line) ??
+      /at (?:[^ ]*\/)?([A-Za-z0-9._-]+\.(?:tsx?|jsx?|mjs|cjs)):(\d+):\d+/.exec(line);
+    if (match && match[1] !== "state.ts" && match[1] !== "state.js") {
+      return `${match[1]}:${match[2]}`;
+    }
   }
   return "unknown-site";
+}
+
+function throwSite(): string {
+  return reasonFromStack(new Error().stack ?? "");
 }
 
 /** Conflict with an exact sub-reason (+ optional safe plain detail). */

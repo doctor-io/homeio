@@ -29,8 +29,9 @@ export type PlainHaError = {
  * bare "conflict" again. */
 const CONFLICT_PLAIN: Record<string, string> = {
   "peer-checkpoint-pending":
-    "the backup computer still has an unfinished copy from an earlier attempt. " +
-    "Wait for it to finish, check the backup computer's Backup computer status, then try again. Do not reset either computer",
+    "the backup computer still has an unfinished copy from an earlier attempt and it could not be cleared automatically " +
+    "(for example a copy is still running there). Wait for it to finish, check Backup computer status on both computers, " +
+    "then press Copy latest data now again. Do not reset either computer",
   "peer-checkpoint-status-invalid":
     "the backup computer answered with a copy status Homeio could not verify. " +
     "Check both computers run the same Homeio version, refresh Backup computer settings on both, then try again",
@@ -104,6 +105,38 @@ const CONFLICT_PLAIN: Record<string, string> = {
   "peer-rejected":
     "the other computer turned the request away without a reason code. " +
     "Check its Homeio logs and Backup computer status, then try again. Do not reset either computer",
+  "receive-capacity":
+    "the backup computer does not have enough free space for this copy (Homeio keeps a safety reserve), " +
+    "or its holding folder is not on a supported local disk. Free up space on the backup computer, then copy again. Nothing was copied",
+  "inventory-helper-missing":
+    "this Homeio install is missing its copy-checking helper (scripts/ha-file-inventory.py), " +
+    "so copying cannot start. Update or reinstall Homeio on this computer (Docker: rebuild/pull the image), then copy again. Nothing was copied",
+  "inventory-blocked":
+    "a file or folder being copied changed while it was checked, or has a type Homeio cannot copy safely " +
+    "(a link, a special file, or extra permissions — app data folders can contain these). " +
+    "Wait for apps to settle, then copy again; if it repeats, check the activity log. Nothing was copied",
+  "stage-database-failed":
+    "the backup computer could not prepare its checking copy of the Homeio database. " +
+    "Check PostgreSQL is running on the backup computer and both computers run the same Homeio version, then copy again. " +
+    "The unfinished copy is cleared automatically on the next Copy. Do not reset either computer",
+  "checkpoint-journal-conflict":
+    "the backup computer's copy record did not match this copy. Press Copy latest data now again — " +
+    "an unfinished copy is cleared automatically. Do not reset either computer",
+  "dataset-stream-conflict":
+    "copying a folder stopped because its contents changed or did not match their summary while copying. " +
+    "Wait for apps to settle, then copy again. The unfinished copy is cleared automatically",
+  "dataset-transfer-conflict":
+    "the folder copy connection between the computers failed or was turned away. " +
+    "Check both computers are on and on the same home or Tailscale network, then copy again. " +
+    "The unfinished copy is cleared automatically",
+  "database-bundle-conflict":
+    "the Homeio database copy could not be made or checked safely. Check both computers run the same Homeio version, then copy again",
+  "database-restore-conflict":
+    "the backup computer could not check the copied Homeio database against its apps and folders. " +
+    "Check both computers run the same Homeio version and the same app folders exist, then copy again",
+  "photo-compatibility":
+    "photo data in the copy does not match this computer's photo setup, so it was not accepted. " +
+    "Check photo settings on both computers, then copy again",
   "config-missing":
     "backup-computer setup is not saved on this computer yet. Finish steps 1 and 2 in Settings on both computers, then try again",
 };

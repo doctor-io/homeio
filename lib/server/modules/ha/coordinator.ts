@@ -53,6 +53,8 @@ export type HaProgress = {
   datasetId?: string;
   bytesTransferred: number;
   bytesTotal: number;
+  filesTransferred?: number;
+  filesTotal?: number;
   startedAtMs: number;
 };
 

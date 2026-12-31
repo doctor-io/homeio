@@ -53,6 +53,12 @@ import {
 } from "./coordinator";
 import { sendHaControlMessage, startHaControlListener, type HaControlMessage } from "./control-transport";
 import { ReplicaCheckpointJournal } from "./checkpoint-journal";
+import { recoverStalePendingCheckpoint } from "./checkpoint-recovery";
+import {
+  beginActiveReceive, beginCopyProgress, datasetLabel, endActiveReceive,
+  finishCopyProgress, getCopyProgress, updateCopyProgress,
+} from "./progress";
+import type { HaCopyProgress } from "@/lib/shared/contracts/ha";
 import { checkpointScopeSchema } from "./replica-manifest";
 import { RecipientAdmissionStore, validateRecipientRequest } from "./recipient-admission";
 import { durableRecipientOffer } from "./secret-envelope";
@@ -708,32 +714,111 @@ async function localCheckpointLedger(node: HaNode) {
 function recipientAdmission(node: HaNode) {
   return new RecipientAdmissionStore(join(node.paths.root, "recipient-admission"));
 }
-async function localCheckpointStatus(node: HaNode): Promise<{ committedCheckpointDigest: string | null; pending: boolean }> {
+async function localCheckpointStatus(
+  node: HaNode,
+  options: { peerNodeId?: string; recoverStalePending?: boolean } = {},
+): Promise<{
+  committedCheckpointDigest: string | null; pending: boolean;
+  progress: HaCopyProgress; recoveredDetail?: string;
+}> {
+  const state = parseClusterState(await node.stateStore.load());
+  let recoveredDetail: string | undefined;
+  if (options.recoverStalePending && options.peerNodeId && state.membership) {
+    // The owner (main computer) is starting a fresh Copy and holds its
+    // copy lock, so any unfinished copy here from that owner is stale:
+    // clear it automatically instead of blocking every retry forever.
+    // A receive running here still blocks (see checkpoint-recovery).
+    const journal = new ReplicaCheckpointJournal(node.paths.journal, {
+      clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
+    });
+    const recovery = await recoverStalePendingCheckpoint({
+      journal, reservation: recipientAdmission(node),
+      ownerNodeId: options.peerNodeId,
+      generation: state.membership.generation,
+      ownerFreshCopy: true,
+    });
+    if (recovery.recovered) {
+      recoveredDetail = recovery.detail;
+      logHaOperation("settings.ha.sync", "success",
+        `Cleared an unfinished copy automatically before copying: ${recovery.detail}.`,
+        { recovered: recovery.discardedCheckpointId?.slice(0, 8) ?? "" });
+      await node.audit.append({
+        code: "recovery", result: "succeeded", peerId: options.peerNodeId,
+        generation: state.membership.generation,
+      }).catch(() => undefined);
+    } else if (recovery.pending) {
+      recoveredDetail = recovery.detail;
+    }
+  }
   const ledger = await localCheckpointLedger(node);
   const reservation = await recipientAdmission(node).load();
   return {
     committedCheckpointDigest: ledger?.committed?.set.digest ?? null,
     pending: Boolean(ledger?.pending || (reservation && reservation.checkpointId !== ledger?.committed?.set.scope.checkpointId)),
+    progress: getCopyProgress(),
+    ...(recoveredDetail ? { recoveredDetail } : {}),
   };
 }
 
 /** Outbound history is owned by the receiving node, not our inbound journal. */
+const peerProgressSchema = z.looseObject({
+  active: z.boolean(),
+  stage: z.enum(["preparing", "copying", "checking", "done", "failed", "idle"]),
+  direction: z.enum(["sending", "receiving"]).nullable(),
+  percent: z.number().nullable(),
+  bytesTransferred: z.number().nonnegative(),
+  bytesTotal: z.number().nonnegative().nullable(),
+  filesTransferred: z.number().nonnegative().nullable(),
+  filesTotal: z.number().nonnegative().nullable(),
+  speedBytesPerSecond: z.number().nonnegative().nullable(),
+  etaSeconds: z.number().nonnegative().nullable(),
+  currentLabel: z.string().max(120).nullable(),
+  startedAtMs: z.number().nullable(),
+  updatedAtMs: z.number(),
+  message: z.string().max(300).nullable(),
+});
 export function parsePeerCheckpointStatus(value: unknown): string | null {
-  const status = z.strictObject({
+  const status = z.looseObject({
     committedCheckpointDigest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
     pending: z.boolean(),
+    progress: peerProgressSchema.optional(),
+    recoveredDetail: z.string().max(300).optional(),
   }).safeParse(value);
   if (!status.success) conflict("peer-checkpoint-status-invalid");
-  if (status.data.pending) conflict("peer-checkpoint-pending");
+  if (status.data.pending) {
+    conflict("peer-checkpoint-pending", status.data.recoveredDetail);
+  }
   return status.data.committedCheckpointDigest;
 }
+export function peerProgressFromStatus(value: unknown): HaCopyProgress | null {
+  const status = z.looseObject({ progress: peerProgressSchema.optional() })
+    .safeParse(value);
+  return status.success ? status.data.progress ?? null : null;
+}
 
-async function remotePreviousDigest(node: HaNode, config: HaConfig): Promise<string | null> {
+async function remotePreviousDigest(
+  node: HaNode, config: HaConfig, recoverStalePending = false,
+): Promise<string | null> {
   return parsePeerCheckpointStatus(await sendHaControlMessage({
     ...operationalContext(node), endpoint: config.peerEndpoint,
-    targetNodeId: config.peerNodeId, kind: "checkpoint-status", payload: {},
+    targetNodeId: config.peerNodeId, kind: "checkpoint-status",
+    payload: recoverStalePending ? { recoverStalePending: true } : {},
     signal: AbortSignal.timeout(30_000),
   }));
+}
+
+/** One copy/switch at a time on this computer, from the first peer
+ * check (not just inside the coordinator): a second Copy press while
+ * one is preparing must not clear the first copy's reservation on the
+ * backup computer as "stale". */
+let copyOperationActive = false;
+function acquireCopyOperation(): () => void {
+  if (copyOperationActive) {
+    conflict("operation-in-progress",
+      "a copy or switch is already running on this computer; wait for it to finish");
+  }
+  copyOperationActive = true;
+  return () => { copyOperationActive = false; };
 }
 
 function sourcePorts(node: HaNode, config: HaConfig, adapter: HaAdapterConfig): SourcePorts {
@@ -792,6 +877,33 @@ function operationFailureReason(error: unknown): string {
   return typeof code === "string" ? code : "unexpected";
 }
 
+/** Map coordinator phases to the plain live-progress stages. */
+function reportCoordinatorProgress(progress: {
+  phase: string; datasetId?: string; bytesTransferred: number;
+  bytesTotal: number; filesTransferred?: number; filesTotal?: number;
+}) {
+  const stage = progress.phase === "transfer" ? "copying" as const
+    : progress.phase === "verify" || progress.phase === "isolate" ||
+        progress.phase === "handoff" || progress.phase === "activate"
+      ? "checking" as const
+      : progress.phase === "done" ? "checking" as const
+      : "preparing" as const;
+  updateCopyProgress({
+    stage,
+    currentLabel: datasetLabel(progress.datasetId) ??
+      (stage === "preparing" ? "pausing apps and checking folders"
+        : stage === "checking" ? "backup computer checking the copy" : null),
+    ...(progress.bytesTotal > 0 ? {
+      bytesTransferred: progress.bytesTransferred,
+      bytesTotal: progress.bytesTotal,
+    } : {}),
+    ...(progress.filesTotal !== undefined ? {
+      filesTransferred: progress.filesTransferred ?? null,
+      filesTotal: progress.filesTotal,
+    } : {}),
+  });
+}
+
 /** Manual switchover/failback to the configured peer. Elevated admin only. */
 export async function runHaSwitchover(kind: "switchover" | "failback") {
   const paths = haPaths();
@@ -804,8 +916,11 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
     }
     throw error;
   }
+  const releaseCopy = acquireCopyOperation();
+  try {
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
+  beginCopyProgress("sending");
   const action = kind === "failback" ? "settings.ha.failback" : "settings.ha.switchover";
   logHaOperation(action, "success",
     `Switching to the backup computer (${config.peerEndpoint.host}:${config.peerEndpoint.port}) started. ` +
@@ -829,7 +944,9 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
           // target has a pending checkpoint — before any app stops.
           let previousCheckpointDigest: string | null;
           try {
-            previousCheckpointDigest = await remotePreviousDigest(node, config);
+            // Fresh switch (not resume): clear a stale unfinished copy
+            // on the backup computer automatically first.
+            previousCheckpointDigest = await remotePreviousDigest(node, config, true);
           } catch (error) {
             await node.audit.append({
               code: "handoff", result: "failed", peerId: config.peerNodeId,
@@ -843,13 +960,18 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
             previousCheckpointDigest,
             datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
             signal: AbortSignal.timeout(12 * 60 * 60_000),
+            onProgress: reportCoordinatorProgress,
           });
         })();
     logHaOperation(action, "success",
       `Switching finished: the backup computer is now the main computer (generation ${result.generation}).`,
       { generation: result.generation });
+    finishCopyProgress(true,
+      "Switching finished. The backup computer is now the main computer.");
     return result;
   } catch (error) {
+    finishCopyProgress(false,
+      "Switching stopped. Check the message and activity log, then try again.");
     const reason = operationFailureReason(error);
     logHaOperation(action, "error",
       `Switching stopped [reason: ${reason}]: ` +
@@ -858,10 +980,33 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
       { reason });
     throw error;
   }
+  } finally {
+    releaseCopy();
+  }
 }
 
 /** Manual "sync now" ordinary replication to the configured peer. */
 export async function runHaSyncNow() {
+  if (copyOperationActive) {
+    // Already copying (another click, tab or the schedule): show the
+    // live progress instead of a conflict. The running copy is the
+    // one that finishes; this press changes nothing.
+    return {
+      alreadyCopying: true as const,
+      progress: getCopyProgress(),
+      message: "Already copying the latest data. Showing live progress below.",
+    };
+  }
+  const releaseCopy = acquireCopyOperation();
+  try {
+    return await runHaSyncNowLocked();
+  } finally {
+    releaseCopy();
+  }
+}
+
+async function runHaSyncNowLocked() {
+  beginCopyProgress("sending");
   const node = await provisionHaNode();
   const { config, adapter } = await adapterConfig(node);
   // Ownership may have changed since the cached disposition (admission,
@@ -874,6 +1019,8 @@ export async function runHaSyncNow() {
     if (!haSharedWritesAllowed()) await new Promise(r => setTimeout(r, 500));
   }
   if (!haSharedWritesAllowed()) {
+    finishCopyProgress(false,
+      "Copying could not start. Check the backup computer is on and reachable, then press Copy latest data now again.");
     throw new HaActionError(
       "Copying cannot start yet. This computer could not check with the backup computer which computer is main. " +
       "Check the backup computer is on and reachable, wait a few seconds, then press Copy latest data now again. Nothing was copied or stopped.",
@@ -899,15 +1046,22 @@ export async function runHaSyncNow() {
     // Ask the backup computer for its last finished copy BEFORE stopping
     // apps: a pending/mismatched checkpoint there fails fast with apps
     // still running, instead of after a quiesce/resume cycle.
-    const previousCheckpointDigest = await remotePreviousDigest(node, config);
-    if (needsBarrier) await ports.quiesce(signal);
+    // Fresh Copy: the backup computer clears its own unfinished copy
+    // from an earlier failed/interrupted attempt automatically (owner
+    // + operation checked there), so retrying just works.
+    updateCopyProgress({ stage: "preparing", currentLabel: "checking the backup computer" });
+    const previousCheckpointDigest = await remotePreviousDigest(node, config, true);
+    if (needsBarrier) {
+      updateCopyProgress({ stage: "preparing", currentLabel: "pausing apps" });
+      await ports.quiesce(signal);
+    }
     replicationEntered = true;
     result = await runReplication({
       ports,
       targetNodeId: config.peerNodeId, planDigest: config.planDigest,
       previousCheckpointDigest,
       datasets: config.datasets, homeioDatabaseDatasetId: dbDatasetId(config),
-      signal,
+      signal, onProgress: reportCoordinatorProgress,
     });
   } catch (error) {
     failure = error;
@@ -940,16 +1094,55 @@ export async function runHaSyncNow() {
   }
   if (failure) {
     const reason = operationFailureReason(failure);
+    finishCopyProgress(false,
+      "Copy stopped. Nothing was finished on the backup computer; press Copy latest data now to try again — the unfinished copy is cleared automatically.");
     logHaOperation("settings.ha.sync", "error",
       `Copying the latest data stopped [reason: ${reason}]: ` +
       `${failure instanceof Error ? failure.message : "unknown error"}.`,
       { reason });
     throw failure;
   }
+  finishCopyProgress(true,
+    "Copy finished. The backup computer has the latest checked saved copy.");
   logHaOperation("settings.ha.sync", "success",
     `Copying finished: ${result!.bytes} bytes copied to the backup computer.`,
     { bytes: result!.bytes });
   return result!;
+}
+
+let peerProgressCache: { atMs: number; progress: HaCopyProgress | null } | null = null;
+
+/** This computer's live copy progress plus the other computer's, for the
+ * Backup computer page. The peer is only asked while a copy is active
+ * here (or was very recently), at most every 2s, so an idle status poll
+ * never hammers the other computer. */
+export async function getHaCopyProgress(): Promise<{
+  copyProgress: HaCopyProgress; peerCopyProgress: HaCopyProgress | null;
+}> {
+  const copyProgress = getCopyProgress();
+  const recentlyActive = copyProgress.active ||
+    (copyProgress.updatedAtMs > 0 && Date.now() - copyProgress.updatedAtMs < 30_000);
+  if (!recentlyActive || !haEnabled()) {
+    return { copyProgress, peerCopyProgress: peerProgressCache?.progress ?? null };
+  }
+  if (peerProgressCache && Date.now() - peerProgressCache.atMs < 2_000) {
+    return { copyProgress, peerCopyProgress: peerProgressCache.progress };
+  }
+  let peerCopyProgress: HaCopyProgress | null = null;
+  try {
+    const node = await provisionHaNode();
+    const { config } = await adapterConfig(node);
+    const status = await sendHaControlMessage({
+      ...operationalContext(node), endpoint: config.peerEndpoint,
+      targetNodeId: config.peerNodeId, kind: "checkpoint-status", payload: {},
+      signal: AbortSignal.timeout(5_000),
+    });
+    peerCopyProgress = peerProgressFromStatus(status);
+  } catch {
+    peerCopyProgress = peerProgressCache?.progress ?? null;
+  }
+  peerProgressCache = { atMs: Date.now(), progress: peerCopyProgress };
+  return { copyProgress, peerCopyProgress };
 }
 
 /** Reserve a recipient scope against the local journal: no pending
@@ -958,7 +1151,37 @@ export async function runHaSyncNow() {
 async function admitRecipientScope(
   node: HaNode, scope: ReturnType<typeof validateRecipientRequest>,
 ): Promise<void> {
-  const ledger = await localCheckpointLedger(node);
+  let ledger = await localCheckpointLedger(node);
+  const reservation = await recipientAdmission(node).load();
+  const stalePending = Boolean(ledger?.pending) ||
+    Boolean(reservation &&
+      reservation.checkpointId !== ledger?.committed?.set.scope.checkpointId &&
+      reservation.checkpointId !== scope.checkpointId);
+  if (stalePending) {
+    // A new copy from the authenticated owner (validated by the caller
+    // against membership/plan/generation) supersedes its own unfinished
+    // copy: clear the stale pending checkpoint automatically, unless a
+    // receive is running here right now. Committed data is untouched.
+    const state = parseClusterState(await node.stateStore.load());
+    const recovery = await recoverStalePendingCheckpoint({
+      journal: state.membership ? new ReplicaCheckpointJournal(node.paths.journal, {
+        clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
+      }) : null,
+      reservation: recipientAdmission(node),
+      ownerNodeId: scope.sourceNodeId,
+      generation: scope.generation,
+      ownerFreshCopy: true,
+    });
+    if (recovery.pending) {
+      conflict("recipient-checkpoint-pending", recovery.detail);
+    }
+    if (recovery.recovered) {
+      logHaOperation("settings.ha.sync", "success",
+        `Cleared an unfinished copy automatically before copying: ${recovery.detail}.`,
+        { recovered: recovery.discardedCheckpointId?.slice(0, 8) ?? "" });
+      ledger = await localCheckpointLedger(node);
+    }
+  }
   if (ledger?.pending) conflict("recipient-checkpoint-pending");
   if (scope.previousCheckpointDigest !== (ledger?.committed?.set.digest ?? null)) {
     conflict("recipient-previous-checkpoint-mismatch");
@@ -1091,7 +1314,44 @@ export async function startHaControlListenerService(listenHost: string): Promise
             "the offered copy does not match the admitted copy reservation");
         }
         const receive = receiveCheckpointAdapter(node, adapter, config.datasets);
-        const result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
+        beginActiveReceive(scope.checkpointId);
+        beginCopyProgress("receiving");
+        // Backup-side Logs: receiving events under the same Copy filter
+        // as the main computer's sending events (start/finish/fail with
+        // plain reasons; progress itself is live in the progress card,
+        // not spammed into the bounded audit ring).
+        await node.audit.append({
+          code: "replication", result: "started", peerId: peer,
+          generation: scope.generation,
+        }).catch(() => undefined);
+        let result: Awaited<ReturnType<typeof receive>>;
+        try {
+          result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
+        } catch (error) {
+          finishCopyProgress(false,
+            "Copy stopped on this computer. The unfinished copy is cleared automatically on the next Copy from the main computer.");
+          await node.audit.append({
+            code: "replication", result: "failed", peerId: peer,
+            generation: scope.generation,
+            reason: auditReasonFor(operationFailureReason(error)),
+          }).catch(() => undefined);
+          logHaOperation("settings.ha.sync", "error",
+            `Receiving the latest data stopped [reason: ${operationFailureReason(error)}]: ` +
+            `${error instanceof Error ? error.message : "unknown error"}. ` +
+            "The unfinished copy is cleared automatically on the next Copy.",
+            { reason: operationFailureReason(error) });
+          throw error;
+        } finally {
+          endActiveReceive(scope.checkpointId);
+        }
+        finishCopyProgress(true,
+          "Copy finished. This computer has the latest checked saved copy.");
+        await node.audit.append({
+          code: "replication", result: "succeeded", peerId: peer,
+          generation: scope.generation,
+        }).catch(() => undefined);
+        logHaOperation("settings.ha.sync", "success",
+          "Receiving finished: this computer has the latest checked saved copy.");
         // Reverse replication to a quarantined former primary reconciles it
         // to standby once the checkpoint is verified + committed locally.
         const current = parseClusterState(await node.stateStore.load());
@@ -1117,7 +1377,11 @@ export async function startHaControlListenerService(listenHost: string): Promise
         });
       }
       if (message.kind === "checkpoint-status") {
-        return localCheckpointStatus(node);
+        const payload = message.payload as { recoverStalePending?: unknown } | null;
+        return localCheckpointStatus(node, {
+          peerNodeId: peer,
+          recoverStalePending: payload?.recoverStalePending === true,
+        });
       }
       return conflict("control-peer-mismatch", `unknown control message kind=${message.kind}`);
     },

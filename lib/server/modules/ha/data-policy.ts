@@ -86,12 +86,12 @@ function exact(expected: readonly string[], actual: readonly string[]): boolean 
  * required checks before a replication transaction. Never interpolate names
  * into SQL or construct an unvalidated dynamic copy query. */
 export function assertDataPolicyCoverage(inventory: readonly Inventory[]): void {
-  if (!exact(Object.keys(tables), inventory.map(table => table.name))) throw new ClusterStateError("conflict");
+  if (!exact(Object.keys(tables), inventory.map(table => table.name))) throw new ClusterStateError("conflict", "database-policy-conflict");
   for (const table of inventory) {
-    if (!exact(tables[table.name].columns.split(" "), table.columns)) throw new ClusterStateError("conflict");
+    if (!exact(tables[table.name].columns.split(" "), table.columns)) throw new ClusterStateError("conflict", "database-policy-conflict");
   }
   if (!exact(tables.settings.columns.split(" "), Object.values(settingsGroups).flat())) {
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "database-policy-conflict");
   }
 }
 
@@ -110,5 +110,5 @@ export function settingDisposition(column: string): Disposition {
 /** Every portable table, excluding node-local and derived state. */
 export function assertPortableAdapterCoverage(names: readonly string[]) {
   const expected = Object.entries(tables).filter(([, policy]) => policy.disposition === "adapter" || policy.disposition === "shared").map(([name]) => name);
-  if (!exact(expected, names)) throw new ClusterStateError("conflict");
+  if (!exact(expected, names)) throw new ClusterStateError("conflict", "database-policy-conflict");
 }

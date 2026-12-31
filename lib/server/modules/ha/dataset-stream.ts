@@ -37,7 +37,7 @@ export function validateDatasetOffer(input: DatasetOffer): DatasetOffer {
 function assertSummary(actual: ManifestSummary, expected: ManifestSummary) {
   if (actual.digest !== expected.digest || actual.entries !== expected.entries ||
       actual.files !== expected.files || actual.bytes !== expected.bytes ||
-      actual.largestFile !== expected.largestFile) throw new ClusterStateError("conflict");
+      actual.largestFile !== expected.largestFile) throw new ClusterStateError("conflict", "dataset-stream-conflict");
 }
 
 function frame(record: Buffer) {
@@ -126,7 +126,7 @@ class PreviousManifest {
         throw new ClusterStateError("invalid");
       }
       this.total += chunk.length;
-      if (this.total > this.maxBytes) throw new ClusterStateError("conflict");
+      if (this.total > this.maxBytes) throw new ClusterStateError("conflict", "dataset-stream-conflict");
       this.tail = this.tail.length ? Buffer.concat([this.tail, chunk]) : Buffer.from(chunk);
     }
   }
@@ -198,21 +198,21 @@ async function* previousManifestBytes(
     if (!before.isFile() || before.nlink !== 1n || (before.mode & 0o777n) !== 0o600n ||
         (process.getuid && before.uid !== BigInt(process.getuid())) ||
         before.size < 1n || before.size > BigInt(maxBytes)) {
-      throw new ClusterStateError("conflict");
+      throw new ClusterStateError("conflict", "dataset-stream-conflict");
     }
     let offset = 0;
     while (offset < Number(before.size)) {
       signal.throwIfAborted();
       const buffer = Buffer.alloc(Math.min(64 * 1024, Number(before.size) - offset));
       const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
-      if (!bytesRead) throw new ClusterStateError("conflict");
+      if (!bytesRead) throw new ClusterStateError("conflict", "dataset-stream-conflict");
       offset += bytesRead;
       yield buffer.subarray(0, bytesRead);
     }
     const after = await file.stat({ bigint: true });
     if (after.dev !== before.dev || after.ino !== before.ino ||
         after.size !== before.size || after.mtimeNs !== before.mtimeNs ||
-        after.ctimeNs !== before.ctimeNs) throw new ClusterStateError("conflict");
+        after.ctimeNs !== before.ctimeNs) throw new ClusterStateError("conflict", "dataset-stream-conflict");
     await recheckInventoryRoot(previous);
   } finally {
     await file?.close().catch(() => undefined);
@@ -246,7 +246,7 @@ async function copyReusedFile(options: {
     if (!before.isFile() || before.nlink !== 1n || (before.mode & 0o777n) !== 0o600n ||
         (process.getuid && before.uid !== BigInt(process.getuid())) ||
         before.size !== BigInt(descriptor.bytes)) {
-      throw new ClusterStateError("conflict");
+      throw new ClusterStateError("conflict", "dataset-stream-conflict");
     }
     const localGate: ChunkGate = {
       chunk: async (bytes, work) => {
@@ -268,7 +268,7 @@ async function copyReusedFile(options: {
         let read = 0;
         while (read < length) {
           const { bytesRead } = await source.read(buffer, read, length - read, offset + read);
-          if (!bytesRead) throw new ClusterStateError("conflict");
+          if (!bytesRead) throw new ClusterStateError("conflict", "dataset-stream-conflict");
           read += bytesRead;
         }
         return buffer;
@@ -278,7 +278,7 @@ async function copyReusedFile(options: {
     if (after.dev !== before.dev || after.ino !== before.ino ||
         after.size !== before.size || after.mode !== before.mode ||
         after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs ||
-        after.nlink !== 1n) throw new ClusterStateError("conflict");
+        after.nlink !== 1n) throw new ClusterStateError("conflict", "dataset-stream-conflict");
     await recheckInventoryRoot(previous);
   } finally {
     await file?.close().catch(() => undefined);
@@ -380,7 +380,7 @@ class ExactReader {
     const value = Buffer.alloc(length);
     let written = 0;
     while (written < length) {
-      if (this.offset === this.chunk.length && !await this.next(signal)) throw new ClusterStateError("conflict");
+      if (this.offset === this.chunk.length && !await this.next(signal)) throw new ClusterStateError("conflict", "dataset-stream-conflict");
       const n = Math.min(length - written, this.chunk.length - this.offset);
       this.chunk.copy(value, written, this.offset, this.offset + n);
       this.offset += n;
@@ -390,7 +390,7 @@ class ExactReader {
   }
 
   async end(signal: AbortSignal) {
-    if (this.offset !== this.chunk.length || await this.next(signal)) throw new ClusterStateError("conflict");
+    if (this.offset !== this.chunk.length || await this.next(signal)) throw new ClusterStateError("conflict", "dataset-stream-conflict");
   }
 }
 
@@ -410,7 +410,7 @@ export async function receiveDataset(options: {
   const { stream, directory, gate, signal } = options;
   const offer = validateDatasetOffer(options.offer);
   if (options.previousDirectory &&
-      options.previousDirectory.path === directory.path) throw new ClusterStateError("conflict");
+      options.previousDirectory.path === directory.path) throw new ClusterStateError("conflict", "dataset-stream-conflict");
   await recheckInventoryRoot(directory);
   const anchor = await openManagedDirectory(directory.path);
   const folder = `/proc/self/fd/${anchor.fd}`;
@@ -425,7 +425,7 @@ export async function receiveDataset(options: {
     // A failed attempt may leave verified objects. Never silently mix them
     // with a new attempt: recovery needs a separate explicit journal path.
     const entries = await opendir(folder);
-    try { if (await entries.read()) throw new ClusterStateError("conflict"); }
+    try { if (await entries.read()) throw new ClusterStateError("conflict", "dataset-stream-conflict"); }
     finally { await entries.close(); }
     file = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     created = true;
@@ -477,7 +477,7 @@ async function receiveEntries(reader: ExactReader, file: FileHandle, directory: 
   for (;;) {
     const length = (await gate.chunk(4, s => reader.read(4, s))).readUInt32BE();
     if (!length) break;
-    if (length > MAX_RECORD || spoolBytes + length + 1 > offer.maxSpoolBytes) throw new ClusterStateError("conflict");
+    if (length > MAX_RECORD || spoolBytes + length + 1 > offer.maxSpoolBytes) throw new ClusterStateError("conflict", "dataset-stream-conflict");
     const record = await gate.chunk(length, s => reader.read(length, s));
     let raw: unknown;
     try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(record)); }
@@ -491,7 +491,7 @@ async function receiveEntries(reader: ExactReader, file: FileHandle, directory: 
       bytes += descriptor.bytes;
       files++;
       if (!Number.isSafeInteger(bytes) || bytes > offer.summary.bytes ||
-          files > offer.summary.files || descriptor.bytes > offer.summary.largestFile) throw new ClusterStateError("conflict");
+          files > offer.summary.files || descriptor.bytes > offer.summary.largestFile) throw new ClusterStateError("conflict", "dataset-stream-conflict");
       if (previous && previousDirectory) {
         // Incremental mode: the sender's tag is never trusted on its own —
         // reuse requires this node's own previous manifest to hold the
@@ -500,7 +500,7 @@ async function receiveEntries(reader: ExactReader, file: FileHandle, directory: 
         const tag = (await gate.chunk(4, s => reader.read(4, s))).readUInt32BE();
         const reusable = await previous.match(entry);
         if (tag === 0) {
-          if (!reusable) throw new ClusterStateError("conflict");
+          if (!reusable) throw new ClusterStateError("conflict", "dataset-stream-conflict");
           await copyReusedFile({ previous: previousDirectory, directory, descriptor, signal });
           stats.reusedFiles++;
           stats.reusedBytes += descriptor.bytes;

@@ -21,7 +21,7 @@ async function writeAll(file: FileHandle, buffer: Buffer, offset: number, signal
   while (written < buffer.length) {
     signal.throwIfAborted();
     const result = await file.write(buffer, written, buffer.length - written, offset + written);
-    if (result.bytesWritten <= 0) throw new ClusterStateError("conflict");
+    if (result.bytesWritten <= 0) throw new ClusterStateError("conflict", "verified-file-conflict");
     written += result.bytesWritten;
   }
 }
@@ -43,7 +43,7 @@ async function privateDirectory(path: string, expected?: DirectoryIdentity): Pro
     if (expected) {
       const big = await directory.stat({ bigint: true });
       const mount = /^mnt_id:\s*(\d+)/m.exec(await readFile(`/proc/self/fdinfo/${directory.fd}`, "utf8"))?.[1];
-      if (big.ino.toString() !== expected.inode || mount !== expected.mountId) throw new ClusterStateError("conflict");
+      if (big.ino.toString() !== expected.inode || mount !== expected.mountId) throw new ClusterStateError("conflict", "verified-file-conflict");
     }
     return directory;
   } catch (error) {
@@ -56,7 +56,7 @@ async function confirmDirectory(path: string, original: FileHandle) {
   const check = await privateDirectory(path);
   try {
     const [before, after] = await Promise.all([original.stat({ bigint: true }), check.stat({ bigint: true })]);
-    if (before.dev !== after.dev || before.ino !== after.ino) throw new ClusterStateError("conflict");
+    if (before.dev !== after.dev || before.ino !== after.ino) throw new ClusterStateError("conflict", "verified-file-conflict");
   } finally { await check.close(); }
 }
 
@@ -98,7 +98,7 @@ export async function stageVerifiedFile(options: {
       await options.gate.chunk(length, async signal => {
         const bytes = await options.readChunk(offset, length, signal);
         signal.throwIfAborted();
-        if (!(bytes instanceof Uint8Array) || bytes.byteLength !== length) throw new ClusterStateError("conflict");
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength !== length) throw new ClusterStateError("conflict", "verified-file-conflict");
         // Copy one bounded chunk so hashing and writing the same bytes cannot
         // be affected by reuse of a transport adapter's receive buffer.
         const buffer = Buffer.from(bytes);
@@ -107,13 +107,13 @@ export async function stageVerifiedFile(options: {
       });
       offset += length;
     }
-    if (hash.digest("hex") !== expected.sha256) throw new ClusterStateError("conflict");
+    if (hash.digest("hex") !== expected.sha256) throw new ClusterStateError("conflict", "verified-file-conflict");
     // Even empty files go through the active resource gate. fsync before
     // atomic publication; link is no-replace, unlike rename over an old file.
     await options.gate.chunk(1, async signal => {
       signal.throwIfAborted();
       await target.sync();
-      if ((await target.stat()).size !== expected.bytes) throw new ClusterStateError("conflict");
+      if ((await target.stat()).size !== expected.bytes) throw new ClusterStateError("conflict", "verified-file-conflict");
       signal.throwIfAborted();
       await confirmDirectory(options.directory, directory);
       signal.throwIfAborted();
@@ -156,7 +156,7 @@ export async function verifyStagedFile(options: {
     const before = await source.stat({ bigint: true });
     if (!before.isFile() || before.nlink !== 1n || (before.mode & 0o777n) !== 0o600n ||
         (process.getuid && before.uid !== BigInt(process.getuid())) || before.size !== BigInt(expected.bytes)) {
-      throw new ClusterStateError("conflict");
+      throw new ClusterStateError("conflict", "verified-file-conflict");
     }
     const hash = createHash("sha256");
     const buffer = Buffer.alloc(Math.min(HA_CHUNK_BYTES, expected.bytes));
@@ -167,21 +167,21 @@ export async function verifyStagedFile(options: {
         while (read < length) {
           signal.throwIfAborted();
           const result = await source.read(buffer, read, length - read, offset + read);
-          if (result.bytesRead === 0) throw new ClusterStateError("conflict");
+          if (result.bytesRead === 0) throw new ClusterStateError("conflict", "verified-file-conflict");
           read += result.bytesRead;
         }
         hash.update(buffer.subarray(0, length));
       });
       offset += length;
     }
-    if (hash.digest("hex") !== expected.sha256) throw new ClusterStateError("conflict");
+    if (hash.digest("hex") !== expected.sha256) throw new ClusterStateError("conflict", "verified-file-conflict");
     await options.gate.chunk(1, async signal => {
       const [after, atPath] = await Promise.all([source.stat({ bigint: true }), lstat(location, { bigint: true })]);
       const unchanged = (current: typeof before) => current.isFile() && current.nlink === 1n &&
         current.dev === before.dev && current.ino === before.ino && current.size === before.size &&
         current.mode === before.mode && current.uid === before.uid && current.gid === before.gid &&
         current.mtimeNs === before.mtimeNs && current.ctimeNs === before.ctimeNs;
-      if (!unchanged(after) || !unchanged(atPath)) throw new ClusterStateError("conflict");
+      if (!unchanged(after) || !unchanged(atPath)) throw new ClusterStateError("conflict", "verified-file-conflict");
       signal.throwIfAborted();
       await confirmDirectory(options.directory, directory);
     });

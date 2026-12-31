@@ -13,7 +13,9 @@ import { verifyStagedFile, type ReplicaFileDescriptor } from "./verified-file";
 
 type Root = Awaited<ReturnType<typeof inspectManagedRoot>>;
 
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "dataset-materialize-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 
 function sameSummary(a: ManifestSummary, b: ManifestSummary) {
   return a.digest === b.digest && a.entries === b.entries && a.files === b.files &&

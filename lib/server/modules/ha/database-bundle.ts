@@ -39,7 +39,9 @@ type Opener = Awaited<ReturnType<typeof createSecretOpener>>;
 type DatabaseBundleManifest = z.infer<typeof manifestSchema>;
 const MAX_LINE = 512 * 1024;
 const MAX_MANIFEST = 1024 * 1024;
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "database-bundle-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 function withinBudget(value: number) {
   if (!Number.isSafeInteger(value) || value < 1) conflict();
 }

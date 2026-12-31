@@ -1,6 +1,31 @@
 /** Native high-availability status. Never includes keys, tokens or paths. */
 export type HaRole = "standalone" | "primary" | "standby" | "quarantined" | "unknown";
 
+/** Live copy progress from real transfer counters. Percent/ETA are null
+ * when the total is not known yet — the UI shows an indeterminate bar and
+ * honest counts instead of inventing a percentage. */
+export type HaCopyProgress = {
+  active: boolean;
+  /** Plain stage shown to the operator. */
+  stage: "preparing" | "copying" | "checking" | "done" | "failed" | "idle";
+  direction: "sending" | "receiving" | null;
+  /** 0-100, or null when total bytes are unknown. */
+  percent: number | null;
+  bytesTransferred: number;
+  bytesTotal: number | null;
+  filesTransferred: number | null;
+  filesTotal: number | null;
+  /** Bytes per second over the recent window, or null before it is known. */
+  speedBytesPerSecond: number | null;
+  etaSeconds: number | null;
+  /** Plain current folder/app label, e.g. "app data folder". */
+  currentLabel: string | null;
+  startedAtMs: number | null;
+  updatedAtMs: number;
+  /** Plain finish/fail sentence for the bottom toast. */
+  message: string | null;
+};
+
 export type HaStatus = {
   /** HOMEIO_HA_ENABLED opt-in on this node. */
   enabled: boolean;
@@ -25,6 +50,10 @@ export type HaStatus = {
   automaticFailover: "disabled-no-fencing";
   checkedAt: string;
   enrollment?: HaEnrollmentStatus;
+  /** This computer's live copy progress (sending or receiving). */
+  copyProgress?: HaCopyProgress;
+  /** The other computer's live copy progress, when it could be asked. */
+  peerCopyProgress?: HaCopyProgress | null;
 };
 
 /**

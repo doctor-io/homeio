@@ -147,6 +147,9 @@ export function auditReasonFor(reason: string | undefined): HaAuditEvent["reason
     case "tunnel-other-connectors":
     case "tunnel-state-unknown":
     case "tunnel-stop-failed": return "tunnel";
+    case "receive-capacity": return "capacity";
+    case "inventory-helper-missing":
+    case "inventory-blocked": return "unsupported";
     case "not-primary": return "ownership";
     case "operation-in-progress": return "busy";
     case "unreachable": return "unreachable";

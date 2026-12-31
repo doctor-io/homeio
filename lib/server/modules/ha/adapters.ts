@@ -11,7 +11,8 @@ import { verifyCheckpointOffers } from "./checkpoint-offers";
 import { assembleCheckpointSet } from "./checkpoint-set";
 import { ReplicaCheckpointJournal } from "./checkpoint-journal";
 import { createCheckpointReceipt, verifyCheckpointReceipt, type CheckpointReceipt } from "./checkpoint-receipt";
-import { databaseValidationDigest, stagingSealDigest, type HaDatasetPlan } from "./coordinator";
+import { databaseValidationDigest, stagingSealDigest, type HaDatasetPlan, type HaProgress } from "./coordinator";
+import { datasetLabel, updateCopyProgress } from "./progress";
 import { sendHaControlMessage } from "./control-transport";
 import {
   captureDatabaseBundle, readDatabaseBundleManifest, restoreDatabaseBundle,
@@ -103,7 +104,9 @@ const INVENTORY_LIMITS = {
 export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) {
   return async (input: {
     scope: CheckpointScope; datasets: HaDatasetPlan[]; signal: AbortSignal;
+    onProgress?: (progress: HaProgress) => void;
   }) => {
+    const startedAtMs = Date.now();
     const context = operationalContext(node);
     const keyOffer = await sendHaControlMessage({
       ...context, endpoint: config.peerEndpoint, targetNodeId: input.scope.targetNodeId,
@@ -113,6 +116,20 @@ export function captureCheckpointAdapter(node: HaNode, config: HaAdapterConfig) 
     const summaries: Array<{ datasetId: string; summary: ManifestSummary }> = [];
     try {
       for (const dataset of input.datasets) {
+        // Preparing: total is honestly unknown until every folder is
+        // inventoried; report the current folder and counts so far.
+        input.onProgress?.({
+          phase: "capture", datasetId: dataset.datasetId,
+          bytesTransferred: summaries.reduce((n, x) => n + x.summary.bytes, 0),
+          bytesTotal: 0,
+          filesTransferred: summaries.reduce((n, x) => n + x.summary.files, 0),
+          startedAtMs,
+        });
+        updateCopyProgress({
+          stage: "preparing", currentLabel: datasetLabel(dataset.datasetId),
+          bytesTotal: null, filesTotal: null,
+          filesTransferred: summaries.reduce((n, x) => n + x.summary.files, 0),
+        });
         const spoolPath = await privateDir(
           join(node.paths.spool, input.scope.checkpointId, dataset.datasetId, "spool"),
         );
@@ -163,7 +180,11 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
     scope: CheckpointScope; receipt: CheckpointReceipt;
     summaries: Array<{ datasetId: string; summary: ManifestSummary }>;
     signal: AbortSignal;
+    onProgress?: (progress: HaProgress) => void;
   }) => {
+    const startedAtMs = Date.now();
+    const bytesTotal = input.summaries.reduce((n, x) => n + x.summary.bytes, 0);
+    const filesTotal = input.summaries.reduce((n, x) => n + x.summary.files, 0);
     const context = operationalContext(node);
     const budget = new ReplicationBudget(config.rateBytesPerSecond);
     const listeners: Array<{
@@ -200,12 +221,50 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
         }));
         offers.push({ offer, endpoint });
       }
-      const result = await sendHaControlMessage({
-        ...context, endpoint: config.peerEndpoint,
-        targetNodeId: input.scope.targetNodeId, kind: "checkpoint-offer",
-        payload: { receipt: input.receipt, offers }, signal: input.signal,
-        deadlineMs: 12 * 60 * 60_000,
-      }) as { setDigest?: unknown };
+      // Live counters: poll each dataset listener's real transfer stats
+      // while the backup computer fetches and checks. Reused unchanged
+      // files count as copied (they are already verified there), which
+      // is what the percent must reflect.
+      const emitProgress = () => {
+        let bytes = 0, files = 0, currentDataset: string | undefined;
+        listeners.forEach((listener, index) => {
+          const stats = listener.stats();
+          if (!stats) return;
+          bytes += stats.transferredBytes + stats.reusedBytes;
+          files += stats.transferredFiles + stats.reusedFiles;
+          if (stats.transferredFiles + stats.reusedFiles <
+              input.summaries[index].summary.files) {
+            currentDataset ??= input.summaries[index].datasetId;
+          }
+        });
+        input.onProgress?.({
+          phase: "transfer", datasetId: currentDataset,
+          bytesTransferred: bytes, bytesTotal,
+          filesTransferred: files, filesTotal, startedAtMs,
+        });
+        updateCopyProgress({
+          stage: bytes >= bytesTotal && bytesTotal > 0 ? "checking" : "copying",
+          bytesTransferred: bytes, bytesTotal,
+          filesTransferred: files, filesTotal,
+          currentLabel: datasetLabel(currentDataset) ??
+            "backup computer checking the copy",
+        });
+      };
+      emitProgress();
+      const progressTimer = setInterval(emitProgress, 500);
+      progressTimer.unref?.();
+      let result: { setDigest?: unknown };
+      try {
+        result = await sendHaControlMessage({
+          ...context, endpoint: config.peerEndpoint,
+          targetNodeId: input.scope.targetNodeId, kind: "checkpoint-offer",
+          payload: { receipt: input.receipt, offers }, signal: input.signal,
+          deadlineMs: 12 * 60 * 60_000,
+        }) as { setDigest?: unknown };
+      } finally {
+        clearInterval(progressTimer);
+        emitProgress();
+      }
       if (result?.setDigest !== input.receipt.payload.set.digest) {
         conflict("checkpoint-set-digest-mismatch", "the backup computer committed a different copy than the one sent");
       }
@@ -254,10 +313,10 @@ export function photoCompatibility(config: HaAdapterConfig): PhotoCompatibilityC
   return async (request) => {
     if (request.kind === "model") {
       const expected = config.photoEmbeddingDimensions?.[request.vector];
-      if (!expected || expected !== request.dimensions) conflict();
+      if (!expected || expected !== request.dimensions) conflict("photo-compatibility", "photo search model size differs on this computer");
       return;
     }
-    if (!isAbsolute(request.path) || !withinRoot(resolve(serverEnv.FILES_ROOT), request.path)) conflict();
+    if (!isAbsolute(request.path) || !withinRoot(resolve(serverEnv.FILES_ROOT), request.path)) conflict("photo-compatibility", "a photo folder in the copy is outside the files folder on this computer");
     if (!request.missing) await access(request.path);
   };
 }
@@ -280,7 +339,11 @@ export function receiveCapacityCheck(path: string, summary: ManifestSummary, spo
       : 32n * 1024n * 1024n);
     const inodes = initial ? BigInt(summary.entries) + 16n : 16n;
     if (!measured.localPersistent || BigInt(measured.availableBytes) < required ||
-        (measured.availableInodes !== null && BigInt(measured.availableInodes) < inodes)) conflict();
+        (measured.availableInodes !== null && BigInt(measured.availableInodes) < inodes)) {
+      conflict("receive-capacity",
+        `availableBytes=${measured.availableBytes} requiredBytes=${required.toString()} ` +
+        `localPersistent=${measured.localPersistent}`);
+    }
     initial = false;
   };
 }
@@ -322,6 +385,15 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
       set, sourceReceiptDigest, layoutDigest: config.layoutDigest,
     });
     const budget = new ReplicationBudget(config.rateBytesPerSecond);
+    const receiveBytesTotal = input.offers.reduce(
+      (n, o) => n + o.offer.summary.bytes, 0);
+    const receiveFilesTotal = input.offers.reduce(
+      (n, o) => n + o.offer.summary.files, 0);
+    updateCopyProgress({
+      stage: "copying", bytesTransferred: 0, bytesTotal: receiveBytesTotal,
+      filesTransferred: 0, filesTotal: receiveFilesTotal,
+      currentLabel: datasetLabel(input.offers[0]?.offer.scope.datasetId),
+    });
     const summaries: Array<{ datasetId: string; summary: ManifestSummary }> = [];
     const staging = new Map<string, Awaited<ReturnType<typeof createCheckpointStaging>>>();
     const totals: DatasetTransferStats = {
@@ -345,21 +417,41 @@ export function receiveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, 
               join(stagingParent, previousCheckpointId)),
           } : {}),
           onStats: stats => {
-            totals.reusedFiles += stats.reusedFiles;
-            totals.reusedBytes += stats.reusedBytes;
-            totals.transferredFiles += stats.transferredFiles;
-            totals.transferredBytes += stats.transferredBytes;
+            updateCopyProgress({
+              stage: "copying",
+              bytesTransferred: totals.transferredBytes + totals.reusedBytes +
+                stats.transferredBytes + stats.reusedBytes,
+              bytesTotal: receiveBytesTotal,
+              filesTransferred: totals.transferredFiles + totals.reusedFiles +
+                stats.transferredFiles + stats.reusedFiles,
+              filesTotal: receiveFilesTotal,
+              currentLabel: datasetLabel(offer.scope.datasetId),
+            });
           },
           checkCapacity: receiveCapacityCheck(directory.path, offer.summary, offer.maxSpoolBytes), signal: input.signal,
         });
         if (JSON.stringify(summary) !== JSON.stringify(offer.summary)) {
           conflict("dataset-summary-mismatch", `dataset=${offer.scope.datasetId}`);
         }
+        totals.transferredBytes += offer.summary.bytes;
+        totals.transferredFiles += offer.summary.files;
+        updateCopyProgress({
+          stage: "copying", bytesTransferred: totals.transferredBytes,
+          bytesTotal: receiveBytesTotal,
+          filesTransferred: totals.transferredFiles,
+          filesTotal: receiveFilesTotal,
+          currentLabel: datasetLabel(offer.scope.datasetId),
+        });
         summaries.push({ datasetId: offer.scope.datasetId, summary });
       }
       verifyCheckpointOffers(set, datasets, input.offers.map(({ offer }, index) => ({
         ...offer, summary: summaries[index].summary,
       })));
+      updateCopyProgress({
+        stage: "checking", currentLabel: "checking the copied database and folders",
+        bytesTransferred: receiveBytesTotal, bytesTotal: receiveBytesTotal,
+        filesTransferred: receiveFilesTotal, filesTotal: receiveFilesTotal,
+      });
       // Materialize + restore the database dataset into isolated staging.
       const databasePlan = datasets.find(d => d.kind === "database-checkpoint");
       if (!databasePlan) conflict("dataset-offers-mismatch", "no database dataset in the saved copy plan");
@@ -669,13 +761,13 @@ export async function activateCheckpointAdapter(
   checkpointDigest: string, signal: AbortSignal,
 ): Promise<{ checkpointId: string; preservedDatabase: string }> {
   const state = await node.stateStore.load();
-  if (state.role !== "primary" || !state.membership) conflict();
+  if (state.role !== "primary" || !state.membership) conflict("activation-not-primary", `role=${state.role}`);
   const journal = new ReplicaCheckpointJournal(node.paths.journal, {
     clusterId: state.membership.clusterId, targetNodeId: state.nodeId,
   });
   const ledger = await journal.load();
   const committed = ledger.committed;
-  if (!committed || committed.set.digest !== checkpointDigest) conflict();
+  if (!committed || committed.set.digest !== checkpointDigest) conflict("activation-checkpoint-mismatch");
   const scope = committed.set.scope;
   const metaDir = join(node.paths.spool, scope.checkpointId);
   const donePath = join(metaDir, "activated.json");
@@ -698,7 +790,7 @@ export async function activateCheckpointAdapter(
     const live = config.sourceRoots[dataset.datasetId];
     const staging = join(config.stagingRoots[dataset.datasetId], scope.checkpointId);
     const summary = meta.summaries.find(item => item.datasetId === dataset.datasetId)?.summary;
-    if (!live || !summary) conflict();
+    if (!live || !summary) conflict("activation-dataset-missing", `dataset=${dataset.datasetId}`);
     const paths = await datasetPublishPaths(live, prefix);
     await clearFreshDatasetTree(paths.fresh);
     await privateDir(paths.fresh);
@@ -747,7 +839,7 @@ export async function activateCheckpointAdapter(
   // Restore fenced Docker policies only now that ownership is verified
   // (signed grant marked by the caller); an unverified node keeps "no".
   const status = await refreshHaRuntime();
-  if (!status.sharedWrites) conflict();
+  if (!status.sharedWrites) conflict("activation-ownership-unverified");
   await restoreProtectedWorkloadRestartPolicies();
   noteWorkloadFenceHeld(false);
   const { listInstalledApps } = await import("@/lib/server/modules/apps/service");
@@ -757,9 +849,9 @@ export async function activateCheckpointAdapter(
   const toStart: string[] = [];
   for (const app of apps) {
     if (app.status === "running") continue;
-    if (!app.composePath) conflict();
+    if (!app.composePath) conflict("activation-app-compose-missing", `app=${app.id}`);
     const parsed = parseComposeFile(await readFile(app.composePath, "utf8"));
-    if (!parsed) conflict();
+    if (!parsed) conflict("activation-app-compose-unreadable", `app=${app.id}`);
     const wantsRunning = Object.values(parsed.services).some(service =>
       service.restart === "always" || service.restart === "unless-stopped" ||
       service.restart?.startsWith("on-failure"));

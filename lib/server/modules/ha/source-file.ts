@@ -30,7 +30,7 @@ async function openSource(root: Root, entry: FileEntry): Promise<FileHandle> {
   let file: FileHandle | undefined;
   try {
     await assertMount(parent, root);
-    if ((await parent.stat({ bigint: true })).ino.toString() !== root.inode) throw new ClusterStateError("conflict");
+    if ((await parent.stat({ bigint: true })).ino.toString() !== root.inode) throw new ClusterStateError("conflict", "source-file-conflict");
     for (const part of parts) {
       const next = await open(`${fdPath(parent)}/${part}`, dirFlags);
       try { await assertMount(next, root); } catch (error) { await next.close(); throw error; }
@@ -57,14 +57,14 @@ function assertMetadata(stat: BigIntStats, entry: FileEntry) {
   if (!stat.isFile() || stat.nlink !== 1n || stat.size !== BigInt(entry.bytes) ||
       (stat.mode & 0o7777n) !== BigInt(entry.mode) || stat.uid !== BigInt(entry.uid) ||
       stat.gid !== BigInt(entry.gid) || stat.mtimeNs !== BigInt(entry.mtimeNs)) {
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "source-file-conflict");
   }
 }
 
 function sameFile(before: BigIntStats, after: BigIntStats, entry: FileEntry) {
   assertMetadata(after, entry);
   if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs) {
-    throw new ClusterStateError("conflict");
+    throw new ClusterStateError("conflict", "source-file-conflict");
   }
 }
 
@@ -92,14 +92,14 @@ export async function withSourceFile<T>(options: {
       for (let read = 0; read < length;) {
         chunkSignal.throwIfAborted();
         const { bytesRead } = await file.read(buffer, read, length - read, offset + read);
-        if (!bytesRead) throw new ClusterStateError("conflict");
+        if (!bytesRead) throw new ClusterStateError("conflict", "source-file-conflict");
         read += bytesRead;
       }
       sameFile(before, await file.stat({ bigint: true }), entry);
       offsetRead += length;
       return buffer;
     });
-    if (offsetRead !== entry.bytes) throw new ClusterStateError("conflict");
+    if (offsetRead !== entry.bytes) throw new ClusterStateError("conflict", "source-file-conflict");
     sameFile(before, await file.stat({ bigint: true }), entry);
     const atPath = await openSource(root, entry);
     try { sameFile(before, await atPath.stat({ bigint: true }), entry); }

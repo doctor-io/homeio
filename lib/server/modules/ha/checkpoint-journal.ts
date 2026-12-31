@@ -38,7 +38,9 @@ type Ledger = z.infer<typeof ledgerSchema>;
 export type ReplicaCheckpointBinding = z.infer<typeof bindingSchema>;
 
 function invalid(): never { throw new ClusterStateError("invalid"); }
-function conflict(): never { throw new ClusterStateError("conflict"); }
+function conflict(reason = "checkpoint-journal-conflict"): never {
+  throw new ClusterStateError("conflict", reason);
+}
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) invalid();
@@ -66,7 +68,7 @@ function matchesBinding(binding: ReplicaCheckpointBinding, intent: Intent) {
 
 function validateLedger(input: unknown, binding: ReplicaCheckpointBinding): Ledger {
   const ledger = parse(ledgerSchema, input);
-  if (ledger.binding.clusterId !== binding.clusterId || ledger.binding.targetNodeId !== binding.targetNodeId) conflict();
+  if (ledger.binding.clusterId !== binding.clusterId || ledger.binding.targetNodeId !== binding.targetNodeId) conflict("checkpoint-journal-binding-mismatch");
   for (const record of [ledger.previous, ledger.committed, ledger.pending]) {
     if (!record) continue;
     if (!matchesBinding(binding, record) ||
@@ -86,7 +88,7 @@ function sameIntent(a: Intent, b: Intent) {
 }
 
 function nextRevision(ledger: Ledger, expectedRevision: number) {
-  if (ledger.revision !== expectedRevision || ledger.revision === Number.MAX_SAFE_INTEGER) conflict();
+  if (ledger.revision !== expectedRevision || ledger.revision === Number.MAX_SAFE_INTEGER) conflict("checkpoint-journal-revision-mismatch");
   return ledger.revision + 1;
 }
 
@@ -120,9 +122,12 @@ export class ReplicaCheckpointJournal {
     const intent = parse(intentSchema, input);
     return this.record.update(ledger => {
       const revision = nextRevision(ledger, expectedRevision);
-      if (ledger.pending || !matchesBinding(this.binding, intent) || !extendsHistory(ledger.committed, intent) ||
+      if (ledger.pending) conflict("recipient-checkpoint-pending");
+      if (!matchesBinding(this.binding, intent) || !extendsHistory(ledger.committed, intent) ||
           (intent.set.scope.checkpointId === ledger.previous?.set.scope.checkpointId ||
-          intent.set.digest === ledger.previous?.set.digest)) conflict();
+          intent.set.digest === ledger.previous?.set.digest)) {
+        conflict("recipient-previous-checkpoint-mismatch");
+      }
       return { ...ledger, revision, pending: { ...intent, stage: "receiving" } };
     });
   }
@@ -133,7 +138,7 @@ export class ReplicaCheckpointJournal {
     const evidence = parse(evidenceSchema, { databaseValidationDigest: parsed.databaseValidationDigest, stagingSealDigest: parsed.stagingSealDigest });
     return this.record.update(ledger => {
       const revision = nextRevision(ledger, expectedRevision);
-      if (ledger.pending?.stage !== "receiving" || !sameIntent(ledger.pending, intent)) conflict();
+      if (ledger.pending?.stage !== "receiving" || !sameIntent(ledger.pending, intent)) conflict("checkpoint-journal-verify-mismatch");
       return { ...ledger, revision, pending: {
         ...intent, stage: "verified", proof: { ...evidence, digest: proofDigest(intent, evidence) },
       } };
@@ -148,7 +153,7 @@ export class ReplicaCheckpointJournal {
     parse(digest, checkpointDigest);
     return this.record.update(ledger => {
       const revision = nextRevision(ledger, expectedRevision);
-      if (!ledger.pending || ledger.pending.set.digest !== checkpointDigest) conflict();
+      if (!ledger.pending || ledger.pending.set.digest !== checkpointDigest) conflict("checkpoint-journal-discard-mismatch");
       return { ...ledger, revision, pending: null };
     });
   }
@@ -162,7 +167,7 @@ export class ReplicaCheckpointJournal {
     return this.record.update(ledger => {
       const revision = nextRevision(ledger, expectedRevision);
       if (ledger.pending?.stage !== "verified" || ledger.pending.set.digest !== checkpointDigest ||
-          ledger.pending.proof.digest !== verificationDigest) conflict();
+          ledger.pending.proof.digest !== verificationDigest) conflict("checkpoint-journal-commit-mismatch");
       return { ...ledger, revision, previous: ledger.committed, committed: ledger.pending, pending: null };
     });
   }

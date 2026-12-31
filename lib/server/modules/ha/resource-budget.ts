@@ -65,7 +65,7 @@ export class ReplicationBudget {
 
     const gate: ChunkGate = {
       chunk: <R>(bytes: number, work: (signal: AbortSignal) => Promise<R>): Promise<R> => {
-        if (failed || operation.aborted) return Promise.reject(new ClusterStateError("conflict"));
+        if (failed || operation.aborted) return Promise.reject(new ClusterStateError("conflict", "transfer-budget-conflict"));
         if (flight.pending) return Promise.reject(new ClusterStateError("busy"));
         if (!within(bytes, 1, HA_CHUNK_BYTES)) return Promise.reject(new ClusterStateError("invalid"));
         const pending = Promise.resolve().then(async () => {
@@ -90,7 +90,7 @@ export class ReplicationBudget {
       operation.throwIfAborted();
       lastCapacityCheck = performance.now();
       const result = await transfer(gate);
-      if (flight.pending || failed) throw new ClusterStateError("conflict");
+      if (flight.pending || failed) throw new ClusterStateError("conflict", "transfer-budget-conflict");
       operation.throwIfAborted();
       return result;
     } finally {
