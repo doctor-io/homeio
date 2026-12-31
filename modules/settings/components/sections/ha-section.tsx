@@ -44,6 +44,29 @@ import { apiJson } from "@/modules/settings/components/sections/settings-api";
  * behind disclosures; nothing is hidden, it is just not read first.
  */
 
+/**
+ * The join code already carries the main computer's address (the server
+ * re-validates the whole code and pins the computer's identity before
+ * trusting it), so pasting a code can fill the IP box in instead of
+ * making the person type the same address twice. Hint only: a typed
+ * address always wins, and a malformed code fills nothing.
+ */
+export function joinCodeEndpointHost(code: string): string | null {
+  const prefix = "homeio-ha-v1.";
+  const value = code.trim();
+  if (!value.startsWith(prefix)) return null;
+  try {
+    const base64 = value.slice(prefix.length)
+      .replaceAll("-", "+").replaceAll("_", "/");
+    const parsed: unknown = JSON.parse(atob(base64));
+    const host = (parsed as { endpoint?: { host?: unknown } })?.endpoint?.host;
+    return typeof host === "string" && /^[A-Za-z0-9.:-]+$/.test(host)
+      ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 const REASON_TEXT: Record<string, string> = {
   standalone: "Only this computer. Backup computer is off.",
   "primary-verified": "This is the main computer. Apps can change data here.",
@@ -1435,13 +1458,19 @@ function HaWorkspace({
               value={peerIp}
               onChange={editField(setPeerIp, "join", "peerHost")}
               placeholder="192.168.1.10"
-              hint="The main computer's LAN or Tailscale IP address. Everything else is set up automatically."
+              hint="The main computer's LAN or Tailscale IP address. Pasting its join code below fills this in. Everything else is set up automatically."
               errors={fieldErrorsFor("join", "peerHost")}
             />
             <JsonBox
               label="Paste a join code from the main computer"
               value={joinCode}
-              onChange={editField(setJoinCode, "join", "code", "joinCode")}
+              onChange={(value) => {
+                editField(setJoinCode, "join", "code", "joinCode")(value);
+                // Fill the IP box from the code's own address when it is
+                // still empty; a typed address always wins.
+                const host = joinCodeEndpointHost(value);
+                if (host && !peerIp.trim()) setPeerIp(host);
+              }}
               placeholder="The single-use code from the main computer's step 1"
               errors={fieldErrorsFor("join", "code", "joinCode")}
             />

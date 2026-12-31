@@ -8,7 +8,7 @@ import { serverEnv } from "@/lib/server/env";
 import { dockerCall } from "@/lib/server/modules/docker/engine";
 import type { HaStatus } from "@/lib/shared/contracts/ha";
 import { restartFenceAction, startupDisposition, type RestartFenceAction } from "./startup-policy";
-import { parseClusterState, type ClusterState } from "./state";
+import { ClusterStateError, parseClusterState, type ClusterState } from "./state";
 
 /**
  * Runtime role guard. Disabled and unconfigured: no HA files or timers. If a state root is
@@ -340,7 +340,9 @@ async function setRestartPolicy(docker: DockerCallFn, id: string,
   });
   const after = await inspectContainer(docker, id);
   if (after.policy !== policy) {
-    throw new Error(`Docker restart policy for ${after.name} did not become "${policy}"`);
+    // Exact plain reason in the UI/logs, never a generic "unexpected".
+    throw new ClusterStateError("conflict", "app-operation-failed",
+      `${after.name} restart policy did not become "${policy}"`);
   }
 }
 

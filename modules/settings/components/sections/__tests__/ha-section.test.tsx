@@ -7,6 +7,7 @@ import {
   HaSection,
   describeHaLogEntry,
   filterHaLogEntries,
+  joinCodeEndpointHost,
 } from "@/modules/settings/components/sections/ha-section";
 import type { HaAuditLog, HaStatus } from "@/lib/shared/contracts/ha";
 
@@ -66,7 +67,7 @@ it("shows backup-computer role and disabled copying/switching without setup", as
   stubApi(status());
   renderSection();
   expect(await screen.findByRole("heading", { name: "Backup computer" })).toBeTruthy();
-  expect(screen.getByText(/does not switch by itself/i)).toBeTruthy();
+  expect(screen.getByText(/never switches by itself/i)).toBeTruthy();
   expect(screen.getByText(/joining alone does not approve the backup computer/i)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Switch to backup computer…" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Copy latest data now" }) as HTMLButtonElement).disabled).toBe(true);
@@ -103,6 +104,28 @@ it("guides a standalone node through create-or-join as step 1", async () => {
     target: { value: "192.168.1.10" },
   });
   expect(join.disabled).toBe(false);
+});
+
+it("fills the main computer IP from a pasted join code, typed IP wins", async () => {
+  const code = "homeio-ha-v1." + Buffer.from(
+    JSON.stringify({ endpoint: { host: "192.168.1.10", port: 47821 } }),
+    "utf8",
+  ).toString("base64url");
+  expect(joinCodeEndpointHost(code)).toBe("192.168.1.10");
+  expect(joinCodeEndpointHost("some-code")).toBeNull();
+  expect(joinCodeEndpointHost("homeio-ha-v1.!!!")).toBeNull();
+  stubApi(status({
+    role: "standalone", reason: "standalone", clusterId: null,
+    generation: null, primaryNodeId: null, members: [],
+  }));
+  renderSection();
+  expect(await screen.findByRole("heading", { name: "Not paired yet" })).toBeTruthy();
+  const ip = screen.getByLabelText(/Main computer's IP address/i) as HTMLInputElement;
+  fireEvent.change(screen.getByLabelText(/Paste a join code/i), {
+    target: { value: code },
+  });
+  expect(ip.value).toBe("192.168.1.10");
+  expect((screen.getByRole("button", { name: "Join as backup computer" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it("explains how to enable HA when it is off, with step 1 blocked", async () => {

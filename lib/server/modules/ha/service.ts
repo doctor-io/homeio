@@ -58,6 +58,7 @@ import {
   beginActiveReceive, beginCopyProgress, datasetLabel, endActiveReceive,
   finishCopyProgress, getCopyProgress, updateCopyProgress,
 } from "./progress";
+import { plainHaError } from "./plain-error";
 import type { HaCopyProgress } from "@/lib/shared/contracts/ha";
 import { checkpointScopeSchema } from "./replica-manifest";
 import { RecipientAdmissionStore, validateRecipientRequest } from "./recipient-admission";
@@ -970,8 +971,9 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
       "Switching finished. The backup computer is now the main computer.");
     return result;
   } catch (error) {
-    finishCopyProgress(false,
-      "Switching stopped. Check the message and activity log, then try again.");
+    // The progress card/toast must carry the exact plain reason, not a
+    // generic line that can overwrite the API error in the UI.
+    finishCopyProgress(false, plainHaError(error, "Switching").message);
     const reason = operationFailureReason(error);
     logHaOperation(action, "error",
       `Switching stopped [reason: ${reason}]: ` +
@@ -1095,7 +1097,8 @@ async function runHaSyncNowLocked() {
   if (failure) {
     const reason = operationFailureReason(failure);
     finishCopyProgress(false,
-      "Copy stopped. Nothing was finished on the backup computer; press Copy latest data now to try again — the unfinished copy is cleared automatically.");
+      `${plainHaError(failure, "Copying the latest data").message} ` +
+      "Nothing was finished on the backup computer; an unfinished copy is cleared automatically on the next Copy.");
     logHaOperation("settings.ha.sync", "error",
       `Copying the latest data stopped [reason: ${reason}]: ` +
       `${failure instanceof Error ? failure.message : "unknown error"}.`,
@@ -1329,7 +1332,8 @@ export async function startHaControlListenerService(listenHost: string): Promise
           result = await receive({ receipt: payload.receipt, offers: payload.offers, signal });
         } catch (error) {
           finishCopyProgress(false,
-            "Copy stopped on this computer. The unfinished copy is cleared automatically on the next Copy from the main computer.");
+            `${plainHaError(error, "Receiving the latest data").message} ` +
+            "The unfinished copy is cleared automatically on the next Copy from the main computer.");
           await node.audit.append({
             code: "replication", result: "failed", peerId: peer,
             generation: scope.generation,
