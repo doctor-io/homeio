@@ -808,7 +808,7 @@ export function HaCopyProgressCard({ progress, peerProgress, role }: {
     const stage = value.stage === "failed" ? "stopped"
       : COPY_STAGES.find((item) => item.id === value.stage)?.label ?? value.stage;
     const percent = value.percent !== null ? ` · ${value.percent}%` : "";
-    return `${label}: ${stage}${value.direction ? ` (${value.direction})` : ""}${percent}` +
+    return `${label}: ${stage}${value.direction ? value.direction === "receiving" ? " (receiving)" : " (sending)" : ""}${percent}` +
       (value.currentLabel ? ` · ${value.currentLabel}` : "");
   };
   return (
@@ -2103,7 +2103,7 @@ function HaWorkspace({
             disabled={busy || operationsDisabled || switchover.isPending}
             onClick={() => setConfirm("failback")}
           >
-            Switch back…
+            Switch back to other computer…
           </button>
           <button
             type="button"
@@ -2231,7 +2231,7 @@ const LOG_CODE_TEXT: Record<HaAuditLogEntry["code"], string> = {
   pairing: "Pairing (join code)",
   preflight: "Checks",
   admission: "Approval",
-  membership: "Pair membership",
+  membership: "Pairing",
   connection: "Connection to other computer",
   replication: "Copying latest data",
   capacity: "Space check",
@@ -2244,7 +2244,7 @@ const LOG_CODE_TEXT: Record<HaAuditLogEntry["code"], string> = {
 
 const LOG_REASON_TEXT: Record<NonNullable<HaAuditLogEntry["reason"]>, string> = {
   identity: "the other computer did not match",
-  generation: "the setup version moved on",
+  generation: "the pair version moved on",
   incompatible: "the computers are not compatible",
   capacity: "not enough space",
   unreachable: "the other computer could not be reached",
@@ -2308,7 +2308,7 @@ export function filterHaLogEntries(
       entry.result,
       entry.reason ?? "",
       entry.peerId ?? "",
-      entry.generation ? `setup version ${entry.generation}` : "",
+      entry.generation ? `pair version ${entry.generation}` : "",
     ]
       .join(" ")
       .toLowerCase();
@@ -2463,13 +2463,13 @@ function HaLogs({ status, configured }: { status: HaStatus; configured: boolean 
                   second: "2-digit",
                 });
             const detail = [
-              entry.generation ? `setup version ${entry.generation}` : null,
+              entry.generation ? `pair version ${entry.generation}` : null,
               entry.bytes !== undefined ? formatLogBytes(entry.bytes) : null,
               entry.durationMs !== undefined
                 ? `${(entry.durationMs / 1000).toFixed(1)}s`
                 : null,
-              entry.peerId ? `other computer ${entry.peerId.slice(0, 8)}` : null,
-              entry.reason ? `reason: ${entry.reason}` : null,
+              entry.peerId ? "other computer" : null,
+              null,
             ]
               .filter(Boolean)
               .join(" · ");
@@ -2485,7 +2485,7 @@ function HaLogs({ status, configured }: { status: HaStatus; configured: boolean 
                     <span className="block text-xs font-semibold text-fg-2">{detail}</span>
                   ) : null}
                 </span>
-                <Chip tone={logResultTone(entry.result)}>{entry.result}</Chip>
+                <Chip tone={logResultTone(entry.result)}>{{ started: "Started", succeeded: "Finished", failed: "Failed", blocked: "Stopped", cancelled: "Cancelled" }[entry.result]}</Chip>
               </li>
             );
           })}
@@ -2582,12 +2582,12 @@ export function HaSection() {
                 text: `${status.operation.kind === "failback" ? "Switching back" : "Switching to backup computer"} · ${STAGE_TEXT[status.operation.stage] ?? status.operation.stage}`,
                 tone: "warn" as Tone,
               }
-            : { text: "You switch by hand", tone: "info" as Tone },
+            : { text: "Manual switching", tone: "info" as Tone },
         ]}
         stats={[
           { label: "Computers", value: String(status.members.length || 1) },
           {
-            label: "Setup version",
+            label: "Pair version",
             value: status.generation === null ? "—" : String(status.generation),
           },
         ]}
@@ -2607,10 +2607,13 @@ export function HaSection() {
           {status.enrollment && status.enrollment.status !== "none" ? (
             <Row label="Joining" value={ENROLLMENT_TEXT[status.enrollment.status]} />
           ) : null}
-          {/* The status contract carries no last-sync timestamp yet; say so
-              rather than dressing the status-check time up as one. */}
-          <Row label="Latest copy" value="Not reported by this build" />
-          <Row label="Automatic switching" value="Off — you switch by hand" />
+          <Row
+            label="Latest copy"
+            value={status.lastCopyAtMs
+              ? new Date(status.lastCopyAtMs).toLocaleString()
+              : "No copy has finished yet"}
+          />
+          <Row label="Automatic switching" value="Off — switching is manual" />
           <Row label="Status checked" value={checkedText} />
         </div>
         {status.members.length > 0 ? (

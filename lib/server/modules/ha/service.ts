@@ -647,6 +647,14 @@ export async function getHaAuditLog(): Promise<HaAuditLog> {
   return { enabled: true, events, lost: tail.lost };
 }
 
+/** Last finished copy time from the bounded activity log (either
+ * direction), or null when no copy has finished on this computer yet. */
+export async function getHaLastCopyAtMs(): Promise<number | null> {
+  const log = await getHaAuditLog().catch(() => null);
+  const event = log?.events.find(e => e.code === "replication" && e.result === "succeeded");
+  return event?.timestampMs ?? null;
+}
+
 export async function getHaConfig(): Promise<HaConfig | null> {
   const paths = haPaths();
   if (!haEnabled() || !paths) return null;
@@ -924,7 +932,7 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
   beginCopyProgress("sending");
   const action = kind === "failback" ? "settings.ha.failback" : "settings.ha.switchover";
   logHaOperation(action, "success",
-    `Switching to the backup computer (${config.peerEndpoint.host}:${config.peerEndpoint.port}) started. ` +
+    `${kind === "failback" ? "Switching back to the other computer" : "Switching to the backup computer"} (${config.peerEndpoint.host}:${config.peerEndpoint.port}) started. ` +
     "Apps pause while the final copy is made.",
     { datasets: config.datasets.map(d => d.datasetId).join(",") });
   try {
@@ -965,10 +973,10 @@ export async function runHaSwitchover(kind: "switchover" | "failback") {
           });
         })();
     logHaOperation(action, "success",
-      `Switching finished: the backup computer is now the main computer (generation ${result.generation}).`,
+      `Switching finished: the other computer is now the main computer (generation ${result.generation}).`,
       { generation: result.generation });
     finishCopyProgress(true,
-      "Switching finished. The backup computer is now the main computer.");
+      "Switching finished. The other computer is now the main computer.");
     return result;
   } catch (error) {
     // The progress card/toast must carry the exact plain reason, not a
@@ -1300,9 +1308,22 @@ export async function startHaControlListenerService(listenHost: string): Promise
     handler: async (message: HaControlMessage, peer, signal) => {
       const { config, adapter } = await freshConfig();
       if (message.kind === "recipient-offer") {
-        const scope = await recipientOfferScope(node, config, peer, message.payload);
-        await admitRecipientScope(node, scope);
-        return durableRecipientOffer(operationalContext(node), node.paths.recipient, scope);
+        try {
+          const scope = await recipientOfferScope(node, config, peer, message.payload);
+          await admitRecipientScope(node, scope);
+          return await durableRecipientOffer(operationalContext(node), node.paths.recipient, scope);
+        } catch (error) {
+          // Backup-side Logs must not stay silent when a copy stops
+          // before the checkpoint offer (plan mismatch, stale pending).
+          await node.audit.append({
+            code: "replication", result: "failed", peerId: peer,
+            reason: auditReasonFor(operationFailureReason(error)),
+          }).catch(() => undefined);
+          logHaOperation("settings.ha.sync", "error",
+            `Receiving the latest data stopped before it started [reason: ${operationFailureReason(error)}].`,
+            { reason: operationFailureReason(error) });
+          throw error;
+        }
       }
       if (message.kind === "checkpoint-offer") {
         const payload = message.payload as { receipt: never; offers: never };

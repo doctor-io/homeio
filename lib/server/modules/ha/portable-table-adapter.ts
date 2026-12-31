@@ -58,6 +58,10 @@ export type PortableTableRow = { keyDigest: string; envelopes: SecretEnvelope[] 
 export type TableSnapshot = { table: PortableTable; rows: number; digest: string };
 const MAX_ROWS = 10_000_000;
 const MAX_ROW_BYTES = 64 * 1024;
+// Legitimate rows can be large (task output, notification body, desktop
+// icon data URL, compose/env). Chunk-seal up to 4 MiB instead of blocking
+// the whole copy at 64 KiB; bundle line/envelope caps match this bound.
+const MAX_PORTABLE_ROW_BYTES = 4 * 1024 * 1024;
 function conflict(reason = "database-restore-conflict"): never {
   throw new ClusterStateError("conflict", reason);
 }
@@ -68,7 +72,7 @@ function approved(table: PortableTable): Spec {
   return spec;
 }
 function rowKeys(raw: unknown, spec: Spec): string[] {
-  if (typeof raw !== "string" || Buffer.byteLength(raw) > (spec.maxBytes ?? MAX_ROW_BYTES)) conflict();
+  if (typeof raw !== "string" || Buffer.byteLength(raw) > (spec.maxBytes ?? MAX_PORTABLE_ROW_BYTES)) conflict();
   const row: unknown = JSON.parse(raw);
   if (!row || typeof row !== "object" || Array.isArray(row)) conflict();
   const data = row as Record<string, unknown>;
@@ -147,7 +151,7 @@ function canonicalAbsolute(value: unknown) {
 }
 function checkStack(raw: string) {
   const row = JSON.parse(raw);
-  if (row.status !== "installed" && row.status !== "not_installed" && row.status !== "error") conflict();
+  if (!["installed", "not_installed", "error", "installing", "updating", "uninstalling"].includes(row.status)) conflict();
   if (row.status !== "not_installed" || row.compose_path !== "") canonicalAbsolute(row.compose_path);
   if (row.app_data_root !== null) canonicalAbsolute(row.app_data_root);
   if (!row.env_json || typeof row.env_json !== "object" || Array.isArray(row.env_json) ||
@@ -156,15 +160,20 @@ function checkStack(raw: string) {
 export type StackCompatibilityCheck = (stack: {
   appId: string; stackName: string; composePath: string; appDataRoot: string | null;
   webUiPort: number | null; webUiUrl: string | null; status: string;
-}) => Promise<void>;
-async function checkStackCompatibility(table: PortableTable, raw: string, verify?: StackCompatibilityCheck) {
-  if (table !== "app_stacks") return;
+}) => Promise<{ composePath: string; appDataRoot: string | null } | void>;
+async function checkStackCompatibility(table: PortableTable, raw: string, verify?: StackCompatibilityCheck): Promise<string> {
+  if (table !== "app_stacks") return raw;
   if (!verify) conflict();
   const row = JSON.parse(raw);
-  // Require proof that the destination can preserve these exact logical paths,
-  // ports, and service URLs. No guessing at compose/env bind-mount rewriting.
-  await verify({ appId: row.app_id, stackName: row.stack_name, composePath: row.compose_path,
+  // The destination maps the app's folders onto its own stacks/app-data
+  // roots (paths differ between computers; the copied folders arrive in
+  // staging and publish on switch). No compose/env bind-mount rewriting.
+  const mapped = await verify({ appId: row.app_id, stackName: row.stack_name, composePath: row.compose_path,
     appDataRoot: row.app_data_root, webUiPort: row.web_ui_port, webUiUrl: row.web_ui_url, status: row.status });
+  if (!mapped) return raw;
+  row.compose_path = mapped.composePath;
+  row.app_data_root = mapped.appDataRoot;
+  return JSON.stringify(row);
 }
 
 function checkContent(table: PortableTable, raw: string) {
@@ -205,7 +214,7 @@ function sealChunks(sealer: Sealer, base: string, raw: string): SecretEnvelope[]
   return envelopes;
 }
 function openChunks(opener: Opener, base: string, record: PortableTableRow, spec: Spec): string {
-  const limit = spec.maxBytes ?? MAX_ROW_BYTES;
+  const limit = spec.maxBytes ?? MAX_PORTABLE_ROW_BYTES;
   if (!Array.isArray(record.envelopes) || !record.envelopes.length || record.envelopes.length > Math.ceil(limit / (MAX_ROW_BYTES - 3))) conflict();
   let raw = "", size = 0;
   for (const [index, envelope] of record.envelopes.entries()) {
@@ -218,7 +227,17 @@ function openChunks(opener: Opener, base: string, record: PortableTableRow, spec
 }
 // Only credential-specific schemas without arbitrary-precision numeric
 // values undergo JSON reserialization. Other rows preserve exact SQL JSON.
-function rewrap(raw: string, spec: Spec, direction: "export" | "restore") {
+function normalizeStackStatus(raw: string): string {
+  // A transient install/update/uninstall status must not block copying
+  // or arrive stuck on the backup: it settles to installed (compose
+  // present) or error, and activation reconciles real container state.
+  const row = JSON.parse(raw) as Record<string, unknown>;
+  if (!["installing", "updating", "uninstalling"].includes(String(row.status))) return raw;
+  row.status = row.compose_path ? "installed" : "error";
+  return JSON.stringify(row);
+}
+function rewrap(raw: string, spec: Spec, direction: "export" | "restore", table?: PortableTable) {
+  if (table === "app_stacks") return normalizeStackStatus(raw);
   if (!spec.secretGroups) return raw;
   const row = JSON.parse(raw) as Record<string, unknown>;
   for (const { prefix, required } of spec.secretGroups) {
@@ -268,13 +287,13 @@ export async function exportPortableTable(options: {
     const columns = spec.columns.join(", ");
     const order = spec.keys.map(key => key + ' COLLATE "C"').join(", ");
     await client.query(`DECLARE homeio_ha_shared_cursor NO SCROLL CURSOR FOR
-      SELECT CASE WHEN octet_length(to_jsonb(r)::text) <= ${spec.maxBytes ?? MAX_ROW_BYTES} THEN to_jsonb(r)::text END AS row
+      SELECT CASE WHEN octet_length(to_jsonb(r)::text) <= ${spec.maxBytes ?? MAX_PORTABLE_ROW_BYTES} THEN to_jsonb(r)::text END AS row
       FROM (SELECT ${columns} FROM public.${table}) r ORDER BY ${order}`);
     const hash = hashFor(table);
     let previous: string[] | undefined, rows = 0;
     for (;;) {
       signal.throwIfAborted();
-      const page = await client.query<{ row: string | null }>(`FETCH FORWARD ${spec.maxBytes ? 8 : 64} FROM homeio_ha_shared_cursor`);
+      const page = await client.query<{ row: string | null }>(`FETCH FORWARD 4 FROM homeio_ha_shared_cursor`);
       if (!page.rows.length) break;
       for (const item of page.rows) {
         signal.throwIfAborted();
@@ -283,7 +302,7 @@ export async function exportPortableTable(options: {
         if (++rows > MAX_ROWS) conflict();
         checkContent(table, item.row!);
         const keyDigest = digestKeys(keys);
-        const record = { keyDigest, envelopes: sealChunks(sealer, label(table, keyDigest), rewrap(item.row!, spec, "export")) };
+        const record = { keyDigest, envelopes: sealChunks(sealer, label(table, keyDigest), rewrap(item.row!, spec, "export", table)) };
         hash.update(recordBytes(record));
         await emit(record);
         previous = keys;
@@ -325,12 +344,12 @@ export async function restorePortableTable(options: {
       if (digestKeys(keys) !== record.keyDigest) conflict();
       checkContent(table, raw);
       await checkPhotoCompatibility(table, raw, options.verifyPhotoCompatibility);
-      await checkStackCompatibility(table, raw, options.verifyStackCompatibility);
+      const mappedRaw = await checkStackCompatibility(table, raw, options.verifyStackCompatibility);
       ordered(previous, keys);
       if (++rows > expected.rows) conflict();
       hash.update(recordBytes(record));
       await client.query(`INSERT INTO public.${table} (${columns}) SELECT ${projection}
-        FROM jsonb_populate_record(NULL::public.${table}, $1::jsonb)`, [rewrap(raw, spec, "restore")]);
+        FROM jsonb_populate_record(NULL::public.${table}, $1::jsonb)`, [rewrap(mappedRaw, spec, "restore", table)]);
       previous = keys;
     }
     signal.throwIfAborted();

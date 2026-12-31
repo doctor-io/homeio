@@ -30,7 +30,7 @@ export function datasetLabel(datasetId: string | undefined): string | null {
   switch (datasetId) {
     case "homeio-db": return "Homeio database";
     case "files": return "files folder";
-    case "app-stacks": return "app stacks folder (app settings)";
+    case "app-stacks": return "app settings folder";
     case "app-data": return "app data folder";
     default: return datasetId ? "copied folder" : null;
   }

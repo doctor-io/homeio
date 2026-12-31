@@ -87,6 +87,12 @@ export async function publishMaterializedDataset(options: {
       await rename(live, preserved).then(() => { movedAside = true; },
         (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
       await rename(paths.fresh, live);
+      // Node-local session secret never travels: restore this computer's
+      // own from the kept-aside tree, replacing any copy that arrived.
+      if (movedAside && await exists(join(preserved, ".session-secret"))) {
+        await rm(join(live, ".session-secret"), { force: true });
+        await rename(join(preserved, ".session-secret"), join(live, ".session-secret"));
+      }
     } catch (error) {
       if (movedAside) await rename(preserved, live).catch(() => undefined);
       throw error;
@@ -100,10 +106,12 @@ export async function publishMaterializedDataset(options: {
   const preservedName = basename(preserved);
   for (const entry of await readdir(live)) {
     if (entry === freshName || entry === preservedName ||
+        entry === ".session-secret" ||
         HA_RESERVED_ROOT_ENTRY.test(entry)) continue;
     await rename(join(live, entry), join(preserved, entry));
   }
   for (const entry of await readdir(paths.fresh)) {
+    if (entry === ".session-secret") continue; // node-local, see above
     await rename(join(paths.fresh, entry), join(live, entry));
   }
   await rm(paths.fresh, { recursive: true, force: true });

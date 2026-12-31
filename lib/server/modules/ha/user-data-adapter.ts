@@ -56,11 +56,17 @@ function validatePlain(row: User) {
 export function sealPortableUser(input: unknown, sealer: Sealer): PortableUser {
   try {
     const row = userSchema.parse(input);
-    shape(row);
+    if (row.totp_enabled) shape(row);
+    // A pending (not yet enabled) TOTP enrollment is local transient
+    // state: strip it instead of blocking the whole copy. Enabled TOTP
+    // still rewraps exactly; nothing enabled is ever dropped.
+    const source = row.totp_enabled ? row : {
+      ...row, totp_secret: null, totp_backup_codes: null, totp_enrolled_at: null,
+    };
     const plain = {
-      ...row,
-      totp_secret: row.totp_secret ? decryptSecret(row.totp_secret) : null,
-      totp_backup_codes: row.totp_backup_codes ? decryptSecret(row.totp_backup_codes) : null,
+      ...source,
+      totp_secret: source.totp_secret ? decryptSecret(source.totp_secret) : null,
+      totp_backup_codes: source.totp_backup_codes ? decryptSecret(source.totp_backup_codes) : null,
     };
     validatePlain(plain);
     return { id: row.id, envelope: sealer.seal(label(row.id), JSON.stringify(plain)) };

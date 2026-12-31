@@ -33,14 +33,23 @@ const manifestSchema = z.strictObject({
   ingress: secretEnvelopeSchema, integrations: z.record(z.string().max(100), secretEnvelopeSchema),
 });
 const userRecord = z.strictObject({ id: z.string().min(1).max(256), envelope: secretEnvelopeSchema });
-const tableRecord = z.strictObject({ keyDigest: digest, envelopes: z.array(secretEnvelopeSchema).min(1).max(5) });
+const tableRecord = z.strictObject({ keyDigest: digest, envelopes: z.array(secretEnvelopeSchema).min(1).max(128) });
 type Sealer = Awaited<ReturnType<typeof createSecretSealer>>;
 type Opener = Awaited<ReturnType<typeof createSecretOpener>>;
 type DatabaseBundleManifest = z.infer<typeof manifestSchema>;
-const MAX_LINE = 512 * 1024;
+const MAX_LINE = 8 * 1024 * 1024;
 const MAX_MANIFEST = 1024 * 1024;
 function conflict(reason = "database-bundle-conflict"): never {
   throw new ClusterStateError("conflict", reason);
+}
+/** Safe exact stage/sub-reason for the toast and log: stage names and
+ * reason/PG/errno codes only — never row data, paths or secrets. The old
+ * catch-all hid which table/settings stage failed in the DinD lab. */
+function bundleDetail(stage: string, error: unknown): string {
+  const reason = error instanceof ClusterStateError ? error.reason : undefined;
+  const code = (error as { code?: unknown } | null)?.code;
+  const safeCode = typeof code === "string" && /^[A-Z0-9_-]{1,40}$/.test(code) ? code : undefined;
+  return `stage=${stage}` + (reason ? `; reason=${reason}` : safeCode ? `; code=${safeCode}` : "");
 }
 function withinBudget(value: number) {
   if (!Number.isSafeInteger(value) || value < 1) conflict();
@@ -161,22 +170,27 @@ export async function captureDatabaseBundle(options: {
     if ((await readdir("/proc/self/fd/" + root.fd)).length) conflict();
     const client = await pool.connect();
     let failed = true;
+    let stage = "catalog";
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       await client.query("SET LOCAL lock_timeout = '2s'");
       await client.query("SET LOCAL statement_timeout = '60s'");
       await client.query("SET LOCAL search_path = pg_catalog");
       const catalog = await readHaDatabaseCatalog(client);
+      stage = "users";
       const users = await writeRecords<PortableUser, DatabaseBundleManifest["users"]>(root, "users.ndjson", budget,
         emit => exportPortableUsers(client, sealer, signal, emit));
       if (!users.rows) conflict();
+      stage = "settings";
       const ingress = await exportIngressSettings(client, sealer, signal);
       const integrations = await exportIntegrationSettings(client, sealer, signal);
       const results: DatabaseBundleManifest["tables"] = [];
       for (const table of tables) {
+        stage = "table:" + table;
         results.push(await writeRecords<PortableTableRow, DatabaseBundleManifest["tables"][number]>(root, table + ".ndjson", budget,
           emit => exportPortableTable({ client, table, signal, sealer, emit })));
       }
+      stage = "manifest";
       const manifest = manifestSchema.parse({ version: 1, scope, catalogDigest: catalog.digest,
         header: sealer.header, users, tables: results, ingress, integrations });
       const data = Buffer.from(JSON.stringify(manifest));
@@ -190,9 +204,9 @@ export async function captureDatabaseBundle(options: {
       signal.throwIfAborted();
       failed = false;
       return { manifestDigest: hash(data), catalogDigest: catalog.digest, header: manifest.header };
-    } catch {
+    } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      return conflict();
+      throw new ClusterStateError("conflict", "database-bundle-conflict", bundleDetail(stage, error));
     } finally { client.release(failed); }
   } finally { await root.close(); }
 }
@@ -228,6 +242,7 @@ export async function restoreDatabaseBundle(options: {
         JSON.stringify(manifest.header) !== JSON.stringify(opener.header) || !manifest.users.rows) conflict();
     const client = await pool.connect();
     let failed = true;
+    let stage = "staging";
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
       await client.query("SET LOCAL lock_timeout = '2s'");
@@ -237,10 +252,13 @@ export async function restoreDatabaseBundle(options: {
       if ((await readHaDatabaseCatalog(client)).digest !== manifest.catalogDigest) conflict();
       await assertExcludedEmpty(client);
       const common = { client, checkpointId: scope.checkpointId, localNonce, opener, signal };
+      stage = "users";
       await restorePortableUsers({ ...common, records: readRecords(root, "users.ndjson", budget, userRecord, signal), expected: manifest.users });
+      stage = "settings";
       const ingress = await restoreIngressSettings({ ...common, envelope: manifest.ingress });
       const integrations = await restoreIntegrationSettings({ ...common, envelopes: manifest.integrations });
       for (const expected of manifest.tables) {
+        stage = "table:" + expected.table;
         await restorePortableTable({ ...common, table: expected.table, expected,
           records: readRecords(root, expected.table + ".ndjson", budget, tableRecord, signal),
           verifyPhotoCompatibility: options.verifyPhotoCompatibility, verifyStackCompatibility: options.verifyStackCompatibility });
@@ -250,9 +268,9 @@ export async function restoreDatabaseBundle(options: {
       await client.query("COMMIT");
       failed = false;
       return { manifestDigest: expectedManifestDigest, catalogDigest: manifest.catalogDigest, ingress, integrations };
-    } catch {
+    } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      return conflict();
+      throw new ClusterStateError("conflict", "database-restore-conflict", bundleDetail(stage, error));
     } finally { client.release(failed); }
   } finally { await root.close(); }
 }

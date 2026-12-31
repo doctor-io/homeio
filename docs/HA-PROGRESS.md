@@ -505,3 +505,29 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   changed-file lint are run before handoff. Parent still owns GUI replica,
   screenshots and push; Albin WSL retest and two-host hardware remain.
   Not production-ready.
+
+## Phase 22 — WSL copy database-bundle-conflict (2026-12-31)
+
+- Root cause found by GUI replica with lab-like rows: restore checked app
+  compose/photo paths in the backup's live folders, but copied folders are
+  in staging until switching publishes them, so the first copy with an app
+  failed (`database-restore-conflict`, stage `table:app_stacks`). App paths
+  now map onto this computer's stacks/app-data folders; activation verifies
+  the published compose file before starting apps.
+- DB bundle capture/restore now reports safe stage detail
+  (`stage=table:<name>; reason=...`, no row data/secrets). Large legitimate
+  rows (task output, notification, desktop icon, compose/env) chunk-seal up
+  to 4 MiB instead of blocking at 64 KiB. Transient app install/update
+  status settles instead of blocking. Pending (not enabled) TOTP enrollment
+  is stripped, enabled TOTP still exact. Node-local `.session-secret` is
+  excluded from replication and preserved on publish.
+- Copy percent is real per chunk on sender and receiver (was 0% -> 100%);
+  progress labels, latest-copy time from the activity log, backup-side
+  early-failure log entries, and professional log wording
+  (pair version, Finished/Started, no raw reason/hash).
+- GUI replica (fresh, fake Docker DinD-like, lab-like DB rows seeded and
+  disclosed): create/join/Approve/install Memos/backup install blocked/
+  copy with live %/logs both/phone — see run log. Switch/switch-back and
+  interrupted-copy rerun in progress at push time. Not production-ready:
+  WSL DinD retest, clean 10x, full regression, real-apps live, two-host
+  hardware/power-loss/partition/Cloudflare, maintainer mockup/PR remain.

@@ -54,6 +54,8 @@ export type HaStatus = {
   copyProgress?: HaCopyProgress;
   /** The other computer's live copy progress, when it could be asked. */
   peerCopyProgress?: HaCopyProgress | null;
+  /** When the last copy finished on this computer, from the activity log. */
+  lastCopyAtMs?: number | null;
 };
 
 /**

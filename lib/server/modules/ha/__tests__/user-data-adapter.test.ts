@@ -121,16 +121,20 @@ describe("HA portable encrypted accounts", () => {
     } finally { sealer.destroy(); }
   });
 
-  it("fails closed on partially enrolled or unreadable source TOTP data", async () => {
+  it("strips pending TOTP instead of blocking, fails closed on unreadable enabled TOTP", async () => {
     const session = await createRecipientKeyOffer(target, scope);
     const sealer = await createSecretSealer(source, session.offer, scope);
+    const opener = await createSecretOpener(target, session, sealer.header);
     try {
       const row = user();
-      expect(() => sealPortableUser({ ...row, totp_enabled: false }, sealer)).toThrow("HA state: conflict");
+      const pending = openPortableUser(sealPortableUser({ ...row, totp_enabled: false }, sealer), opener);
+      expect(pending.totp_enabled).toBe(false);
+      expect(pending.totp_secret).toBeNull();
+      expect(pending.totp_backup_codes).toBeNull();
       expect(() => sealPortableUser({ ...row, totp_secret: null }, sealer)).toThrow("HA state: conflict");
       env.AUTH_SESSION_SECRET = TARGET_KEY;
       expect(() => sealPortableUser(row, sealer)).toThrow("HA state: conflict");
-    } finally { sealer.destroy(); }
+    } finally { sealer.destroy(); opener.destroy(); }
   });
 });
 

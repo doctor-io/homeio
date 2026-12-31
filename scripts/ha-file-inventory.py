@@ -147,11 +147,12 @@ class Collector:
                 names.append((safe_name(entry.name), entry.name))
         names.sort()
         for _, name in names:
+            # .session-secret at a copied root is node-local identity, never copied.
             # .Shared/.Network at the files root are views onto other
             # data, recreated by Homeio on each node; never replicated.
             # .ha-new-*/.ha-pre-* at a copied folder's root are reserved
             # kept-aside trees from a switch; never copied back.
-            if not relative and (name in (".Shared", ".Network") or
+            if not relative and (name in (".Shared", ".Network", ".session-secret") or
                     re.fullmatch(r"\.ha-(?:new|pre)-[0-9a-f]{12}(?:-\d+)?", name)):
                 continue
             child_path = relative + "/" + name if relative else name

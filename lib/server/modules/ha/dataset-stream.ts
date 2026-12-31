@@ -326,18 +326,23 @@ export async function sendDataset(options: {
           if (reused) {
             stats.reusedFiles++;
             stats.reusedBytes += descriptor.bytes;
+            options.onStats?.(stats);
             return;
           }
         }
-        stats.transferredFiles++;
-        stats.transferredBytes += descriptor.bytes;
         await withSourceFile({ root, entry, expected: descriptor, signal }, async read => {
           for (let offset = 0; offset < descriptor.bytes;) {
             const length = Math.min(HA_CHUNK_BYTES, descriptor.bytes - offset);
             await gate.chunk(length, async chunkSignal => write(await read(offset, length, chunkSignal), chunkSignal));
             offset += length;
+            // Real per-chunk progress: percent must move during a large
+            // file, not jump 0% -> 100% at the end.
+            stats.transferredBytes += length;
+            options.onStats?.(stats);
           }
         });
+        stats.transferredFiles++;
+        options.onStats?.(stats);
       },
     });
     assertSummary(summary, offer.summary);
@@ -431,7 +436,7 @@ export async function receiveDataset(options: {
     created = true;
     const stats = emptyStats();
     const summary = await receiveEntries(new ExactReader(stream), file, directory, offer, gate, signal,
-      options.previousDirectory, stats);
+      options.previousDirectory, stats, options.onStats);
     options.onStats?.(stats);
     await file.sync();
     await recheckInventoryRoot(directory);
@@ -453,19 +458,25 @@ export async function receiveDataset(options: {
 
 async function stageInlineFile(reader: ExactReader, directory: Root,
   descriptor: ReplicaFileDescriptor, gate: ChunkGate, signal: AbortSignal,
-  stats: DatasetTransferStats) {
-  stats.transferredFiles++;
-  stats.transferredBytes += descriptor.bytes;
+  stats: DatasetTransferStats, onStats?: (stats: DatasetTransferStats) => void) {
   await stageVerifiedFile({
     directory: directory.path, directoryIdentity: directory,
     expected: descriptor, gate, signal,
-    readChunk: (_offset, n, s) => reader.read(n, s),
+    readChunk: async (_offset, n, s) => {
+      const chunk = await reader.read(n, s);
+      stats.transferredBytes += chunk.length;
+      onStats?.(stats);
+      return chunk;
+    },
   });
+  stats.transferredFiles++;
+  onStats?.(stats);
 }
 
 async function receiveEntries(reader: ExactReader, file: FileHandle, directory: Root,
   offer: DatasetOffer, gate: ChunkGate, signal: AbortSignal,
-  previousDirectory: Root | undefined, stats: DatasetTransferStats) {
+  previousDirectory: Root | undefined, stats: DatasetTransferStats,
+  onStats?: (stats: DatasetTransferStats) => void) {
   const builder = new ReplicaManifest(offer.scope, offer.summary.entries);
   const previous = previousDirectory
     ? new PreviousManifest(
@@ -504,13 +515,14 @@ async function receiveEntries(reader: ExactReader, file: FileHandle, directory: 
           await copyReusedFile({ previous: previousDirectory, directory, descriptor, signal });
           stats.reusedFiles++;
           stats.reusedBytes += descriptor.bytes;
+          onStats?.(stats);
         } else if (tag === 1) {
-          await stageInlineFile(reader, directory, descriptor, gate, signal, stats);
+          await stageInlineFile(reader, directory, descriptor, gate, signal, stats, onStats);
         } else {
           throw new ClusterStateError("invalid");
         }
       } else {
-        await stageInlineFile(reader, directory, descriptor, gate, signal, stats);
+        await stageInlineFile(reader, directory, descriptor, gate, signal, stats, onStats);
       }
     }
     await file.writeFile(line);

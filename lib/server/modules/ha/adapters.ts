@@ -3,7 +3,7 @@ import "server-only";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { access, mkdir, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { pgPool } from "@/lib/server/db/postgres";
 import { createCheckpointStaging } from "./checkpoint-staging";
@@ -237,6 +237,14 @@ export function serveCheckpointAdapter(node: HaNode, config: HaAdapterConfig, da
             currentDataset ??= input.summaries[index].datasetId;
           }
         });
+        // A dataset the backup has not started fetching yet is still
+        // "copying", not "checking".
+        if (!currentDataset && bytes < bytesTotal) {
+          currentDataset = input.summaries.find((summary, index) => {
+            const stats = listeners[index].stats();
+            return !stats || stats.transferredFiles + stats.reusedFiles < summary.summary.files;
+          })?.datasetId;
+        }
         input.onProgress?.({
           phase: "transfer", datasetId: currentDataset,
           bytesTransferred: bytes, bytesTotal,
@@ -296,16 +304,26 @@ function withinRoot(root: string, path: string): boolean {
 
 export function stackCompatibility(config: HaAdapterConfig): StackCompatibilityCheck {
   return async (stack) => {
-    const stacksRoot = resolveStoreStacksRoot();
-    if (!isAbsolute(stack.composePath) || !withinRoot(stacksRoot, stack.composePath)) {
-      conflict("plan-digest-mismatch", "an app compose file in the copy is outside the app stacks folder on this computer");
-    }
-    await access(stack.composePath);
-    if (stack.appDataRoot !== null &&
-        (!isAbsolute(stack.appDataRoot) || !withinRoot(resolveStoreAppDataRoot(), stack.appDataRoot))) {
-      conflict("plan-digest-mismatch", "an app data folder in the copy is outside the app data folder on this computer");
-    }
     void config;
+    // Copied app folders are still in staging until switching publishes
+    // them, so checking the live folders here would fail every first
+    // copy with an app. Map the app onto this computer's own folders by
+    // its folder name; activation verifies the published compose file
+    // before starting anything.
+    if (stack.composePath === "") return { composePath: "", appDataRoot: stack.appDataRoot };
+    if (!isAbsolute(stack.composePath)) {
+      conflict("plan-digest-mismatch", "an app compose file in the copy has no usable folder");
+    }
+    const composeDir = basename(dirname(stack.composePath));
+    const composeFile = basename(stack.composePath);
+    if (!composeDir || !composeFile) {
+      conflict("plan-digest-mismatch", "an app compose file in the copy has no usable folder");
+    }
+    return {
+      composePath: join(resolveStoreStacksRoot(), composeDir, composeFile),
+      appDataRoot: stack.appDataRoot === null ? null
+        : join(resolveStoreAppDataRoot(), basename(stack.appDataRoot)),
+    };
   };
 }
 
@@ -316,8 +334,9 @@ export function photoCompatibility(config: HaAdapterConfig): PhotoCompatibilityC
       if (!expected || expected !== request.dimensions) conflict("photo-compatibility", "photo search model size differs on this computer");
       return;
     }
-    if (!isAbsolute(request.path) || !withinRoot(resolve(serverEnv.FILES_ROOT), request.path)) conflict("photo-compatibility", "a photo folder in the copy is outside the files folder on this computer");
-    if (!request.missing) await access(request.path);
+    // Photo paths are relative to the files folder; copied files are in
+    // staging until switching, so only the logical path is checked here.
+    if (isAbsolute(request.path)) conflict("photo-compatibility", "a photo folder in the copy has no usable folder");
   };
 }
 
