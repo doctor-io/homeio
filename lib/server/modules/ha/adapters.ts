@@ -2,7 +2,7 @@ import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { serverEnv } from "@/lib/server/env";
 import { pgPool } from "@/lib/server/db/postgres";
@@ -871,6 +871,48 @@ export async function removeHomeioAppContainers(): Promise<number> {
 }
 
 
+
+/**
+ * Rewrite copied compose bind paths onto this computer's folders.
+ * The main computer's compose files name its own absolute app-data /
+ * files folders; when this computer's folders differ, those paths are
+ * outside the copied folders here and would block switchback (and
+ * point apps at the wrong place). Paths already under this computer's
+ * folders are left alone.
+ */
+export async function rewriteReplicatedComposePaths(input?: {
+  stacksRoot?: string; appDataRoot?: string; filesRoot?: string;
+}): Promise<number> {
+  const stacksRoot = input?.stacksRoot ?? resolveStoreStacksRoot();
+  const appDataRoot = input?.appDataRoot ?? resolveStoreAppDataRoot();
+  const filesRoot = input?.filesRoot ?? resolve(serverEnv.FILES_ROOT);
+  let rewritten = 0;
+  const entries = await readdir(stacksRoot, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    for (const name of ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]) {
+      const file = join(stacksRoot, entry.name, name);
+      const content = await readFile(file, "utf8").catch(() => null);
+      if (content === null) continue;
+      const next = content.replace(
+        /(?:\/[^\s:'"]*?)?\/(AppData|DATA)\/([^\s:'"]+)/g,
+        (match, kind: string, rest: string) => {
+          if (match.startsWith(appDataRoot + "/") ||
+              match.startsWith(filesRoot + "/")) return match;
+          return kind === "AppData"
+            ? `${appDataRoot}/${rest}`
+            : `${filesRoot}/${rest}`;
+        },
+      );
+      if (next !== content) {
+        await writeFile(file, next, { mode: 0o600 });
+        rewritten++;
+      }
+    }
+  }
+  return rewritten;
+}
+
 type CheckpointMeta = {
   summaries: Array<{ datasetId: string; summary: ManifestSummary }>;
   ingress: { tunnelDesiredEnabled: boolean; domain: string | null };
@@ -922,6 +964,7 @@ export async function publishCheckpointLive(
     const { preserved } = await publishMaterializedDataset({ live, paths });
     preservedTrees.push(preserved);
   }
+  await rewriteReplicatedComposePaths();
   const { activateStagedDatabase } = await import("./activation");
   const { stagingDatabaseName } = await import("./database-stage-guard");
   const { Pool } = await import("pg");
