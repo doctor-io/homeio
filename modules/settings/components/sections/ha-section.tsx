@@ -517,6 +517,8 @@ function HaWorkspace({
   const [autoSetupConsent, setAutoSetupConsent] = useState(true);
   const [peerIp, setPeerIp] = useState("");
   const [autoIssues, setAutoIssues] = useState<string[] | null>(null);
+  const [standbyIp, setStandbyIp] = useState("");
+  const [standbyPort, setStandbyPort] = useState("");
   const [issuedCode, setIssuedCode] = useState<{ code: string; invitationId: string } | null>(
     null,
   );
@@ -574,6 +576,8 @@ function HaWorkspace({
   useEffect(() => {
     if (status.enrollment?.status === "pending") {
       setPeerNodeId((value) => value || (status.enrollment as { nodeId: string }).nodeId);
+      const setupPort = (status.enrollment as { setupPort?: number }).setupPort;
+      if (setupPort) setStandbyPort((value) => value || String(setupPort));
     }
   }, [status.enrollment]);
 
@@ -648,8 +652,21 @@ function HaWorkspace({
     mutationFn: () =>
       apiJson<{ allowed: boolean; issues?: { code?: string; severity?: string }[] }>(
         "/api/v1/settings/ha/setup-auto",
-        { method: "POST", body: {} },
+        {
+          method: "POST",
+          body: {
+            peerHost: standbyIp.trim() || undefined,
+            peerPort: standbyPort.trim() ? Number(standbyPort) : undefined,
+          },
+        },
       ),
+  });
+  const grantConsent = useMutation({
+    mutationFn: () =>
+      apiJson<{ status: "consented" }>("/api/v1/settings/ha/setup-consent", {
+        method: "POST",
+        body: {},
+      }),
   });
 
   const hardware = useQuery({
@@ -997,6 +1014,35 @@ function HaWorkspace({
         </p>
         {status.role === "primary" && enrollment === "pending" ? (
           <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3">
+            {status.enrollment?.status === "pending" && !status.enrollment.autoSetup ? (
+              <>
+                <p className="text-sm font-semibold text-fg-2">
+                  The standby paired without consenting to automated setup (for example it
+                  joined on an older build), so this node does not know where to reach it.
+                  That is recoverable: on the standby, open HA settings step 2 and press{" "}
+                  <strong>Allow automated setup</strong>, then enter the standby&apos;s IP
+                  address here and approve. Setup only proceeds if the standby actually
+                  allowed it — consent is never assumed.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
+                  <TextField
+                    label="Standby node's IP address"
+                    value={standbyIp}
+                    onChange={setStandbyIp}
+                    placeholder="192.168.1.11"
+                    hint="The standby's LAN or Tailscale IP."
+                  />
+                  <TextField
+                    label="Standby HA port"
+                    value={standbyPort}
+                    onChange={setStandbyPort}
+                    placeholder="47821"
+                    inputMode="numeric"
+                    hint="Default 47821."
+                  />
+                </div>
+              </>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1005,7 +1051,11 @@ function HaWorkspace({
                   busy ||
                   autoSetup.isPending ||
                   status.enrollment?.status !== "pending" ||
-                  !status.enrollment.autoSetup
+                  (!status.enrollment.autoSetup && !standbyIp.trim()) ||
+                  (standbyPort.trim() !== "" &&
+                    (!Number.isInteger(Number(standbyPort)) ||
+                      Number(standbyPort) < 1024 ||
+                      Number(standbyPort) > 65535))
                 }
                 onClick={() =>
                   void run(async () => {
@@ -1029,10 +1079,18 @@ function HaWorkspace({
                   ? "Setting up both nodes…"
                   : "Approve & finish setup automatically"}
               </button>
-              {status.enrollment?.status === "pending" && !status.enrollment.autoSetup ? (
+              {status.enrollment?.status === "pending" &&
+              !status.enrollment.autoSetup &&
+              !standbyIp.trim() ? (
                 <span className="text-xs font-semibold text-fg-2">
-                  The standby did not consent to automated setup when it joined, so use the
-                  manual steps below.
+                  Enter the standby&apos;s IP address to enable approving.
+                </span>
+              ) : standbyPort.trim() !== "" &&
+                (!Number.isInteger(Number(standbyPort)) ||
+                  Number(standbyPort) < 1024 ||
+                  Number(standbyPort) > 65535) ? (
+                <span className="text-xs font-semibold text-fg-2">
+                  Standby HA port must be a whole number between 1024 and 65535.
                 </span>
               ) : null}
             </div>
@@ -1043,6 +1101,51 @@ function HaWorkspace({
               </Notice>
             ) : null}
           </div>
+        ) : null}
+        {status.role === "standalone" && enrollment === "claimed" ? (
+          <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-bg px-4 py-3">
+            {status.enrollment?.status === "claimed" && status.enrollment.autoSetup ? (
+              <Notice tone="info">
+                Automated setup is allowed on this node. Now open HA settings on the active
+                node, step 2, and press Approve &amp; finish setup automatically there — if
+                it asks, enter this node&apos;s IP address. This node is paired and waiting
+                for admission; nothing else is needed here.
+              </Notice>
+            ) : (
+              <>
+                <p className="text-sm font-semibold text-fg-2">
+                  This node is paired and waiting for admission. It joined without
+                  consenting to automated setup (for example on an older build), so the
+                  active node cannot finish setup by itself yet. Allow it here, then approve
+                  on the active node — every safety check still runs, and setup stops if
+                  precheck blocks. You&apos;ll need your password again.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className={BTN_PRIMARY}
+                    disabled={busy || grantConsent.isPending}
+                    onClick={() =>
+                      void run(
+                        () => grantConsent.mutateAsync(),
+                        "Automated setup allowed on this node. Now open HA settings on the active node, step 2, enter this node's IP address, and press Approve & finish setup automatically.",
+                      )
+                    }
+                  >
+                    {grantConsent.isPending ? <Spinner /> : null}
+                    {grantConsent.isPending ? "Allowing…" : "Allow automated setup"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
+        {status.role === "standalone" && enrollment === "claiming" ? (
+          <Notice>
+            This node&apos;s join outcome is not confirmed yet, so automated setup cannot be
+            allowed here yet. Check the pending peer on the active node (its step 2) first,
+            and do not reset either node.
+          </Notice>
         ) : null}
         <p className="text-xs font-semibold text-fg-2">
           Manual fallback: save endpoints in step 3, collect preflight on each node, carry the
@@ -1062,19 +1165,31 @@ function HaWorkspace({
           >
             Collect preflight
           </button>
-          <button
-            type="button"
-            className={BTN_SECONDARY}
-            disabled={busy || !status.enabled || setupAction.isPending}
-            onClick={() =>
-              void run(async () => {
-                show(await apiJson("/api/v1/settings/ha/join-code"));
-              })
-            }
-          >
-            Show pending peer
-          </button>
+          {status.role === "primary" ? (
+            <button
+              type="button"
+              className={BTN_SECONDARY}
+              disabled={busy || !status.enabled || setupAction.isPending}
+              onClick={() =>
+                void run(async () => {
+                  show(await apiJson("/api/v1/settings/ha/join-code"));
+                })
+              }
+            >
+              Show pending peer
+            </button>
+          ) : null}
         </div>
+        {status.enabled && status.role !== "primary" ? (
+          <p className="text-xs font-semibold text-fg-2">
+            The pending-peer check runs on the active node only.
+            {enrollment === "claimed"
+              ? " This node is paired and waiting for admission — approve on the active node, step 2."
+              : enrollment === "claiming"
+                ? " This node's join outcome is not confirmed yet — check on the active node, step 2."
+                : " Join in step 1 first, then check the pending peer on the active node."}
+          </p>
+        ) : null}
         {!status.enabled ? (
           <p className="text-xs font-semibold text-fg-2">
             Available once HA is enabled and this node has created or joined a cluster.
@@ -1544,6 +1659,11 @@ function HaLogs() {
           className={cn(FIELD, "min-w-0 flex-1")}
         />
       </div>
+      {query.data?.notice ? (
+        <div className="mt-4">
+          <Notice>{query.data.notice}</Notice>
+        </div>
+      ) : null}
       {query.isPending ? (
         <p role="status" className="mt-4 text-sm font-bold text-fg-2">
           Loading logs…

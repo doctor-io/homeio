@@ -237,6 +237,92 @@ it("shows a claimed standby after reload and prevents another join or cluster cr
 });
 
 
+it("offers Allow automated setup on a paired standby that joined without consent", async () => {
+  const posts = stubApi(status({
+    role: "standalone", reason: "missing-or-invalid", clusterId: null, generation: null,
+    primaryNodeId: null, members: [], enrollment: { status: "claimed", autoSetup: false },
+  }));
+  renderSection();
+  const allow = await screen.findByRole("button", { name: "Allow automated setup" }) as HTMLButtonElement;
+  expect(allow.disabled).toBe(false);
+  expect(screen.getByText(/joined without consenting to automated setup/i)).toBeTruthy();
+  // No primary-only pending-peer check (and no generic error banner) here.
+  expect(screen.queryByRole("button", { name: "Show pending peer" })).toBeNull();
+  expect(screen.getByText(/pending-peer check runs on the active node only/i)).toBeTruthy();
+  expect(screen.queryByText(/not available in the current state/i)).toBeNull();
+  fireEvent.click(allow);
+  await waitFor(() =>
+    expect(posts).toContainEqual({ url: "/api/v1/settings/ha/setup-consent", body: {} }),
+  );
+});
+
+it("shows automated setup as allowed on a consented standby, with no grant button", async () => {
+  stubApi(status({
+    role: "standalone", reason: "missing-or-invalid", clusterId: null, generation: null,
+    primaryNodeId: null, members: [], enrollment: { status: "claimed", autoSetup: true },
+  }));
+  renderSection();
+  expect(await screen.findByText(/Automated setup is allowed on this node/i)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Allow automated setup" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show pending peer" })).toBeNull();
+});
+
+it("lets the primary recover consent by entering the standby IP", async () => {
+  const posts: { url: string; body: unknown }[] = [];
+  const primary = status({
+    role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
+    members: [NODE], generation: 1,
+    enrollment: { status: "pending", nodeId: PEER, certificatePin: "a".repeat(64), autoSetup: false },
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+    const path = String(url);
+    if (init?.method === "POST") {
+      posts.push({ url: path, body: init.body ? JSON.parse(init.body) : undefined });
+      if (path.includes("/setup-auto")) {
+        return Response.json({ data: { allowed: true, generation: 2, peerNodeId: PEER } });
+      }
+      return Response.json({ data: primary });
+    }
+    if (path.includes("/logs")) return Response.json({ data: { enabled: true, events: [], lost: 0 } });
+    if (path.includes("/config")) return Response.json({ data: { config: null, defaults: null } });
+    if (path.includes("/hardware")) return Response.json({ data: { ok: true, items: [] } });
+    return Response.json({ data: primary });
+  }));
+  renderSection();
+  expect(await screen.findByText(/paired without consenting to automated setup/i)).toBeTruthy();
+  const approve = screen.getByRole("button", {
+    name: "Approve & finish setup automatically",
+  }) as HTMLButtonElement;
+  // Disabled only until the standby IP is entered — not a dead end.
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Standby node's IP address/i), {
+    target: { value: "192.168.1.11" },
+  });
+  expect(approve.disabled).toBe(false);
+  fireEvent.click(approve);
+  await waitFor(() =>
+    expect(posts).toContainEqual({
+      url: "/api/v1/settings/ha/setup-auto",
+      body: { peerHost: "192.168.1.11", peerPort: undefined },
+    }),
+  );
+});
+
+it("enables Approve immediately when the standby already consented", async () => {
+  stubApi(status({
+    role: "primary", sharedWrites: true, reason: "primary-verified", primaryNodeId: NODE,
+    members: [NODE], generation: 1,
+    enrollment: { status: "pending", nodeId: PEER, certificatePin: "a".repeat(64), autoSetup: true, setupPort: 47821 },
+  }));
+  renderSection();
+  const approve = await screen.findByRole("button", {
+    name: "Approve & finish setup automatically",
+  }) as HTMLButtonElement;
+  expect(approve.disabled).toBe(false);
+  expect(screen.queryByLabelText(/Standby node's IP address/i)).toBeNull();
+  expect(screen.getByRole("button", { name: "Show pending peer" })).toBeTruthy();
+});
+
 it("cancels an unused invitation after refresh and enables a new code", async () => {
   let issued = true;
   let cancellations = 0;
@@ -289,6 +375,16 @@ it("shows the logs menu in plain language with filter and search", async () => {
   fireEvent.change(screen.getByLabelText("Search logs"), { target: { value: "admission" } });
   expect(screen.getByText(/Admission finished/)).toBeTruthy();
   expect(screen.queryByText(/Failover handoff finished/)).toBeNull();
+});
+
+it("shows a busy notice instead of an error when the HA log is busy", async () => {
+  stubApi(status(), null, {
+    enabled: true, events: [], lost: 0,
+    notice: "The HA log is busy right now (another HA operation is writing). Nothing is wrong — refresh in a few seconds.",
+  });
+  renderSection();
+  expect(await screen.findByText(/HA log is busy right now/i)).toBeTruthy();
+  expect(screen.queryByText(/Could not read the HA log/i)).toBeNull();
 });
 
 it("shows an empty logs state before any HA activity", async () => {

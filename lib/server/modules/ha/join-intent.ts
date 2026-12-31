@@ -113,6 +113,22 @@ export class JoinIntentStore {
       return { version: 1, intent: { ...previous.intent, status: "claimed" } };
     });
   }
+  /** Local-admin consent to automated setup, granted after pairing (e.g.
+   * the node joined on an older build without the consent option). Only a
+   * completed claim can consent: prepared/claiming outcomes are not yet a
+   * pairing the primary can finish. Idempotent; durable before the caller
+   * starts the setup listener, and the listener handler re-checks this
+   * flag on every message, so consent is never inferred by the primary. */
+  async grantAutoSetup(): Promise<Intent> {
+    const next = await this.record.update(previous => {
+      const intent = previous.intent;
+      if (!intent || intent.status !== "claimed") conflict();
+      return { version: 1, intent: { ...intent, autoSetup: true } };
+    });
+    if (!next.intent) return conflict();
+    return next.intent;
+  }
+
   /** Trusted local-admin consent after reviewing an authenticated preflight
    * report. This never creates membership. Unknown claim outcomes still need
    * authenticated primary evidence before this workflow is invoked. */

@@ -4,6 +4,10 @@ Issue: doctor-io/homeio#139
 Branch: feature/native-ha-cluster (fork ALBINPRAVEEN/homeio)
 Base: upstream develop, 46a35440071f504d2a22a7a691eb479f648952d1
 
+> Chronological log: the "Status"/"Next action" sections below describe
+> Phase 0. The current state is the latest checkpoint at the bottom of
+> this file.
+
 ## Status
 Phase 0 repository baseline checked; branch created. No runtime code, production servers, main/develop branches or upstream PR changed. Baseline lint/build passed, full tests had one transient FFmpeg timeout, isolated rerun passed. Runtime performance/real-host benchmarks pending for integration gate. **Phase 0 resumed:** contributor reports maintainer privately authorized a working prototype. Capture public agreement and desktop/mobile mockup approval before UI work/upstream PR per AGENTS.md and doc/contributing.md. Initial issue/PR search for failover found the proposal and an unrelated power-loss PR.
 
@@ -390,3 +394,24 @@ Repository instructions read (AGENTS.md, doc/contributing.md, doc/conventions.md
   (0 vulnerabilities) run before push. Docker daemon unavailable in the
   dev VM, so lab compose is YAML-validated only; two-host/Docker
   acceptance remains for Albin's lab.
+
+## Code cleanup audit (2026-12-30, no behavior change)
+- Removed dead code with zero callers repo-wide (incl. tests): service
+  `cancelHaInvitation` (superseded by `cancelUnusedHaInvitation` /
+  `cancelHaPendingPeer`), adapters `resumeWorkloads` (weaker duplicate of
+  fail-closed `startWorkloads(snapshot, signal)`, which the coordinator
+  resume port uses — tunnel restore still happens there), materialize
+  `publishMaterializedTree` (activation adapter does its own fenced swap).
+  Removed unused `HaActionError` import in setup-auto route. Historical
+  entries above naming the removed functions describe the code as it was
+  then.
+- `.gitignore` gained the test-artifact rules `.dockerignore` already had
+  (test-results/, playwright-report/, .turbo/, tmp/, *.log, ha-*.png,
+  reset-*); `.dockerignore` gained .vscode and .husky/_.
+- Docs: HA.md failover section no longer labelled "(planned)" (implemented,
+  loopback-proven, two-host unproven); HA-TEST-MATRIX counts refreshed.
+- Verification (Node 22.24.0): HA+UI+API suite identical before/after —
+  51 files passed/3 skipped, 198 tests passed/5 skipped (opt-in PG/e2e not
+  rerun); typecheck clean; targeted ESLint 132 files, 0 errors, 9
+  complexity/max-lines warnings. No build run, nothing committed by the
+  audit itself.

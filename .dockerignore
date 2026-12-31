@@ -30,3 +30,5 @@ reset-*
 ha-*.png
 *.log
 tmp
+.vscode
+.husky/_

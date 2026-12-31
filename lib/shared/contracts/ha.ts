@@ -58,11 +58,14 @@ export type HaAuditLog = {
   events: HaAuditLogEntry[];
   /** Entries rotated out of the ring before the oldest returned entry. */
   lost: number;
+  /** Plain-language notice when the log could not be read right now
+   * (e.g. the record was busy); events is empty in that case. */
+  notice?: string;
 };
 
 /** Display-only enrollment progress; never contains invitation secrets or grants. */
 export type HaEnrollmentStatus =
   | { status: "none" | "unavailable" }
   | { status: "issued"; invitationId: string; expiresAt: number }
-  | { status: "pending"; nodeId: string; certificatePin: string; autoSetup?: boolean }
-  | { status: "prepared" | "claiming" | "claimed" | "admission-received" };
+  | { status: "pending"; nodeId: string; certificatePin: string; autoSetup?: boolean; setupPort?: number }
+  | { status: "prepared" | "claiming" | "claimed" | "admission-received"; autoSetup?: boolean };

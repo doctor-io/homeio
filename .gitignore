@@ -34,6 +34,13 @@ logs/
 .husky/_/
 .playwright-test/
 .playwright-mcp/
+test-results/
+playwright-report/
+.turbo/
+tmp/
+*.log
+ha-*.png
+reset-*
 
 # Data directories
 /DATA

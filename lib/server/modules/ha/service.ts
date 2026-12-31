@@ -51,7 +51,7 @@ import { RecipientAdmissionStore, validateRecipientRequest } from "./recipient-a
 import { durableRecipientOffer } from "./secret-envelope";
 import { completeStandbyAdmission } from "./standby-admission";
 import {
-  sendHaSetupMessage, startHaSetupListener, type HaSetupMessage,
+  HaSetupRejectedError, sendHaSetupMessage, startHaSetupListener, type HaSetupMessage,
 } from "./setup-transport";
 
 /**
@@ -304,7 +304,9 @@ export async function getHaEnrollmentStatus(): Promise<HaEnrollmentStatus> {
         throw error;
       }
       const intent = await new JoinIntentStore(paths.joinIntent).load();
-      return intent ? { status: intent.status } : { status: "none" };
+      return intent
+        ? { status: intent.status, autoSetup: intent.autoSetup === true }
+        : { status: "none" };
     }
     if (state.role !== "primary" || state.operation || !state.membership) return { status: "none" };
     const identity = await new NodeIdentityStore(paths.identity).load(state.nodeId);
@@ -329,7 +331,34 @@ export async function pendingHaPeer(): Promise<{
 } | null> {
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
-  const pending = await node.pairing.pending(pairingScope(node, state));
+  if (state.role !== "primary") {
+    // The pending-peer record lives on the primary only. On the joining
+    // node this is a waiting state, not a failure — say so plainly
+    // instead of surfacing a generic state conflict.
+    const intent = await node.joinIntent.load().catch(() => null);
+    throw new HaActionError(
+      intent?.status === "claimed"
+        ? "Checking the pending peer runs on the active node only. This node is already paired and is waiting for admission — nothing is wrong here. Open HA settings on the active node, step 2, and approve there."
+        : intent?.status === "claiming"
+          ? "Checking the pending peer runs on the active node only. This node's join outcome is not confirmed yet — check the pending peer on the active node, step 2, and do not reset either node."
+          : state.role === "standby"
+            ? "Checking the pending peer runs on the active node only. This node is already admitted as the standby, so there is no pending peer to check here."
+            : "Checking the pending peer runs on the active node only. This node has not joined a cluster yet — create a cluster here or join with the other node's IP + join code in step 1, then check the pending peer on the active node.",
+      [], 409,
+    );
+  }
+  let pending;
+  try {
+    pending = await node.pairing.pending(pairingScope(node, state));
+  } catch (error) {
+    if (error instanceof ClusterStateError) {
+      throw new HaActionError(
+        "Checking the pending peer is not available while this node is mid-operation or its pairing record does not match the current cluster. Refresh HA status, wait for any running operation to finish, then check again — do not reset either node.",
+        [], 409,
+      );
+    }
+    throw error;
+  }
   if (!pending) return null;
   return {
     invitationId: pending.invitationId, nodeId: pending.nodeId,
@@ -343,13 +372,6 @@ export async function cancelUnusedHaInvitation(invitationId: string): Promise<vo
   const node = await provisionHaNode();
   const state = await node.stateStore.load();
   await node.pairing.cancelUnclaimed(pairingScope(node, state), invitationId);
-  await node.audit.append({ code: "pairing", result: "cancelled", generation: state.membership?.generation });
-}
-
-export async function cancelHaInvitation(invitationId: string): Promise<void> {
-  const node = await provisionHaNode();
-  const state = parseClusterState(await node.stateStore.load());
-  await node.pairing.cancel(pairingScope(node, state), invitationId);
   await node.audit.append({ code: "pairing", result: "cancelled", generation: state.membership?.generation });
 }
 
@@ -453,20 +475,31 @@ async function adapterConfig(node: HaNode): Promise<{ config: HaConfig; adapter:
 export async function getHaAuditLog(): Promise<HaAuditLog> {
   const paths = haPaths();
   if (!haEnabled() || !paths) return { enabled: false, events: [], lost: 0 };
+  // Display-only snapshot reads: records are replaced by atomic rename, so
+  // the log poll never takes the exclusive record lock and cannot fail
+  // "busy" behind a writer or another reader. A busy record (should one
+  // still surface) degrades to an empty log with a notice, never an error.
+  const busyNotice = {
+    enabled: true, events: [], lost: 0,
+    notice: "The HA log is busy right now (another HA operation is writing). Nothing is wrong — refresh in a few seconds.",
+  } satisfies HaAuditLog;
   let state: ClusterState;
   try {
-    state = await new ClusterStateStore(paths.state).load();
+    state = await new ClusterStateStore(paths.state).loadSnapshot();
   } catch (error) {
     if (error instanceof ClusterStateError && error.code === "missing") {
       return { enabled: true, events: [], lost: 0 };
     }
+    if (error instanceof ClusterStateError && error.code === "busy") return busyNotice;
     throw error;
   }
-  const tail = await new HaAuditStore(paths.audit, state.nodeId).tail(0, 128)
+  const tail = await new HaAuditStore(paths.audit, state.nodeId).tailSnapshot(0, 128)
     .catch((error) => {
       if (error instanceof ClusterStateError && error.code === "missing") return null;
+      if (error instanceof ClusterStateError && error.code === "busy") return "busy" as const;
       throw error;
     });
+  if (tail === "busy") return busyNotice;
   if (!tail) return { enabled: true, events: [], lost: 0 };
   const events = tail.events.map((event) => ({
     sequence: event.sequence,
@@ -927,9 +960,16 @@ export async function ensureHaSetupListener(): Promise<boolean> {
     handler: async (message: HaSetupMessage) => {
       const fresh = await provisionHaNode();
       const current = await fresh.joinIntent.load();
-      if (!current || current.autoSetup !== true ||
-          current.invitationId !== message.invitationId ||
-          current.primaryNodeId !== message.fromNodeId) conflict();
+      if (!current || current.autoSetup !== true) {
+        // Consent is checked locally on every message; without the
+        // standby admin's grant the primary gets a clear reason and
+        // nothing is configured. Consent is never inferred remotely.
+        throw new HaSetupRejectedError("consent-required");
+      }
+      if (current.invitationId !== message.invitationId ||
+          current.primaryNodeId !== message.fromNodeId) {
+        throw new HaSetupRejectedError("invitation-mismatch");
+      }
       const payload = message.payload as {
         primaryEndpoint?: PrivateEndpoint; planDigest?: string;
         receipt?: unknown; evidence?: unknown;
@@ -987,9 +1027,90 @@ export async function ensureHaSetupListener(): Promise<boolean> {
   return true;
 }
 
+/**
+ * Standby side, elevated admin action: grant automated-setup consent after
+ * pairing — the recovery path for a node that joined on an older build
+ * (or with the consent box unchecked), which otherwise leaves the primary
+ * unable to finish setup. Consent is recorded durably in the join intent
+ * first, then the pinned setup listener is started; the listener handler
+ * re-checks the durable flag on every message. Idempotent: pressing it
+ * again re-starts the listener if it is not running.
+ */
+export async function grantHaAutoSetupConsent(): Promise<{ status: "consented" }> {
+  if (!serverEnv.HOMEIO_HA_LISTEN_HOST) {
+    throw new HaActionError(
+      "Automated setup needs this node's HA listen address (HOMEIO_HA_LISTEN_HOST) set to its LAN/Tailscale IP so the active node can reach it. Set it and restart Homeio once, then press Allow automated setup again.",
+      [], 409,
+    );
+  }
+  const node = await provisionHaNode();
+  const state = parseClusterState(await node.stateStore.load());
+  const intent = await node.joinIntent.load().catch(() => null);
+  if (state.role !== "standalone" || intent?.status !== "claimed") {
+    throw new HaActionError(
+      intent?.status === "claiming"
+        ? "This node's join outcome is not confirmed yet, so automated setup cannot be allowed here yet. Check the pending peer on the active node first, and do not reset either node."
+        : state.role === "primary"
+          ? "Automated setup is allowed on the standby, not on the active node. Open HA settings on the standby, step 2, and press Allow automated setup there — then approve here."
+          : "There is no paired-but-not-admitted join on this node to allow automated setup for. Join the cluster in step 1 first (with the consent box checked), or finish admission with the manual steps.",
+      [], 409,
+    );
+  }
+  await node.joinIntent.grantAutoSetup();
+  const listening = await ensureHaSetupListener().catch(() => false);
+  if (!listening) {
+    throw new HaActionError(
+      "Automated setup is allowed on this node and saved, but its setup listener could not start. Check HOMEIO_HA_LISTEN_HOST is this node's own LAN/Tailscale IP and the HA port is free, restart Homeio, then press Allow automated setup again.",
+      [], 409,
+    );
+  }
+  await node.audit.append({ code: "pairing", result: "succeeded" }).catch(() => undefined);
+  return { status: "consented" };
+}
+
 export type HaAutoSetupResult =
   | { allowed: false; issues: unknown[] }
   | { allowed: true; generation: number; peerNodeId: string };
+
+/** Validate the admin-typed standby address for consent recovery. */
+function validateAutoSetupPeerInput(options: { peerHost?: string; peerPort?: number }): string | undefined {
+  const peerHost = options.peerHost?.trim() || undefined;
+  if (peerHost) {
+    try { parsePrivateEndpoint({ host: peerHost, port: 47821 }); }
+    catch {
+      throw new HaActionError("That standby IP address cannot be used for HA.", [
+        { field: "peerHost", message: "Enter the standby's private LAN or Tailscale IP address (for example 192.168.1.11), not a public IP or hostname." },
+      ]);
+    }
+  }
+  if (options.peerPort !== undefined &&
+      (!Number.isInteger(options.peerPort) || options.peerPort < 1024 || options.peerPort > 65535)) {
+    throw new HaActionError("That standby port cannot be used for HA.", [
+      { field: "peerPort", message: "Enter the standby's HA port, a whole number between 1024 and 65535 (default 47821)." },
+    ]);
+  }
+  return peerHost;
+}
+
+/** Plain operator error for a failed setup prepare: operation, reason and
+ * next step, with the standby-IP field flagged when the admin typed it. */
+function haSetupPrepareFailure(
+  error: HaSetupRejectedError, peerEndpoint: PrivateEndpoint, peerHost?: string,
+): HaActionError {
+  const message =
+    error.reason === "consent-required"
+      ? "The standby has not allowed automated setup, so nothing was configured or admitted. On the standby, open HA settings step 2 and press Allow automated setup, then press Approve & finish here again."
+      : error.reason === "invitation-mismatch"
+        ? "The standby answered, but for a different pairing invitation, so nothing was configured or admitted. Check both nodes show the same pairing in step 2; if they disagree, cancel the pending peer and pair again with a fresh join code."
+        : error.reason === "unreachable"
+          ? `Could not reach the standby's setup listener at ${peerEndpoint.host}:${peerEndpoint.port}, or the node answering there is not the paired standby. Check the standby IP address, that Allow automated setup was pressed on the standby (step 2), and that both nodes are on the same LAN/Tailscale network, then retry.`
+          : "The standby rejected automated setup, so nothing was admitted. Check HA status on both nodes, then retry — or use the manual steps in Advanced.";
+  return new HaActionError(
+    message,
+    peerHost ? [{ field: "peerHost", message: "Check this is the paired standby's LAN/Tailscale IP address." }] : [],
+    409,
+  );
+}
 
 /**
  * Primary side, one elevated admin action: auto-configure both nodes,
@@ -998,15 +1119,58 @@ export type HaAutoSetupResult =
  * pinned setup channel, record its acknowledgment, and start the control
  * listener. Blocked preflight stops before any membership change and
  * returns the report issues for the UI. Manual Advanced flow is unchanged.
+ *
+ * Consent recovery: a standby that paired without automated-setup consent
+ * (older build, or the box was unchecked) has no consent/endpoint in the
+ * pending record. The admin enters the standby's IP here; setup "prepare"
+ * is sent to that endpoint over pinned mTLS (the pending certificate pins
+ * the standby's identity), and the standby's listener serves it only if
+ * its local admin granted consent for this invitation. Only a successful
+ * prepare records consent+endpoint into the pending record — consent is
+ * never fabricated from the primary side. Without the standby grant,
+ * prepare fails with the reason and nothing is recorded or admitted.
  */
-export async function runHaAutoSetup(): Promise<HaAutoSetupResult> {
+export async function runHaAutoSetup(
+  options: { peerHost?: string; peerPort?: number } = {},
+): Promise<HaAutoSetupResult> {
+  const peerHost = validateAutoSetupPeerInput(options);
   const node = await provisionHaNode();
   const state = parseClusterState(await node.stateStore.load());
-  if (state.role !== "primary" || !state.membership || state.operation) conflict();
-  const pending = await node.pairing.pending(pairingScope(node, state));
-  if (!pending?.certificate || !pending.setup?.autoSetup) conflict();
+  if (state.role !== "primary" || !state.membership || state.operation) {
+    throw new HaActionError(
+      state.role === "standalone"
+        ? "Approve & finish setup runs on the active node, and this node has not created a cluster yet. Create the cluster in step 1 here, or open HA settings on the active node."
+        : "Approve & finish setup runs on the active node only. Open HA settings on the active node, step 2, and approve there.",
+      [], 409,
+    );
+  }
+  const scope = pairingScope(node, state);
+  const pending = await node.pairing.pending(scope);
+  if (!pending) {
+    throw new HaActionError(
+      "There is no paired standby waiting for admission on this node. Create a join code in step 1 and join from the standby first, then approve here.",
+      [], 409,
+    );
+  }
+  if (!pending.certificate) {
+    throw new HaActionError(
+      "The paired standby did not present a certificate when it joined, so its identity cannot be pinned for automated setup. Use the manual steps in Advanced, or cancel the pending peer and pair again with a fresh join code.",
+      [], 409,
+    );
+  }
+  const consented = pending.setup?.autoSetup === true;
+  if (!consented && !peerHost) {
+    throw new HaActionError(
+      "The standby did not consent to automated setup when it joined (it may have paired on an older build). On the standby, open HA settings step 2 and press Allow automated setup; then enter the standby's IP address here and press Approve & finish again.",
+      [{ field: "peerHost", message: "Enter the standby's LAN/Tailscale IP address so this node can reach its setup listener." }],
+      409,
+    );
+  }
   const local = haSetupDefaults(node);
-  const peerEndpoint = parsePrivateEndpoint(pending.setup.endpoint);
+  const peerEndpoint = parsePrivateEndpoint({
+    host: peerHost ?? pending.setup!.endpoint.host,
+    port: options.peerPort ?? pending.setup?.endpoint.port ?? serverEnv.HOMEIO_HA_LISTEN_PORT,
+  });
   const send = (kind: "prepare" | "configure" | "admission", payload: unknown) =>
     sendHaSetupMessage({
       endpoint: peerEndpoint, local: node.identity,
@@ -1014,15 +1178,30 @@ export async function runHaAutoSetup(): Promise<HaAutoSetupResult> {
       invitationId: pending.invitationId, kind, payload,
     });
 
+  let prepared: { kind: string; measuredAt: number; preflight: unknown };
+  try {
+    prepared = await send("prepare", { primaryEndpoint: local.localEndpoint }) as typeof prepared;
+  } catch (error) {
+    if (error instanceof HaSetupRejectedError) {
+      throw haSetupPrepareFailure(error, peerEndpoint, peerHost);
+    }
+    throw error;
+  }
+  if (prepared.kind !== "target") conflict();
+  if (!consented || pending.setup?.endpoint.host !== peerEndpoint.host ||
+      pending.setup?.endpoint.port !== peerEndpoint.port) {
+    // Successful prepare over the pinned channel is the proof of the
+    // standby's local grant; record consent+endpoint durably, then
+    // continue with the existing automated setup below.
+    await node.pairing.recordSetupConsent(scope, pending.invitationId, pending.nodeId, peerEndpoint);
+    await node.audit.append({ code: "pairing", result: "succeeded", peerId: pending.nodeId,
+      generation: state.membership.generation }).catch(() => undefined);
+  }
   await buildAndSaveHaConfig({
     peerEndpoint, localEndpoint: local.localEndpoint,
     peerNodeId: pending.nodeId, filesRoot: local.filesRoot,
     stagingRoot: local.stagingRoot, planDigest: "0".repeat(64),
   });
-  const prepared = await send("prepare", { primaryEndpoint: local.localEndpoint }) as {
-    kind: string; measuredAt: number; preflight: unknown;
-  };
-  if (prepared.kind !== "target") conflict();
   const collected = await collectHaPreflight();
   if (collected.kind !== "source") conflict();
   const { evidence, report } = buildHaEvidence({

@@ -99,6 +99,16 @@ describe("local cluster state storage", () => {
     expect((await stat(join(directory, ".state-lock"))).isDirectory()).toBe(true);
   });
 
+  it("serves a display snapshot while the record lock is held, without clearing it", async () => {
+    const initial = await store.initialize();
+    // Simulate a concurrent writer (or leftover lock): decision reads stay
+    // fail-closed busy, but the Logs-view snapshot must not fail.
+    await mkdir(join(directory, ".state-lock"), { mode: 0o700 });
+    await expect(store.load()).rejects.toMatchObject({ code: "busy" });
+    await expect(store.loadSnapshot()).resolves.toEqual(initial);
+    expect((await stat(join(directory, ".state-lock"))).isDirectory()).toBe(true);
+  });
+
   it("rejects permissive directories and symlinked state files", async () => {
     await store.initialize();
     await chmod(directory, 0o755);

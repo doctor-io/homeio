@@ -95,6 +95,35 @@ describe("durable provisional pairing", () => {
     expect(await store.pending(scope)).toMatchObject({ nodeId: claim.nodeId });
   });
 
+  it("records recovered setup consent only for the exact pending peer and scope", async () => {
+    const { invitation, token } = await store.issue(scope);
+    const claim = proof(invitation, token);
+    // Paired on an older build: no setup offer in the pending record.
+    const peer = await store.claim(scope, claim);
+    expect(peer.setup).toBeUndefined();
+    expect(await store.enrollmentStatus(scope)).toMatchObject({ status: "pending", autoSetup: false });
+    const endpoint = { host: "192.168.1.11", port: 47821 };
+    await expect(store.recordSetupConsent(scope, randomUUID(), claim.nodeId, endpoint))
+      .rejects.toMatchObject({ code: "conflict" });
+    await expect(store.recordSetupConsent(scope, invitation.id, randomUUID(), endpoint))
+      .rejects.toMatchObject({ code: "conflict" });
+    await expect(store.recordSetupConsent({ ...scope, generation: 2 }, invitation.id, claim.nodeId, endpoint))
+      .rejects.toMatchObject({ code: "conflict" });
+    await expect(store.recordSetupConsent(scope, invitation.id, claim.nodeId, { host: "x", port: 0 }))
+      .rejects.toMatchObject({ code: "invalid" });
+    // Failed attempts recorded nothing.
+    expect((await store.pending(scope))?.setup).toBeUndefined();
+    const recorded = await store.recordSetupConsent(scope, invitation.id, claim.nodeId, endpoint);
+    expect(recorded.setup).toEqual({ endpoint, autoSetup: true });
+    expect(recorded).toMatchObject({ invitationId: invitation.id, nodeId: claim.nodeId, publicKey: claim.publicKey });
+    // Durable across restart, and surfaced to the UI with the setup port.
+    const restarted = new PairingStore(directory);
+    expect((await restarted.pending(scope))?.setup).toEqual({ endpoint, autoSetup: true });
+    expect(await restarted.enrollmentStatus(scope)).toMatchObject({
+      status: "pending", autoSetup: true, setupPort: 47821,
+    });
+  });
+
   it("fails closed after a missing ledger; does not regenerate record on restart", async () => {
     await rm(join(directory, "pairing.json"));
     await expect(store.initialize()).rejects.toMatchObject({ code: "missing" });

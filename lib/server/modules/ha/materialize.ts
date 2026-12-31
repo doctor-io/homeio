@@ -175,27 +175,3 @@ export async function materializeDataset(options: {
     await anchor.close();
   }
 }
-
-/** Publish a materialized tree by atomic no-replace rename within one
- * filesystem. The live path must not exist; replacing a live tree is a
- * separate fenced activation step that first moves the old tree aside for
- * divergence preservation. */
-export async function publishMaterializedTree(options: {
-  materializedPath: string;
-  livePath: string;
-}): Promise<void> {
-  const { materializedPath, livePath } = options;
-  if (!materializedPath.startsWith("/") || !livePath.startsWith("/") ||
-      materializedPath === livePath) conflict();
-  // link+unlink is not valid for directories; use rename via fs/promises
-  // with an existence pre-check. Callers hold the operation lock, so the
-  // check/rename window is not reachable by another HA operation.
-  const { rename, lstat } = await import("node:fs/promises");
-  try {
-    await lstat(livePath);
-    conflict();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  await rename(materializedPath, livePath);
-}

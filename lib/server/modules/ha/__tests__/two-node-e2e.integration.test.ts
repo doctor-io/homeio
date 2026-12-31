@@ -146,25 +146,28 @@ describe.skipIf(!adminUrl)("HA real two-node end-to-end (two processes, real PG/
     const b = await spawnNode("b", dbB);
     const bootstrapPort = 47830;
 
-    // Create + join with automated-setup consent (negative case first).
+    // Create + join WITHOUT automated-setup consent (the older-build
+    // pairing), then recover: approve must fail before the standby
+    // grants consent, and succeed after grant + standby IP entry.
     const statusA = await a.node.call<{ nodeId: string; role: string }>("createCluster");
     expect(statusA.role).toBe("primary");
     const issued = await a.node.call<{ code: string; invitationId: string }>(
       "issueJoinCode", { host: "127.0.0.1", port: bootstrapPort });
     await b.node.callExpectFail("claim", { code: "not-a-real-join-code" });
-    await b.node.call("claim", { code: issued.code, autoSetup: true, peerHost: "127.0.0.1" });
+    await b.node.call("claim", { code: issued.code, autoSetup: false, peerHost: "127.0.0.1" });
     // Duplicate claim by the SAME node identity is an idempotent local ack.
-    await b.node.call("claim", { code: issued.code, autoSetup: true, peerHost: "127.0.0.1" });
+    await b.node.call("claim", { code: issued.code, autoSetup: false, peerHost: "127.0.0.1" });
     const pending = await a.node.call<{ invitationId: string; nodeId: string }>("pending");
     expect(pending.invitationId).toBe(issued.invitationId);
-
-    // One automated setup action on the primary: auto-config both nodes,
-    // preflight both, evidence, admission receipt/ack over the pinned setup
-    // channel, control listeners started dynamically (no restart, no JSON
-    // carry-over). Distinct loopback addresses per node (127.0.0.1 vs
-    // 127.0.0.2) so a listener binding the PEER's address fails exactly as
-    // on two machines.
-    const auto = await a.node.call<{ allowed: boolean; generation: number }>("autoSetup");
+    // No consent yet: entering the standby IP alone must not fabricate it.
+    const noGrant = await a.node.callExpectFail("autoSetup",
+      { peerHost: "127.0.0.2", peerPort: 47841 });
+    expect(noGrant).toMatch(/Allow automated setup|setup listener/);
+    // Standby admin grants consent (durable + setup listener), then the
+    // primary approves by entering the standby IP.
+    await b.node.call("grantConsent");
+    const auto = await a.node.call<{ allowed: boolean; generation: number }>("autoSetup",
+      { peerHost: "127.0.0.2", peerPort: 47841 });
     expect(auto.allowed).toBe(true);
     expect(auto.generation).toBe(2);
     expect((await b.node.call<{ role: string }>("status")).role).toBe("standby");

@@ -89,9 +89,19 @@ export class HaAuditStore {
   /** A cursor beyond the current ledger is invalid, not an empty success
    * (it may indicate a rollback). Report gaps after rotation explicitly. */
   async tail(after = 0, limit = 50) {
+    return this.readTail(after, limit, () => this.record.load());
+  }
+
+  /** Display-only snapshot tail for the Logs view: never fails "busy"
+   * behind a concurrent append or another reader (atomic-rename record). */
+  async tailSnapshot(after = 0, limit = 50) {
+    return this.readTail(after, limit, () => this.record.loadSnapshot());
+  }
+
+  private async readTail(after: number, limit: number, load: () => Promise<Ledger>) {
     validate(counter, after);
     validate(counter.positive().max(HA_AUDIT_CAPACITY), limit);
-    const { events, nextSequence } = await this.record.load();
+    const { events, nextSequence } = await load();
     const latest = nextSequence - 1;
     if (after > latest) throw new ClusterStateError("conflict");
     const earliest = nextSequence - events.length;

@@ -156,9 +156,11 @@ sync, failover, recovery) in plain language with filter/search, and an
 **Export diagnostics** button producing a sanitized JSON summary (role,
 generation, hardware check, event log — no secrets, codes or file paths).
 
-## Failover / failback (planned)
+## Failover / failback
 
-Planned switchover sequence: prepare → quiesce workloads and ingress →
+Implemented and proven in the loopback two-node test, but **not yet proven
+on two real hosts** (see "Not yet proven" below). Switchover sequence:
+prepare → quiesce workloads and ingress →
 final consistent checkpoint (encrypted DB bundle + verified file datasets)
 → standby commits checkpoint → source records isolation → signed grant →
 standby promotes in two durable steps → activation → signed ack → source

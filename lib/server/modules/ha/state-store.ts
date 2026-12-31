@@ -15,6 +15,11 @@ export class ClusterStateStore {
     return this.record.load();
   }
 
+  /** Display-only snapshot (see LocalRecordStore.loadSnapshot). */
+  loadSnapshot(): Promise<ClusterState> {
+    return this.record.loadSnapshot();
+  }
+
   /** For a confirmed fresh local installation only, not missing-state recovery. */
   initialize(): Promise<ClusterState> {
     return this.record.initialize(newStandaloneState);

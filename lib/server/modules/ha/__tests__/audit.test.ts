@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -47,6 +47,20 @@ describe("HA durable audit ring", () => {
     expect((await stat(join(dir, "ha-events.json"))).size).toBeLessThan(65536);
     await expect(audit.tail(132)).rejects.toMatchObject({ code: "conflict" });
     await expect(audit.tail(0, 129)).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("serves the log snapshot while the record is busy (concurrent writer/reader)", async () => {
+    await audit.initialize();
+    await audit.append(event);
+    // A held record lock used to make every Logs poll fail "HA state:
+    // busy" — readers excluded each other. The snapshot read must succeed
+    // while locked reads/writes still report busy.
+    await mkdir(join(dir, ".state-lock"), { mode: 0o700 });
+    await expect(audit.tail()).rejects.toMatchObject({ code: "busy" });
+    await expect(audit.append(event)).rejects.toMatchObject({ code: "busy" });
+    const snapshot = await audit.tailSnapshot(0, 128);
+    expect(snapshot.events).toHaveLength(1);
+    expect(snapshot.events[0]).toMatchObject({ sequence: 1, code: "replication" });
   });
 
   it("rejects unsafe metadata before writing and never silently repairs missing or corrupt records", async () => {

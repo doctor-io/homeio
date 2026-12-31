@@ -4,6 +4,7 @@ const { auditLog, auth } = vi.hoisted(() => ({ auditLog: vi.fn(), auth: vi.fn() 
 vi.mock("@/lib/server/modules/ha/service", () => ({ getHaAuditLog: auditLog }));
 vi.mock("@/lib/server/modules/auth/api", () => ({ requireApiSession: auth }));
 import { GET } from "../route";
+import { ClusterStateError } from "@/lib/server/modules/ha/state";
 
 const entry = {
   sequence: 3, timestampMs: 1798681935303, code: "replication",
@@ -36,6 +37,15 @@ describe("HA logs route", () => {
     const response = await GET(new Request("http://localhost/api/v1/settings/ha/logs"));
     expect(response.status).toBe(401);
     expect(auditLog).not.toHaveBeenCalled();
+  });
+
+  it("serves an empty log with a notice when the record is busy, not an error", async () => {
+    auditLog.mockRejectedValue(new ClusterStateError("busy"));
+    const response = await GET(new Request("http://localhost/api/v1/settings/ha/logs"));
+    expect(response.status).toBe(200);
+    const body = await response.json() as { data: { events: unknown[]; notice?: string } };
+    expect(body.data.events).toEqual([]);
+    expect(body.data.notice).toMatch(/busy right now/);
   });
 
   it("does not leak internal errors", async () => {

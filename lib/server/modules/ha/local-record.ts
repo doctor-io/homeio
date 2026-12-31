@@ -103,6 +103,17 @@ export class LocalRecordStore<T> {
     return withLock(this.directory, () => readRecord(this.directory, this.name, this.parse));
   }
 
+  /** Lock-free snapshot for display-only reads (e.g. the Logs view).
+   * Records are replaced by atomic rename, so a snapshot always sees one
+   * complete record — the old or the new one, never a torn write — and
+   * readers no longer exclude each other or fail "busy" behind a writer.
+   * Never use this where a decision depends on the record being current
+   * or on no transition being in flight; those paths keep load(). */
+  async loadSnapshot(): Promise<T> {
+    await assertPrivateDirectory(this.directory);
+    return readRecord(this.directory, this.name, this.parse);
+  }
+
   async initialize(create: () => T | Promise<T>): Promise<T> {
     try { await mkdir(this.directory, { mode: 0o700 }); }
     catch (error) {

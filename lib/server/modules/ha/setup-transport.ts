@@ -36,6 +36,23 @@ export type HaSetupMessage = z.infer<typeof messageSchema>;
 
 export type HaSetupHandler = (message: HaSetupMessage) => Promise<unknown>;
 
+/** Why a setup request did not succeed, in operator-safe terms. The standby
+ * only ever reports a reason to the pinned primary after mTLS auth, and
+ * only from this fixed list — never free-form error text. */
+export type HaSetupRejectionReason =
+  | "consent-required" | "invitation-mismatch" | "unreachable" | "rejected";
+
+export class HaSetupRejectedError extends Error {
+  constructor(readonly reason: HaSetupRejectionReason) {
+    super(`HA setup request rejected: ${reason}`);
+    this.name = "HaSetupRejectedError";
+  }
+}
+
+const REJECTION_REASONS: readonly string[] = [
+  "consent-required", "invitation-mismatch", "rejected",
+];
+
 function conflict(): never {
   throw new ClusterStateError("conflict");
 }
@@ -108,13 +125,15 @@ export async function startHaSetupListener(options: {
           message.fromNodeId !== options.peerNodeId ||
           message.targetNodeId !== options.local.nodeId
         ) {
-          conflict();
+          throw new HaSetupRejectedError("invitation-mismatch");
         }
         const result = await options.handler(message);
         respond(200, { status: "ok", result });
       } catch (error) {
         console.error("[ha] setup request rejected:", error instanceof Error ? error.message : "unknown");
-        respond(409, { status: "rejected" });
+        const reason = error instanceof HaSetupRejectedError &&
+          REJECTION_REASONS.includes(error.reason) ? error.reason : undefined;
+        respond(409, { status: "rejected", ...(reason ? { reason } : {}) });
       }
     },
   );
@@ -174,7 +193,12 @@ export async function sendHaSetupMessage(options: {
   const agent = new Agent({ keepAlive: false, maxSockets: 1 });
   try {
     return await new Promise<unknown>((resolve, reject) => {
-      const failed = () => reject(new ClusterStateError("conflict"));
+      // No answer at all (refused, timeout, TLS pin mismatch) is reported
+      // as unreachable: the caller cannot distinguish those safely, and
+      // the operator next step is the same. An explicit rejection from
+      // the authenticated standby keeps its specific reason.
+      const failed = (reason: HaSetupRejectionReason = "unreachable") =>
+        reject(new HaSetupRejectedError(reason));
       const req = request(
         {
           ...peerClientOptions(options.local, peer),
@@ -193,11 +217,13 @@ export async function sendHaSetupMessage(options: {
         (res) => {
           readBody(res as AsyncIterable<Buffer>, MAX_BODY)
             .then((parsed) => {
-              const reply = parsed as { status?: unknown; result?: unknown };
+              const reply = parsed as { status?: unknown; result?: unknown; reason?: unknown };
               if (res.statusCode === 200 && reply?.status === "ok") resolve(reply.result);
-              else failed();
+              else if (typeof reply?.reason === "string" && REJECTION_REASONS.includes(reply.reason)) {
+                failed(reply.reason as HaSetupRejectionReason);
+              } else failed("rejected");
             })
-            .catch(failed);
+            .catch(() => failed("rejected"));
         },
       );
       const timer = setTimeout(() => {
@@ -205,7 +231,7 @@ export async function sendHaSetupMessage(options: {
         failed();
       }, DEADLINE_MS);
       timer.unref();
-      req.once("error", failed);
+      req.once("error", () => failed());
       req.once("close", () => clearTimeout(timer));
       req.end(body);
     });

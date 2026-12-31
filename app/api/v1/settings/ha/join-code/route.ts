@@ -7,15 +7,37 @@ import { HaActionError } from "@/lib/server/modules/ha/action-error";
 
 export const runtime = "nodejs";
 
+const OPERATION_LABEL: Record<string, string> = {
+  "settings.ha.join-code.issue": "Creating a join code",
+  "settings.ha.join-code.pending": "Checking the pending peer",
+  "settings.ha.join-code.cancel": "Cancelling the invitation",
+};
+
 function failure(err: unknown, requestId: string, action: string) {
+  const label = OPERATION_LABEL[action] ?? "That HA operation";
   if (err instanceof HaActionError) {
-    logServerAction({ level: "error", layer: "api", action, status: "error", requestId, message: err.message });
-    return NextResponse.json({ error: err.message, fields: err.fields, code: "ha_field_error" }, { status: err.status });
+    // The service message already names the operation, the reason and the
+    // next step (e.g. pending-peer check on the standby); pass it through.
+    logServerAction({ level: "error", layer: "api", action, status: "error", requestId, message: `${label} failed: ${err.message}` });
+    return NextResponse.json(
+      { error: err.message, fields: err.fields, code: "ha_field_error", operation: action },
+      { status: err.status },
+    );
   }
   const conflict = err instanceof ClusterStateError;
-  logServerAction({ level: "error", layer: "api", action, status: "error", requestId, message: "HA join-code operation failed", error: conflict ? undefined : err });
+  logServerAction({
+    level: "error", layer: "api", action, status: "error", requestId,
+    message: conflict
+      ? `${label} failed: not available in the current HA state (${err.code})`
+      : `${label} failed unexpectedly`,
+    meta: conflict ? { haCode: err.code } : undefined,
+    error: conflict ? undefined : err,
+  });
   return NextResponse.json(
-    { error: conflict ? "That HA operation is not available in the current state" : "HA operation failed", code: conflict ? "ha_conflict" : "internal_error" },
+    { error: conflict
+        ? `${label} is not available in the current HA state. Refresh HA status, check steps 1–2 on the active node, then retry — do not reset either node.`
+        : `${label} failed unexpectedly. Refresh HA status on both nodes before retrying; do not reset either node.`,
+      code: conflict ? "ha_conflict" : "internal_error", operation: action },
     { status: conflict ? 409 : 500 },
   );
 }

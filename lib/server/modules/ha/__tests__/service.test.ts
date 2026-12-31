@@ -84,9 +84,22 @@ describe("HA enrollment service", () => {
       expect(await service.claimHaJoinCode(issued.code)).toEqual({ status: "claimed" });
       const joining = await runtime.getHaStatus();
       expect(joining).toMatchObject({ role: "standalone", sharedWrites: false, nodeId: expect.any(String) });
-      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "claimed" });
+      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "claimed", autoSetup: false });
+      // Pending-peer check on the standby explains the waiting state
+      // instead of a generic state conflict.
+      await expect(service.pendingHaPeer()).rejects.toThrow(/active node only.*waiting for admission/);
+      // Consent recovery on the standby: needs a listen address, then the
+      // grant is durable and visible in enrollment status.
+      await expect(service.grantHaAutoSetupConsent()).rejects.toThrow(/HOMEIO_HA_LISTEN_HOST/);
+      serverEnv.HOMEIO_HA_LISTEN_HOST = "127.0.0.1";
+      serverEnv.HOMEIO_HA_LISTEN_PORT = 47961;
+      expect(await service.grantHaAutoSetupConsent()).toEqual({ status: "consented" });
+      expect(await service.getHaEnrollmentStatus()).toEqual({ status: "claimed", autoSetup: true });
       serverEnv.HOMEIO_HA_STATE_DIR = primary;
       expect(await service.pendingHaPeer()).toMatchObject({ nodeId: joining.nodeId });
+      // The primary has not recorded consent yet: that only happens after
+      // a successful prepare to the standby (see recovery test below).
+      expect(await service.getHaEnrollmentStatus()).toMatchObject({ status: "pending", autoSetup: false });
     } finally {
       runtime.stopHaRuntimeForTests();
       if (reserve.listening) await new Promise<void>(resolve => reserve.close(() => resolve()));
@@ -156,6 +169,107 @@ describe("HA enrollment service", () => {
       await service.createHaCluster();
       expect(await service.resetHaEnrollment()).toEqual({ reset: true, previousRole: "primary" });
       expect((await service.provisionHaNode()).state.role).toBe("standalone");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("recovers consent on the primary only after a successful prepare proves the standby grant", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-recovery-"));
+    const standbyRoot = await mkdtemp(join(tmpdir(), "homeio-ha-recovery-standby-"));
+    let listener: { close: () => Promise<void> } | undefined;
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      vi.stubEnv("HOMEIO_HA_LISTEN_HOST", "127.0.0.1");
+      vi.stubEnv("HOMEIO_HA_LISTEN_PORT", "47962");
+      const service = await import("../service");
+      const { sign, randomUUID } = await import("node:crypto");
+      const { PairingStore, pairingProofPayload } = await import("../pairing");
+      const { NodeIdentityStore, inspectPeerCertificate } = await import("../node-identity");
+      const { HaSetupRejectedError, startHaSetupListener } = await import("../setup-transport");
+      await service.createHaCluster();
+      const node = await service.provisionHaNode();
+      const state = await node.stateStore.load();
+      const scope = {
+        clusterId: state.membership!.clusterId, primaryNodeId: state.nodeId,
+        generation: state.membership!.generation,
+        primaryCertificatePin: inspectPeerCertificate(node.identity.certificate, state.nodeId).pin,
+      };
+      // Standby paired on an older build: claim carries a certificate but
+      // no setup offer (no consent, no endpoint) in the pending record.
+      const standby = await new NodeIdentityStore(join(standbyRoot, "identity")).initialize(randomUUID());
+      const standbyPeer = inspectPeerCertificate(standby.certificate, standby.nodeId);
+      const pairing = new PairingStore(node.paths.pairing);
+      const { invitation, token } = await pairing.issue(scope);
+      await pairing.claim(scope, {
+        invitationId: invitation.id, token, nodeId: standby.nodeId,
+        publicKey: standbyPeer.publicKey, certificate: standby.certificate,
+        signature: sign(null, pairingProofPayload(invitation, standby.nodeId, standbyPeer.publicKey),
+          standby.privateKey).toString("base64url"),
+      });
+      expect(await service.getHaEnrollmentStatus()).toMatchObject({ status: "pending", autoSetup: false });
+
+      // Missing/invalid standby IP: plain field errors, nothing recorded.
+      const missing = await service.runHaAutoSetup().catch((e: unknown) => e) as
+        { message: string; fields?: { field: string }[] };
+      expect(missing.message).toMatch(/did not consent to automated setup/);
+      expect(missing.fields?.map(f => f.field)).toContain("peerHost");
+      const invalid = await service.runHaAutoSetup({ peerHost: "8.8.8.8" }).catch((e: unknown) => e) as
+        { fields?: { field: string }[] };
+      expect(invalid.fields?.map(f => f.field)).toContain("peerHost");
+
+      // Standby listener present but consent NOT granted there: prepare
+      // must fail with the reason and consent must not be fabricated.
+      let consented = false;
+      listener = await startHaSetupListener({
+        endpoint: { host: "127.0.0.1", port: 47963 },
+        local: standby, peerNodeId: state.nodeId,
+        peerCertificate: node.identity.certificate, invitationId: invitation.id,
+        handler: async () => {
+          if (!consented) throw new HaSetupRejectedError("consent-required");
+          return { kind: "target", measuredAt: Date.now(), preflight: {} };
+        },
+      });
+      await expect(service.runHaAutoSetup({ peerHost: "127.0.0.1", peerPort: 47963 }))
+        .rejects.toThrow(/has not allowed automated setup/);
+      expect((await pairing.pending(scope))?.setup).toBeUndefined();
+      expect(await service.getHaEnrollmentStatus()).toMatchObject({ status: "pending", autoSetup: false });
+
+      // Grant on the standby: prepare now succeeds over the pinned
+      // channel and consent+endpoint are recorded durably before setup
+      // continues (it then stops at local preflight/config in this unit
+      // environment, which is fine — recording is what is under test;
+      // full admission is covered by the two-node e2e).
+      consented = true;
+      await service.runHaAutoSetup({ peerHost: "127.0.0.1", peerPort: 47963 }).catch(() => undefined);
+      expect((await new PairingStore(node.paths.pairing).pending(scope))?.setup)
+        .toEqual({ endpoint: { host: "127.0.0.1", port: 47963 }, autoSetup: true });
+      expect(await service.getHaEnrollmentStatus()).toMatchObject({
+        status: "pending", autoSetup: true, setupPort: 47963,
+      });
+    } finally {
+      await listener?.close();
+      await rm(root, { recursive: true, force: true });
+      await rm(standbyRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the HA log while state/audit records are busy instead of failing", async () => {
+    const root = await mkdtemp(join(tmpdir(), "homeio-ha-logs-busy-"));
+    try {
+      vi.stubEnv("HOMEIO_HA_ENABLED", "true");
+      vi.stubEnv("HOMEIO_HA_STATE_DIR", root);
+      const service = await import("../service");
+      const node = await service.provisionHaNode();
+      await node.audit.append({ code: "pairing", result: "succeeded" });
+      // Simulate concurrent writers holding both record locks: the Logs
+      // poll used to fail repeatedly with "HA state: busy".
+      await mkdir(join(root, "state", ".state-lock"), { mode: 0o700 });
+      await mkdir(join(root, "audit", ".state-lock"), { mode: 0o700 });
+      const log = await service.getHaAuditLog();
+      expect(log.enabled).toBe(true);
+      expect(log.notice).toBeUndefined();
+      expect(log.events).toHaveLength(1);
+      expect(log.events[0]).toMatchObject({ code: "pairing", result: "succeeded" });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 

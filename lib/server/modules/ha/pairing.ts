@@ -295,7 +295,34 @@ export class PairingStore {
     if (!sameScope(scope, current.peer.scope)) conflict();
     return { status: "pending", nodeId: current.peer.nodeId,
       certificatePin: current.peer.certificate ? inspectPeerCertificate(current.peer.certificate, current.peer.nodeId).pin : "",
-      autoSetup: current.peer.setup?.autoSetup === true };
+      autoSetup: current.peer.setup?.autoSetup === true,
+      ...(current.peer.setup ? { setupPort: current.peer.setup.endpoint.port } : {}) };
+  }
+
+  /** Record automated-setup consent + endpoint for the exact pending peer.
+   * The caller (primary service) may only invoke this AFTER a successful
+   * setup "prepare" over pinned mTLS to that endpoint — the standby's
+   * listener serves prepare only when its local admin granted consent for
+   * this invitation, so a successful prepare is the proof of consent;
+   * this method never fabricates it from the primary admin's say-so.
+   * Scope, invitation and node must match the pending record exactly. */
+  async recordSetupConsent(
+    scopeInput: unknown, invitationId: string, nodeId: string, endpoint: unknown,
+  ): Promise<PendingPeer> {
+    const scope = parse(scopeSchema, scopeInput);
+    parse(id, invitationId);
+    parse(id, nodeId);
+    const setup = parse(setupOfferSchema, { endpoint, autoSetup: true });
+    const next = await this.record.update(previous => {
+      const session = previous.session;
+      if (session.status !== "pending" ||
+          session.peer.invitationId !== invitationId ||
+          session.peer.nodeId !== nodeId ||
+          !sameScope(session.peer.scope, scope)) conflict();
+      return { ...previous, session: { status: "pending", peer: { ...session.peer, setup } } };
+    });
+    if (next.session.status !== "pending") return conflict();
+    return next.session.peer;
   }
 
   async pending(scopeInput: unknown): Promise<PendingPeer | null> {

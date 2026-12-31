@@ -5,7 +5,7 @@ Classification key: **A** automated test exists and was run passing (file named)
 testable on Albin's two hosts (listed below) · **B** blocked / not applicable
 with reason.
 
-## Automated coverage — independent re-verification (2026-12-30)
+## Automated coverage — independent re-verification (2026-12-30, counts refreshed 2026-12-30 cleanup audit)
 
 Node 22.24.0. An audit found the previous "wired" claims overstated (admission,
 preflight, config, recipient-offer, activation and ownership verification had
@@ -13,11 +13,12 @@ no production caller); those seams were wired and then proven by a real
 two-node test (below) before these counts were recorded.
 
 - HA suite: `npm run test -- lib/server/modules/ha/__tests__`
-  → **36 files passed, 2 skipped; 142 passed, 4 skipped** (opt-in real PG +
-  opt-in two-node e2e). Two earlier timeouts under load
-  (`source-inventory`, `verified-file`) passed isolated 13/13.
-- Fault injection + Settings UI: **12/12 passed**
-  (`fault-injection.test.ts` 11 incl. failback, `ha-section.test.tsx` 1).
+  → **46 files passed, 3 skipped; 176 passed, 5 skipped** (opt-in real PG +
+  opt-in two-node e2e; cleanup-audit rerun, Node 22.24.0). HA suite +
+  Settings UI + HA API route tests together: 51 files passed, 3 skipped;
+  198 passed, 5 skipped.
+- Fault injection + Settings UI: **24/24 passed**
+  (`fault-injection.test.ts` 12 incl. failback, `ha-section.test.tsx` 12).
 - Real PostgreSQL (disposable embedded PG, loopback, dedicated `ha_test`
   role): `database-inventory.integration.test.ts` **2/2** +
   `user-data-adapter.test.ts` **5/5**.
@@ -35,8 +36,9 @@ two-node test (below) before these counts were recorded.
   peer quarantined). Simulated/absent: second physical host, LAN/Tailscale
   paths, Docker workloads, Cloudflare tunnel, power loss. This does NOT
   replace the two-host H items below.
-- Targeted ESLint (HA modules, HA APIs, HA section, instrumentation, env):
-  **0 errors**, 3 warnings (complexity/max-lines).
+- Targeted ESLint (HA modules, HA APIs, HA section; 132 files):
+  **0 errors**, 9 warnings (complexity/max-lines only; cleanup audit
+  removed the one unused-import warning).
 - Typecheck (`tsc --noEmit`): clean.
 
 ## Acceptance matrix by area
@@ -72,7 +74,7 @@ two-node test (below) before these counts were recorded.
 | Enrollment marker mismatch / stale backup restore blocked | A | `enrollment-marker.test.ts`, `runtime.test.ts` ownership-required |
 | Source inventory completeness blocks undercount | A | `source-inventory.test.ts`, `data-policy.test.ts` |
 | Full operator flow create→join→admit→sync→switchover→reverse-sync→failback, real processes/PG/mTLS/files | N | `two-node-e2e.integration.test.ts` 1/1 (opt-in) |
-| Admission/preflight/config APIs + setup UI wiring | N | exercised end-to-end via service layer in two-node e2e; HTTP route auth = elevated/session wrappers (not separately load-tested) |
+| Admission/preflight/config APIs + setup UI wiring | N | exercised end-to-end via service layer in two-node e2e; route tests for join, join-code, logs, preflight (`app/api/v1/settings/ha/*/__tests__/route.test.ts`); HTTP route auth = elevated/session wrappers (not separately load-tested) |
 | Ownership verification after promotion (grant + peer probe) | N | two-node e2e status `sharedWrites=true` on each new primary |
 
 ## Only testable on the two hosts (H)

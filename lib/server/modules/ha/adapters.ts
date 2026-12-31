@@ -523,24 +523,6 @@ export async function startWorkloads(
   }
 }
 
-/** Resume after a pre-isolation abort: restart stopped apps AND restore the
- * Cloudflare tunnel if it was active before quiesce. Tunnel restore here is
- * best-effort against the saved local config (enabled + token), matching
- * the post-isolation resume path; startWorkloads(snapshot, signal) is the
- * fail-closed variant used by the coordinator resume port. */
-export async function resumeWorkloads(
-  quiesced: QuiescedWorkloads, signal?: AbortSignal,
-): Promise<void> {
-  await startWorkloads(quiesced.appIds ?? quiesced.stoppedApps ?? [], signal);
-  if (!(quiesced.tunnelWasActive ?? quiesced.tunnelRunning)) return;
-  const [{ getCloudflareTunnelConfig }, { activateCloudflareTunnel }] = await Promise.all([
-    import("@/lib/server/modules/integrations/cloudflare-tunnel-config"),
-    import("@/lib/server/modules/integrations/cloudflare-tunnel-service"),
-  ]);
-  const config = await getCloudflareTunnelConfig().catch(() => null);
-  if (config?.enabled && config.token) await activateCloudflareTunnel(config.token);
-}
-
 /**
  * Fenced activation on the promoted node, after durable promotion and with
  * the committed checkpoint journal as evidence: publish verified file
