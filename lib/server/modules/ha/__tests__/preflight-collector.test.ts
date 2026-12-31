@@ -87,7 +87,7 @@ services:
     ]));
   });
 
-  it("blocks named, external and anonymous data volumes that live outside replication", () => {
+  it("warns on named/external volumes (archived) and blocks anonymous volumes", () => {
     const deps = scan(`
 services:
   jellyfin:
@@ -103,8 +103,8 @@ volumes:
     external: true
 `);
     expect(deps).toEqual(expect.arrayContaining([
-      expect.objectContaining({ severity: "block", kind: "named-volume", field: "volumes[0].source" }),
-      expect.objectContaining({ severity: "block", kind: "external-volume", field: "volumes[1].source" }),
+      expect.objectContaining({ severity: "warning", kind: "named-volume", field: "volumes[0].source" }),
+      expect.objectContaining({ severity: "warning", kind: "external-volume", field: "volumes[1].source" }),
       expect.objectContaining({ severity: "block", kind: "named-volume", field: "volumes[2].source" }),
     ]));
     expect(deps.some(dep => dep.field === "volumes[3].source")).toBe(false);

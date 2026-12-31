@@ -72,9 +72,8 @@ it("shows backup-computer role and disabled copying/switching without setup", as
   expect((screen.getByRole("button", { name: "Switch to backup computer…" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Copy latest data now" }) as HTMLButtonElement).disabled).toBe(true);
   // Plain-language reason the controls are off, not just a grey button.
-  expect(screen.getByText(/Copying and switching run from the main computer/i)).toBeTruthy();
-  // The contract has no last-sync timestamp; the UI says so instead of faking one.
-  expect(screen.getByText("Not reported by this build")).toBeTruthy();
+  expect(screen.getByText(/Finish Approve in step 2 first/i)).toBeTruthy();
+  expect(screen.getAllByText(/Latest copy/).length).toBeGreaterThan(0);
 });
 
 it("guides a standalone node through create-or-join as step 1", async () => {
@@ -199,7 +198,7 @@ it("shows plain staged progress while switching runs", async () => {
   renderSection();
   expect(await screen.findByRole("progressbar")).toBeTruthy();
   expect(screen.getAllByText(/Switching to backup computer · Latest data copied/i).length).toBeGreaterThan(0);
-  expect(screen.getByText(/Switching is already running/i)).toBeTruthy();
+  expect(screen.getByText(/apps stay paused until switching finishes/i)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Copy latest data now" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -392,7 +391,7 @@ it("shows the logs menu in plain language with filter and search", async () => {
   expect(await screen.findByRole("heading", { name: "Logs" })).toBeTruthy();
   expect(await screen.findByText(/Switching computers finished/)).toBeTruthy();
   expect(screen.getByText(/Copying latest data failed — the saved copy setup \(folders\) differs/)).toBeTruthy();
-  expect(screen.getByText(/reason: plan-mismatch/)).toBeTruthy();
+  expect(screen.queryByText(/reason: plan-mismatch/)).toBeNull();
   expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Switch" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Setup" })).toBeTruthy();
@@ -436,7 +435,7 @@ it("log descriptions never render unsanitized extra fields", () => {
   expect(text).not.toContain("join-secret");
   expect(filterHaLogEntries(LOG_EVENTS.events, "failover", "")).toHaveLength(1);
   expect(filterHaLogEntries(LOG_EVENTS.events, "sync", "")).toHaveLength(1);
-  expect(filterHaLogEntries(LOG_EVENTS.events, "admission", "setup version 2")).toHaveLength(1);
+  expect(filterHaLogEntries(LOG_EVENTS.events, "admission", "pair version 2")).toHaveLength(1);
 });
 
 /** The API's field-error shape: { error, fields: [{ field, message }], code }. */
@@ -735,7 +734,7 @@ it("shows indeterminate progress honestly when the total is unknown", async () =
   }), { peerNodeId: PEER });
   renderSection();
   const card = await screen.findByTestId("ha-copy-progress");
-  expect(card.textContent).toContain("Working…");
+  expect(card.textContent).toContain("Preparing…");
   expect(card.textContent).toContain("total not known yet");
   expect(screen.getByRole("progressbar", { name: "Copy progress" })
     .getAttribute("aria-valuenow")).toBeNull();
