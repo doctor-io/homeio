@@ -128,10 +128,15 @@ export class HaConfigStore {
   }
   async save(config: unknown): Promise<HaConfig> {
     const parsed = parseHaConfig(config);
+    // Update first: initialize() returns the EXISTING record when the
+    // directory already exists, which silently kept the first-saved
+    // config forever (stale endpoints reappeared after restart despite
+    // "Configuration saved"). Only a missing record initializes.
     try {
-      return await this.record.initialize(() => parsed);
-    } catch {
-      return this.record.update(() => parsed);
+      return await this.record.update(() => parsed);
+    } catch (error) {
+      if ((error as ClusterStateError).code !== "missing") throw error;
+      return this.record.initialize(() => parsed);
     }
   }
 }

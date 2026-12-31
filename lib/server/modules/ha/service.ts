@@ -882,9 +882,19 @@ export async function restartHaControlListenerAfterConfigSave(): Promise<HaListe
     return lastListenerAfterSave;
   }
   try {
+    // Pre-admission claimed standby: setup listener owns the port.
+    // Close any control listener first (it may have stolen the port at
+    // boot), then (re)start setup instead of control.
     if (controlListener) {
       await controlListener.close().catch(() => undefined);
       controlListener = null;
+    }
+    if (await ensureHaSetupListener().catch(() => false)) {
+      lastListenerAfterSave = {
+        listenerStarted: true, restartRequired: false,
+        message: "Configuration saved and the setup listener is running — no Homeio restart needed. Approve on the active node.",
+      };
+      return lastListenerAfterSave;
     }
     await startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
     lastListenerAfterSave = {

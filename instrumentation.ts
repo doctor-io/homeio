@@ -29,12 +29,15 @@ export async function register() {
           const { serverEnv } = await import("@/lib/server/env");
           const service = await import("@/lib/server/modules/ha/service");
           const config = await service.getHaConfig();
-          if (config && serverEnv.HOMEIO_HA_LISTEN_HOST) {
-            await service.startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
-          }
           // Claimed standby that consented to automated setup: serve the
           // pinned setup channel until admission hands the port over.
-          await service.ensureHaSetupListener().catch(() => false);
+          // Setup listener FIRST: it owns the HA port pre-admission, and
+          // starting the control listener first made it unreachable after
+          // a container restart (port already bound).
+          const setupListening = await service.ensureHaSetupListener().catch(() => false);
+          if (!setupListening && config && serverEnv.HOMEIO_HA_LISTEN_HOST) {
+            await service.startHaControlListenerService(serverEnv.HOMEIO_HA_LISTEN_HOST);
+          }
           if (config?.replicationIntervalMinutes) {
             const { startReplicationScheduler } = await import("@/lib/server/modules/ha/coordinator");
             const { getHaStatus } = await import("@/lib/server/modules/ha/runtime");
