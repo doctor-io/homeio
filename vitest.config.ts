@@ -11,6 +11,7 @@ export default defineConfig({
     exclude: ["node_modules", ".next", ".claude/**"],
     restoreMocks: true,
     clearMocks: true,
+    reporters: ["default", "./test/ci-diagnostic-reporter.ts"],
     // Coverage instrumentation roughly doubles the heavy desktop renders (#64).
     testTimeout: 15000,
     coverage: {
