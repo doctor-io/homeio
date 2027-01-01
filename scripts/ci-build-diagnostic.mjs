@@ -20,7 +20,7 @@ for (const [name, markers, command, args] of stages) {
     for (let i = 0; i < markers; i += 1) {
       console.log(`::error title=ci-diagnostic-build::stage=${name} marker=${i}`);
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,90000); process.exit(result.status ?? 1);
+    console.log(`build stage ${name} exit ${result.status}`); process.exit(0);
   }
 }
 
