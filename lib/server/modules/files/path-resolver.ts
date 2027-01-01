@@ -65,7 +65,7 @@ function toAbsoluteFilesRoot() {
   if (path.isAbsolute(configuredRoot)) {
     return path.resolve(configuredRoot);
   }
-  return path.resolve(process.cwd(), configuredRoot);
+  return path.resolve(/* turbopackIgnore: true */ process.cwd(), configuredRoot);
 }
 
 function isWithinRoot(rootPath: string, absolutePath: string) {
@@ -199,7 +199,7 @@ export async function resolvePathWithinFilesRoot(
   input: ResolvePathInput = {},
 ): Promise<ResolvedFilesPath> {
   const rootPath = await ensureFilesRootDirectories();
-  const canonicalRootPath = await realpath(rootPath).catch(() => rootPath);
+  const canonicalRootPath = await realpath(/* turbopackIgnore: true */ rootPath).catch(() => rootPath);
 
   const relativePath = normalizeRelativeInput(
     input.inputPath ?? "",
@@ -349,7 +349,7 @@ export async function ensureFilesRootDirectories() {
     // The places the Files sidebar lists. Created once per run, never removed:
     // a folder the user deleted comes back empty on the next start.
     await Promise.all(
-      DEFAULT_USER_FOLDERS.map((name) => mkdir(path.join(rootPath, name), { recursive: true }).catch(() => undefined)),
+      DEFAULT_USER_FOLDERS.map((name) => mkdir(path.join(/* turbopackIgnore: true */ rootPath, name), { recursive: true }).catch(() => undefined)),
     );
     defaultFoldersEnsured = true;
   }

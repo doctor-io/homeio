@@ -58,24 +58,42 @@ async function recordSeen() {
 export function useDesktopTour({
   hasSeenTour,
   isReady,
+  suppressed = false,
 }: {
   hasSeenTour: boolean;
   isReady: boolean;
+  /**
+   * Something the operator opened on purpose is on screen (Settings, e.g. HA
+   * Approve). The tour is a full-screen overlay: landing on top of that
+   * blocks the very button they came for, so it defers instead — it is not
+   * dismissed and not recorded as seen, and it is offered again once the
+   * suppression lifts.
+   */
+  suppressed?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if (!isReady || hasSeenTour || dismissed) return;
+    if (!isReady || hasSeenTour || dismissed || suppressed) return;
     // Let the desktop land first. Arriving on top of it turns the tour into
     // something to dismiss rather than read.
     const timer = window.setTimeout(() => setIsOpen(true), 1800);
     return () => window.clearTimeout(timer);
-  }, [dismissed, hasSeenTour, isReady]);
+  }, [dismissed, hasSeenTour, isReady, suppressed]);
+
+  useEffect(() => {
+    // Settings opened over an already-open tour: get out of the way now.
+    // Clearing isOpen (not dismissed) lets the effect above re-offer it
+    // after Settings closes.
+    if (suppressed) setIsOpen(false);
+  }, [suppressed]);
 
   return {
-    isOpen,
-    start: useCallback(() => setIsOpen(true), []),
+    isOpen: isOpen && !suppressed,
+    start: useCallback(() => {
+      if (!suppressed) setIsOpen(true);
+    }, [suppressed]),
     close: useCallback(() => {
       setDismissed(true);
       setIsOpen(false);
@@ -83,16 +101,29 @@ export function useDesktopTour({
   };
 }
 
-export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function DesktopTour({
+  open,
+  onClose,
+  suppressed = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** Render no overlay at all, whatever `open` says (see useDesktopTour). */
+  suppressed?: boolean;
+}) {
+  // Suppressed means fully inert: no overlay, and no keyboard listener
+  // either — Enter/Escape in Settings must not advance or finish a tour
+  // nobody can see (and record it as seen).
+  const active = open && !suppressed;
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [bubbleHeight, setBubbleHeight] = useState(0);
 
   const visibleStops = useMemo(() => {
-    if (!open || typeof document === "undefined") return STOPS;
+    if (!active || typeof document === "undefined") return STOPS;
     return STOPS.filter((stop) => document.querySelector(stop.selector));
-  }, [open]);
+  }, [active]);
 
   const stop = visibleStops[index];
 
@@ -103,7 +134,7 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
   }, [onClose]);
 
   useEffect(() => {
-    if (!open || !stop) return;
+    if (!active || !stop) return;
 
     function measure() {
       const target = document.querySelector(stop!.selector);
@@ -113,15 +144,15 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [open, stop]);
+  }, [active, stop]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!active) return;
     setBubbleHeight(bubbleRef.current?.offsetHeight ?? 0);
-  }, [open, index, rect]);
+  }, [active, index, rect]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") finish();
@@ -140,9 +171,9 @@ export function DesktopTour({ open, onClose }: { open: boolean; onClose: () => v
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [finish, open, visibleStops.length]);
+  }, [active, finish, visibleStops.length]);
 
-  if (!open || !stop || visibleStops.length === 0) return null;
+  if (!active || !stop || visibleStops.length === 0) return null;
 
   // A large anchor — the app grid fills the screen — has both edges close to
   // the viewport's, so "above or below it" is not enough: the bubble has to be

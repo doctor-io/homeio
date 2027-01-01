@@ -215,7 +215,7 @@ export function belongsToApp(container: { Labels?: Record<string, string> }, app
 export async function listListeningTcpPorts(): Promise<Set<number>> {
   const ports = new Set<number>();
   for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
-    const table = await readFile(file, "utf8").catch(() => "");
+    const table = await readFile(/* turbopackIgnore: true */ file, "utf8").catch(() => "");
     for (const line of table.split("\n").slice(1)) {
       const [, local, , state] = line.trim().split(/\s+/);
       if (state === "0A" && local) ports.add(parseInt(local.split(":").at(-1)!, 16)); // 0A = LISTEN

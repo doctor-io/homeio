@@ -66,6 +66,7 @@ export const queryKeys = {
   hostServiceLogs: (unit: string) => ["system", "services", "logs", unit] as const,
   serverInfo: ["system", "info"] as const,
   telemetrySettings: ["settings", "telemetry"] as const,
+  haStatus: ["settings", "ha"] as const,
   githubStars: ["about", "github-stars"] as const,
   publicStats: ["about", "public-stats"] as const,
 };

@@ -11,6 +11,7 @@ import {
 import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
 import { StoreOperationError } from "@/lib/server/modules/apps/operations";
+import { assertHaSharedWriter, HaRoleError } from "@/lib/server/modules/ha/runtime";
 import {
   ComposeRiskError,
   ComposeValidationError,
@@ -69,6 +70,8 @@ export async function POST(request: Request) {
           );
         }
 
+        // Before anything is saved: the backup computer cannot install.
+        assertHaSharedWriter();
         const customTemplate = await upsertCustomStoreTemplate({
           name: parsed.data.name,
           iconUrl: parsed.data.iconUrl,
@@ -132,6 +135,13 @@ export async function POST(request: Request) {
 
     if (error instanceof ComposeValidationError) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: 422 });
+    }
+
+    if (error instanceof HaRoleError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: error.statusCode },
+      );
     }
 
     if (error instanceof StoreOperationError) {

@@ -14,7 +14,8 @@ describe("installedAppsPollInterval", () => {
     expect(installedAppsPollInterval([app({}), app({ status: "stopped" })])).toBe(30_000);
   });
 
-  it("does not poll with no apps", () => {
-    expect(installedAppsPollInterval([])).toBe(false);
+  it("keeps a slow poll with no apps, so a backup-computer copy can bring apps here", () => {
+    expect(installedAppsPollInterval([])).toBe(30_000);
+    expect(installedAppsPollInterval(undefined)).toBe(30_000);
   });
 });

@@ -12,6 +12,7 @@ import { AppearanceSection } from "@/modules/settings/components/sections/appear
 import { BackupAction, BackupSection } from "@/modules/settings/components/sections/backup-section";
 import { DockerSection } from "@/modules/settings/components/sections/docker-section";
 import { GeneralSection } from "@/modules/settings/components/sections/general-section";
+import { HaSection } from "@/modules/settings/components/sections/ha-section";
 import { IntegrationsSection } from "@/modules/settings/components/sections/integrations-section";
 import { NetworkSection } from "@/modules/settings/components/sections/network-section";
 import { NotificationsSection } from "@/modules/settings/components/sections/notifications-section";
@@ -195,6 +196,7 @@ export function SettingsPanel({
     integrations: () => <IntegrationsSection />,
     "scheduled-tasks": () => <TasksSection creating={creatingTask} onCreatingChange={setCreatingTask} />,
     backup: () => <BackupSection backend={backend} />,
+    ha: () => <HaSection />,
     users: () => (
       <UsersSection
         username={user?.username ?? backend.general.username}

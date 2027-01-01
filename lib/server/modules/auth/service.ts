@@ -18,6 +18,10 @@ import {
   createSessionToken,
   verifySessionToken,
 } from "@/lib/server/modules/auth/session-token";
+import {
+  issueHaSessionToken,
+  verifyHaSessionToken,
+} from "@/lib/server/modules/ha/session-continuity";
 
 export class AuthError extends Error {
   constructor(
@@ -113,6 +117,8 @@ export type LoginResult =
   | {
       kind: "session";
       token: string;
+      /** Portable paired-computer cookie; null when not in a pair. */
+      haToken: string | null;
       expiresAt: Date;
       user: { id: string; username: string };
     }
@@ -136,6 +142,10 @@ export async function startSession(user: { id: string; username: string }) {
 
   return {
     token: createSessionToken(sessionId, Math.floor(expiresAt.getTime() / 1000)),
+    haToken: await issueHaSessionToken(
+      sessionId,
+      Math.floor(expiresAt.getTime() / 1000),
+    ),
     expiresAt,
     user: { id: user.id, username: user.username },
   };
@@ -186,28 +196,61 @@ export async function loginUser(params: {
   return {
     kind: "session",
     token: session.token,
+    haToken: session.haToken,
     expiresAt: session.expiresAt,
     user: session.user,
   };
 }
 
-export async function logoutSession(sessionToken: string | null | undefined) {
-  if (!sessionToken) return;
+async function verifyAnyHaSessionToken(
+  tokens: string | string[] | null | undefined,
+) {
+  for (const token of Array.isArray(tokens) ? tokens : tokens ? [tokens] : []) {
+    const verified = await verifyHaSessionToken(token);
+    if (verified) return verified;
+  }
+  return null;
+}
 
-  const verified = verifySessionToken(sessionToken);
+export async function logoutSession(
+  sessionToken: string | null | undefined,
+  haSessionToken?: string | string[] | null,
+) {
+  const verified =
+    (sessionToken ? verifySessionToken(sessionToken) : null) ??
+    (await verifyAnyHaSessionToken(haSessionToken ?? sessionToken));
   if (!verified) return;
 
   await deleteSessionById(verified.sessionId);
 }
 
-export async function authenticateSession(sessionToken: string | null | undefined) {
-  if (!sessionToken) return null;
+export async function authenticateSession(
+  sessionToken: string | null | undefined,
+  haSessionToken?: string | string[] | null,
+) {
+  if (!sessionToken && !haSessionToken) return null;
 
-  const verified = verifySessionToken(sessionToken);
-  if (!verified) return null;
-
-  const session = await findSessionWithUser(verified.sessionId);
-  if (!session) return null;
+  // The local cookie first; the portable paired-computer cookie is what
+  // keeps someone signed in after a switch, when the local cookie was
+  // signed by the other computer's secret. Either way the live session
+  // row below is the authority (logout/lock/expiry still win).
+  let verified = sessionToken ? verifySessionToken(sessionToken) : null;
+  let session = verified ? await findSessionWithUser(verified.sessionId) : null;
+  if (!session) {
+    const candidates = Array.isArray(haSessionToken)
+      ? haSessionToken
+      : haSessionToken
+        ? [haSessionToken]
+        : sessionToken
+          ? [sessionToken]
+          : [];
+    for (const candidate of candidates) {
+      verified = await verifyHaSessionToken(candidate);
+      session = verified ? await findSessionWithUser(verified.sessionId) : null;
+      if (session) break;
+    }
+  }
+  if (!verified || !session) return null;
 
   return {
     sessionId: session.sessionId,
@@ -220,17 +263,21 @@ export async function authenticateSession(sessionToken: string | null | undefine
 }
 
 /** Puts this session behind the lock screen until the password is given again. */
-export async function lockSession(sessionToken: string | null | undefined) {
-  const session = await authenticateSession(sessionToken);
+export async function lockSession(
+  sessionToken: string | null | undefined,
+  haSessionToken?: string | string[] | null,
+) {
+  const session = await authenticateSession(sessionToken, haSessionToken);
   if (!session) throw new AuthError("Unauthorized", 401);
   await setSessionLocked(session.sessionId, true);
 }
 
 export async function verifyUnlockPassword(params: {
   sessionToken: string | null | undefined;
+  haSessionToken?: string | string[] | null;
   password: string;
 }) {
-  const session = await authenticateSession(params.sessionToken);
+  const session = await authenticateSession(params.sessionToken, params.haSessionToken);
   if (!session) {
     throw new AuthError("Unauthorized", 401);
   }

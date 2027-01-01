@@ -150,8 +150,8 @@ async function resolveConfiguredCatalogPath() {
 
 async function resolveAppsDirectory(repoPath: string) {
   for (const candidate of APPS_DIRECTORY_CANDIDATES) {
-    const fullPath = path.join(repoPath, candidate);
-    if (existsSync(fullPath)) {
+    const fullPath = path.join(/* turbopackIgnore: true */ repoPath, candidate);
+    if (existsSync(/* turbopackIgnore: true */ fullPath)) {
       return fullPath;
     }
   }

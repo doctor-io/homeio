@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getExpiredSessionCookieOptions,
   getSessionCookieOptions,
@@ -11,6 +11,34 @@ function makeRequest(url: string, forwardedProto?: string): Request {
 }
 
 describe("auth cookies", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("defaults to the historical cookie name and scopes per instance when configured", async () => {
+    const { getAuthCookieName } = await import("@/lib/server/modules/auth/cookies");
+    expect(getAuthCookieName()).toBe("homeio_session");
+    vi.resetModules();
+    vi.stubEnv("HOMEIO_SESSION_COOKIE_NAME", "homeio_session_primary");
+    const primary = await import("@/lib/server/modules/auth/cookies");
+    expect(primary.getAuthCookieName()).toBe("homeio_session_primary");
+    expect(primary.getHaSessionCookieName()).toBe("homeio_session_ha_primary");
+    expect(primary.haSessionTokensFromHeader(
+      "homeio_session_ha_standby=peer-token; homeio_session=local; other=x",
+    )).toEqual(["peer-token"]);
+    vi.resetModules();
+    vi.stubEnv("HOMEIO_SESSION_COOKIE_NAME", "homeio_session_standby");
+    const standby = await import("@/lib/server/modules/auth/cookies");
+    expect(standby.getAuthCookieName()).toBe("homeio_session_standby");
+    // Distinct names coexist in one browser jar (cookies ignore ports).
+    const jar = new Map<string, string>();
+    jar.set(primary.getAuthCookieName(), "primary-token");
+    jar.set(standby.getAuthCookieName(), "standby-token");
+    expect(jar.get("homeio_session_primary")).toBe("primary-token");
+    expect(jar.get("homeio_session_standby")).toBe("standby-token");
+  });
+
   it("uses secure=false for plain http requests", () => {
     const request = makeRequest("http://192.168.1.67/api/auth/login");
     expect(getSessionCookieOptions(new Date(Date.now() + 1_000), request).secure).toBe(false);

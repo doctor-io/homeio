@@ -121,7 +121,7 @@ export async function scheduleFactoryReset() {
   // An empty answer means `which` found nothing, and it used to reach the
   // fallback only because reading `.stdout` of an undefined result threw.
   // Say it outright instead of depending on an exception.
-  const npmBin = await run("which", ["npm"])
+  const npmBin = await run("which", ["npm"], { quiet: true, allowedExitCodes: [1] })
     .then((result) => result.stdout.trim() || "npm")
     .catch(() => "npm");
 

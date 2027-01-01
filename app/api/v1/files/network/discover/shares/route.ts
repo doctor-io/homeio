@@ -4,7 +4,6 @@ import { z } from "zod";
 import {
   discoverShares,
   NetworkStorageError,
-  startNetworkStorageWatcher,
 } from "@/lib/server/modules/files/network-storage";
 
 export const runtime = "nodejs";
@@ -15,7 +14,6 @@ const discoverSharesSchema = z.object({
   password: z.string().min(1),
 });
 
-startNetworkStorageWatcher();
 
 export async function POST(request: Request) {
   return handleApiAction(

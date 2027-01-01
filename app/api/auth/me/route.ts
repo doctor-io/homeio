@@ -3,7 +3,13 @@ import {
   createRequestId,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
+import {
+  getAuthCookieName,
+  haSessionTokensFromCookies,
+  setSessionCookies,
+} from "@/lib/server/modules/auth/cookies";
+import { createSessionToken } from "@/lib/server/modules/auth/session-token";
+import { issueHaSessionToken } from "@/lib/server/modules/ha/session-continuity";
 import {
   findUserWithTotpById,
   hasAnyUsers,
@@ -23,7 +29,11 @@ export async function GET(request: NextRequest) {
       action: "auth.me",
       requestId,
     },
-    async () => authenticateSession(sessionToken),
+    async () =>
+      authenticateSession(
+        sessionToken,
+        haSessionTokensFromCookies(request.cookies.getAll()),
+      ),
   );
 
   if (!session) {
@@ -39,7 +49,7 @@ export async function GET(request: NextRequest) {
 
   const userRow = await findUserWithTotpById(session.userId).catch(() => null);
 
-  return NextResponse.json({
+  const response = NextResponse.json({
     data: {
       id: session.userId,
       username: session.username,
@@ -52,4 +62,15 @@ export async function GET(request: NextRequest) {
       locked: session.locked,
     },
   });
+
+  // Reissue both cookies from this computer: a session that predates
+  // pairing gains the portable cookie, and after a switch the local
+  // cookie becomes this computer's own again. Same session, same expiry.
+  const expiresAtEpochSeconds = Math.floor(session.expiresAt.getTime() / 1000);
+  setSessionCookies(response, request, {
+    token: createSessionToken(session.sessionId, expiresAtEpochSeconds),
+    haToken: await issueHaSessionToken(session.sessionId, expiresAtEpochSeconds),
+    expiresAt: session.expiresAt,
+  });
+  return response;
 }

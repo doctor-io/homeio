@@ -1,0 +1,62 @@
+import { NextResponse } from "next/server";
+import { requireElevatedSession } from "@/lib/server/modules/auth/api";
+import { createRequestId } from "@/lib/server/logging/logger";
+import { haRouteError } from "@/lib/server/http/ha-route-error";
+import { cancelUnusedHaInvitation, issueHaJoinCode, pendingHaPeer } from "@/lib/server/modules/ha/service";
+
+export const runtime = "nodejs";
+
+const OPERATION_LABEL: Record<string, string> = {
+  "settings.ha.join-code.issue": "Creating a joining code",
+  "settings.ha.join-code.pending": "Checking for the waiting computer",
+  "settings.ha.join-code.cancel": "Cancelling the joining code",
+};
+
+function failure(err: unknown, requestId: string, action: string) {
+  return haRouteError(err, {
+    action, operation: OPERATION_LABEL[action] ?? "That backup-computer step", requestId,
+  });
+}
+
+/** Issue a single-use join code for a private LAN/Tailscale endpoint. The
+ * code is a short-lived secret returned once to the elevated admin. */
+export async function POST(request: Request) {
+  const apiSession = await requireElevatedSession(request);
+  if (apiSession.response) return apiSession.response;
+  const requestId = createRequestId();
+  try {
+    const body = (await request.json().catch(() => null)) as { host?: unknown; port?: unknown } | null;
+    const issued = await issueHaJoinCode({ host: body?.host, port: body?.port });
+    return NextResponse.json({ data: issued }, { headers: { "Cache-Control": "no-store" } });
+  } catch (err) {
+    return failure(err, requestId, "settings.ha.join-code.issue");
+  }
+}
+
+export async function GET(request: Request) {
+  const apiSession = await requireElevatedSession(request);
+  if (apiSession.response) return apiSession.response;
+  const requestId = createRequestId();
+  try {
+    return NextResponse.json({ data: { pending: await pendingHaPeer() } });
+  } catch (err) {
+    return failure(err, requestId, "settings.ha.join-code.pending");
+  }
+}
+
+/** Never cancels a claimed peer or removes cluster membership. */
+export async function DELETE(request: Request) {
+  const apiSession = await requireElevatedSession(request);
+  if (apiSession.response) return apiSession.response;
+  const requestId = createRequestId();
+  try {
+    const body = await request.json().catch(() => null) as { invitationId?: unknown } | null;
+    if (typeof body?.invitationId !== "string") {
+      return NextResponse.json({ error: "Choose which joining code to cancel.", code: "validation_error" }, { status: 400 });
+    }
+    await cancelUnusedHaInvitation(body.invitationId);
+    return NextResponse.json({ data: { status: "cancelled" } }, { headers: { "Cache-Control": "no-store" } });
+  } catch (err) {
+    return failure(err, requestId, "settings.ha.join-code.cancel");
+  }
+}

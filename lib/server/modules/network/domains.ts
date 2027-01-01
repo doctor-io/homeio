@@ -60,7 +60,7 @@ export async function readDomainsState(): Promise<DomainsState> {
 }
 
 export function nginxSite(domain: string) {
-  const dir = path.join(CERT_ROOT, domain);
+  const dir = path.join(/* turbopackIgnore: true */ CERT_ROOT, domain);
   return `# Written by Homeio (Settings › Network › Domains). Removed with the domain.
 server {
     listen 443 ssl;
@@ -99,7 +99,7 @@ async function lanAddress() {
 
 /** Let's Encrypt through a DNS check on Cloudflare; writes the key and chain beside each other. */
 async function issueCertificate(domain: string, apiToken: string, zoneId: string) {
-  const dir = path.join(CERT_ROOT, domain);
+  const dir = path.join(/* turbopackIgnore: true */ CERT_ROOT, domain);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const accountPath = path.join(CERT_ROOT, "account.key");
   const accountKey = (await readFile(accountPath).catch(() => null)) ?? (await acme.crypto.createPrivateRsaKey());
@@ -178,7 +178,7 @@ export async function removeDomain(domain: string) {
   if (entry.target === "lan") {
     await rm(sitePath(domain), { force: true });
     await nginx.testAndReload().catch(() => undefined);
-    await rm(path.join(CERT_ROOT, domain), { recursive: true, force: true });
+    await rm(path.join(/* turbopackIgnore: true */ CERT_ROOT, domain), { recursive: true, force: true });
     if (cf?.apiToken) {
       const zone = await findZone(cf.apiToken, domain).catch(() => null);
       if (zone) await deleteDnsRecords(cf.apiToken, zone.id, domain, "A").catch(() => undefined);

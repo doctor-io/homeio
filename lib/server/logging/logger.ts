@@ -130,7 +130,7 @@ function getLogFilePath() {
   const filePath = serverEnv.LOG_FILE_PATH || "logs/home-server.log";
   return path.isAbsolute(filePath)
     ? filePath
-    : path.resolve(process.cwd(), filePath);
+    : path.resolve(/* turbopackIgnore: true */ process.cwd(), filePath);
 }
 
 async function ensureLogDirectory() {

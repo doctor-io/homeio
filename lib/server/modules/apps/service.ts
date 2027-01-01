@@ -268,7 +268,7 @@ export async function listInstalledApps(options?: { bypassCache?: boolean }) {
     async () => {
       const now = Date.now();
 
-      if (now < dbUnavailableUntil) {
+      if (!options?.bypassCache && now < dbUnavailableUntil) {
         return [];
       }
 
@@ -354,7 +354,12 @@ export async function listInstalledApps(options?: { bypassCache?: boolean }) {
         });
       }
 
-      appsCache.set("installed-apps", apps);
+      // Never cache the database-unavailable empty list: after a
+      // backup-computer switch swaps the database in, the next read
+      // must see the replicated app registry, not a stale "0 apps".
+      if (Date.now() >= dbUnavailableUntil) {
+        appsCache.set("installed-apps", apps);
+      }
       return apps;
     },
   );

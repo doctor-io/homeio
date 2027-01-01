@@ -90,6 +90,38 @@ describe("middleware auth guard", () => {
     );
   });
 
+  it("lets a portable paired-computer cookie reach the handler / live check", async () => {
+    process.env.AUTH_SESSION_SECRET = secret;
+    const haToken = `ha1.11111111-1111-4111-8111-111111111111.${Math.floor(Date.now() / 1000) + 3600}.22222222-2222-4222-8222-222222222222.${"A".repeat(86)}`;
+    const cookie = `homeio_session_ha_primary=${haToken}`;
+    // API: handler verifies signature + session row.
+    const api = await proxy(new NextRequest("http://localhost/api/v1/system/status", {
+      headers: { cookie },
+    }));
+    expect(api.status).toBe(200);
+    // Page: live check against /api/auth/me decides.
+    vi.spyOn(global, "fetch").mockImplementation(async (input) =>
+      String(input).includes("/api/auth/me")
+        ? Response.json({ data: { id: "u" } })
+        : Response.json({ data: { hasUsers: true } }));
+    const page = await proxy(new NextRequest("http://localhost/", {
+      headers: { cookie },
+    }));
+    expect(page.status).toBe(200);
+    // Dead portable cookie still goes to login.
+    vi.restoreAllMocks();
+    resetAuthStatusCacheForTests();
+    vi.spyOn(global, "fetch").mockImplementation(async (input) =>
+      String(input).includes("/api/auth/me")
+        ? Response.json({ error: "Unauthorized" }, { status: 401 })
+        : Response.json({ data: { hasUsers: true } }));
+    const dead = await proxy(new NextRequest("http://localhost/", {
+      headers: { cookie },
+    }));
+    expect(dead.status).toBe(307);
+    expect(dead.headers.get("location")).toContain("/login");
+  });
+
   it("redirects unauthenticated users to login", async () => {
     process.env.AUTH_SESSION_SECRET = secret;
     vi.spyOn(global, "fetch").mockResolvedValueOnce(

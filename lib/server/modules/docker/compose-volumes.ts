@@ -216,7 +216,7 @@ function resolveNamedVolumeBindSource(input: {
 
   const appScopedRoot = path.join(input.appDataRoot, input.appId);
   const relativeTargetPath = normalizeContainerTargetPath(input.target);
-  const bindSource = path.join(appScopedRoot, relativeTargetPath);
+  const bindSource = path.join(/* turbopackIgnore: true */ appScopedRoot, relativeTargetPath);
 
   if (!isPathWithinRoot(bindSource, appScopedRoot)) {
     throw new Error(
@@ -261,7 +261,7 @@ function shouldRewriteAppDataBindSource(input: {
   }
 
   const desiredSource = resolveAppScopedBindSource(input.appDataRoot, input.appId, input.target);
-  return path.resolve(input.source) !== path.resolve(desiredSource);
+  return path.resolve(input.source) !== path.resolve(/* turbopackIgnore: true */ desiredSource);
 }
 
 /** The folder the compose itself names for a volume, inside the app's own; null when it is not app data. */

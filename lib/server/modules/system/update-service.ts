@@ -6,7 +6,7 @@ import { open, readFile, stat } from "node:fs/promises";
 import { compare, prerelease, valid } from "semver";
 import { logServerAction, withServerTiming } from "@/lib/server/logging/logger";
 import * as systemd from "@/lib/server/platform/systemd";
-import { run } from "@/lib/server/platform/process";
+import { isAvailable as isBinaryAvailable } from "@/lib/server/platform/process";
 import { readUpdateChannel, withLockedUpdateChannel, writeUpdateChannel } from "@/lib/server/modules/system/update-channel-repository";
 import type {
   SystemUpdateApplyAcceptedResponse,
@@ -345,9 +345,7 @@ export async function scheduleSystemUpdate(expectedVersion?: string): Promise<Sy
     throw new Error(`Update script not found at ${updateScriptPath}. Cannot schedule Homeio update.`);
   }
 
-  try {
-    await run("which", ["systemd-run"]);
-  } catch {
+  if (!(await isBinaryAvailable("systemd-run"))) {
     throw new Error(
       "systemd-run is not available on this host. Automated in-app update requires systemd. Please update Homeio manually or via git pull.",
     );
@@ -499,7 +497,7 @@ export async function readUpdateLog(fromOffset?: number): Promise<SystemUpdateLo
 
   let size: number;
   try {
-    size = (await stat(UPDATE_LOG_PATH)).size;
+    size = (await stat(/* turbopackIgnore: true */ UPDATE_LOG_PATH)).size;
   } catch {
     return {
       lines: [],
@@ -524,7 +522,7 @@ export async function readUpdateLog(fromOffset?: number): Promise<SystemUpdateLo
 
   let text: string;
   try {
-    const handle = await open(UPDATE_LOG_PATH, "r");
+    const handle = await open(/* turbopackIgnore: true */ UPDATE_LOG_PATH, "r");
     try {
       const buffer = Buffer.alloc(size - start);
       await handle.read(buffer, 0, buffer.length, start);

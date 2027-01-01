@@ -15,7 +15,7 @@ const DRM_ROOT = "/sys/class/drm";
 export async function readGpuBusyPercent(root: string = DRM_ROOT): Promise<number | null> {
   let cards: string[];
   try {
-    cards = (await readdir(root)).filter((name) => /^card\d+$/.test(name));
+    cards = (await readdir(/* turbopackIgnore: true */ root)).filter((name) => /^card\d+$/.test(name));
   } catch {
     return null;
   }

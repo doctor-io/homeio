@@ -1,6 +1,6 @@
 "use client";
 
-import "xterm/css/xterm.css";
+import "@xterm/xterm/css/xterm.css";
 
 import { copyText } from "@/lib/client/copy-text";
 import { AppTile, HomeioIcon } from "@/components/icons/homeio-icon";
@@ -22,7 +22,7 @@ import { CommandTerminal } from "@/modules/shell/components/command-terminal";
 import { useTerminalStatus } from "@/modules/shell/hooks/useTerminalStatus";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ITheme, Terminal as XTerm } from "xterm";
+import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
 
 export type TerminalAttachRequest = {
   id: number;
@@ -211,9 +211,9 @@ function InteractiveTerminal({ attachRequest }: { attachRequest: TerminalAttachR
     void (async () => {
       // xterm touches `window` when it loads, so keep it out of the server bundle.
       const [{ Terminal: XTermClass }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
-        import("xterm"),
-        import("xterm-addon-fit"),
-        import("xterm-addon-web-links"),
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+        import("@xterm/addon-web-links"),
       ]);
       if (disposed) return;
 

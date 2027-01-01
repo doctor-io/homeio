@@ -33,7 +33,7 @@ function getLogFilePath(): string {
   const filePath = serverEnv.LOG_FILE_PATH || "logs/home-server.log";
   return path.isAbsolute(filePath)
     ? filePath
-    : path.resolve(process.cwd(), filePath);
+    : path.resolve(/* turbopackIgnore: true */ process.cwd(), filePath);
 }
 
 // The Logs window shows the last lines of a file that only grows (tens of MB

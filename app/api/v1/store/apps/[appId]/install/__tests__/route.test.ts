@@ -8,6 +8,7 @@ vi.mock("@/lib/server/modules/store/service", () => ({
 import { POST } from "@/app/api/v1/store/apps/[appId]/install/route";
 import { startAppLifecycleAction } from "@/lib/server/modules/store/service";
 import { requireApiSession } from "@/lib/server/modules/auth/api";
+import { HaRoleError } from "@/lib/server/modules/ha/runtime";
 
 describe("POST /api/v1/store/apps/:appId/install", () => {
   it("returns 401 without a session", async () => {
@@ -68,5 +69,21 @@ describe("POST /api/v1/store/apps/:appId/install", () => {
       webUiPort: 3001,
       composeSource: undefined,
     });
+  });
+
+  it("on the backup computer, says so plainly instead of a generic failure", async () => {
+    vi.mocked(startAppLifecycleAction).mockRejectedValueOnce(
+      new HaRoleError("standby", { role: "standby", peerHost: "172.28.0.5" }),
+    );
+    const response = await POST(
+      new Request("http://localhost", { method: "POST", body: JSON.stringify({}) }),
+      { params: Promise.resolve({ appId: "anythingllm" }) },
+    );
+    expect(response.status).toBe(409);
+    const json = (await response.json()) as { error: string; code: string };
+    expect(json.code).toBe("ha_not_primary");
+    expect(json.error).toContain("This is the backup computer");
+    expect(json.error).toContain("172.28.0.5");
+    expect(json.error).not.toContain("Unable to start install operation");
   });
 });

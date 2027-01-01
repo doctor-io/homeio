@@ -68,6 +68,7 @@ export const ALLOWED_BINARIES = {
   sshd: "checking the SSH configuration Homeio writes before reloading it",
   nginx: "checking and reloading the web server after adding a domain's certificate",
   pg_dump: "database backups",
+  openssl: "generating a local pinned HA node leaf certificate",
   virsh: "virtual machines (Machines), through libvirt",
   "qemu-img": "creating, converting and growing virtual machine disks",
   xz: "unpacking the Home Assistant OS disk image",
@@ -127,6 +128,12 @@ export type RunOptions = {
   lowPriority?: boolean;
   /** Written to stdin, then closed. Never logged: it is how secrets reach `smbpasswd -s`. */
   input?: string;
+  /**
+   * Do not log a failure. For availability probes ("is pg_dump here?")
+   * where absence is an expected answer in a container, not an event:
+   * the caller turns it into a plain availability message instead.
+   */
+  quiet?: boolean;
 };
 
 export type RunResult = {
@@ -283,7 +290,7 @@ export async function run(
     const alreadySaid = missing && reportedMissing.has(binary);
     if (missing) reportedMissing.add(binary);
 
-    if (!alreadySaid) {
+    if (!alreadySaid && !options.quiet) {
       logServerAction({
         level: missing ? "warn" : "error",
         layer: "system",
@@ -340,8 +347,36 @@ export function isCommandMissing(error: unknown): boolean {
  * were each calling `which` and interpreting the throw. This gives them one
  * answer to read.
  */
+const availabilityCache = new Map<string, Promise<boolean>>();
+
+/** Test seam only: a present binary is cached for the life of the process. */
+export function _resetBinaryAvailabilityForTesting(): void {
+  availabilityCache.clear();
+}
+
 export async function isAvailable(binary: AllowedBinary | ScriptOnlyBinary): Promise<boolean> {
-  return run("which", [binary], { timeoutMs: 5_000 })
-    .then(({ stdout }) => stdout.trim().length > 0)
-    .catch(() => false);
+  // A present binary stays present, so that answer is cached: backup/restore
+  // availability is polled and must not spawn `which` on every poll. An
+  // absent one is not cached — installing the tool must make the feature
+  // available without a restart — and the probe is quiet, so re-asking
+  // neither logs nor errors in Docker, where pg_dump, psql and systemd-run
+  // are simply absent.
+  let cached = availabilityCache.get(binary);
+  if (!cached) {
+    cached = run("which", [binary], {
+      timeoutMs: 5_000, allowedExitCodes: [1], quiet: true,
+    })
+      // `which` answers with its exit code: 0 found, 1 not found. Reading
+      // stdout instead made a successful probe with no output (a stub, a
+      // wrapper) report a present binary as missing.
+      .then(({ exitCode }) => exitCode === 0)
+      .catch(() => false);
+    availabilityCache.set(binary, cached);
+    void cached.then((present) => {
+      if (!present && availabilityCache.get(binary) === cached) {
+        availabilityCache.delete(binary);
+      }
+    });
+  }
+  return cached;
 }

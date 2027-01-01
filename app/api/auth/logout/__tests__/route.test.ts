@@ -19,7 +19,7 @@ describe("POST /api/auth/logout", () => {
 
     const response = await POST(request);
 
-    expect(logoutSession).toHaveBeenCalledWith("session-token");
+    expect(logoutSession).toHaveBeenCalledWith("session-token", []);
     expect(response.status).toBe(200);
     expect(response.headers.get("set-cookie")).toContain("homeio_session=");
   });

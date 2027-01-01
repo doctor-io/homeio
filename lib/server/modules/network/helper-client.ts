@@ -46,7 +46,11 @@ type HelperEventSubscriptionOptions = {
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const HELPER_UNAVAILABLE_BACKOFF_MS = 10_000;
+const HELPER_UNAVAILABLE_BACKOFF_MAX_MS = 5 * 60_000;
+const HELPER_UNAVAILABLE_LOG_COOLDOWN_MS = 5 * 60_000;
 let helperUnavailableUntil = 0;
+let helperUnavailableStreak = 0;
+let helperUnavailableLoggedAt = 0;
 
 function parseNetworkServiceErrorCode(value: unknown): NetworkServiceErrorCode {
   if (
@@ -245,6 +249,7 @@ async function callHelper<T>(
     });
 
     helperUnavailableUntil = 0;
+    helperUnavailableStreak = 0;
     return result;
   } catch (error) {
     const mapped =
@@ -255,15 +260,22 @@ async function callHelper<T>(
       mapped.code === "timeout" ||
       mapped.code === "network_manager_unavailable"
     ) {
-      helperUnavailableUntil = Math.max(
-        helperUnavailableUntil,
-        Date.now() + HELPER_UNAVAILABLE_BACKOFF_MS,
+      helperUnavailableStreak += 1;
+      const backoff = Math.min(
+        HELPER_UNAVAILABLE_BACKOFF_MAX_MS,
+        HELPER_UNAVAILABLE_BACKOFF_MS * 2 ** Math.min(helperUnavailableStreak - 1, 5),
       );
-      logServerAction({
+      helperUnavailableUntil = Math.max(helperUnavailableUntil, Date.now() + backoff);
+      // Optional host service: one warning, then at most one per cooldown.
+      if (Date.now() - helperUnavailableLoggedAt >= HELPER_UNAVAILABLE_LOG_COOLDOWN_MS) {
+        helperUnavailableLoggedAt = Date.now();
+        logServerAction({
         level: "warn",
         layer: "system",
         action: "dbus.network.call",
-        status: "error",
+        // Expected in Docker (no host network helper): a warning with a
+        // periodic summary, not an ERROR line on every poll.
+        status: "info",
         requestId,
         durationMs: Number((performance.now() - startedAt).toFixed(2)),
         message: mapped.message,
@@ -272,7 +284,8 @@ async function callHelper<T>(
           timeoutMs,
         },
         error: mapped,
-      });
+        });
+      }
     } else {
       logServerAction({
         level: "error",

@@ -87,7 +87,7 @@ function normalizeSource(source: StoreCatalogSource): StoreCatalogSource {
 }
 
 function toOfficialConfigSource(input?: StoreCatalogConfig | null): StoreCatalogSource {
-  const defaultCatalogPath = path.resolve(
+  const defaultCatalogPath = path.resolve(/* turbopackIgnore: true */
     input?.defaultCatalogPath ?? path.join(resolveStoreConfigDirectory(), HOMEIO_STORE_DIRNAME),
   );
   const updatedAt = input?.updatedAt ?? new Date(0).toISOString();

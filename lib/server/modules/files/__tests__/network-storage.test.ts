@@ -85,6 +85,8 @@ vi.mock("@/lib/server/modules/files/network-shares-repository", () => ({
   deleteNetworkShareFromDb: vi.fn(),
 }));
 
+vi.mock("@/lib/server/modules/ha/runtime", () => ({ haSharedWritesAllowed: vi.fn(() => true) }));
+
 vi.mock("node:child_process", () => ({
   execFile: vi.fn(),
 }));
@@ -97,6 +99,8 @@ import {
   getShareInfo,
   mountShare,
   removeShare,
+  startNetworkStorageWatcher,
+  stopNetworkStorageWatcher,
   type NetworkStorageError,
 } from "@/lib/server/modules/files/network-storage";
 import {
@@ -108,6 +112,7 @@ import {
   touchNetworkShareInDb,
 } from "@/lib/server/modules/files/network-shares-repository";
 import { resolvePathWithinFilesRoot } from "@/lib/server/modules/files/path-resolver";
+import { haSharedWritesAllowed } from "@/lib/server/modules/ha/runtime";
 import { encryptSecret } from "@/lib/server/modules/files/secrets";
 
 type ExecFileCallback = (error: Error | null, stdout: string, stderr: string) => void;
@@ -485,5 +490,39 @@ describe("network storage service", () => {
       id: "share-stale",
     });
     expect(deleteNetworkShareFromDb).toHaveBeenCalledWith("share-stale");
+  });
+});
+
+
+describe("network storage watcher", () => {
+  afterEach(async () => {
+    await stopNetworkStorageWatcher();
+    vi.useRealTimers();
+    vi.mocked(haSharedWritesAllowed).mockReturnValue(true);
+  });
+
+  it("does not query on standby and resumes on the next authorized tick", async () => {
+    vi.useFakeTimers();
+    vi.mocked(listNetworkSharesFromDb).mockResolvedValue([]);
+    vi.mocked(haSharedWritesAllowed).mockReturnValue(false);
+    startNetworkStorageWatcher();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listNetworkSharesFromDb).not.toHaveBeenCalled();
+    vi.mocked(haSharedWritesAllowed).mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listNetworkSharesFromDb).toHaveBeenCalledTimes(1);
+    vi.mocked(haSharedWritesAllowed).mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listNetworkSharesFromDb).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries after database errors without unhandled rejections", async () => {
+    vi.useFakeTimers();
+    vi.mocked(listNetworkSharesFromDb).mockRejectedValueOnce(new Error("database unavailable"));
+    vi.mocked(listNetworkSharesFromDb).mockResolvedValueOnce([]);
+    startNetworkStorageWatcher();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listNetworkSharesFromDb).toHaveBeenCalledTimes(2);
   });
 });

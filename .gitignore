@@ -11,6 +11,9 @@ tsconfig.tsbuildinfo
 next-env.d.ts
 
 # Environment
+.env
+.env.*
+!.env.example
 .env*.local
 .DS_Store
 
@@ -24,11 +27,20 @@ logs/
 !app/api/v1/system/services/logs/**
 !lib/server/modules/logs/
 !lib/server/modules/logs/**
+!app/api/v1/settings/ha/logs/
+!app/api/v1/settings/ha/logs/**
 
 # Test artifacts
 .husky/_/
 .playwright-test/
 .playwright-mcp/
+test-results/
+playwright-report/
+.turbo/
+tmp/
+*.log
+ha-*.png
+reset-*
 
 # Data directories
 /DATA

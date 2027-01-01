@@ -173,9 +173,15 @@ export async function runDetachedCommand(
   });
 }
 
-/** Whether systemd is here at all — several features degrade without it. */
+let systemdAvailable: Promise<boolean> | null = null;
+
+/** Whether systemd is here at all — several features degrade without it.
+ * Cached and quiet: absent in Docker is expected, not an error per poll. */
 export async function isAvailable(): Promise<boolean> {
-  return run("systemd-run", ["--version"], { timeoutMs: 5_000 })
+  systemdAvailable ??= run("systemd-run", ["--version"], {
+    timeoutMs: 5_000, quiet: true,
+  })
     .then(() => true)
     .catch(() => false);
+  return systemdAvailable;
 }

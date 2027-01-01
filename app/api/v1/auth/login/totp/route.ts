@@ -7,10 +7,7 @@ import {
   logServerAction,
   withServerTiming,
 } from "@/lib/server/logging/logger";
-import {
-  getAuthCookieName,
-  getSessionCookieOptions,
-} from "@/lib/server/modules/auth/cookies";
+import { setSessionCookies } from "@/lib/server/modules/auth/cookies";
 import {
   TotpServiceError,
   completeTotpLogin,
@@ -67,11 +64,11 @@ export async function POST(request: Request) {
       },
     });
 
-    response.cookies.set(
-      getAuthCookieName(),
-      data.sessionToken,
-      getSessionCookieOptions(data.sessionExpiresAt, request),
-    );
+    setSessionCookies(response, request, {
+      token: data.sessionToken,
+      haToken: data.haToken,
+      expiresAt: data.sessionExpiresAt,
+    });
 
     return response;
   } catch (error) {

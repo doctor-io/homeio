@@ -11,6 +11,9 @@ const LOCAL_FILESYSTEMS = new Set([
   "tmpfs", "overlay", "jfs", "reiserfs", "bcachefs",
 ]);
 const SHARED_VIEWS = new Set([".Shared", ".Network"]);
+// Kept-aside trees from a switch into a mounted folder (publish-dataset.ts):
+// reserved names at a copied folder's root, never copied back.
+const HA_RESERVED_ROOT_ENTRY = /^\.ha-(?:new|pre)-[0-9a-f]{12}(?:-\d+)?$/;
 const MAX_DEPTH = 32;
 const MAX_FOLDERS = 100;
 const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -64,6 +67,8 @@ type ScanOptions = {
   maxEntries?: number;
   maxMs?: number;
   mountInfo?: string;
+  accounting?: "replication";
+  onFileBytes?: (bytes: number) => void;
 };
 
 /** Descriptor-relative, read-only traversal. Never open file contents or follow links.
@@ -81,6 +86,11 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
   const mountPoints = new Map(mounts.map((mount) => [mount.point, mount]));
   const deadline = performance.now() + (options.maxMs ?? 30_000);
   const seenHardLinks = new Set<string>();
+  // Replication conservatively accounts logical sparse size and separate
+  // hardlink copies; the original allocated-space UI behavior is unchanged.
+  const sizeFor = (stat: BigIntStats) => options.accounting === "replication"
+    ? Number(stat.size > stat.blocks * 512n ? stat.size : stat.blocks * 512n)
+    : allocated(stat);
   const result: StorageAnalysisResult = {
     path: [...parts], totalBytes: 0, folders: [], otherFolderBytes: 0, otherFolderCount: 0,
     filesBytes: 0, filesCount: 0, entriesScanned: 0,
@@ -119,7 +129,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
     let logical = "/";
     for (const segment of root.split("/").filter(Boolean)) {
       if (!check()) throw unavailable();
-      logical = path.join(logical, segment);
+      logical = path.join(/* turbopackIgnore: true */ logical, segment);
       const mount = mountPoints.get(logical);
       if (mount && !LOCAL_FILESYSTEMS.has(mount.fs)) throw unavailable();
       const next = await openLocal(segment, current);
@@ -129,7 +139,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
     }
     for (const segment of parts) {
       if (!check()) throw unavailable();
-      logical = path.join(logical, segment);
+      logical = path.join(/* turbopackIgnore: true */ logical, segment);
       if (mountPoints.has(logical)) throw unavailable();
       const next = await openLocal(segment, current, rootMount);
       await current.close();
@@ -176,7 +186,19 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
         result.entriesScanned++;
         options.onProgress?.(result.entriesScanned);
         const entryPath = path.join(logical, entry.name);
-        if (mountPoints.has(entryPath) || (logical === root && SHARED_VIEWS.has(entry.name))) {
+        if (logical === root && options.accounting === "replication" &&
+            HA_RESERVED_ROOT_ENTRY.test(entry.name)) {
+          continue;
+        }
+        if (logical === root && SHARED_VIEWS.has(entry.name)) {
+          // .Shared/.Network are views onto other data, recreated by
+          // Homeio on each node. Storage analysis reports them as
+          // skipped mounts; replication excludes them by design (they
+          // are not data to copy), so they must not block admission.
+          if (options.accounting !== "replication") result.skipped.mounts++;
+          continue;
+        }
+        if (mountPoints.has(entryPath)) {
           result.skipped.mounts++;
           continue;
         }
@@ -210,7 +232,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
               result.skipped.unreadable++;
               continue;
             }
-            folderBytes = allocated(opened) + await walk(child, entryPath, depth + 1, false);
+            folderBytes = sizeFor(opened) + await walk(child, entryPath, depth + 1, false);
           } catch (error) {
             options.signal.throwIfAborted();
             if (error instanceof StorageAnalysisError) result.skipped.mounts++;
@@ -222,7 +244,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
           bytes += folderBytes;
           if (collect) addFolder({ name: entry.name, bytes: folderBytes });
         } else if (stat.isFile()) {
-          if (stat.nlink > 1n) {
+          if (stat.nlink > 1n && options.accounting !== "replication") {
             const key = `${stat.dev}:${stat.ino}`;
             if (seenHardLinks.has(key)) {
               result.skipped.hardLinks++;
@@ -230,7 +252,8 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
             }
             seenHardLinks.add(key);
           }
-          const size = allocated(stat);
+          const size = sizeFor(stat);
+          if (options.accounting === "replication") options.onFileBytes?.(size);
           bytes += size;
           if (collect) {
             result.filesBytes += size;
@@ -248,6 +271,7 @@ export async function scanStorage(rootPath: string, parts: string[], options: Sc
 
   try {
     result.totalBytes = await walk(current, path.join(root, ...parts), parts.length, true);
+    if (options.accounting === "replication") result.totalBytes += sizeFor(await current.stat({ bigint: true }));
     options.signal.throwIfAborted();
     result.completedAt = new Date().toISOString();
     return result;

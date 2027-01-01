@@ -1,7 +1,11 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { getAuthCookieName } from "@/lib/server/modules/auth/cookies";
+import {
+  getAuthCookieName,
+  haSessionTokensFromHeader,
+} from "@/lib/server/modules/auth/cookies";
+import { verifySessionToken } from "@/lib/server/modules/auth/session-token";
 import { authenticateSession } from "@/lib/server/modules/auth/service";
 import { touchSession } from "@/lib/server/modules/auth/devices";
 import { isElevated } from "@/lib/server/modules/auth/elevation";
@@ -42,7 +46,15 @@ function parseCookies(headerValue: string | null) {
 
 export function getSessionTokenFromRequest(request: Request) {
   const cookies = parseCookies(request.headers.get("cookie"));
-  return cookies[getAuthCookieName()] ?? null;
+  const local = cookies[getAuthCookieName()] ?? null;
+  if (local && verifySessionToken(local)) return local;
+  // After a backup-computer switch the local cookie was signed by the
+  // other computer; the portable cookie is the one that verifies here.
+  return haSessionTokensFromHeader(request.headers.get("cookie"))[0] ?? local;
+}
+
+export function getHaSessionTokensFromRequest(request: Request) {
+  return haSessionTokensFromHeader(request.headers.get("cookie"));
 }
 
 function unauthorized() {
@@ -51,7 +63,11 @@ function unauthorized() {
 
 /** Authenticates a request by its session cookie. */
 export async function requireApiSession(request: Request): Promise<ApiSessionResult> {
-  const session = await authenticateSession(getSessionTokenFromRequest(request));
+  const cookies = parseCookies(request.headers.get("cookie"));
+  const session = await authenticateSession(
+    cookies[getAuthCookieName()] ?? null,
+    getHaSessionTokensFromRequest(request),
+  );
   if (session?.locked) {
     // The lock screen is up: nothing answers until /api/auth/unlock gets the password.
     return {

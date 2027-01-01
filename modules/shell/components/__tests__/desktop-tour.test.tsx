@@ -1,9 +1,9 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DesktopTour } from "@/modules/shell/components/desktop-tour";
+import { DesktopTour, useDesktopTour } from "@/modules/shell/components/desktop-tour";
 
 function anchors(labels: string[]) {
   document.body.innerHTML = labels
@@ -19,6 +19,10 @@ describe("DesktopTour", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("walks the interface itself, one anchor at a time", () => {
@@ -85,5 +89,58 @@ describe("DesktopTour", () => {
   it("renders nothing when no anchor exists at all", () => {
     render(<DesktopTour open onClose={vi.fn()} />);
     expect(screen.queryByTestId("desktop-tour")).toBeNull();
+  });
+
+  it("renders no overlay at all while suppressed, even when open", () => {
+    // Settings (e.g. HA Approve) is on screen: the full-screen tour overlay
+    // must not cover it, however the open flag got set.
+    anchors(["apps", "App Store", "Files", "Settings"]);
+    const { rerender } = render(<DesktopTour open suppressed onClose={vi.fn()} />);
+    expect(screen.queryByTestId("desktop-tour")).toBeNull();
+
+    // Suppression defers rather than cancels: once it lifts, the tour shows.
+    rerender(<DesktopTour open onClose={vi.fn()} />);
+    expect(screen.getByTestId("desktop-tour")).toBeTruthy();
+  });
+
+  it("defers the first-run tour while Settings is open, then offers it after", () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(
+      ({ suppressed }: { suppressed: boolean }) =>
+        useDesktopTour({ hasSeenTour: false, isReady: true, suppressed }),
+      { initialProps: { suppressed: true } },
+    );
+
+    // Well past the usual delay: opening Settings quickly must not be
+    // followed by the tour landing on top of it.
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(result.current.isOpen).toBe(false);
+    // Deferred, not dismissed: nothing was recorded as seen.
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    rerender({ suppressed: false });
+    act(() => vi.advanceTimersByTime(1_800));
+    expect(result.current.isOpen).toBe(true);
+  });
+
+  it("hides an already-open tour when Settings opens, without marking it seen", () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(
+      ({ suppressed }: { suppressed: boolean }) =>
+        useDesktopTour({ hasSeenTour: false, isReady: true, suppressed }),
+      { initialProps: { suppressed: false } },
+    );
+
+    act(() => vi.advanceTimersByTime(1_800));
+    expect(result.current.isOpen).toBe(true);
+
+    rerender({ suppressed: true });
+    expect(result.current.isOpen).toBe(false);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    // And it comes back once Settings closes, rather than being lost.
+    rerender({ suppressed: false });
+    act(() => vi.advanceTimersByTime(1_800));
+    expect(result.current.isOpen).toBe(true);
   });
 });

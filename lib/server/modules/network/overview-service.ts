@@ -75,7 +75,7 @@ export function parseNameservers(resolvConf: string) {
 async function readDnsServers() {
   for (const filePath of RESOLV_CONF_PATHS) {
     try {
-      const servers = parseNameservers(await readFile(filePath, "utf8"));
+      const servers = parseNameservers(await readFile(/* turbopackIgnore: true */ filePath, "utf8"));
       if (servers.length > 0) return servers;
     } catch {
       // Not on this host; try the next file.

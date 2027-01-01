@@ -104,7 +104,7 @@ export async function createMachine(input: NewMachine, host: { cpus: number; mem
   if (input.os === "windows" || input.os === "other") {
     if (!input.iso) throw new Error("Choose the ISO file in Files.");
     iso = (await resolvePathWithinFilesRoot({ inputPath: input.iso })).absolutePath;
-    if (!existsSync(iso) || !(await stat(iso)).isFile()) throw new Error("That ISO file is not there.");
+    if (!existsSync(/* turbopackIgnore: true */ iso) || !(await stat(/* turbopackIgnore: true */ iso)).isFile()) throw new Error("That ISO file is not there.");
   }
   const id = domainId(name, await knownIds());
   const usb = (Array.isArray(input.usb) ? input.usb : []).filter((u) => /^[0-9a-f]{4}:[0-9a-f]{4}$/.test(u));

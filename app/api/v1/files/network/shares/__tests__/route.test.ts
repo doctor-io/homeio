@@ -96,3 +96,18 @@ describe("network shares route", () => {
     expect(json.code).toBe("share_exists");
   });
 });
+
+
+it("loads all network routes without starting a database watcher", async () => {
+  vi.resetModules();
+  const storage = await import("@/lib/server/modules/files/network-storage");
+  await Promise.all([
+    import("@/app/api/v1/files/network/shares/route"),
+    import("@/app/api/v1/files/network/shares/[shareId]/route"),
+    import("@/app/api/v1/files/network/shares/[shareId]/mount/route"),
+    import("@/app/api/v1/files/network/shares/[shareId]/unmount/route"),
+    import("@/app/api/v1/files/network/discover/servers/route"),
+    import("@/app/api/v1/files/network/discover/shares/route"),
+  ]);
+  expect(storage.startNetworkStorageWatcher).not.toHaveBeenCalled();
+});

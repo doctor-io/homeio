@@ -3,12 +3,10 @@ import { handleApiAction } from "@/lib/server/http/api-route";
 import {
   discoverServers,
   NetworkStorageError,
-  startNetworkStorageWatcher,
 } from "@/lib/server/modules/files/network-storage";
 
 export const runtime = "nodejs";
 
-startNetworkStorageWatcher();
 
 export async function GET(request: Request) {
   return handleApiAction(

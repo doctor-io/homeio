@@ -1,7 +1,7 @@
 import "server-only";
 
 import { request } from "node:http";
-import { serverEnv } from "@/lib/server/env";
+import { dockerRequestOptions } from "./endpoint";
 
 /**
  * One call to the Docker Engine API over its socket, for the containers
@@ -17,7 +17,7 @@ export function dockerCall(path: string, options?: { method?: string; body?: unk
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        socketPath: serverEnv.DOCKER_SOCKET_PATH,
+        ...dockerRequestOptions(),
         path,
         method: options?.method ?? "GET",
         headers: {

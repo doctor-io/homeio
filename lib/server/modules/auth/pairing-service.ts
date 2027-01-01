@@ -6,6 +6,7 @@ import { db } from "@/lib/server/db/drizzle";
 import { pairingCodes } from "@/lib/server/db/schema";
 import { createSession } from "@/lib/server/modules/auth/repository";
 import { createSessionToken } from "@/lib/server/modules/auth/session-token";
+import { issueHaSessionToken } from "@/lib/server/modules/ha/session-continuity";
 import { serverEnv } from "@/lib/server/env";
 
 /**
@@ -111,6 +112,7 @@ export async function claimPairingCode(code: string, clientIp: string | null) {
 
   return {
     token: createSessionToken(sessionId, Math.floor(expiresAt.getTime() / 1000)),
+    haToken: await issueHaSessionToken(sessionId, Math.floor(expiresAt.getTime() / 1000)),
     expiresAt,
     userId: claimed.userId,
   };

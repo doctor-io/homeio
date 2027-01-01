@@ -2,7 +2,7 @@ import "server-only";
 
 import { request } from "node:http";
 import type { IncomingMessage } from "node:http";
-import { serverEnv } from "@/lib/server/env";
+import { dockerRequestOptions } from "./endpoint";
 
 export type DockerLogLine = {
   timestamp: string;
@@ -30,7 +30,7 @@ export function streamDockerContainerLogs(
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        socketPath: serverEnv.DOCKER_SOCKET_PATH,
+        ...dockerRequestOptions(),
         path,
         method: "GET",
         headers: { Host: "docker" },

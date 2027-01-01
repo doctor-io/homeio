@@ -1,10 +1,13 @@
 import "server-only";
 
 import { request } from "node:http";
-import { serverEnv } from "@/lib/server/env";
 import { LruCache } from "@/lib/server/cache/lru";
 import { memoizeAsync } from "@/lib/server/cache/memoize-async";
 import { logServerAction } from "@/lib/server/logging/logger";
+import { logThrottled } from "@/lib/server/logging/throttled";
+import {
+  describeDockerEndpoint, dockerRequestOptions, isDockerUnreachableError,
+} from "./endpoint";
 import type { ContainerStats, DockerInfo } from "@/lib/shared/contracts/docker";
 import * as dockerPlatform from "@/lib/server/platform/docker";
 
@@ -96,7 +99,7 @@ export function dockerRequest<T>(path: string, method = "GET"): Promise<T> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        socketPath: serverEnv.DOCKER_SOCKET_PATH,
+        ...dockerRequestOptions(),
         path,
         method,
         headers: {
@@ -217,6 +220,24 @@ function getBlockStats(stats: DockerStatsResponse): {
   return { read: totalRead, write: totalWrite };
 }
 
+/** Poll failures: Docker unreachable is one warning plus a periodic
+ * summary, never an error line every few seconds. Real Docker errors
+ * still log at their level every time. */
+function logDockerPollFailure(
+  action: string, message: string, error: unknown, level: "warn" | "error",
+) {
+  if (isDockerUnreachableError(error)) {
+    logThrottled(action, {
+      level: "warn", layer: "service", action, status: "error",
+      message: `Docker is not reachable at ${describeDockerEndpoint()}; ` +
+        "container information is unavailable until it answers.",
+      error,
+    });
+    return;
+  }
+  logServerAction({ level, layer: "service", action, status: "error", message, error });
+}
+
 /**
  * List all containers (catches errors, returns empty array on failure).
  */
@@ -227,14 +248,9 @@ export async function listContainers(): Promise<DockerContainer[]> {
     );
     return containers;
   } catch (error) {
-    logServerAction({
-      level: "error",
-      layer: "service",
-      action: "docker.list-containers",
-      status: "error",
-      message: "Failed to list Docker containers",
-      error,
-    });
+    logDockerPollFailure(
+      "docker.list-containers", "Failed to list Docker containers", error, "error",
+    );
     return [];
   }
 }
@@ -273,14 +289,10 @@ export async function getContainerStats(
     );
     return stats;
   } catch (error) {
-    logServerAction({
-      level: "warn",
-      layer: "service",
-      action: "docker.container-stats",
-      status: "error",
-      message: `Failed to get stats for container ${containerId}`,
-      error,
-    });
+    logDockerPollFailure(
+      "docker.container-stats",
+      `Failed to get stats for container ${containerId}`, error, "warn",
+    );
     return null;
   }
 }
@@ -342,14 +354,10 @@ export async function getAllContainersStats(): Promise<DockerStatsResult> {
     const containers = await collectAllContainersStats();
     return { containers, daemonAvailable: true };
   } catch (error) {
-    logServerAction({
-      level: "warn",
-      layer: "service",
-      action: "docker.all-stats",
-      status: "error",
-      message: "Failed to get Docker container stats — daemon may be unavailable",
-      error,
-    });
+    logDockerPollFailure(
+      "docker.all-stats",
+      "Failed to get Docker container stats — daemon may be unavailable", error, "warn",
+    );
     return { containers: [], daemonAvailable: false };
   }
 }
@@ -393,14 +401,10 @@ export async function getDockerInfo(): Promise<DockerInfo | null> {
       images: info.Images,
     };
   } catch (error) {
-    logServerAction({
-      level: "warn",
-      layer: "service",
-      action: "docker.info",
-      status: "error",
-      message: "Failed to fetch Docker engine info — daemon may be unavailable",
-      error,
-    });
+    logDockerPollFailure(
+      "docker.info",
+      "Failed to fetch Docker engine info — daemon may be unavailable", error, "warn",
+    );
     return null;
   }
 }

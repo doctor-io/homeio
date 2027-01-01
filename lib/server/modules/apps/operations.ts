@@ -20,6 +20,7 @@ import {
   sanitizeStackName,
 } from "@/lib/server/modules/docker/compose-runner";
 import { invalidateInstalledAppsCache } from "@/lib/server/modules/apps/service";
+import { assertHaSharedWriter } from "@/lib/server/modules/ha/runtime";
 import { runAdoptOperation } from "@/lib/server/modules/apps/adopt-containers";
 import { listContainers } from "@/lib/server/modules/docker/stats";
 import { findStoreCatalogTemplateByAppId } from "@/lib/server/modules/store/catalog";
@@ -1397,6 +1398,11 @@ async function executeStoreOperation(operationId: string, params: OperationParam
 }
 
 export async function startStoreOperation(params: OperationParams) {
+  // HA role guard at the single lifecycle chokepoint (routes, auto-update,
+  // health service and MCP all funnel here). Stopping is always allowed so a
+  // demoting node can quiesce; starting/changing workloads needs writer role.
+  // No-op unless HOMEIO_HA_ENABLED=true.
+  if (params.action !== "stop") assertHaSharedWriter();
   if (activeOperationsByApp.has(params.appId)) {
     throw new StoreOperationError(
       `App ${params.appId} already has an active operation in progress. Wait for it to complete before starting another.`,
