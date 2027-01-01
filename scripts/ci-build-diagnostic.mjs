@@ -20,7 +20,7 @@ for (const [name, markers, command, args] of stages) {
     for (let i = 0; i < markers; i += 1) {
       console.log(`::error title=ci-diagnostic-build::stage=${name} marker=${i}`);
     }
-    console.log(`build stage ${name} exit ${result.status}`); process.exit(0);
+    process.exit(result.status ?? 1);
   }
 }
 
