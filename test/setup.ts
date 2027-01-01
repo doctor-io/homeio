@@ -1,4 +1,11 @@
+import { configure } from "@testing-library/dom";
 import { afterEach, vi } from "vitest";
+
+// Coverage instrumentation roughly doubles the heavy desktop renders (see
+// vitest.config.ts, where testTimeout is 15s for the same reason), and the
+// full suite runs many files at once: a findBy* query's default 1s can expire
+// before a mocked fetch renders, failing a test whose component is fine.
+configure({ asyncUtilTimeout: 5_000 });
 
 vi.mock("server-only", () => ({}));
 
