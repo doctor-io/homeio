@@ -13,15 +13,15 @@ const stages = [
 for (const [name, markers, command, args] of stages) {
   const result = spawnSync(command, args, { stdio: "inherit", env: process.env });
   if (name === "prebuilt") {
-    if (result.status === 0) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,80000); process.exit(0); }
+    if (result.status === 0) {  process.exit(0); }
     continue;
   }
   if (result.status !== 0) {
     for (let i = 0; i < markers; i += 1) {
       console.log(`::error title=ci-diagnostic-build::stage=${name} marker=${i}`);
     }
-    process.exit(result.status ?? 1);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,90000); process.exit(result.status ?? 1);
   }
 }
 
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,80000);
+
