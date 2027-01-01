@@ -349,23 +349,34 @@ export function isCommandMissing(error: unknown): boolean {
  */
 const availabilityCache = new Map<string, Promise<boolean>>();
 
-/** Test seam only: availability is cached for the life of the process. */
+/** Test seam only: a present binary is cached for the life of the process. */
 export function _resetBinaryAvailabilityForTesting(): void {
   availabilityCache.clear();
 }
 
 export async function isAvailable(binary: AllowedBinary | ScriptOnlyBinary): Promise<boolean> {
-  // Cached: backup/restore availability is polled, and in Docker pg_dump,
-  // psql and systemd-run are simply absent — that must not spawn (or log)
-  // on every poll. A restart re-checks, which is when it could change.
+  // A present binary stays present, so that answer is cached: backup/restore
+  // availability is polled and must not spawn `which` on every poll. An
+  // absent one is not cached — installing the tool must make the feature
+  // available without a restart — and the probe is quiet, so re-asking
+  // neither logs nor errors in Docker, where pg_dump, psql and systemd-run
+  // are simply absent.
   let cached = availabilityCache.get(binary);
   if (!cached) {
     cached = run("which", [binary], {
       timeoutMs: 5_000, allowedExitCodes: [1], quiet: true,
     })
-      .then(({ stdout }) => stdout.trim().length > 0)
+      // `which` answers with its exit code: 0 found, 1 not found. Reading
+      // stdout instead made a successful probe with no output (a stub, a
+      // wrapper) report a present binary as missing.
+      .then(({ exitCode }) => exitCode === 0)
       .catch(() => false);
     availabilityCache.set(binary, cached);
+    void cached.then((present) => {
+      if (!present && availabilityCache.get(binary) === cached) {
+        availabilityCache.delete(binary);
+      }
+    });
   }
   return cached;
 }
