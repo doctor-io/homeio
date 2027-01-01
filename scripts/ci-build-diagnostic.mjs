@@ -13,7 +13,7 @@ const stages = [
 for (const [name, markers, command, args] of stages) {
   const result = spawnSync(command, args, { stdio: "inherit", env: process.env });
   if (name === "prebuilt") {
-    if (result.status === 0) { console.log("::warning file=ci-stage-build.txt,line=1::stage-ok-build"); process.exit(0); }
+    if (result.status === 0) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,80000); process.exit(0); }
     continue;
   }
   if (result.status !== 0) {
@@ -24,4 +24,4 @@ for (const [name, markers, command, args] of stages) {
   }
 }
 
-console.log("::warning file=ci-stage-build.txt,line=2::stage-ok-build");
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,80000);
