@@ -1,0 +1,4 @@
+import {spawnSync} from "node:child_process";
+const [markers,...cmd]=process.argv.slice(2);
+const r=spawnSync(cmd[0],cmd.slice(1),{stdio:"inherit",env:process.env,shell:false});
+if(r.status!==0){for(let i=0;i<Number(markers);i++)console.log(`::error title=ci-stage::marker=${i}`);process.exit(r.status??1)}
